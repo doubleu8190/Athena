@@ -37,12 +37,6 @@ from domain.mcp.model import (
     parse_server_config,
     validate_mcp_secret_placeholders,
 )
-from domain.mcp.ports import (
-    McpDiscovery,
-    McpServerRepository,
-    McpToolExecutor,
-    McpToolRuntimeReader,
-)
 
 __all__ = [
     "MAX_MCP_SECRET_BYTES",
@@ -53,7 +47,6 @@ __all__ = [
     "McpCallStatus",
     "McpConfigVersionConflictError",
     "McpConnectionInput",
-    "McpDiscovery",
     "McpDiscoveryCapabilityError",
     "McpDiscoveryError",
     "McpDiscoveryProtocolError",
@@ -71,10 +64,7 @@ __all__ = [
     "McpServerNameConflictError",
     "McpServerNotFoundError",
     "McpServerPage",
-    "McpServerRepository",
     "McpServerWrite",
-    "McpToolExecutor",
-    "McpToolRuntimeReader",
     "McpToolConflictError",
     "McpTransport",
     "StdioConfig",

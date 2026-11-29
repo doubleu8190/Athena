@@ -11,38 +11,36 @@ from api.dto.access import VisibilityGrantRequest, VisibilityGrantResponse
 from domain.mcp import StdioConfig, StreamableHttpConfig
 
 
-class _HttpServerBase(BaseModel):
-    """Streamable HTTP 类型 MCP Server 配置。"""
+class _McpServerCommonBase(BaseModel):
+    """MCP Server 创建与全量更新共享的基础配置字段。"""
 
     model_config = ConfigDict(extra="forbid", strict=True)
 
     name: str
-    transport: Literal["streamable_http"]
-    url: str
     secrets: dict[str, str] = Field(default_factory=dict)
     visibility_scope: Literal["company", "department"] = "company"
     owner_department_id: str | None = None
     visibility_grants: list[VisibilityGrantRequest] | None = None
+
+
+class _HttpServerBase(_McpServerCommonBase):
+    """Streamable HTTP 类型 MCP Server 配置。"""
+
+    transport: Literal["streamable_http"]
+    url: str
 
     def to_domain_config(self) -> StreamableHttpConfig:
         """转换为领域 Streamable HTTP 连接配置。"""
         return StreamableHttpConfig(transport="streamable_http", url=self.url)
 
 
-class _StdioServerBase(BaseModel):
+class _StdioServerBase(_McpServerCommonBase):
     """Stdio 子进程类型 MCP Server 配置。"""
 
-    model_config = ConfigDict(extra="forbid", strict=True)
-
-    name: str
     transport: Literal["stdio"]
     command: str
     args: list[str]
     cwd: str | None = None
-    secrets: dict[str, str] = Field(default_factory=dict)
-    visibility_scope: Literal["company", "department"] = "company"
-    owner_department_id: str | None = None
-    visibility_grants: list[VisibilityGrantRequest] | None = None
 
     def to_domain_config(self) -> StdioConfig:
         """转换为领域 Stdio 连接配置。"""

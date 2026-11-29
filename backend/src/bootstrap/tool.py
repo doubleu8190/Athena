@@ -51,7 +51,7 @@ from domain.knowledge.ports import (
     KnowledgeRepositoryPort,
     OriginalStore,
 )
-from domain.mcp import McpSecretError, McpToolExecutor, McpToolRuntimeReader
+from domain.mcp import McpSecretError
 from infrastructure.embedding import OpenAICompatibleEmbeddingConfig
 from infrastructure.file import LocalSessionDocumentExtractor, LocalVisionImageNormalizer
 from infrastructure.mcp.execution import McpToolCallClient
@@ -338,8 +338,8 @@ def build_run_tool_runtime(
     *,
     auth: CurrentSessionReader,
     sessions: SqlAlchemySessionRepository,
-    mcp_catalog: McpToolRuntimeReader,
-    mcp_executor: McpToolExecutor,
+    mcp_catalog: SqlAlchemyMcpRepository,
+    mcp_executor: McpToolCallClient,
     query_services: QueryServiceBundle,
     preferences: PreferenceService | None = None,
     skills: SkillService | None = None,

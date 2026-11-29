@@ -3,79 +3,38 @@
 from __future__ import annotations
 
 import json
-import logging
-import math
 import unicodedata
 from collections.abc import Callable, Mapping
-from typing import Any, Protocol, cast
+from typing import Any
 
 import anyio
-from mcp import Client, types
+from mcp import Client
 from mcp.client import Transport
-from mcp.shared.inbound import find_invalid_x_mcp_header
 from mcp.types import Tool
-from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 
 from common.json_schema import check_json_schema, ensure_object_root_schema
 from domain.mcp import (
     DiscoveredMcpTool,
     McpConnectionInput,
-    McpDiscovery,
     McpDiscoveryCapabilityError,
     McpDiscoveryError,
     McpDiscoveryProtocolError,
     McpDiscoveryResultError,
     McpDiscoveryTimeoutError,
-    StreamableHttpConfig,
 )
 from infrastructure.mcp.http import DEFAULT_MAX_RESPONSE_BYTES
 from infrastructure.mcp.transport import build_controlled_mcp_transport
-
-logger = logging.getLogger(__name__)
 
 DISCOVERY_DEADLINE_SECONDS = 30.0
 MAX_DISCOVERY_PAGES = 100
 MAX_DISCOVERED_TOOLS = 200
 MAX_DISCOVERY_RESPONSE_BYTES = 2 * 1024 * 1024
-_SAFE_INTEGER = 2**53 - 1
-_TOOL_NAME_MAX_LOG_CHARS = 96
 
-
-class _DiscoveryClient(Protocol):
-    """发现流程所需的窄 MCP Client 能力。"""
-
-    @property
-    def server_capabilities(self) -> Any: ...
-
-    @property
-    def protocol_version(self) -> str: ...
-
-    @property
-    def session(self) -> _DiscoverySession: ...
-
-    async def __aenter__(self) -> _DiscoveryClient: ...
-
-    async def __aexit__(self, *args: object) -> bool | None: ...
-
-
-class _DiscoverySession(Protocol):
-    """绕过 SDK 工具吸收/过滤逻辑的原始请求能力。"""
-
-    async def send_request(self, request: Any, result_type: Any) -> Any: ...
-
-
-ClientFactory = Callable[[Transport], _DiscoveryClient]
+ClientFactory = Callable[[Transport], Any]
 TransportFactory = Callable[[McpConnectionInput], Transport]
 
 
-class _InvalidMcpHeaderAnnotation(ValueError):
-    """仅用于筛除带有无效 x-mcp-header 的单个工具。"""
-
-    def __init__(self) -> None:
-        super().__init__("mcp_discovery_header_annotation_invalid")
-
-
-class McpDiscoveryClient(McpDiscovery):
+class McpDiscoveryClient:
     """用 SDK auto 协商读取所有工具页，并确保受控传输已清理。"""
 
     def __init__(
@@ -106,9 +65,7 @@ class McpDiscoveryClient(McpDiscovery):
             raise ValueError("mcp_discovery_policy_invalid")
         self._stdio_base_environment = base_environment
         self._stdio_allowed_environment_names = stdio_allowed_environment_names
-        self._client_factory = client_factory or (
-            lambda transport: cast(_DiscoveryClient, Client(transport, mode="auto"))
-        )
+        self._client_factory = client_factory or (lambda transport: Client(transport, mode="auto"))
         self._transport_factory = transport_factory
         self._deadline_seconds = deadline_seconds
         self._maximum_response_bytes = maximum_response_bytes
@@ -117,7 +74,7 @@ class McpDiscoveryClient(McpDiscovery):
         """在单一 deadline 内协商并完整读取工具目录。
 
         参数：connection 是不含数据库身份的配置和本 Server 秘密。
-        返回：经过结构验证并按协议注解筛选后的远端工具快照。
+        返回：经过结构验证的远端工具快照。
         异常：超时、协议、能力或结果错误使用固定安全领域异常；清理失败不返回结果。
         """
         try:
@@ -128,15 +85,7 @@ class McpDiscoveryClient(McpDiscovery):
                     capabilities = client.server_capabilities
                     if getattr(capabilities, "tools", None) is None:
                         raise McpDiscoveryCapabilityError("mcp_tools_capability_missing")
-                    enforce_header_annotations = (
-                        isinstance(connection.config, StreamableHttpConfig)
-                        and client.protocol_version in MODERN_PROTOCOL_VERSIONS
-                    )
-                    return await self._read_all_tools(
-                        client,
-                        connection,
-                        enforce_header_annotations=enforce_header_annotations,
-                    )
+                    return await self._read_all_tools(client)
         except anyio.get_cancelled_exc_class():
             raise
         except TimeoutError:
@@ -146,20 +95,14 @@ class McpDiscoveryClient(McpDiscovery):
         except Exception:
             raise McpDiscoveryProtocolError("mcp_discovery_protocol_failed") from None
 
-    async def _read_all_tools(
-        self,
-        client: _DiscoveryClient,
-        connection: McpConnectionInput,
-        *,
-        enforce_header_annotations: bool,
-    ) -> tuple[DiscoveredMcpTool, ...]:
+    async def _read_all_tools(self, client: Any) -> tuple[DiscoveredMcpTool, ...]:
+        """分页调用官方 SDK list_tools，严格限制页数、游标环路与总工具数。"""
         cursor: str | None = None
         seen_cursors: set[str] = set()
         discovered: list[DiscoveredMcpTool] = []
         total_tool_count = 0
         for _ in range(MAX_DISCOVERY_PAGES):
-            request = types.ListToolsRequest(params=types.PaginatedRequestParams(cursor=cursor))
-            result = await client.session.send_request(request, types.ListToolsResult)
+            result = await client.list_tools(cursor=cursor)
             page_tools = getattr(result, "tools", None)
             next_cursor = getattr(result, "next_cursor", None)
             if not isinstance(page_tools, list) or (
@@ -170,17 +113,7 @@ class McpDiscoveryClient(McpDiscovery):
             if total_tool_count > MAX_DISCOVERED_TOOLS:
                 raise McpDiscoveryResultError("mcp_discovery_tool_limit")
             for tool in page_tools:
-                try:
-                    definition = self._convert_tool(
-                        tool,
-                        connection,
-                        enforce_header_annotations=enforce_header_annotations,
-                    )
-                except _InvalidMcpHeaderAnnotation as error:
-                    name = _safe_log_name(getattr(tool, "name", "invalid"))
-                    logger.warning("MCP 工具被安全筛除 name=%s reason=%s", name, str(error))
-                    continue
-                discovered.append(definition)
+                discovered.append(self._convert_tool(tool))
             if next_cursor is None:
                 return tuple(discovered)
             if next_cursor in seen_cursors:
@@ -189,14 +122,8 @@ class McpDiscoveryClient(McpDiscovery):
             cursor = next_cursor
         raise McpDiscoveryResultError("mcp_discovery_page_limit")
 
-    def _convert_tool(
-        self,
-        tool: Tool,
-        connection: McpConnectionInput,
-        *,
-        enforce_header_annotations: bool,
-    ) -> DiscoveredMcpTool:
-        """校验 SDK 工具对象及 HTTP x-mcp-header 注解。"""
+    def _convert_tool(self, tool: Tool) -> DiscoveredMcpTool:
+        """校验 SDK 工具对象的基本名称、描述控制字符与 JSON Schema 合法性。"""
         if not isinstance(tool.input_schema, dict) or not isinstance(tool.description or "", str):
             raise McpDiscoveryResultError("mcp_discovery_tool_invalid")
         _validate_tool_schema(tool.input_schema)
@@ -207,14 +134,6 @@ class McpDiscoveryClient(McpDiscovery):
         )
         if len(description) > 8192:
             raise McpDiscoveryResultError("mcp_discovery_tool_invalid")
-        if enforce_header_annotations:
-            try:
-                if find_invalid_x_mcp_header(tool.input_schema) is not None:
-                    raise _InvalidMcpHeaderAnnotation
-                if not _safe_integer_header_schemas(tool.input_schema):
-                    raise _InvalidMcpHeaderAnnotation
-            except RecursionError:
-                raise McpDiscoveryResultError("mcp_discovery_tool_invalid") from None
         if (
             not isinstance(tool.name, str)
             or not tool.name
@@ -244,15 +163,6 @@ class McpDiscoveryClient(McpDiscovery):
             raise McpDiscoveryProtocolError("mcp_transport_unsupported") from error
 
 
-def _safe_log_name(value: object) -> str:
-    """转义并限制远端工具名，避免控制字符或超长日志内容。"""
-    if not isinstance(value, str):
-        return "<invalid>"
-    return value.encode("unicode_escape", errors="backslashreplace").decode("ascii")[
-        :_TOOL_NAME_MAX_LOG_CHARS
-    ]
-
-
 def _validate_tool_schema(schema: Mapping[str, Any]) -> None:
     """验证完整 JSON Schema 结构及大小，并要求根 schema 描述 object。"""
     try:
@@ -268,43 +178,6 @@ def _validate_tool_schema(schema: Mapping[str, Any]) -> None:
         check_json_schema(schema, allow_declared_draft=True)
     except Exception:
         raise McpDiscoveryResultError("mcp_discovery_tool_invalid") from None
-
-
-def _safe_integer_header_schemas(schema: Mapping[str, Any]) -> bool:
-    """沿静态 properties 路径额外限制整数 Header 的可声明数值范围。"""
-    for property_schema in (schema.get("properties") or {}).values():
-        if not isinstance(property_schema, dict):
-            continue
-        if property_schema.get("x-mcp-header") is not None:
-            if property_schema.get("type") == "integer" and not _integer_schema_safe(
-                property_schema
-            ):
-                return False
-        if isinstance(property_schema.get("properties"), dict) and not _safe_integer_header_schemas(
-            property_schema
-        ):
-            return False
-    return True
-
-
-def _integer_schema_safe(schema: Mapping[str, Any]) -> bool:
-    """拒绝静态声明超出 JavaScript safe integer 的整数范围。"""
-    for bound in ("minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum"):
-        value = schema.get(bound)
-        if value is not None and (
-            isinstance(value, bool)
-            or not isinstance(value, int | float)
-            or not math.isfinite(value)
-            or abs(value) > _SAFE_INTEGER
-        ):
-            return False
-    enum_values = schema.get("enum")
-    return not isinstance(enum_values, list) or all(
-        not isinstance(value, int | float)
-        or isinstance(value, bool)
-        or (math.isfinite(value) and abs(value) <= _SAFE_INTEGER)
-        for value in enum_values
-    )
 
 
 __all__ = ["McpDiscoveryClient"]

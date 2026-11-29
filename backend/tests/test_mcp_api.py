@@ -605,7 +605,7 @@ def test_database_default_assembly_reuses_auth_repository(monkeypatch: pytest.Mo
     with TestClient(app) as client:
         assert client.get("/health").status_code == 200
     assert authenticator._repository is manager._auth
-    assert manager._servers is manager._tools
+    assert manager._repo is not None
 
 
 @pytest.mark.parametrize(

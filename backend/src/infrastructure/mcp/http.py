@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import ipaddress
 from collections.abc import AsyncGenerator, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -12,18 +11,10 @@ from urllib.parse import urlsplit
 import httpx2
 from mcp.client.streamable_http import streamable_http_client
 
-from infrastructure.http import has_control_characters
+from domain.mcp.model.config import StreamableHttpConfig
 
 DEFAULT_MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 DEFAULT_HTTP_TIMEOUT_SECONDS = 30.0
-_CLOUD_METADATA_IPS = frozenset(
-    {
-        ipaddress.ip_address("169.254.169.254"),
-        ipaddress.ip_address("169.254.170.2"),
-        ipaddress.ip_address("100.100.100.200"),
-        ipaddress.ip_address("fd00:ec2::254"),
-    }
-)
 
 
 class McpEndpointError(ValueError):
@@ -47,44 +38,18 @@ class McpEndpoint:
     port: int
 
 
-def _is_cloud_metadata_literal(hostname: str) -> bool:
-    """检查字面主机名是否为云平台元数据 IP（含 IPv4-mapped IPv6 形式）。"""
-    try:
-        address = ipaddress.ip_address(hostname.split("%", 1)[0])
-    except ValueError:
-        return False
-    if address in _CLOUD_METADATA_IPS:
-        return True
-    return isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped in _CLOUD_METADATA_IPS
-
-
 def validate_mcp_endpoint(url: str) -> McpEndpoint:
-    """校验 HTTPS endpoint，拒绝 URL 凭据、查询串、片段、控制字符与字面云元数据 IP。"""
-    if not url or has_control_characters(url):
-        raise McpEndpointError("mcp_endpoint_invalid")
+    """复用领域 StreamableHttpConfig 校验 endpoint，并编码 IDNA 主机名。"""
     try:
+        StreamableHttpConfig(transport="streamable_http", url=url)
         parsed = urlsplit(url)
-        if (
-            parsed.scheme.lower() != "https"
-            or not parsed.hostname
-            or parsed.username is not None
-            or parsed.password is not None
-            or "@" in parsed.netloc
-            or parsed.query
-            or "?" in url
-            or parsed.fragment
-            or "#" in url
-            or _is_cloud_metadata_literal(parsed.hostname)
-        ):
-            raise McpEndpointError("mcp_endpoint_invalid")
+        assert parsed.hostname is not None
         return McpEndpoint(
             httpx2.URL(url),
             parsed.hostname.encode("idna").decode("ascii"),
             parsed.port or 443,
         )
     except (UnicodeError, ValueError) as error:
-        if isinstance(error, McpEndpointError):
-            raise
         raise McpEndpointError("mcp_endpoint_invalid") from error
 
 

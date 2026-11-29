@@ -18,7 +18,6 @@ from domain.mcp import (
     McpCallStatus,
     McpConnectionInput,
     McpRuntimeToolTarget,
-    McpToolExecutor,
     StreamableHttpConfig,
     mcp_content_projection,
     mcp_message_from_result,
@@ -80,7 +79,7 @@ ClientFactory = Callable[[Transport, float], _CallClient]
 TransportFactory = Callable[[McpConnectionInput], Transport]
 
 
-class McpToolCallClient(McpToolExecutor):
+class McpToolCallClient:
     """直接调用 ClientSession.call_tool 确保单次发送不重放，并通过共享连接池复用 HTTP 连接。"""
 
     def __init__(

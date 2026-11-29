@@ -45,8 +45,6 @@ from domain.file import PendingSessionFile
 from domain.mcp import (
     McpCallResult,
     McpCallStatus,
-    McpToolExecutor,
-    McpToolRuntimeReader,
 )
 from domain.preference import SAVE_USER_MEMORY_TOOL_ID
 from domain.run import Run, RunInputFileContext, RunInputImageAttachment
@@ -80,8 +78,10 @@ from domain.tool import (
 )
 
 if TYPE_CHECKING:
+    from adapter.mcp.repository import SqlAlchemyMcpRepository
     from adapter.session.repository import SqlAlchemySessionRepository
     from adapter.subagent.repository import SqlAlchemySubagentRepository
+    from infrastructure.mcp.execution import McpToolCallClient
 
 
 class RunToolRuntimeService(RunToolRuntime):
@@ -92,8 +92,8 @@ class RunToolRuntimeService(RunToolRuntime):
         *,
         auth: CurrentSessionReader,
         sessions: SqlAlchemySessionRepository,
-        mcp_catalog: McpToolRuntimeReader,
-        mcp_executor: McpToolExecutor,
+        mcp_catalog: SqlAlchemyMcpRepository,
+        mcp_executor: McpToolCallClient,
         knowledge: KnowledgeService | None,
         project_knowledge: ProjectKnowledgeService | None,
         preferences: PreferenceService | None = None,

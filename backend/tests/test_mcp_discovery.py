@@ -10,9 +10,7 @@ from typing import Any, cast
 
 import anyio
 import pytest
-from mcp import Client, types
 from mcp.client import Transport
-from mcp.server import Server
 from mcp.types import Tool
 
 from domain.mcp import (
@@ -42,7 +40,6 @@ class FakeClient:
         self.protocol_version = protocol_version
         self.cursors: list[str | None] = []
         self.closed = False
-        self.session = self
 
     async def __aenter__(self) -> FakeClient:
         return self
@@ -51,11 +48,6 @@ class FakeClient:
         self.closed = True
 
     async def list_tools(self, *, cursor: str | None = None) -> Any:
-        raise AssertionError("SDK list_tools performs protocol filtering")
-
-    async def send_request(self, request: Any, result_type: Any) -> Any:
-        assert result_type is types.ListToolsResult
-        cursor = request.params.cursor if request.params is not None else None
         self.cursors.append(cursor)
         page = self.pages[len(self.cursors) - 1]
         if isinstance(page, Exception):
@@ -166,17 +158,6 @@ def test_discovery_rejects_more_than_two_hundred_tools() -> None:
     with pytest.raises(McpDiscoveryResultError, match="mcp_discovery_tool_limit"):
         _run(discovery.discover(connection))
 
-    invalid_header_tools = [
-        _tool(f"invalid-{index}", {"type": "object", "x-mcp-header": "invalid"})
-        for index in range(201)
-    ]
-    http_discovery, http_connection = _discover(
-        FakeClient([_page(invalid_header_tools)]),
-        config=StreamableHttpConfig("streamable_http", "https://mcp.example.test/rpc"),
-    )
-    with pytest.raises(McpDiscoveryResultError, match="mcp_discovery_tool_limit"):
-        _run(http_discovery.discover(http_connection))
-
 
 def test_invalid_tool_structure_fails_entire_discovery_and_description_is_cleaned() -> None:
     invalid, connection = _discover(FakeClient([_page([_tool("safe"), _tool("bad\x7fname")])]))
@@ -221,7 +202,7 @@ def test_json_schema_2020_12_and_draft_07_are_checked_and_malformed_schema_fails
 
 def test_discovery_timeout_still_closes_client() -> None:
     class SlowClient(FakeClient):
-        async def send_request(self, request: Any, result_type: Any) -> Any:
+        async def list_tools(self, *, cursor: str | None = None) -> Any:
             await anyio.sleep(0.05)
             return _page([])
 
@@ -237,7 +218,7 @@ def test_external_cancellation_closes_client_and_system_exit_is_not_wrapped() ->
         started = anyio.Event()
 
         class WaitingClient(FakeClient):
-            async def send_request(self, request: Any, result_type: Any) -> Any:
+            async def list_tools(self, *, cursor: str | None = None) -> Any:
                 started.set()
                 await anyio.sleep_forever()
 
@@ -253,7 +234,7 @@ def test_external_cancellation_closes_client_and_system_exit_is_not_wrapped() ->
     _run(cancellation_scenario())
 
     class ExitClient(FakeClient):
-        async def send_request(self, request: Any, result_type: Any) -> Any:
+        async def list_tools(self, *, cursor: str | None = None) -> Any:
             raise SystemExit(23)
 
     discovery, connection = _discover(ExitClient([]))
@@ -263,7 +244,7 @@ def test_external_cancellation_closes_client_and_system_exit_is_not_wrapped() ->
 
 def test_discovery_wraps_sdk_and_cleanup_errors_without_echoing_details() -> None:
     class PrivateErrorClient(FakeClient):
-        async def send_request(self, request: Any, result_type: Any) -> Any:
+        async def list_tools(self, *, cursor: str | None = None) -> Any:
             raise RuntimeError("Authorization: super-secret-value")
 
     discovery, connection = _discover(PrivateErrorClient([]))
@@ -283,123 +264,7 @@ def test_discovery_wraps_sdk_and_cleanup_errors_without_echoing_details() -> Non
     assert "secret-value" not in str(error.value)
 
 
-def test_http_header_annotations_accept_safe_properties_and_drop_invalid_tools() -> None:
-    config = StreamableHttpConfig("streamable_http", "https://mcp.example.test/rpc")
-    valid_schema = {
-        "type": "object",
-        "properties": {
-            "tenant": {"type": "string", "x-mcp-header": "X-Tenant"},
-            "count": {
-                "type": "integer",
-                "exclusiveMinimum": 0.5,
-                "maximum": 10,
-                "x-mcp-header": "X-Count",
-            },
-            "enabled": {"type": "boolean", "x-mcp-header": "X-Enabled"},
-        },
-    }
-    invalid_schemas = [
-        {"type": "object", "x-mcp-header": "X-Root"},
-        {"type": "object", "properties": {"a": {"type": "number", "x-mcp-header": "X-A"}}},
-        {"type": "object", "properties": {"a": {"type": "string", "x-mcp-header": ""}}},
-        {"type": "object", "properties": {"a": {"type": "string", "x-mcp-header": "Bad Header"}}},
-        {
-            "type": "object",
-            "properties": {"a": {"type": ["string", "integer"], "x-mcp-header": "X-Union"}},
-        },
-        {
-            "type": "object",
-            "properties": {
-                "a": {"type": "string", "x-mcp-header": "X-Same"},
-                "b": {"type": "boolean", "x-mcp-header": "x-same"},
-            },
-        },
-        {
-            "type": "object",
-            "properties": {"a": {"type": "integer", "maximum": 2**53, "x-mcp-header": "X-Count"}},
-        },
-        {
-            "type": "object",
-            "properties": {
-                "a": {"type": "array", "items": {"type": "string", "x-mcp-header": "X-Item"}}
-            },
-        },
-        {
-            "type": "object",
-            "properties": {"a": {"type": "string", "allOf": [{"x-mcp-header": "X-Combo"}]}},
-        },
-    ]
-    fake = FakeClient(
-        [
-            _page(
-                [
-                    _tool("safe", valid_schema),
-                    *[_tool(f"bad-{i}", schema) for i, schema in enumerate(invalid_schemas)],
-                ]
-            )
-        ]
-    )
-    discovery, connection = _discover(fake, config=config)
-    found = _run(discovery.discover(connection))
-    assert [tool.remote_name for tool in found] == ["safe"]
-
-
-def test_http_header_filter_logs_only_escaped_limited_tool_name(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    fake = FakeClient(
-        [_page([_tool("malicious\nname", {"type": "object", "x-mcp-header": "bad"})])]
-    )
-    discovery, connection = _discover(
-        fake,
-        config=StreamableHttpConfig("streamable_http", "https://mcp.example.test/rpc"),
-    )
-    assert _run(discovery.discover(connection)) == ()
-    assert "malicious\\nname" in caplog.text
-    assert "malicious\nname" not in caplog.text
-    assert "x-mcp-header" not in caplog.text
-
-
-def test_real_sdk_session_request_applies_annotation_rule_only_to_modern_http() -> None:
-    async def list_tools(_context: Any, _params: Any) -> types.ListToolsResult:
-        return types.ListToolsResult(
-            tools=[
-                _tool(
-                    "stdio-invalid-annotation",
-                    {"type": "object", "x-mcp-header": "invalid-at-root"},
-                )
-            ]
-        )
-
-    def real_client(_transport: Transport, *, mode: str) -> Any:
-        server = Server("in-process-discovery", on_list_tools=list_tools)
-        return cast(Any, Client(server, mode=mode))
-
-    def discover(mode: str, config: StdioConfig | StreamableHttpConfig) -> tuple[Any, ...]:
-        discovery = McpDiscoveryClient(
-            client_factory=lambda transport: real_client(transport, mode=mode),
-            transport_factory=lambda _connection: cast(Transport, FakeTransport()),
-        )
-        return _run(discovery.discover(McpConnectionInput(config, {})))
-
-    stdio_tools = discover("auto", StdioConfig("stdio", "/bin/echo"))
-    modern_http_tools = discover(
-        "auto", StreamableHttpConfig("streamable_http", "https://mcp.example.test/rpc")
-    )
-    legacy_http_tools = discover(
-        "legacy", StreamableHttpConfig("streamable_http", "https://mcp.example.test/rpc")
-    )
-    assert [tool.remote_name for tool in stdio_tools] == ["stdio-invalid-annotation"]
-    assert modern_http_tools == ()
-    assert [tool.remote_name for tool in legacy_http_tools] == ["stdio-invalid-annotation"]
-
-
-def test_stdio_ignores_header_annotation_and_enforces_environment_allowlist() -> None:
-    schema = {"type": "object", "x-mcp-header": "invalid-at-root"}
-    fake = FakeClient([_page([_tool("stdio-safe", schema)])])
-    discovery, connection = _discover(fake, config=StdioConfig("stdio", "/bin/echo"))
-    assert [tool.remote_name for tool in _run(discovery.discover(connection))] == ["stdio-safe"]
-
+def test_stdio_enforces_environment_allowlist() -> None:
     configured = McpDiscoveryClient(
         stdio_base_environment={"LANG": "C.UTF-8"},
         stdio_allowed_environment_names=frozenset({"LANG"}),

@@ -17,6 +17,21 @@ from domain.mcp.model.config import McpServerConfig, StdioConfig, StreamableHttp
 MAX_MCP_SECRET_BYTES = MAX_SECRET_BYTES
 McpSecretPurpose = SecretPurpose
 _SECRET_PLACEHOLDER_PATTERN = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_.-]*)\}")
+_RESERVED_HTTP_SECRET_NAMES: frozenset[str] = frozenset(
+    {
+        "host",
+        "content-length",
+        "connection",
+        "transfer-encoding",
+        "accept",
+        "content-type",
+        "mcp-protocol-version",
+        "mcp-method",
+        "mcp-name",
+        "mcp-session-id",
+        "last-event-id",
+    }
+)
 
 
 class McpTransport(StrEnum):
@@ -188,7 +203,10 @@ class McpServerWrite:
             raise ValueError("mcp_secret_invalid") from error
         if total_bytes > MAX_MCP_SECRET_BYTES:
             raise ValueError("mcp_secret_invalid")
+        # 写回已 strip 的名称并校验占位符，确保写入对象自身保持自洽。
+        object.__setattr__(self, "name", normalized_name)
         object.__setattr__(self, "secrets", MappingProxyType(dict(self.secrets)))
+        validate_mcp_secret_placeholders(self.config, self.secrets)
 
     @property
     def secret_purpose(self) -> McpSecretPurpose:
@@ -201,26 +219,13 @@ class McpServerWrite:
 def _valid_http_secret_name(name: str) -> bool:
     """限制 HTTP 凭据名为合法且不覆盖 MCP/HTTP 协议控制字段的 token。"""
     normalized_name = name.lower()
-    reserved_names = {
-        "host",
-        "content-length",
-        "connection",
-        "transfer-encoding",
-        "accept",
-        "content-type",
-        "mcp-protocol-version",
-        "mcp-method",
-        "mcp-name",
-        "mcp-session-id",
-        "last-event-id",
-    }
     return (
         bool(name)
         and all(
             (character.isascii() and character.isalnum()) or character in "!#$%&'*+-.^_`|~"
             for character in name
         )
-        and normalized_name not in reserved_names
+        and normalized_name not in _RESERVED_HTTP_SECRET_NAMES
         and not normalized_name.startswith("mcp-param-")
     )
 

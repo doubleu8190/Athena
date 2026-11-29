@@ -488,7 +488,9 @@ class SafeMcpRoute(DomainErrorRoute):
 
         async def safe_handler(request: Request) -> Response:
             try:
-                return await original_handler(request)
+                response = await original_handler(request)
+                response.headers.setdefault("Cache-Control", "no-store")
+                return response
             except RequestValidationError:
                 return JSONResponse(
                     status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,

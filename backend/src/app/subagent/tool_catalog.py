@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from app.tool.runtime import (
     KNOWLEDGE_SEARCH_DEFINITION,
     REQUEST_USER_INPUT_DEFINITION,
@@ -11,13 +13,15 @@ from app.tool.runtime import (
     SKILL_LOAD_DEFINITION,
     SKILL_READ_RESOURCE_DEFINITION,
 )
-from domain.mcp import McpServerRepository
 from domain.subagent import (
     DISPATCH_SUBAGENTS_TOOL_ID,
     AvailableToolGroup,
     AvailableToolItem,
 )
 from domain.tool import AdminToolDefinition
+
+if TYPE_CHECKING:
+    from adapter.mcp.repository import SqlAlchemyMcpRepository
 
 _BUILTIN_DEFINITIONS = (
     REQUEST_USER_INPUT_DEFINITION,
@@ -35,8 +39,8 @@ _MCP_PAGE_BATCH_SIZE = 100
 class DefaultSubagentToolCatalog:
     """聚合内置可用工具与已注册 MCP 工具，明确排除嵌套调度工具。"""
 
-    def __init__(self, mcp_repository: McpServerRepository | None = None) -> None:
-        """保存可选的 MCP 工具仓储端口。"""
+    def __init__(self, mcp_repository: SqlAlchemyMcpRepository | None = None) -> None:
+        """保存可选的 MCP 工具仓储实例。"""
         self._mcp_repository = mcp_repository
 
     async def list_available_tool_groups(self) -> tuple[AvailableToolGroup, ...]:

@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Annotated, Any, cast
 
 from fastapi import APIRouter, HTTPException, Path, Query, Request, Response, status
 from pydantic import TypeAdapter, ValidationError
 
 from api.converter.mcp import mcp_server_page_to_response, mcp_server_to_response
+from api.dto.access import VisibilityGrantRequest
 from api.dto.mcp import (
     HttpServerCreateRequest,
     HttpServerUpdateRequest,
@@ -24,7 +26,7 @@ from api.dto.tool import AdminToolListResponse, AdminToolResponse
 from api.errors import SafeMcpRoute
 from api.security import AdminAuth
 from app.tool import ToolManager
-from domain.access import VisibilityScope
+from domain.access import VisibilityGrantInput, VisibilityScope
 from domain.mcp import McpConfigVersionConflictError
 
 _CREATE_ADAPTER: TypeAdapter[HttpServerCreateRequest | StdioServerCreateRequest] = TypeAdapter(
@@ -58,6 +60,15 @@ async def _read_request_model[RequestT](
         raise HTTPException(422, "mcp_request_invalid") from None
 
 
+def _to_domain_grants(
+    grants: Sequence[VisibilityGrantRequest] | None,
+) -> tuple[VisibilityGrantInput, ...] | None:
+    """将 API 可见性授权列表转换为领域输入元组，保留 None 语义。"""
+    if grants is None:
+        return None
+    return tuple(item.to_domain() for item in grants)
+
+
 def build_mcp_router(manager: ToolManager) -> APIRouter:
     """创建管理员 MCP API 路由。"""
     router = APIRouter(
@@ -85,37 +96,28 @@ def build_mcp_router(manager: ToolManager) -> APIRouter:
             request.secrets,
             visibility_scope=VisibilityScope(request.visibility_scope),
             owner_department_id=request.owner_department_id,
-            visibility_grants=(
-                None
-                if request.visibility_grants is None
-                else tuple(item.to_domain() for item in request.visibility_grants)
-            ),
+            visibility_grants=_to_domain_grants(request.visibility_grants),
         )
         response.headers["Location"] = f"/api/v1/admin/mcp/servers/{server.id}"
-        response.headers["Cache-Control"] = "no-store"
         return mcp_server_to_response(server)
 
     @router.get("", response_model=McpServerListResponse)
     async def list_servers(
         actor: AdminAuth,
-        response: Response,
         page: Annotated[int, Query(ge=1)] = 1,
         page_size: Annotated[int, Query(ge=1, le=100)] = 20,
     ) -> McpServerListResponse:
         result = await manager.list_mcp_servers(
             actor, offset=(page - 1) * page_size, limit=page_size
         )
-        response.headers["Cache-Control"] = "no-store"
         return mcp_server_page_to_response(result, page_number=page, page_size=page_size)
 
     @router.get("/{server_id}", response_model=McpServerResponse)
     async def get_server(
         actor: AdminAuth,
         server_id: Annotated[str, Path(min_length=1)],
-        response: Response,
     ) -> McpServerResponse:
         result = await manager.get_mcp_server(actor, server_id)
-        response.headers["Cache-Control"] = "no-store"
         return mcp_server_to_response(result)
 
     @router.put(
@@ -127,7 +129,6 @@ def build_mcp_router(manager: ToolManager) -> APIRouter:
         http_request: Request,
         actor: AdminAuth,
         server_id: Annotated[str, Path(min_length=1)],
-        response: Response,
     ) -> McpServerResponse:
         request = await _read_request_model(http_request, _UPDATE_ADAPTER)
         result = await manager.update_mcp(
@@ -139,13 +140,8 @@ def build_mcp_router(manager: ToolManager) -> APIRouter:
             request.secrets,
             visibility_scope=VisibilityScope(request.visibility_scope),
             owner_department_id=request.owner_department_id,
-            visibility_grants=(
-                None
-                if request.visibility_grants is None
-                else tuple(item.to_domain() for item in request.visibility_grants)
-            ),
+            visibility_grants=_to_domain_grants(request.visibility_grants),
         )
-        response.headers["Cache-Control"] = "no-store"
         return mcp_server_to_response(result)
 
     @router.patch(
@@ -157,7 +153,6 @@ def build_mcp_router(manager: ToolManager) -> APIRouter:
         http_request: Request,
         actor: AdminAuth,
         server_id: Annotated[str, Path(min_length=1)],
-        response: Response,
     ) -> McpServerResponse:
         """保留既有加密凭据的局部更新接口，可选触发远端工具重发现。"""
         request = await _read_request_model(http_request, _PATCH_ADAPTER)
@@ -182,11 +177,7 @@ def build_mcp_router(manager: ToolManager) -> APIRouter:
                 ),
                 owner_department_id=request.owner_department_id,
                 owner_department_id_set=("owner_department_id" in fields_set),
-                visibility_grants=(
-                    None
-                    if request.visibility_grants is None
-                    else tuple(item.to_domain() for item in request.visibility_grants)
-                ),
+                visibility_grants=_to_domain_grants(request.visibility_grants),
                 visibility_grants_set=("visibility_grants" in fields_set),
                 enabled=request.enabled if "enabled" in fields_set else None,
                 rediscover=request.rediscover,
@@ -194,7 +185,6 @@ def build_mcp_router(manager: ToolManager) -> APIRouter:
         except McpConfigVersionConflictError as error:
             # PATCH/启停/重发现沿用细粒度版本冲突码（区别于全量 PUT 的 mcp_conflict）。
             raise HTTPException(status.HTTP_409_CONFLICT, "mcp_config_version_conflict") from error
-        response.headers["Cache-Control"] = "no-store"
         return mcp_server_to_response(result)
 
     @router.put(
@@ -206,7 +196,6 @@ def build_mcp_router(manager: ToolManager) -> APIRouter:
         http_request: Request,
         actor: AdminAuth,
         server_id: Annotated[str, Path(min_length=1)],
-        response: Response,
     ) -> McpServerResponse:
         """原子切换 MCP Server 启停状态并递增配置版本号。"""
         request = await _read_request_model(http_request, _ENABLED_ADAPTER)
@@ -219,7 +208,6 @@ def build_mcp_router(manager: ToolManager) -> APIRouter:
             )
         except McpConfigVersionConflictError as error:
             raise HTTPException(status.HTTP_409_CONFLICT, "mcp_config_version_conflict") from error
-        response.headers["Cache-Control"] = "no-store"
         return mcp_server_to_response(result)
 
     @router.post(
@@ -229,14 +217,12 @@ def build_mcp_router(manager: ToolManager) -> APIRouter:
     async def rediscover_server(
         actor: AdminAuth,
         server_id: Annotated[str, Path(min_length=1)],
-        response: Response,
     ) -> McpServerResponse:
         """使用已存加密凭据独立重发现远端工具并按 remote_name 增量对齐。"""
         try:
             result = await manager.rediscover_mcp(actor, server_id)
         except McpConfigVersionConflictError as error:
             raise HTTPException(status.HTTP_409_CONFLICT, "mcp_config_version_conflict") from error
-        response.headers["Cache-Control"] = "no-store"
         return mcp_server_to_response(result)
 
     @router.delete(
@@ -254,7 +240,6 @@ def build_mcp_router(manager: ToolManager) -> APIRouter:
     @router.get("/{server_id}/tools", response_model=AdminToolListResponse)
     async def list_server_tools(
         actor: AdminAuth,
-        response: Response,
         server_id: Annotated[str, Path(min_length=1)],
         page: Annotated[int, Query(ge=1)] = 1,
         page_size: Annotated[int, Query(ge=1, le=100)] = 20,
@@ -262,7 +247,6 @@ def build_mcp_router(manager: ToolManager) -> APIRouter:
         result = await manager.list_server_tools(
             actor, server_id, offset=(page - 1) * page_size, limit=page_size
         )
-        response.headers["Cache-Control"] = "no-store"
         return AdminToolListResponse(
             items=[AdminToolResponse.model_validate(item) for item in result.items],
             total=result.total,

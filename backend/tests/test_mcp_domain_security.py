@@ -44,7 +44,12 @@ def test_server_config_requires_exact_transport_fields() -> None:
         "http://mcp.example.com/rpc",
         "https://user:password@mcp.example.com/rpc",
         "https://mcp.example.com/rpc?token=secret",
+        "https://mcp.example.com/rpc?",
         "https://mcp.example.com/rpc#fragment",
+        "https://mcp.example.com/rpc#",
+        "https://169.254.169.254/latest/meta-data",
+        "https://[::ffff:169.254.169.254]/latest/meta-data",
+        "https://mcp.example.com/rpc\r\nX-Inject: 1",
     ):
         with pytest.raises(ValueError, match="mcp_config_invalid") as error:
             StreamableHttpConfig("streamable_http", url)
@@ -53,8 +58,16 @@ def test_server_config_requires_exact_transport_fields() -> None:
 
 def test_server_write_limits_secret_bytes_and_keeps_values_out_of_errors() -> None:
     config = StdioConfig("stdio", "/usr/bin/mcp")
-    write = McpServerWrite("mcp_1", "Server", config, {"TOKEN": "must-not-be-repr"})
+    write = McpServerWrite("mcp_1", "  Server  ", config, {"TOKEN": "must-not-be-repr"})
+    assert write.name == "Server"
     assert "must-not-be-repr" not in repr(write)
+    with pytest.raises(ValueError, match="mcp_secret_placeholder_missing"):
+        McpServerWrite(
+            "mcp_1",
+            "Server",
+            StdioConfig("stdio", "/usr/bin/mcp", ("--token=${MISSING_TOKEN}",)),
+            {},
+        )
     with pytest.raises(ValueError, match="mcp_secret_invalid"):
         McpServerWrite("mcp_1", "Server", config, {"TOKEN": "x" * (16 * 1024)})
     with pytest.raises(ValueError, match="mcp_secret_name_invalid"):

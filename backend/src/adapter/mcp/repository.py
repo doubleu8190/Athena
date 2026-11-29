@@ -46,10 +46,8 @@ from domain.mcp import (
     McpServerNameConflictError,
     McpServerNotFoundError,
     McpServerPage,
-    McpServerRepository,
     McpServerWrite,
     McpToolConflictError,
-    McpToolRuntimeReader,
     McpTransport,
 )
 from domain.tool import (
@@ -68,7 +66,7 @@ from domain.tool import (
 from infrastructure.security.secrets import SealedSecrets, SecretCipher
 
 
-class SqlAlchemyMcpRepository(McpServerRepository, McpToolRuntimeReader):
+class SqlAlchemyMcpRepository:
     """在权限复核与资源更新间保持单一事务和统一锁顺序。"""
 
     def __init__(
@@ -99,7 +97,7 @@ class SqlAlchemyMcpRepository(McpServerRepository, McpToolRuntimeReader):
                     await self._require_admin(session, actor)
                     row = McpServerModel(
                         id=server.id,
-                        name=server.name.strip(),
+                        name=server.name,
                         transport=server.config.transport,
                         config_json=self._config_json(server),
                         secrets_ciphertext=sealed.ciphertext if sealed else None,
@@ -117,7 +115,7 @@ class SqlAlchemyMcpRepository(McpServerRepository, McpToolRuntimeReader):
                     )
                     session.add(row)
                     await session.flush()
-                    self._insert_tools(session, server.id, tools, now)
+                    self._replace_tools(session, server.id, tools, {}, now)
                     grants = await self._sync_server_grants(
                         session,
                         server.id,
@@ -168,8 +166,6 @@ class SqlAlchemyMcpRepository(McpServerRepository, McpToolRuntimeReader):
         rediscovered_tools: Sequence[ToolDefinition] | None = None,
     ) -> McpServer:
         """CAS 锁行后原子写入保密合并配置；rediscovered_tools 为 None 时保留既有工具目录。"""
-        if type(enabled) is not bool:
-            raise ValueError("mcp_config_invalid")
         return await self._update_server_record(
             actor,
             server_id,
@@ -209,7 +205,7 @@ class SqlAlchemyMcpRepository(McpServerRepository, McpToolRuntimeReader):
                     )
                     # 先校验既有密文完整性，避免损坏密文被静默覆盖。
                     self._decrypt_secrets(row)
-                    row.name = replacement.name.strip()
+                    row.name = replacement.name
                     row.transport = replacement.config.transport
                     row.config_json = self._config_json(replacement)
                     row.secrets_ciphertext = sealed.ciphertext if sealed else None
@@ -258,12 +254,6 @@ class SqlAlchemyMcpRepository(McpServerRepository, McpToolRuntimeReader):
         expected_config_version: int | None = None,
     ) -> McpServer:
         """单事务锁行切换未软删 Server 启停状态并递增 config_version。"""
-        if type(enabled) is not bool:
-            raise ValueError("mcp_config_invalid")
-        if expected_config_version is not None and (
-            type(expected_config_version) is not int or expected_config_version < 1
-        ):
-            raise ValueError("mcp_config_invalid")
         now = self._clock()
         try:
             async with self._session_factory() as session:
@@ -297,8 +287,6 @@ class SqlAlchemyMcpRepository(McpServerRepository, McpToolRuntimeReader):
         tools: Sequence[ToolDefinition],
     ) -> McpServer:
         """结合读取期 config_version 做 CAS 保护，增量对齐远端重发现工具并保留存活元信息。"""
-        if expected_config_version < 1:
-            raise ValueError("mcp_config_invalid")
         now = self._clock()
         self._validate_tools(server_id, tools)
         try:
@@ -421,13 +409,6 @@ class SqlAlchemyMcpRepository(McpServerRepository, McpToolRuntimeReader):
     ) -> tuple[AdminToolDefinition, ...]:
         """单事务原子批量更新工具审批开关；若任一工具不存在或所属 Server 已删，整批回滚。"""
         ordered_ids = tuple(tool_ids)
-        if (
-            not 1 <= len(ordered_ids) <= 100
-            or len(set(ordered_ids)) != len(ordered_ids)
-            or type(requires_approval) is not bool
-            or any(not item or len(item) > 64 for item in ordered_ids)
-        ):
-            raise ValueError("mcp_tool_policy_invalid")
         try:
             async with self._session_factory() as session:
                 async with session.begin():
@@ -940,17 +921,6 @@ class SqlAlchemyMcpRepository(McpServerRepository, McpToolRuntimeReader):
             result_labels_json={},
             created_at=created_at,
         )
-
-    @classmethod
-    def _insert_tools(
-        cls,
-        session: AsyncSession,
-        server_id: str,
-        tools: Sequence[ToolDefinition],
-        created_at: datetime,
-    ) -> None:
-        for tool in tools:
-            session.add(cls._new_tool_model(server_id, tool, created_at))
 
     @classmethod
     def _replace_tools(

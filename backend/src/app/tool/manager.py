@@ -6,7 +6,7 @@ import re
 import unicodedata
 from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from app.access import AccessPolicyService
 from app.auth.guard import require_session_roles
@@ -27,17 +27,14 @@ from domain.mcp import (
     McpAdminRequiredError,
     McpConfigVersionConflictError,
     McpConnectionInput,
-    McpDiscovery,
     McpInvalidSessionError,
     McpServer,
     McpServerConfig,
     McpServerNotFoundError,
     McpServerPage,
-    McpServerRepository,
     McpServerWrite,
     StdioConfig,
     StreamableHttpConfig,
-    validate_mcp_secret_placeholders,
 )
 from domain.tool import (
     AdminToolDefinition,
@@ -50,6 +47,10 @@ from domain.tool import (
     validate_result_labels,
     validate_tool_display_name,
 )
+
+if TYPE_CHECKING:
+    from adapter.mcp.repository import SqlAlchemyMcpRepository
+    from infrastructure.mcp.discovery import McpDiscoveryClient
 
 _TOOL_ID_PATTERN = re.compile(r"^tool_([0-9a-f]{32})$")
 
@@ -157,8 +158,8 @@ class ToolManager:
 
     def __init__(
         self,
-        repository: McpServerRepository,
-        discovery: McpDiscovery,
+        repository: SqlAlchemyMcpRepository,
+        discovery: McpDiscoveryClient,
         auth_repository: CurrentSessionReader,
         *,
         access_policy: AccessPolicyService,
@@ -166,8 +167,7 @@ class ToolManager:
         clock: Callable[[], datetime] = utc_now,
     ) -> None:
         """显式注入目录、认证、发现、权限引擎、ID 与时钟依赖。"""
-        self._servers = repository
-        self._tools = repository
+        self._repo = repository
         self._discovery = discovery
         self._auth = auth_repository
         self._access_policy = access_policy
@@ -195,7 +195,6 @@ class ToolManager:
             for_create=True,
         )
         server_id = self._id_factory("mcp")
-        validate_mcp_secret_placeholders(config, secrets)
         write = McpServerWrite(
             server_id,
             name,
@@ -203,13 +202,10 @@ class ToolManager:
             secrets,
             visibility_scope=resolved_scope,
             owner_department_id=resolved_dept,
-            visibility_grants=resolved_grants,
+            visibility_grants=resolved_grants or (),
         )
-        discovered = await self._discovery.discover(
-            McpConnectionInput(config=write.config, secrets=write.secrets)
-        )
-        tools = self._map_tools(server_id, discovered)
-        return await self._servers.create_with_tools(actor, write, tools)
+        tools = await self._discover_and_map_tools(server_id, write.config, write.secrets)
+        return await self._repo.create_with_tools(actor, write, tools)
 
     async def list_mcp_servers(
         self, actor: AuthContext, *, offset: int = 0, limit: int = 20
@@ -217,12 +213,12 @@ class ToolManager:
         """授权管理员后分页读取未软删 Server 安全投影。"""
         await self._authorize(actor, admin=True)
         self._validate_page(offset, limit)
-        return await self._servers.list_page(offset=offset, limit=limit)
+        return await self._repo.list_page(offset=offset, limit=limit)
 
     async def get_mcp_server(self, actor: AuthContext, server_id: str) -> McpServer:
         """授权管理员后读取未软删 Server 安全投影。"""
         await self._authorize(actor, admin=True)
-        server = await self._servers.get(server_id)
+        server = await self._repo.get(server_id)
         if server is None:
             raise McpServerNotFoundError("mcp_server_not_found")
         return server
@@ -242,7 +238,7 @@ class ToolManager:
     ) -> McpServer:
         """授权后读取版本、校验可见性、发现完整新配置，再原子提交版本比较更新。"""
         await self._authorize(actor, admin=True)
-        current = await self._servers.get(server_id)
+        current = await self._repo.get(server_id)
         if current is None:
             raise McpServerNotFoundError("mcp_server_not_found")
         if current.config_version != expected_config_version:
@@ -255,7 +251,6 @@ class ToolManager:
             for_create=False,
             existing=current,
         )
-        validate_mcp_secret_placeholders(config, secrets)
         replacement = McpServerWrite(
             server_id,
             name,
@@ -263,13 +258,12 @@ class ToolManager:
             secrets,
             visibility_scope=resolved_scope,
             owner_department_id=resolved_dept,
-            visibility_grants=resolved_grants,
+            visibility_grants=resolved_grants or (),
         )
-        discovered = await self._discovery.discover(
-            McpConnectionInput(config=replacement.config, secrets=replacement.secrets)
+        tools = await self._discover_and_map_tools(
+            server_id, replacement.config, replacement.secrets
         )
-        tools = self._map_tools(server_id, discovered)
-        return await self._servers.replace_with_tools(
+        return await self._repo.replace_with_tools(
             actor,
             server_id,
             expected_config_version,
@@ -320,7 +314,7 @@ class ToolManager:
             raise ValueError("mcp_config_invalid")
 
         # 先在事务外读取当前配置及已解封凭据，用于保密合并与可选远端发现（不在发现期间持 DB 锁）。
-        state = await self._servers.get_connection_state(server_id)
+        state = await self._repo.get_connection_state(server_id)
         if state is None:
             raise McpServerNotFoundError("mcp_server_not_found")
         current = state.server
@@ -339,7 +333,6 @@ class ToolManager:
             secrets_upsert=secrets_upsert,
             secrets_remove=secrets_remove,
         )
-        validate_mcp_secret_placeholders(final_config, merged_secrets)
 
         has_visibility_change = (
             visibility_scope is not None or owner_department_id_set or visibility_grants_set
@@ -359,7 +352,7 @@ class ToolManager:
                 resolved_scope,
                 resolved_dept,
                 maybe_grants,
-            ) = await self._resolve_visibility_with_preserve(
+            ) = await self._resolve_visibility(
                 actor,
                 visibility_scope=target_scope,
                 owner_department_id=target_dept,
@@ -387,12 +380,11 @@ class ToolManager:
         final_enabled = current.enabled if enabled is None else enabled
         rediscovered_tools: tuple[ToolDefinition, ...] | None = None
         if rediscover:
-            discovered = await self._discovery.discover(
-                McpConnectionInput(config=replacement.config, secrets=replacement.secrets)
+            rediscovered_tools = await self._discover_and_map_tools(
+                server_id, replacement.config, replacement.secrets
             )
-            rediscovered_tools = self._map_tools(server_id, discovered)
 
-        return await self._servers.patch_server(
+        return await self._repo.patch_server(
             actor,
             server_id,
             expected_config_version,
@@ -418,7 +410,7 @@ class ToolManager:
             type(expected_config_version) is not int or expected_config_version < 1
         ):
             raise ValueError("mcp_config_invalid")
-        return await self._servers.set_enabled(
+        return await self._repo.set_enabled(
             actor,
             server_id,
             enabled,
@@ -428,15 +420,12 @@ class ToolManager:
     async def rediscover_mcp(self, actor: AuthContext, server_id: str) -> McpServer:
         """读取已存凭据独立重发现远端工具，并在事务内做 CAS 保护与增量对齐。"""
         await self._authorize(actor, admin=True)
-        state = await self._servers.get_connection_state(server_id)
+        state = await self._repo.get_connection_state(server_id)
         if state is None:
             raise McpServerNotFoundError("mcp_server_not_found")
         read_version = state.server.config_version
-        discovered = await self._discovery.discover(
-            McpConnectionInput(config=state.server.config, secrets=state.secrets)
-        )
-        tools = self._map_tools(server_id, discovered)
-        return await self._servers.sync_discovered_tools(
+        tools = await self._discover_and_map_tools(server_id, state.server.config, state.secrets)
+        return await self._repo.sync_discovered_tools(
             actor,
             server_id,
             read_version,
@@ -446,7 +435,7 @@ class ToolManager:
     async def unregister_mcp(self, actor: AuthContext, server_id: str) -> None:
         """授权管理员后软删除 Server、清空密文并移除工具和可见性授权。"""
         await self._authorize(actor, admin=True)
-        await self._servers.delete(actor, server_id)
+        await self._repo.delete(actor, server_id)
 
     async def list_server_tools(
         self,
@@ -459,10 +448,10 @@ class ToolManager:
         """授权管理员后读取指定未软删 Server 的工具来源投影。"""
         await self._authorize(actor, admin=True)
         self._validate_page(offset, limit)
-        server = await self._servers.get(server_id)
+        server = await self._repo.get(server_id)
         if server is None:
             raise McpServerNotFoundError("mcp_server_not_found")
-        return await self._tools.list_server_admin(server_id, offset=offset, limit=limit)
+        return await self._repo.list_server_admin(server_id, offset=offset, limit=limit)
 
     async def list_admin_tools(
         self, actor: AuthContext, *, offset: int = 0, limit: int = 20
@@ -470,12 +459,12 @@ class ToolManager:
         """授权管理员后读取全局工具来源投影。"""
         await self._authorize(actor, admin=True)
         self._validate_page(offset, limit)
-        return await self._tools.list_admin(offset=offset, limit=limit)
+        return await self._repo.list_admin(offset=offset, limit=limit)
 
     async def get_admin_tool(self, actor: AuthContext, tool_id: str) -> AdminToolDefinition:
         """授权管理员后读取单个工具的来源投影。"""
         await self._authorize(actor, admin=True)
-        tool = await self._tools.get_admin_tool(tool_id)
+        tool = await self._repo.get_admin_tool(tool_id)
         if tool is None:
             raise McpServerNotFoundError("mcp_tool_not_found")
         return tool
@@ -497,7 +486,7 @@ class ToolManager:
             validate_parameter_labels(patch.parameter_labels)
         if patch.result_labels is not UNSET:
             validate_result_labels(patch.result_labels)
-        return await self._servers.update_tool_metadata(actor, tool_id, patch)
+        return await self._repo.update_tool_metadata(actor, tool_id, patch)
 
     async def batch_update_tool_approval(
         self,
@@ -526,9 +515,7 @@ class ToolManager:
             )
         ):
             raise ValueError("mcp_tool_policy_invalid")
-        return await self._servers.batch_set_requires_approval(
-            actor, ordered_ids, requires_approval
-        )
+        return await self._repo.batch_set_requires_approval(actor, ordered_ids, requires_approval)
 
     async def list_public_tools(
         self, actor: AuthContext, *, offset: int = 0, limit: int = 20
@@ -536,7 +523,7 @@ class ToolManager:
         """授权有效用户后按当前用户实时可读且已启用的 MCP Server 过滤读取工具目录。"""
         await self._authorize(actor, admin=False)
         self._validate_page(offset, limit)
-        return await self._tools.list_readable_public(
+        return await self._repo.list_readable_public(
             actor.user.id,
             offset=offset,
             limit=limit,
@@ -545,7 +532,7 @@ class ToolManager:
     async def get_public_tool(self, actor: AuthContext, tool_id: str) -> PublicToolDefinition:
         """授权有效用户后按 ID 读取公共工具投影；停用或无权访问返回 404。"""
         await self._authorize(actor, admin=False)
-        admin_tool = await self._tools.get_admin_tool(tool_id)
+        admin_tool = await self._repo.get_admin_tool(tool_id)
         if admin_tool is None:
             raise McpServerNotFoundError("mcp_tool_not_found")
         if not await self._access_policy.can_read_resource(
@@ -554,10 +541,22 @@ class ToolManager:
             admin_tool.server_id,
         ):
             raise McpServerNotFoundError("mcp_tool_not_found")
-        tool = await self._tools.get_public_tool(tool_id)
+        tool = await self._repo.get_public_tool(tool_id)
         if tool is None:
             raise McpServerNotFoundError("mcp_tool_not_found")
         return tool
+
+    async def _discover_and_map_tools(
+        self,
+        server_id: str,
+        config: McpServerConfig,
+        secrets: Mapping[str, str],
+    ) -> tuple[ToolDefinition, ...]:
+        """建立短时受控发现连接并将远端工具映射为本地领域工具定义。"""
+        discovered = await self._discovery.discover(
+            McpConnectionInput(config=config, secrets=secrets)
+        )
+        return self._map_tools(server_id, discovered)
 
     async def _resolve_visibility(
         self,
@@ -566,31 +565,9 @@ class ToolManager:
         visibility_scope: VisibilityScope,
         owner_department_id: str | None,
         visibility_grants: Sequence[VisibilityGrantInput] | None,
-        for_create: bool,
-        existing: McpServer | None = None,
-    ) -> tuple[VisibilityScope, str | None, tuple[VisibilityGrantInput, ...]]:
-        """校验 MCP Server 可见性配置并按需补齐默认部门授权。"""
-        scope, dept, grants = await self._resolve_visibility_with_preserve(
-            actor,
-            visibility_scope=visibility_scope,
-            owner_department_id=owner_department_id,
-            visibility_grants=visibility_grants,
-            existing=existing,
-            for_create=for_create,
-            preserve_existing_grants_when_none=False,
-        )
-        return scope, dept, grants or ()
-
-    async def _resolve_visibility_with_preserve(
-        self,
-        actor: AuthContext,
-        *,
-        visibility_scope: VisibilityScope,
-        owner_department_id: str | None,
-        visibility_grants: Sequence[VisibilityGrantInput] | None,
         existing: McpServer | None = None,
         for_create: bool = False,
-        preserve_existing_grants_when_none: bool = True,
+        preserve_existing_grants_when_none: bool = False,
     ) -> tuple[VisibilityScope, str | None, tuple[VisibilityGrantInput, ...] | None]:
         """校验可见性配置；当局部更新未传 grants 且部门未变时返回 None 保留原授权。"""
         existing_target = (

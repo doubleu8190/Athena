@@ -2,9 +2,30 @@
 
 from __future__ import annotations
 
+import ipaddress
 from dataclasses import dataclass
 from typing import Literal
 from urllib.parse import urlsplit
+
+_CLOUD_METADATA_IPS = frozenset(
+    {
+        ipaddress.ip_address("169.254.169.254"),
+        ipaddress.ip_address("169.254.170.2"),
+        ipaddress.ip_address("100.100.100.200"),
+        ipaddress.ip_address("fd00:ec2::254"),
+    }
+)
+
+
+def _is_cloud_metadata_literal(hostname: str) -> bool:
+    """检查字面主机名是否为云平台元数据 IP（含 IPv4-mapped IPv6 形式）。"""
+    try:
+        address = ipaddress.ip_address(hostname.split("%", 1)[0])
+    except ValueError:
+        return False
+    if address in _CLOUD_METADATA_IPS:
+        return True
+    return isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped in _CLOUD_METADATA_IPS
 
 
 @dataclass(frozen=True, slots=True)
@@ -15,19 +36,30 @@ class StreamableHttpConfig:
     url: str
 
     def __post_init__(self) -> None:
-        """校验 HTTPS URL，避免配置错误中回显敏感值。"""
+        """校验 HTTPS URL，拒绝控制字符、凭据、查询串、片段与字面云元数据 IP。"""
         try:
+            if (
+                not isinstance(self.url, str)
+                or not self.url
+                or any(ord(ch) < 32 or ord(ch) == 127 for ch in self.url)
+                or "?" in self.url
+                or "#" in self.url
+            ):
+                raise ValueError("mcp_config_invalid")
             parsed = urlsplit(self.url)
             port = parsed.port
             valid = (
                 self.transport == "streamable_http"
                 and parsed.scheme.lower() == "https"
-                and parsed.hostname is not None
+                and bool(parsed.hostname)
                 and parsed.username is None
                 and parsed.password is None
+                and "@" not in parsed.netloc
                 and not parsed.query
                 and not parsed.fragment
                 and (port is None or 1 <= port <= 65535)
+                and parsed.hostname is not None
+                and not _is_cloud_metadata_literal(parsed.hostname)
             )
         except (TypeError, ValueError):
             valid = False

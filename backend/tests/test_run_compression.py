@@ -1358,7 +1358,7 @@ def test_prepare_failure_keeps_compatible_snapshot_without_retry(
         ).prepare(
             lease,
             LlmRequestSpec(run=base, messages=messages, main_prompt=TEST_MAIN_PROMPT),
-            main_runtime=_main_runtime_for_prepare(),
+            main_model_runtime=_main_runtime_for_prepare(),
             policy=policy,
             compression_prompt=TEST_COMPRESSION_PROMPT,
             timeout_seconds=30,
@@ -1549,7 +1549,7 @@ def test_oversized_existing_summary_without_new_history_is_reused(
         ).prepare(
             lease,
             LlmRequestSpec(run=base, messages=messages, main_prompt=TEST_MAIN_PROMPT),
-            main_runtime=_main_runtime_for_prepare(),
+            main_model_runtime=_main_runtime_for_prepare(),
             policy=policy,
             compression_prompt=TEST_COMPRESSION_PROMPT,
             timeout_seconds=30,
@@ -1666,7 +1666,7 @@ def test_oversized_existing_summary_with_new_history_is_merged_once(
         ).prepare(
             lease,
             LlmRequestSpec(run=base, messages=messages, main_prompt=TEST_MAIN_PROMPT),
-            main_runtime=_main_runtime_for_prepare(),
+            main_model_runtime=_main_runtime_for_prepare(),
             policy=policy,
             compression_prompt=TEST_COMPRESSION_PROMPT,
             timeout_seconds=30,

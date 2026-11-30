@@ -130,48 +130,54 @@ class AutoTitleRunner:
         if not excerpt:
             return fallback
 
-        runtime: RuntimeModelProfile | None = None
+        model_runtime: RuntimeModelProfile | None = None
         try:
             policy = await self._profiles.get_current_compression_policy()
             if policy is not None:
-                runtime = await self._profiles.get_runtime(policy.compression_model_profile_id)
+                model_runtime = await self._profiles.get_runtime(
+                    policy.compression_model_profile_id
+                )
         except Exception:
-            runtime = None
-        if runtime is None:
+            model_runtime = None
+        if model_runtime is None:
             try:
-                runtime = await self._profiles.get_runtime(run_model_profile_id)
+                model_runtime = await self._profiles.get_runtime(run_model_profile_id)
             except Exception:
-                runtime = None
-        if runtime is None:
+                model_runtime = None
+        if model_runtime is None:
             return fallback
 
         # 将用户首条消息明确包裹为待提炼原文，并分配足够的 output token 预算以兼容思考模型。
         request = LlmRequest(
-            model_profile=runtime.version.id,
+            model_profile=model_runtime.version.id,
             messages=(
                 LlmMessage(role=LlmRole.SYSTEM, content=AUTO_TITLE_SYSTEM_PROMPT),
                 LlmMessage(role=LlmRole.USER, content=build_auto_title_user_prompt(excerpt)),
             ),
             tool_choice="none",
-            max_output_tokens=min(AUTO_TITLE_MAX_OUTPUT_TOKENS, runtime.version.max_output_tokens),
+            max_output_tokens=min(
+                AUTO_TITLE_MAX_OUTPUT_TOKENS, model_runtime.version.max_output_tokens
+            ),
             temperature=(
-                0.2 if runtime.version.temperature is None else runtime.version.temperature
+                0.2
+                if model_runtime.version.temperature is None
+                else model_runtime.version.temperature
             ),
             timeout_seconds=min(
-                float(runtime.version.request_timeout_seconds),
+                float(model_runtime.version.request_timeout_seconds),
                 self._timeout_seconds,
             ),
         )
         try:
             async with asyncio.timeout(self._timeout_seconds):
-                response = await self._provider.complete(runtime, request)
+                response = await self._provider.complete(model_runtime, request)
         except asyncio.CancelledError:
             raise
         except Exception as error:
             logger.warning(
                 "session_auto_title_llm_fallback model_profile_id=%s "
                 "exception_type=%s error_detail=%s",
-                runtime.version.id,
+                model_runtime.version.id,
                 type(error).__name__,
                 _sanitize_error_detail(error),
             )
@@ -181,7 +187,7 @@ class AutoTitleRunner:
             logger.warning(
                 "session_auto_title_incomplete_fallback model_profile_id=%s "
                 "status=%s incomplete_reason=%s",
-                runtime.version.id,
+                model_runtime.version.id,
                 response.status,
                 response.incomplete_reason,
             )
@@ -191,7 +197,7 @@ class AutoTitleRunner:
         if not cleaned:
             logger.warning(
                 "session_auto_title_empty_output_fallback model_profile_id=%s raw_length=%d",
-                runtime.version.id,
+                model_runtime.version.id,
                 len(raw_text),
             )
             return fallback

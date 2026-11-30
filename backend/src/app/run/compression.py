@@ -202,7 +202,7 @@ class ContextCompressor:
         self,
         lease: RunLease,
         spec: LlmRequestSpec,
-        main_runtime: RuntimeModelProfile,
+        main_model_runtime: RuntimeModelProfile,
         policy: CompressionPolicyVersion,
         *,
         compression_prompt: str,
@@ -247,7 +247,7 @@ class ContextCompressor:
         active_spec = replace(spec, messages=active_messages, summary_text=summary_text)
         llm_messages, selected_tools, input_tokens, output_tokens = await measure_llm_request(
             active_spec,
-            main_runtime.version,
+            main_model_runtime.version,
             timeout_seconds=timeout_seconds,
         )
         current = ContextPreparation(
@@ -263,24 +263,24 @@ class ContextCompressor:
                 stop_reason_hint=ContextStopReason.NO_COMPRESSIBLE_HISTORY,
             )
 
-        safety_threshold = (main_runtime.version.context_window_tokens * 9 + 9) // 10
+        safety_threshold = (main_model_runtime.version.context_window_tokens * 9 + 9) // 10
         if (
             current.input_tokens < policy.trigger_tokens
             and current.input_tokens < safety_threshold
             and current.input_tokens + current.output_tokens
-            <= main_runtime.version.context_window_tokens
+            <= main_model_runtime.version.context_window_tokens
         ):
             return current
 
         # 主请求固定基础预算必须计入输入文件与视觉图片，准确扣除可用历史窗口。
         _, _, base_tokens, base_output_tokens = await measure_llm_request(
             replace(spec, messages=(), summary_text=None),
-            main_runtime.version,
+            main_model_runtime.version,
             timeout_seconds=timeout_seconds,
         )
         feasible_history = max(
             0,
-            main_runtime.version.context_window_tokens - base_output_tokens - base_tokens,
+            main_model_runtime.version.context_window_tokens - base_output_tokens - base_tokens,
         )
         recent_limit = _bounded_budget(
             policy.trigger_tokens,
@@ -297,7 +297,7 @@ class ContextCompressor:
 
         remaining_groups, _ = await _split_recent_suffix(
             groups,
-            main_runtime.version,
+            main_model_runtime.version,
             recent_limit,
             timeout_seconds=timeout_seconds,
         )
@@ -331,7 +331,9 @@ class ContextCompressor:
                 stop_reason_hint=ContextStopReason.COMPRESSION_BUDGET_EXHAUSTED,
             )
 
-        runtime = await self._profiles.get_runtime(policy.compression_model_profile_id)
+        compression_model_runtime = await self._profiles.get_runtime(
+            policy.compression_model_profile_id
+        )
         operation_id = new_id("cmpop")
         started = await self._repository.append_compression_event(
             run.id,
@@ -343,10 +345,10 @@ class ContextCompressor:
             raise RunContextError("run_execution_lease_lost")
         await self._publish(started, run)
 
-        if runtime is None or summary_limit <= 0:
+        if compression_model_runtime is None or summary_limit <= 0:
             code = (
                 "run_compression_model_unavailable"
-                if runtime is None
+                if compression_model_runtime is None
                 else "run_context_budget_unavailable"
             )
             stop_reason = _compression_failure_hint(code)
@@ -363,7 +365,7 @@ class ContextCompressor:
 
         final_summary, error_code, dispatched = await self._compress_single(
             run,
-            runtime,
+            compression_model_runtime,
             summary_text,
             candidate_messages,
             summary_limit,
@@ -397,7 +399,7 @@ class ContextCompressor:
         try:
             final_msgs, final_tools, final_in, final_out = await measure_llm_request(
                 final_spec,
-                main_runtime.version,
+                main_model_runtime.version,
                 timeout_seconds=timeout_seconds,
             )
         except RunContextError as error:
@@ -413,7 +415,7 @@ class ContextCompressor:
                 compression_called=True,
                 stop_reason_hint=stop_reason,
             )
-        if final_in + final_out > main_runtime.version.context_window_tokens:
+        if final_in + final_out > main_model_runtime.version.context_window_tokens:
             stop_reason = _compression_failure_hint("run_context_window_exceeded")
             self._remember_failure(run, covered_through, stop_reason)
             failed = await self._append_failure(
@@ -443,7 +445,7 @@ class ContextCompressor:
                 parent_summary_id=base_summary_id,
                 text=final_summary,
                 policy_version_id=policy.id,
-                compression_model_version_id=runtime.version.id,
+                compression_model_version_id=compression_model_runtime.version.id,
                 created_at=datetime.now(UTC),
                 batch_count=1,
             )
@@ -467,7 +469,7 @@ class ContextCompressor:
     async def _compress_single(
         self,
         run: Run,
-        runtime: RuntimeModelProfile,
+        model_runtime: RuntimeModelProfile,
         prior_summary: str | None,
         messages: Sequence[ConversationMessage],
         summary_limit: int,
@@ -479,8 +481,8 @@ class ContextCompressor:
         """把旧摘要与候选历史一次装入并最多派发一次压缩调用；返回 (摘要, 错误码, 是否已派发)。"""
         try:
             input_limit, output_limit = _compression_token_limits(
-                runtime.version.context_window_tokens,
-                runtime.version.max_output_tokens,
+                model_runtime.version.context_window_tokens,
+                model_runtime.version.max_output_tokens,
                 summary_limit,
             )
             target_characters = min(summary_limit, output_limit) // 4
@@ -489,7 +491,7 @@ class ContextCompressor:
             user_content = _compression_prompt(prior_summary, messages, target_characters)
             input_tokens = await count_plain_text_tokens_async(
                 f"{compression_prompt}\n{user_content}",
-                runtime.version,
+                model_runtime.version,
                 timeout_seconds=timeout_seconds,
             )
             if input_tokens > input_limit:
@@ -506,21 +508,21 @@ class ContextCompressor:
 
         # 压缩隔离铁律：发往压缩模型的请求严格为纯文本，绝不附带任何 LlmImagePart。
         request = LlmRequest(
-            model_profile=runtime.version.id,
+            model_profile=model_runtime.version.id,
             messages=(
                 LlmMessage(LlmRole.SYSTEM, compression_prompt),
                 LlmMessage(LlmRole.USER, user_content),
             ),
             tool_choice="none",
             max_output_tokens=output_limit,
-            timeout_seconds=min(timeout_seconds, runtime.version.request_timeout_seconds),
+            timeout_seconds=min(timeout_seconds, model_runtime.version.request_timeout_seconds),
         )
         started = time.monotonic()
         response = None
         failure: Exception | None = None
         try:
             # 严格只调用一次 complete，不做应用层重试。
-            response = await self._provider.complete(runtime, request)
+            response = await self._provider.complete(model_runtime, request)
         except Exception as error:
             failure = error
 
@@ -545,7 +547,7 @@ class ContextCompressor:
                 purpose="compression",
                 operation_id=operation_id,
                 batch_index=0,
-                model_profile_id=runtime.version.id,
+                model_profile_id=model_runtime.version.id,
                 duration_ms=elapsed,
                 llm_request_count=None if budget is None else budget.used,
             )

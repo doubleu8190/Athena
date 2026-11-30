@@ -389,23 +389,23 @@ class RunExecutor:
             if not await self._repository.is_live_execution(run.id, run.execution_epoch):
                 raise LlmError("run_execution_lease_lost")
             # 审批恢复或进程重启后的待执行批次也必须先通过同一上下文安全闸门。
-            resumed = await self._repository.get_resumable_tool_batch(run.id)
+            resumable_batch = await self._repository.get_resumable_tool_batch(run.id)
             # 每轮重新读取 Run 绑定的模型配置版本，配置可能已被禁用或修改。
-            runtime = await self._profiles.get_runtime(run.model_config_version_id)
-            if runtime is None:
+            model_runtime = await self._profiles.get_runtime(run.model_config_version_id)
+            if model_runtime is None:
                 raise LlmError("model_profile_unavailable")
             # 预算只剩最后一个槽位时进入 final-only：本轮必须产出最终回答。
-            requested_final_only = state.budget.final_only
+            initial_final_only = state.budget.final_only
             prepared = await self._prepare_request(
                 state,
-                runtime,
-                final_only=requested_final_only,
+                model_runtime,
+                final_only=initial_final_only,
             )
             if prepared is None:
                 return
-            if resumed is not None:
-                state.round = max(state.round, resumed.round)
-                if not await self._execute_persisted_batch(state, resumed):
+            if resumable_batch is not None:
+                state.round = max(state.round, resumable_batch.round)
+                if not await self._execute_persisted_batch(state, resumable_batch):
                     return
                 continue
             final_only = state.budget.final_only
@@ -415,59 +415,63 @@ class RunExecutor:
             state.round += 1
             # 组装本轮模型请求；有工具时才允许 auto tool choice。
             request = LlmRequest(
-                model_profile=runtime.version.id,
+                model_profile=model_runtime.version.id,
                 messages=messages,
                 tools=tools,
                 tool_choice="auto" if tools else "none",
                 max_output_tokens=max_output_tokens,
-                temperature=runtime.version.temperature,
-                timeout_seconds=runtime.version.request_timeout_seconds,
+                temperature=model_runtime.version.temperature,
+                timeout_seconds=model_runtime.version.request_timeout_seconds,
             )
             try:
                 response = await self._complete_with_retry(
                     state,
                     request,
                     allow_retry=not final_only,
-                    runtime=runtime,
+                    model_runtime=model_runtime,
                 )
             except _UseFinalAnswerSlot:
                 # 最后一个预算槽位留给无工具的最终回答，回到循环重新构建请求。
                 continue
-            text, calls = self._response_parts(response)
-            if calls:
+            text, tool_calls = self._response_parts(response)
+            if tool_calls:
                 # final-only 轮次出现工具调用属于协议违约；并行能力与批次大小也必须匹配配置。
                 if final_only:
                     raise LlmError("llm_tool_call_in_final_answer")
-                if len(calls) > 1 and not runtime.version.supports_parallel_tool_calls:
+                if len(tool_calls) > 1 and not model_runtime.version.supports_parallel_tool_calls:
                     raise LlmError("llm_parallel_tool_calls_unsupported")
-                if not 1 <= len(calls) <= self._config.tool_batch_limit:
+                if not 1 <= len(tool_calls) <= self._config.tool_batch_limit:
                     raise LlmError("llm_tool_batch_too_large")
                 # 调用 id 必须唯一，参数体积受配置上限约束，避免异常数据进入持久化。
-                call_ids = [call.call_id for call in calls]
+                call_ids = [call.call_id for call in tool_calls]
                 if len(set(call_ids)) != len(call_ids):
                     raise LlmError("llm_tool_call_id_duplicate")
                 if any(
                     utf8_size(dict(call.arguments)) > self._config.tool_argument_bytes
-                    for call in calls
+                    for call in tool_calls
                 ):
                     raise LlmError("llm_tool_arguments_too_large")
                 # 澄清工具与子智能体派发工具不可混合调用，均需单独出现并退出本轮执行。
-                request_inputs = [call for call in calls if call.name == "request_user_input"]
-                dispatch_calls = [call for call in calls if call.name == DISPATCH_SUBAGENTS_TOOL_ID]
-                if request_inputs and dispatch_calls:
+                clarification_calls = [
+                    call for call in tool_calls if call.name == "request_user_input"
+                ]
+                dispatch_calls = [
+                    call for call in tool_calls if call.name == DISPATCH_SUBAGENTS_TOOL_ID
+                ]
+                if clarification_calls and dispatch_calls:
                     raise LlmError("llm_tool_call_mix_unsupported")
-                if request_inputs:
-                    if len(calls) != 1:
+                if clarification_calls:
+                    if len(tool_calls) != 1:
                         raise LlmError("llm_tool_call_mix_unsupported")
-                    await self._save_clarification(state, calls[0], text, response)
+                    await self._save_clarification(state, tool_calls[0], text, response)
                     return
-                if dispatch_calls and state.run.depth == 0:
-                    if len(calls) != 1:
+                if dispatch_calls and run.depth == 0:
+                    if len(tool_calls) != 1:
                         raise LlmError("llm_tool_call_mix_unsupported")
-                    await self._dispatch_subagents(state, calls[0], text, response)
+                    await self._dispatch_subagents(state, tool_calls[0], text, response)
                     return
                 # 其余工具调用先原子落库（可能进入审批屏障），再执行已批准部分。
-                if not await self._submit_and_execute_batch(state, calls, text, response):
+                if not await self._submit_and_execute_batch(state, tool_calls, text, response):
                     return
                 continue
             # 无工具调用的纯文本即最终回答；空输出视为模型失败。
@@ -479,10 +483,10 @@ class RunExecutor:
     async def _ensure_vision_context(
         self,
         state: _ExecutionState,
-        runtime: RuntimeModelProfile,
+        model_runtime: RuntimeModelProfile,
     ) -> None:
         """单次 Run 周期内按需解析并缓存一次视觉图片附件，避免多轮工具循环重复下载重编码。"""
-        supports_vision = runtime.version.supports_vision
+        supports_vision = model_runtime.version.supports_vision
         if state.vision_resolved and state.vision_resolved_supports_vision == supports_vision:
             return
         if not state.input_files or not any(
@@ -517,14 +521,14 @@ class RunExecutor:
     async def _prepare_request(
         self,
         state: _ExecutionState,
-        runtime: RuntimeModelProfile,
+        model_runtime: RuntimeModelProfile,
         *,
         final_only: bool,
     ) -> ContextPreparation | None:
         """先尝试合法压缩，再按原业务 tools 的完整输入裁决窗口安全。"""
         run = state.run
         # 在计算主窗口预算前按需解析一次视觉图片附件（仅存在于本次执行内存，绝不落库）。
-        await self._ensure_vision_context(state, runtime)
+        await self._ensure_vision_context(state, model_runtime)
         # 每轮重新读取 cutoff 内的正式消息与本 Run 的执行消息，确保工具结果生效。
         messages = await self._repository.list_context_messages(
             run.session_id, run.owner_id, run.id
@@ -580,7 +584,7 @@ class RunExecutor:
             preference_data = await self._preferences.get_context(run.owner_id)
             preference_content = render_preference_context(
                 preference_data,
-                tokenizer_encoding=runtime.version.tokenizer_encoding,
+                tokenizer_encoding=model_runtime.version.tokenizer_encoding,
                 memory_token_budget=self._preference_memory_token_budget,
             )
         # 安全裁决永远使用原业务 tools；final-only 只在裁决通过后移除工具。
@@ -610,7 +614,7 @@ class RunExecutor:
             prepared = await self._compressor.prepare(
                 state.lease,
                 spec,
-                runtime,
+                model_runtime,
                 policy,
                 compression_prompt=state.compression_prompt,
                 timeout_seconds=remaining,
@@ -620,7 +624,7 @@ class RunExecutor:
         else:
             llm_messages, selected_tools, input_tokens, output_tokens = await measure_llm_request(
                 spec,
-                runtime.version,
+                model_runtime.version,
                 timeout_seconds=remaining,
             )
             prepared = ContextPreparation(
@@ -633,12 +637,13 @@ class RunExecutor:
 
         # 90% 输入线和 I+O<=W 硬窗均按业务 tools 的完整计数判断，不能先删 tools 降低占用。
         input_limit = (
-            runtime.version.context_window_tokens * CONTEXT_SAFETY_NUMERATOR
+            model_runtime.version.context_window_tokens * CONTEXT_SAFETY_NUMERATOR
             + CONTEXT_SAFETY_DENOMINATOR
             - 1
         ) // CONTEXT_SAFETY_DENOMINATOR
         hard_window_exceeded = (
-            prepared.input_tokens + prepared.output_tokens > runtime.version.context_window_tokens
+            prepared.input_tokens + prepared.output_tokens
+            > model_runtime.version.context_window_tokens
         )
         safety_input_exceeded = prepared.input_tokens >= input_limit
         if hard_window_exceeded or safety_input_exceeded:
@@ -697,23 +702,23 @@ class RunExecutor:
         request: LlmRequest,
         *,
         allow_retry: bool,
-        runtime: RuntimeModelProfile | None = None,
+        model_runtime: RuntimeModelProfile | None = None,
     ) -> LlmResponse:
         """Reserve every provider attempt and retry only output-free transient errors."""
         run = state.run
         # 同一次执行内的所有尝试共享 operation_id，便于用量审计关联。
         operation_id = new_id("llmop")
         for attempt in range(1, MAX_MODEL_ATTEMPTS + 1):
-            # 首调直接复用外层已校验的 runtime 与租约；仅在退避重试前复核一次租约和配置状态。
+            # 首调直接复用外层已校验的 model_runtime 与租约；仅在退避重试前复核一次租约和配置状态。
             if attempt > 1:
                 if not await self._repository.is_live_execution(run.id, run.execution_epoch):
                     raise LlmError("run_execution_lease_lost")
-            attempt_runtime = (
-                runtime
-                if attempt == 1 and runtime is not None
+            attempt_model_runtime = (
+                model_runtime
+                if attempt == 1 and model_runtime is not None
                 else await self._profiles.get_runtime(run.model_config_version_id)
             )
-            if attempt_runtime is None:
+            if attempt_model_runtime is None:
                 raise LlmError("model_profile_unavailable")
             # 先在进程内预占预算槽位；失败不退还，随后随 usage 或状态命令原子落库。
             state.budget.reserve()
@@ -727,7 +732,7 @@ class RunExecutor:
             started = time.monotonic()
 
             try:
-                async with self._provider.stream(attempt_runtime, request) as events:
+                async with self._provider.stream(attempt_model_runtime, request) as events:
                     async for event in events:
                         # 收到首片文本或工具调用分片即置位 emitted_output，严守已输出禁重试契约。
                         if isinstance(event, TextDelta):
@@ -771,7 +776,7 @@ class RunExecutor:
                             recorded_at=self._now(),
                             purpose="answer",
                             operation_id=operation_id,
-                            model_profile_id=attempt_runtime.version.id,
+                            model_profile_id=attempt_model_runtime.version.id,
                             duration_ms=elapsed,
                             llm_request_count=state.budget.used,
                         )

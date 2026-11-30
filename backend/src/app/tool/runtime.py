@@ -172,18 +172,13 @@ class RunToolRuntimeService(RunToolRuntime):
 
     async def build_snapshot(
         self,
-        prompt_template_version: str,
         context: AuthorizedRunContext,
         *,
         depth: int = 0,
         allowed_tool_ids: Sequence[str] | None = None,
         knowledge_base_ids: tuple[str, ...] | None = None,
     ) -> RuntimeToolSnapshot:
-        """Freeze the complete v2 tool catalog."""
-        # 只支持当前模板版本；其余版本（含历史 v1）统一拒绝。
-        if prompt_template_version != "run-v2":
-            raise ValueError("run_prompt_template_unsupported")
-
+        """Freeze the complete tool catalog."""
         # 入口仅加载 1 次实时用户权限快照，统一透传给知识库、MCP 与 Subagent 过滤路径，
         # 避免单次快照构造重复查询用户组织树。
         access_snapshot = await self._access_policy.get_user_snapshot(context.owner_id)

@@ -143,7 +143,6 @@ class RunModel(Base):
     llm_request_count: Mapped[int] = mapped_column(
         BigInteger, nullable=False, default=0, server_default=text("0")
     )
-    prompt_template_version: Mapped[str] = mapped_column(String(64), nullable=False)
     event_sequence: Mapped[int] = mapped_column(
         BigInteger, nullable=False, default=0, server_default=text("0")
     )

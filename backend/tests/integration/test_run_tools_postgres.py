@@ -264,7 +264,6 @@ async def _running_run(
             run_id=run_id,
             request_id=f"submit_{suffix}",
             fingerprint="a" * 64,
-            prompt_template_version="run-v2",
             message=ConversationMessageDraft(
                 id=message_id,
                 session_id=session_id,
@@ -1355,7 +1354,6 @@ def test_every_terminal_transaction_settles_executing_calls_and_old_epoch_cannot
                     "retry_unconfirmed",
                     "b" * 64,
                     "run_retry_unconfirmed",
-                    "run-v2",
                     datetime.now(UTC),
                 )
             retried = await repository.retry(
@@ -1365,7 +1363,6 @@ def test_every_terminal_transaction_settles_executing_calls_and_old_epoch_cannot
                 "retry_confirmed",
                 "c" * 64,
                 "run_retry_confirmed",
-                "run-v2",
                 datetime.now(UTC),
                 confirm_unknown=True,
                 auth_session_id="auth_confirmed",

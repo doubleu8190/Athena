@@ -322,7 +322,6 @@ def test_compressed_public_run_worker_and_sse_recover_missed_events(
                                 compression_prompt_version_id=INITIAL_SYSTEM_PROMPT_IDS[
                                     SystemPromptKind.COMPRESSION
                                 ],
-                                prompt_template_version="run-v2",
                                 event_sequence=0,
                                 execution_epoch=0,
                                 queued_at=now,

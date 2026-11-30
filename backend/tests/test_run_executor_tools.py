@@ -232,7 +232,6 @@ def _lease(
         ),
         main_prompt_version_id=TEST_MAIN_PROMPT_ID,
         compression_prompt_version_id=TEST_COMPRESSION_PROMPT_ID,
-        prompt_template_version="run-v2",
         event_sequence=0,
         execution_epoch=1,
         worker_id="worker-tools",
@@ -272,14 +271,13 @@ class _ToolRuntime:
 
     async def build_snapshot(
         self,
-        prompt_template_version: str,
         context: AuthorizedRunContext,
         *,
         depth: int = 0,
         allowed_tool_ids: Any = None,
         knowledge_base_ids: tuple[str, ...] | None = None,
     ) -> RuntimeToolSnapshot:
-        del prompt_template_version, context, depth, allowed_tool_ids, knowledge_base_ids
+        del context, depth, allowed_tool_ids, knowledge_base_ids
         return _snapshot()
 
     def validate_call(
@@ -1361,47 +1359,6 @@ def test_unknown_tool_name_persists_call_and_error_result_before_continuing() ->
         assert outcome.code == "tool_unknown"
         assert repository.normal_finishes == 1
         assert repository.run.status is RunStatus.COMPLETED
-
-    asyncio.run(scenario())
-
-
-def test_unsupported_prompt_version_fails_before_provider_or_tool_calls() -> None:
-    """不支持的模板版本必须在调用模型或工具前安全失败。"""
-
-    async def scenario() -> None:
-        lease = _lease()
-        # 模拟历史 v1 Run：执行前不改数据，由执行器识别版本并安全失败。
-        lease = replace(
-            lease,
-            run=replace(lease.run, prompt_template_version="run-v1"),
-        )
-        repository = _Repository(lease.run)
-        tool_runtime = _ToolRuntime(
-            ToolExecutionResult(ToolOutcome(status=ToolOutcomeStatus.OK, code="must_not_run"))
-        )
-        provider = _ScriptedProvider(
-            [
-                _response(call=LlmToolCall("call-v1", "test_tool", {"query": "value"})),
-                _response(text="该工具不可用。"),
-            ]
-        )
-        executor = RunExecutor(
-            cast(RunRepository, repository),
-            cast(ModelProfileRepository, _Profiles()),
-            cast(LlmStreamProvider, provider),
-            tool_runtime=cast(RunToolRuntime, tool_runtime),
-            config=RunWorkerConfig(),
-        )
-
-        await executor.execute(lease)
-
-        # 版本校验发生在准备阶段，模型与工具都不应被调用。
-        assert provider.requests == []
-        assert tool_runtime.calls == 0
-        assert repository.failures == ["run_prompt_template_unsupported"]
-        assert repository.run.status is RunStatus.FAILED
-        assert repository.begin_tool_calls == 0
-        assert repository.finish_tool_calls == 0
 
     asyncio.run(scenario())
 

@@ -136,7 +136,6 @@ class SubagentDispatcher:
                 if authorized is None:
                     raise LlmError("run_auth_session_invalid")
                 sub_snapshot = await self._tool_runtime.build_snapshot(
-                    run.prompt_template_version,
                     authorized,
                     depth=1,
                     allowed_tool_ids=profile.allowed_tool_ids,

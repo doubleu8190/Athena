@@ -385,7 +385,6 @@ async def _submit_and_claim_main_run(
             run_id=run_id,
             request_id=f"req_{run_id}",
             fingerprint=f"fp_{run_id}",
-            prompt_template_version="run-v2",
             message=ConversationMessageDraft(
                 id=f"msg_{run_id}",
                 session_id="sess_1",
@@ -536,12 +535,12 @@ def test_tool_runtime_save_user_memory_exposure_and_execution_boundaries(
 
             # 未配置 PreferenceService 时不暴露 save_user_memory。
             runtime_without_pref = _make_runtime(None)
-            snap_no_pref = await runtime_without_pref.build_snapshot("run-v2", authorized, depth=0)
+            snap_no_pref = await runtime_without_pref.build_snapshot(authorized, depth=0)
             assert "save_user_memory" not in {t.model_name for t in snap_no_pref.tools}
 
             # 配置 PreferenceService 且默认 memory_enabled=True 时，主 Run 暴露且无需审批。
             runtime = _make_runtime(pref_service)
-            snap_enabled = await runtime.build_snapshot("run-v2", authorized, depth=0)
+            snap_enabled = await runtime.build_snapshot(authorized, depth=0)
             save_tool = next(
                 (t for t in snap_enabled.tools if t.tool_id == SAVE_USER_MEMORY_TOOL_ID),
                 None,
@@ -552,7 +551,6 @@ def test_tool_runtime_save_user_memory_exposure_and_execution_boundaries(
 
             # 子 Run (depth=1) 即使白名单显式传入 SAVE_USER_MEMORY_TOOL_ID 也绝不暴露。
             snap_subagent = await runtime.build_snapshot(
-                "run-v2",
                 authorized,
                 depth=1,
                 allowed_tool_ids=[REQUEST_USER_INPUT_ID, SAVE_USER_MEMORY_TOOL_ID],
@@ -620,7 +618,7 @@ def test_tool_runtime_save_user_memory_exposure_and_execution_boundaries(
                 custom_instructions="",
                 memory_enabled=False,
             )
-            snap_disabled = await runtime.build_snapshot("run-v2", authorized, depth=0)
+            snap_disabled = await runtime.build_snapshot(authorized, depth=0)
             assert "save_user_memory" not in {t.model_name for t in snap_disabled.tools}
 
             disabled_res = await runtime.execute(

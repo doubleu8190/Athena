@@ -432,7 +432,6 @@ def _build_vision_run_and_executor(
         ),
         main_prompt_version_id="spv_main",
         compression_prompt_version_id="spv_cmp",
-        prompt_template_version="run-v2",
         event_sequence=1,
         execution_epoch=1,
         worker_id="worker_v3_vis",

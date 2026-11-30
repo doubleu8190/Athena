@@ -166,7 +166,6 @@ class RunRepository(Protocol):
         request_id: str,
         fingerprint: str,
         new_run_id: str,
-        prompt_template_version: str,
         now: datetime,
         confirm_unknown: bool = False,
         auth_session_id: str | None = None,

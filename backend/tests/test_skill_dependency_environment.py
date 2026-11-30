@@ -986,7 +986,6 @@ def test_prepare_call_uses_cached_dependency_probe_and_avoids_duplicate_probe_be
         ),
         main_prompt_version_id="prompt_main",
         compression_prompt_version_id="prompt_comp",
-        prompt_template_version="run-v2",
         event_sequence=1,
         execution_epoch=1,
         worker_id="worker_1",

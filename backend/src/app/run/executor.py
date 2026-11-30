@@ -279,9 +279,6 @@ class RunExecutor:
     async def _prepare(self, lease: RunLease, loop_deadline: float) -> _ExecutionState:
         """Re-authorize, freeze the catalog, and create the Run request budget."""
         run = lease.run
-        # 仅执行当前支持的模板版本；历史 v1 Run 安全失败，不再兼容。
-        if run.prompt_template_version != "run-v2":
-            raise LlmError("run_prompt_template_unsupported")
         # 内容版本绑定在执行准备阶段解析一次；后续所有轮次都复用同一对不可变正文。
         prompts = await self._system_prompts.get_pair_by_ids(
             run.main_prompt_version_id,
@@ -347,10 +344,9 @@ class RunExecutor:
             else:
                 if authorized is None:
                     raise LlmError("run_auth_session_invalid")
-                # 由运行时构建 v2 工具目录；非 run-v2 已在 _prepare 阶段拒绝，不再兼容 v1。
+                # 由运行时构建当前 Run 的工具目录。
                 if run.depth >= 1:
                     snapshot = await self._tool_runtime.build_snapshot(
-                        run.prompt_template_version,
                         authorized,
                         depth=run.depth,
                         allowed_tool_ids=(),
@@ -358,7 +354,6 @@ class RunExecutor:
                     )
                 else:
                     snapshot = await self._tool_runtime.build_snapshot(
-                        run.prompt_template_version,
                         authorized,
                         knowledge_base_ids=run.knowledge_base_ids,
                     )
@@ -370,8 +365,6 @@ class RunExecutor:
             )
             raise LlmError(code) from error
         except ValueError as error:
-            if str(error) == "run_prompt_template_unsupported":
-                raise LlmError("run_prompt_template_unsupported") from error
             if str(error) == "tool_snapshot_too_large":
                 raise LlmError("tool_catalog_too_large") from error
             raise LlmError("tool_snapshot_invalid") from error

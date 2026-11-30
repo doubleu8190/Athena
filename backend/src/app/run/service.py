@@ -56,7 +56,6 @@ MAX_RUN_LIST_SIZE = 100
 MAX_EVENT_PAGE_SIZE = 100
 MAX_RUN_KNOWLEDGE_BASES = 20
 MAX_MODEL_PROFILE_ID_LENGTH = 64
-CURRENT_PROMPT_TEMPLATE_VERSION = "run-v2"
 
 
 def _fingerprint(*, operation: str, fields: dict[str, str]) -> str:
@@ -261,7 +260,6 @@ class RunService:
                             ),
                         },
                     ),
-                    prompt_template_version=CURRENT_PROMPT_TEMPLATE_VERSION,
                     message=draft,
                     queued_at=now,
                     selected_skill_ids=skill_ids,
@@ -394,7 +392,6 @@ class RunService:
                     operation="retry", fields={"session_id": session_id, "run_id": run_id}
                 ),
                 new_run_id=new_run_id,
-                prompt_template_version=CURRENT_PROMPT_TEMPLATE_VERSION,
                 now=now,
                 confirm_unknown=confirm_unknown,
                 auth_session_id=auth_session_id,

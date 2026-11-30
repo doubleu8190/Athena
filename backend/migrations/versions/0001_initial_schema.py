@@ -1198,7 +1198,6 @@ def upgrade() -> None:
         sa.Column(
             "llm_request_count", sa.BigInteger(), nullable=False, server_default=sa.text("0")
         ),
-        sa.Column("prompt_template_version", sa.String(64), nullable=False),
         sa.Column("event_sequence", sa.BigInteger(), nullable=False, server_default=sa.text("0")),
         sa.Column("execution_epoch", sa.BigInteger(), nullable=False, server_default=sa.text("0")),
         sa.Column("worker_id", sa.String(128), nullable=True),

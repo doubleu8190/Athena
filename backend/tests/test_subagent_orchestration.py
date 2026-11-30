@@ -328,7 +328,6 @@ async def _submit_main_run(repo: SqlAlchemyRunRepository, run_id: str = "run_mai
             run_id=run_id,
             request_id=f"req_{run_id}",
             fingerprint=f"fp_{run_id}",
-            prompt_template_version="run-v2",
             message=ConversationMessageDraft(
                 id=f"msg_trigger_{run_id}",
                 session_id="sess_1",
@@ -448,7 +447,7 @@ def test_tool_runtime_snapshot_injects_dispatch_and_filters_subagent_tools() -> 
             subagents=_StubSubagentRepo(()),  # type: ignore[arg-type]
             access_policy=make_test_access_policy(),
         )
-        snap_empty = await runtime_no_sub.build_snapshot("run-v2", ctx, depth=0)
+        snap_empty = await runtime_no_sub.build_snapshot(ctx, depth=0)
         assert snap_empty.by_model_name("dispatch_subagents") is None
 
         runtime = RunToolRuntimeService(
@@ -461,14 +460,13 @@ def test_tool_runtime_snapshot_injects_dispatch_and_filters_subagent_tools() -> 
             subagents=_StubSubagentRepo((profile,)),  # type: ignore[arg-type]
             access_policy=make_test_access_policy(),
         )
-        snap_main = await runtime.build_snapshot("run-v2", ctx, depth=0)
+        snap_main = await runtime.build_snapshot(ctx, depth=0)
         dispatch_def = snap_main.by_model_name("dispatch_subagents")
         assert dispatch_def is not None
         assert "researcher（研究员）：深度检索资料" in dispatch_def.description
 
         # depth >= 1 强制剔除 dispatch_subagents 并按 allowed_tool_ids 严格求交集。
         snap_sub = await runtime.build_snapshot(
-            "run-v2",
             ctx,
             depth=1,
             allowed_tool_ids=(REQUEST_USER_INPUT_ID, DISPATCH_SUBAGENTS_TOOL_ID),
@@ -748,7 +746,6 @@ def test_begin_subagent_batch_enforces_limits_and_file_ownership(
                             },
                             main_prompt_version_id=TEST_MAIN_PROMPT_ID,
                             compression_prompt_version_id=TEST_COMPRESSION_PROMPT_ID,
-                            prompt_template_version="run-v2",
                             queued_at=NOW,
                             created_at=NOW,
                             updated_at=NOW,
@@ -1349,7 +1346,6 @@ def test_cancel_parent_cascades_to_active_subagents_and_blocks_session_mutations
                         run_id="run_blocked",
                         request_id="req_blocked",
                         fingerprint="fp_blocked",
-                        prompt_template_version="run-v2",
                         message=ConversationMessageDraft(
                             id="msg_blocked",
                             session_id="sess_1",
@@ -2098,7 +2094,6 @@ def test_subagent_input_and_answer_isolated_from_conversation_and_main_context(
                     run_id="run_next",
                     request_id="req_next",
                     fingerprint="fp_next",
-                    prompt_template_version="v1",
                     message=ConversationMessageDraft(
                         id="msg_trigger_next",
                         session_id="sess_1",
@@ -2710,7 +2705,7 @@ def test_dispatch_subagents_catalog_bounds_description_and_preserves_newlines() 
             project_id=None,
             auth_session_id="auth_1",
         )
-        snapshot = await runtime.build_snapshot("run-v2", ctx, depth=0)
+        snapshot = await runtime.build_snapshot(ctx, depth=0)
         dispatch_def = snapshot.by_model_name("dispatch_subagents")
         assert dispatch_def is not None
         assert len(dispatch_def.description) <= 8192

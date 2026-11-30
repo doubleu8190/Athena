@@ -246,7 +246,6 @@ class RunSubagentStore:
                         tool_snapshot=item.tool_snapshot.model_dump(mode="json"),
                         auth_session_id=row.auth_session_id,
                         llm_request_count=0,
-                        prompt_template_version=row.prompt_template_version,
                         event_sequence=0,
                         execution_epoch=0,
                         queued_at=command.requested_at,

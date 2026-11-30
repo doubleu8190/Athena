@@ -367,7 +367,6 @@ class Run:
     model_config_version_id: str
     main_prompt_version_id: str
     compression_prompt_version_id: str
-    prompt_template_version: str
     event_sequence: int
     execution_epoch: int
     worker_id: str | None
@@ -459,7 +458,6 @@ class SubmitRunCommand:
     run_id: str
     request_id: str
     fingerprint: str
-    prompt_template_version: str
     message: ConversationMessageDraft
     queued_at: datetime
     selected_skill_ids: tuple[str, ...] = ()

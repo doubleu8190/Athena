@@ -33,7 +33,6 @@ function makeRun(overrides: Partial<Run> = {}): Run {
       supports_vision: false,
       version: 1,
     },
-    prompt_template_version: "v1",
     event_sequence: 3,
     execution_epoch: 1,
     queued_at: "2026-11-16T00:00:00Z",

@@ -716,7 +716,7 @@ def test_projectless_knowledge_decoupling_cross_dept_isolation_and_explicit_mode
             )
             # 1) 默认模式（knowledge_base_ids=None）+ 无项目：自动暴露 knowledge_search，
             # 仅检索研发库 + 公司库（按部门 > 公司排序），不含财务库和未绑定个人库。
-            snap_default = await runtime.build_snapshot("run-v2", ctx_free, knowledge_base_ids=None)
+            snap_default = await runtime.build_snapshot(ctx_free, knowledge_base_ids=None)
             assert KNOWLEDGE_SEARCH_ID in {t.tool_id for t in snap_default.tools}
 
             res_default = await runtime.execute(
@@ -742,7 +742,7 @@ def test_projectless_knowledge_decoupling_cross_dept_isolation_and_explicit_mode
             assert "kb_rd_personal" not in knowledge_stub.calls[-1][1]
 
             # 2) 显式关闭知识库检索（knowledge_base_ids=()）：快照不暴露，执行期返回不可用。
-            snap_disabled = await runtime.build_snapshot("run-v2", ctx_free, knowledge_base_ids=())
+            snap_disabled = await runtime.build_snapshot(ctx_free, knowledge_base_ids=())
             assert KNOWLEDGE_SEARCH_ID not in {t.tool_id for t in snap_disabled.tools}
 
             res_disabled = await runtime.execute(
@@ -767,7 +767,6 @@ def test_projectless_knowledge_decoupling_cross_dept_isolation_and_explicit_mode
 
             # 3) 显式指定有权限子集（含个人库或公司库）：仅在该子集内检索。
             snap_explicit = await runtime.build_snapshot(
-                "run-v2",
                 ctx_free,
                 knowledge_base_ids=("kb_rd_personal",),
             )
@@ -835,7 +834,6 @@ def test_projectless_knowledge_decoupling_cross_dept_isolation_and_explicit_mode
 
             # 5) 子 Run（depth=1）遵循主 Run 传入的 knowledge_base_ids：主 Run 禁用则子 Run 不暴露。
             sub_snap_disabled = await runtime.build_snapshot(
-                "run-v2",
                 ctx_proj,
                 depth=1,
                 allowed_tool_ids=(KNOWLEDGE_SEARCH_ID,),
@@ -843,7 +841,6 @@ def test_projectless_knowledge_decoupling_cross_dept_isolation_and_explicit_mode
             )
             assert KNOWLEDGE_SEARCH_ID not in {t.tool_id for t in sub_snap_disabled.tools}
             sub_snap_subset = await runtime.build_snapshot(
-                "run-v2",
                 ctx_proj,
                 depth=1,
                 allowed_tool_ids=(KNOWLEDGE_SEARCH_ID,),

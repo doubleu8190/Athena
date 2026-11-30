@@ -1281,8 +1281,8 @@ def test_e2e_3_three_tier_access_isolation_and_transfer_revocation(
             )
             assert fin_auth is not None and rd_auth is not None
 
-            fin_snap = _run(h.tool_runtime.build_snapshot("run-v2", fin_auth, depth=0))
-            rd_snap = _run(h.tool_runtime.build_snapshot("run-v2", rd_auth, depth=0))
+            fin_snap = _run(h.tool_runtime.build_snapshot(fin_auth, depth=0))
+            rd_snap = _run(h.tool_runtime.build_snapshot(rd_auth, depth=0))
 
             assert {t.tool_id for t in fin_snap.tools if isinstance(t.source, McpToolSource)} == {
                 co_tool_id,
@@ -1368,7 +1368,6 @@ def test_e2e_3_three_tier_access_isolation_and_transfer_revocation(
                 ),
                 main_prompt_version_id="sp_main_e2e",
                 compression_prompt_version_id="sp_comp_e2e",
-                prompt_template_version="run-v2",
                 event_sequence=1,
                 execution_epoch=1,
                 queued_at=h.clock(),
@@ -1470,7 +1469,7 @@ def test_e2e_3_three_tier_access_isolation_and_transfer_revocation(
             assert len(h.mcp_executor.calls) == 0
 
             # 新 Run 快照亦不再包含财务 MCP 工具与财务子智能体。
-            after_snap = _run(h.tool_runtime.build_snapshot("run-v2", fin_auth, depth=0))
+            after_snap = _run(h.tool_runtime.build_snapshot(fin_auth, depth=0))
             assert {t.tool_id for t in after_snap.tools if isinstance(t.source, McpToolSource)} == {
                 co_tool_id
             }
@@ -2084,7 +2083,7 @@ def test_e2e_5_mcp_secret_patch_toggle_rediscover_batch_approval_and_business_ca
                 )
             )
             assert fin_auth is not None
-            disabled_snap = _run(h.tool_runtime.build_snapshot("run-v2", fin_auth, depth=0))
+            disabled_snap = _run(h.tool_runtime.build_snapshot(fin_auth, depth=0))
             assert [t for t in disabled_snap.tools if isinstance(t.source, McpToolSource)] == []
     finally:
         _run(h.aclose())

@@ -812,7 +812,6 @@ def _make_run(
         ),
         main_prompt_version_id="prompt_main",
         compression_prompt_version_id="prompt_comp",
-        prompt_template_version="run-v2",
         event_sequence=0,
         execution_epoch=1,
         worker_id="worker_1",
@@ -1351,9 +1350,9 @@ def test_cross_department_isolation_across_all_four_resources(tmp_path: Path) ->
             )
             assert rd_auth is not None and fin_auth is not None and tax_auth is not None
 
-            rd_snap = await h.tool_runtime.build_snapshot("run-v2", rd_auth, depth=0)
-            fin_snap = await h.tool_runtime.build_snapshot("run-v2", fin_auth, depth=0)
-            tax_snap = await h.tool_runtime.build_snapshot("run-v2", tax_auth, depth=0)
+            rd_snap = await h.tool_runtime.build_snapshot(rd_auth, depth=0)
+            fin_snap = await h.tool_runtime.build_snapshot(fin_auth, depth=0)
+            tax_snap = await h.tool_runtime.build_snapshot(tax_auth, depth=0)
 
             assert {t.tool_id for t in rd_snap.tools if isinstance(t.source, McpToolSource)} == {
                 co_tool_id
@@ -1382,13 +1381,11 @@ def test_cross_department_isolation_across_all_four_resources(tmp_path: Path) ->
 
             # 子 Run 工具快照严格交集：co_agent 配置了 [co_tool, fin_tool]
             rd_child_snap = await h.tool_runtime.build_snapshot(
-                "run-v2",
                 rd_auth,
                 depth=1,
                 allowed_tool_ids=(co_tool_id, fin_tool_id),
             )
             fin_child_snap = await h.tool_runtime.build_snapshot(
-                "run-v2",
                 fin_auth,
                 depth=1,
                 allowed_tool_ids=(co_tool_id, fin_tool_id),
@@ -2008,7 +2005,7 @@ def test_realtime_revocation_after_department_transfer(tmp_path: Path) -> None:
             assert emp_auth is not None
 
             # 调岗前冻结的 Run 工具快照与 Skill 快照均包含财务资源。
-            frozen_tool_snap = await h.tool_runtime.build_snapshot("run-v2", emp_auth, depth=0)
+            frozen_tool_snap = await h.tool_runtime.build_snapshot(emp_auth, depth=0)
             fin_tool_def = next(t for t in frozen_tool_snap.tools if t.tool_id == fin_tool_id)
             async with h.session_factory() as session:
                 fin_snapshot = await load_user_access_snapshot_in_session(session, "u_fin_member")
@@ -2186,7 +2183,7 @@ def test_realtime_revocation_after_department_transfer(tmp_path: Path) -> None:
             assert len(h.mcp_executor.calls) == 1
 
             # 4) Subagent：新快照中隐藏，且运行中 Run 强行调度被 RunExecutor 立即阻断。
-            post_snap = await h.tool_runtime.build_snapshot("run-v2", emp_auth, depth=0)
+            post_snap = await h.tool_runtime.build_snapshot(emp_auth, depth=0)
             assert not any(t.model_name == "dispatch_subagents" for t in post_snap.tools)
 
             executor = RunExecutor(

@@ -7,7 +7,6 @@ import json
 from datetime import UTC, datetime
 from typing import Any, cast
 
-import pytest
 from access_support import make_test_access_policy
 
 from app.knowledge.service import KnowledgeService
@@ -290,16 +289,11 @@ def _authorized() -> AuthorizedRunContext:
     )
 
 
-def test_snapshot_rejects_unsupported_version_and_hides_unavailable_v2_builtins() -> None:
+def test_snapshot_hides_unavailable_builtins() -> None:
     async def scenario() -> None:
-        runtime, _ = _runtime(project_id=None)
-        # 历史 v1 版本不再兼容，必须在构建快照时直接拒绝。
-        with pytest.raises(ValueError, match="run_prompt_template_unsupported"):
-            await runtime.build_snapshot("run-v1", _authorized())
-
         hidden, _ = _runtime(preferences=_PreferencesStub(memory_enabled=False), project_id=None)
-        v2_hidden = await hidden.build_snapshot("run-v2", _authorized())
-        assert tuple(item.model_name for item in v2_hidden.tools) == ("request_user_input",)
+        hidden_snapshot = await hidden.build_snapshot(_authorized())
+        assert tuple(item.model_name for item in hidden_snapshot.tools) == ("request_user_input",)
 
         knowledge = _Knowledge(SearchResult((), ()))
         projects = _ProjectKnowledge([_base(1)])
@@ -310,8 +304,8 @@ def test_snapshot_rejects_unsupported_version_and_hides_unavailable_v2_builtins(
             project_knowledge=projects,
             mcp_catalog=catalog,
         )
-        v2 = await visible.build_snapshot("run-v2", _authorized())
-        assert tuple(item.model_name for item in v2.tools) == (
+        snapshot = await visible.build_snapshot(_authorized())
+        assert tuple(item.model_name for item in snapshot.tools) == (
             "request_user_input",
             "save_user_memory",
             "knowledge_search",
@@ -319,14 +313,14 @@ def test_snapshot_rejects_unsupported_version_and_hides_unavailable_v2_builtins(
         )
         versions = {
             item.model_name: item.source.version
-            for item in v2.tools
+            for item in snapshot.tools
             if item.source.kind == "builtin"
         }
         assert versions["save_user_memory"] == 1
         assert versions["knowledge_search"] == 1
-        save_tool = next(item for item in v2.tools if item.model_name == "save_user_memory")
+        save_tool = next(item for item in snapshot.tools if item.model_name == "save_user_memory")
         assert save_tool.requires_approval is False
-        assert v2.tools[-1].requires_approval is True
+        assert snapshot.tools[-1].requires_approval is True
         assert projects.list_calls == [("owner_1", "project_1")]
 
     asyncio.run(scenario())
@@ -902,7 +896,7 @@ def test_knowledge_search_without_service_keeps_stable_code_without_legacy_toggl
         auth_ctx = await runtime.authorize("owner_1", "session_1", "run_1", "auth_1")
         assert auth_ctx is not None
 
-        snapshot = await runtime.build_snapshot("run-v2", auth_ctx)
+        snapshot = await runtime.build_snapshot(auth_ctx)
         assert KNOWLEDGE_SEARCH_DEFINITION.tool_id not in {item.tool_id for item in snapshot.tools}
 
         result = await runtime.execute(

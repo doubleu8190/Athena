@@ -11,7 +11,6 @@ from typing import Any
 
 import tiktoken
 
-from app.run.prompt import system_prompt_for_run
 from domain.llm.model import (
     LlmContentPart,
     LlmImageDetail,
@@ -199,11 +198,8 @@ def messages_to_llm(
 
 def _messages_to_llm(spec: LlmRequestSpec) -> tuple[LlmMessage, ...]:
     """根据 LlmRequestSpec 构建完整上下文消息序列。"""
-    run = spec.run
-    # 固定 system prompt 永远在最前，确保模板版本行为稳定。
-    result: list[LlmMessage] = [
-        LlmMessage(role=LlmRole.SYSTEM, content=system_prompt_for_run(run, spec.main_prompt))
-    ]
+    # 固定 system prompt 永远在最前，确保提示词结构稳定。
+    result: list[LlmMessage] = [LlmMessage(role=LlmRole.SYSTEM, content=spec.main_prompt)]
     public_catalog = (
         ()
         if spec.skill_context is None

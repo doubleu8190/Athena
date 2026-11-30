@@ -230,7 +230,6 @@ def _submit_command(
         run_id=run_id,
         request_id=request_id,
         fingerprint="a" * 64,
-        prompt_template_version="run-v2",
         message=ConversationMessageDraft(
             id=f"msg_{run_id}",
             session_id=session_id,
@@ -394,7 +393,6 @@ def _add_compression_history(
             },
             main_prompt_version_id=INITIAL_SYSTEM_PROMPT_IDS["main"],
             compression_prompt_version_id=INITIAL_SYSTEM_PROMPT_IDS["compression"],
-            prompt_template_version="run-v2",
             event_sequence=0,
             execution_epoch=0,
             queued_at=now,
@@ -751,7 +749,6 @@ def test_system_prompt_repository_cas_restore_rollback_and_run_bindings(
                 "request_prompt_retry",
                 "b" * 64,
                 "run_prompt_retry",
-                "run-v2",
                 now + timedelta(seconds=8),
             )
             assert retried is not None
@@ -779,7 +776,6 @@ def test_system_prompt_repository_cas_restore_rollback_and_run_bindings(
                 "request_prompt_retry",
                 "b" * 64,
                 "run_prompt_retry_replay_must_not_create",
-                "run-v2",
                 now + timedelta(seconds=10),
             )
             assert retry_replay is not None and retry_replay.id == retried.id

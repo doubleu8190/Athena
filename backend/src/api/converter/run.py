@@ -77,7 +77,6 @@ def run_to_response(
         model_config_version_id=run.model_config_version_id,
         # RunModelSnapshotResponse 仅声明安全元数据字段，自动过滤 base_url 等内部字段。
         model_snapshot=RunModelSnapshotResponse.model_validate(run.model_snapshot),
-        prompt_template_version=run.prompt_template_version,
         event_sequence=run.event_sequence,
         execution_epoch=run.execution_epoch,
         queued_at=run.queued_at,

@@ -255,7 +255,6 @@ def test_tightened_enum_converters_serialize_to_plain_json_strings() -> None:
         model_config_version_id="llm_1",
         main_prompt_version_id="sp_main_1",
         compression_prompt_version_id="sp_comp_1",
-        prompt_template_version="v1",
         event_sequence=3,
         execution_epoch=1,
         worker_id="worker_1",

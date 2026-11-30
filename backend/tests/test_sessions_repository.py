@@ -354,7 +354,6 @@ def test_repository_updates_binding_only_before_first_message() -> None:
                             },
                             main_prompt_version_id="sp_main",
                             compression_prompt_version_id="sp_comp",
-                            prompt_template_version="run-v2",
                             event_sequence=0,
                             execution_epoch=1,
                             queued_at=timestamp,

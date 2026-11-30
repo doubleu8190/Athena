@@ -337,7 +337,6 @@ def test_run_micro_ops_do_not_touch_or_lock_parent_sessions(
                             },
                             main_prompt_version_id="main_1",
                             compression_prompt_version_id="comp_1",
-                            prompt_template_version="v1",
                             event_sequence=1,
                             execution_epoch=1,
                             worker_id="worker-1",

@@ -297,7 +297,6 @@ export function makeRun(
     pending_input: null,
     pending_subagent_approvals: [],
     pending_subagent_inputs: [],
-    prompt_template_version: "run_prompt_v1",
     queued_at: "2026-11-10T03:00:00Z",
     replayed: false,
     retry_of_run_id: null,

@@ -1194,7 +1194,7 @@ def test_tool_runtime_build_snapshot_reuses_snapshot_and_fixes_mcp_limit_201() -
                 auth_session_id="auth_fin",
             )
             counting_factory.reset()
-            snapshot = await runtime.build_snapshot("run-v2", ctx_fin, depth=0)
+            snapshot = await runtime.build_snapshot(ctx_fin, depth=0)
 
             # 1 次 get_user_snapshot + 1 次 KB + 1 次 MCP + 1 次 Subagent = 4 Sessions
             assert counting_factory.count == 4
@@ -1223,7 +1223,7 @@ def test_tool_runtime_build_snapshot_reuses_snapshot_and_fixes_mcp_limit_201() -
                 auth_session_id="auth_dis",
             )
             counting_factory.reset()
-            disabled_snap = await runtime.build_snapshot("run-v2", ctx_disabled, depth=0)
+            disabled_snap = await runtime.build_snapshot(ctx_disabled, depth=0)
             assert counting_factory.count == 1
             assert tuple(t.model_name for t in disabled_snap.tools) == ("request_user_input",)
         finally:
@@ -1500,7 +1500,6 @@ def test_run_submit_and_retry_reuse_single_access_snapshot_in_transaction(
                         run_id="run_bad_kb",
                         request_id="req_bad_kb",
                         fingerprint="fp_bad_kb",
-                        prompt_template_version="run-v2",
                         message=ConversationMessageDraft(
                             id="msg_bad_kb",
                             session_id="sess_submit",
@@ -1531,7 +1530,6 @@ def test_run_submit_and_retry_reuse_single_access_snapshot_in_transaction(
                         run_id="run_bad_sk",
                         request_id="req_bad_sk",
                         fingerprint="fp_bad_sk",
-                        prompt_template_version="run-v2",
                         message=ConversationMessageDraft(
                             id="msg_bad_sk",
                             session_id="sess_submit",
@@ -1562,7 +1560,6 @@ def test_run_submit_and_retry_reuse_single_access_snapshot_in_transaction(
                     run_id="run_ok_1",
                     request_id="req_ok_1",
                     fingerprint="fp_ok_1",
-                    prompt_template_version="run-v2",
                     message=ConversationMessageDraft(
                         id="msg_ok_1",
                         session_id="sess_submit",
@@ -1602,7 +1599,6 @@ def test_run_submit_and_retry_reuse_single_access_snapshot_in_transaction(
                 request_id="req_retry_1",
                 fingerprint="fp_retry_1",
                 new_run_id="run_ok_2",
-                prompt_template_version="run-v2",
                 now=NOW + timedelta(seconds=5),
             )
             assert retried is not None
@@ -1952,7 +1948,6 @@ def test_run_service_get_details_and_list_visible_events_single_session_and_fall
                         },
                         main_prompt_version_id="sp_main",
                         compression_prompt_version_id="sp_comp",
-                        prompt_template_version="run-v2",
                         event_sequence=2,
                         execution_epoch=1,
                         queued_at=NOW + timedelta(seconds=created_offset),
@@ -2228,7 +2223,6 @@ def test_run_service_get_details_and_list_visible_events_single_session_and_fall
                         ),
                         main_prompt_version_id="sp_main",
                         compression_prompt_version_id="sp_comp",
-                        prompt_template_version="run-v2",
                         event_sequence=1,
                         execution_epoch=0,
                         worker_id=None,

@@ -273,7 +273,6 @@ def _run() -> Run:
         ),
         main_prompt_version_id="prompt_main",
         compression_prompt_version_id="prompt_compression",
-        prompt_template_version="run-v2",
         event_sequence=0,
         execution_epoch=1,
         worker_id="worker_context",

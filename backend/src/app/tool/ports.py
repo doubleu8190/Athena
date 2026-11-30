@@ -37,7 +37,6 @@ class RunToolRuntime(Protocol):
 
     async def build_snapshot(
         self,
-        prompt_template_version: str,
         context: AuthorizedRunContext,
         *,
         depth: int = 0,

@@ -242,7 +242,6 @@ def test_subagent_parent_id_columns_accept_domain_max_lengths() -> None:
                         model_snapshot_json=dict(_MODEL_SNAPSHOT),
                         main_prompt_version_id=INITIAL_SYSTEM_PROMPT_IDS["main"],
                         compression_prompt_version_id=INITIAL_SYSTEM_PROMPT_IDS["compression"],
-                        prompt_template_version="run-v2",
                         event_sequence=0,
                         execution_epoch=0,
                         queued_at=now,
@@ -266,7 +265,6 @@ def test_subagent_parent_id_columns_accept_domain_max_lengths() -> None:
                         model_snapshot_json=dict(_MODEL_SNAPSHOT),
                         main_prompt_version_id=INITIAL_SYSTEM_PROMPT_IDS["main"],
                         compression_prompt_version_id=INITIAL_SYSTEM_PROMPT_IDS["compression"],
-                        prompt_template_version="run-v2",
                         event_sequence=0,
                         execution_epoch=0,
                         queued_at=now,
@@ -378,7 +376,6 @@ def test_run_atomic_commands_snapshots_and_executor_lifecycle() -> None:
                         model_snapshot_json=dict(_MODEL_SNAPSHOT),
                         main_prompt_version_id=INITIAL_SYSTEM_PROMPT_IDS["main"],
                         compression_prompt_version_id=INITIAL_SYSTEM_PROMPT_IDS["compression"],
-                        prompt_template_version="run-v2",
                         event_sequence=0,
                         execution_epoch=0,
                         queued_at=baseline_run_created_at,
@@ -395,7 +392,6 @@ def test_run_atomic_commands_snapshots_and_executor_lifecycle() -> None:
                 run_id="run_submit_test",
                 request_id="req_submit_test",
                 fingerprint="a" * 64,
-                prompt_template_version="run-v2",
                 message=_draft(
                     message_id="msg_submit_test",
                     owner_id="usr_run_test",
@@ -937,7 +933,6 @@ def test_run_atomic_commands_snapshots_and_executor_lifecycle() -> None:
                     run_id=f"run_race_{index}",
                     request_id=f"req_race_{index}",
                     fingerprint=f"{index + 1:064x}",
-                    prompt_template_version="run-v2",
                     message=_draft(
                         message_id=f"msg_race_{index}",
                         owner_id="usr_run_test",
@@ -1053,14 +1048,12 @@ def test_run_atomic_commands_snapshots_and_executor_lifecycle() -> None:
                 "req_retry_test",
                 "d" * 64,
                 "run_retry_test",
-                "run-v2",
                 now + timedelta(seconds=1),
             )
             assert retry is not None
             assert retry.created_at > claimed_run.created_at
             assert retry.trigger_message_id == claimed_run.trigger_message_id
             assert retry.context_cutoff_sequence == claimed_run.context_cutoff_sequence
-            assert retry.prompt_template_version == "run-v2"
             retry_replay = await repository.retry(
                 "ses_run_test",
                 "usr_run_test",
@@ -1068,7 +1061,6 @@ def test_run_atomic_commands_snapshots_and_executor_lifecycle() -> None:
                 "req_retry_test",
                 "d" * 64,
                 "run_retry_replay_should_not_be_created",
-                "run-v2",
                 now + timedelta(seconds=2),
             )
             assert retry_replay is not None and retry_replay.id == retry.id
@@ -1080,7 +1072,6 @@ def test_run_atomic_commands_snapshots_and_executor_lifecycle() -> None:
                     "req_retry_stale_test",
                     "e" * 64,
                     "run_retry_stale_should_not_be_created",
-                    "run-v2",
                     now + timedelta(seconds=2),
                 )
             async with factory() as session:
@@ -1095,7 +1086,6 @@ def test_run_atomic_commands_snapshots_and_executor_lifecycle() -> None:
                 "req_retry_second_test",
                 "f" * 64,
                 "run_retry_second_test",
-                "run-v2",
                 now + timedelta(seconds=3),
             )
             assert second_retry is not None
@@ -1118,7 +1108,6 @@ def test_run_atomic_commands_snapshots_and_executor_lifecycle() -> None:
                         model_snapshot_json=dict(_MODEL_SNAPSHOT),
                         main_prompt_version_id=INITIAL_SYSTEM_PROMPT_IDS["main"],
                         compression_prompt_version_id=INITIAL_SYSTEM_PROMPT_IDS["compression"],
-                        prompt_template_version="run-v2",
                         event_sequence=0,
                         execution_epoch=0,
                         queued_at=second_retry.created_at,
@@ -1136,7 +1125,6 @@ def test_run_atomic_commands_snapshots_and_executor_lifecycle() -> None:
                     "req_retry_tie_test",
                     "g" * 64,
                     "run_retry_tie_should_not_be_created",
-                    "run-v2",
                     now + timedelta(seconds=3),
                 )
             async with factory() as session:
@@ -1242,7 +1230,6 @@ def test_run_atomic_commands_snapshots_and_executor_lifecycle() -> None:
                     run_id="run_profile_race",
                     request_id="req_profile_race",
                     fingerprint="f" * 64,
-                    prompt_template_version="run-v2",
                     message=_draft(
                         message_id="msg_profile_race",
                         owner_id="usr_run_test",
@@ -1318,7 +1305,6 @@ def test_run_atomic_commands_snapshots_and_executor_lifecycle() -> None:
                 run_id="run_executor_test",
                 request_id="req_executor_test",
                 fingerprint="9" * 64,
-                prompt_template_version="run-v2",
                 message=_draft(
                     message_id="msg_executor_test",
                     owner_id="usr_run_test",
@@ -1407,7 +1393,6 @@ def test_run_atomic_commands_snapshots_and_executor_lifecycle() -> None:
                     run_id=clarify_run_id,
                     request_id="req_executor_clarify",
                     fingerprint="8" * 64,
-                    prompt_template_version="run-v2",
                     message=_draft(
                         message_id="msg_executor_clarify",
                         owner_id="usr_run_test",
@@ -1585,7 +1570,6 @@ def test_run_atomic_commands_snapshots_and_executor_lifecycle() -> None:
                     run_id=retry_run_id,
                     request_id="req_executor_retry",
                     fingerprint="7" * 64,
-                    prompt_template_version="run-v2",
                     message=_draft(
                         message_id="msg_executor_retry",
                         owner_id="usr_run_test",
@@ -1653,7 +1637,6 @@ def test_run_atomic_commands_snapshots_and_executor_lifecycle() -> None:
                     run_id=auth_run_id,
                     request_id="req_executor_auth_error",
                     fingerprint="6" * 64,
-                    prompt_template_version="run-v2",
                     message=_draft(
                         message_id="msg_executor_auth_error",
                         owner_id="usr_run_test",
@@ -1731,7 +1714,6 @@ def test_run_atomic_commands_snapshots_and_executor_lifecycle() -> None:
                     run_id=context_deadline_run_id,
                     request_id="req_executor_context_deadline",
                     fingerprint="4" * 64,
-                    prompt_template_version="run-v2",
                     message=_draft(
                         message_id="msg_executor_context_deadline",
                         owner_id="usr_run_test",
@@ -1793,7 +1775,6 @@ def test_run_atomic_commands_snapshots_and_executor_lifecycle() -> None:
                     run_id=disabled_run_id,
                     request_id="req_executor_disabled_during_backoff",
                     fingerprint="5" * 64,
-                    prompt_template_version="run-v2",
                     message=_draft(
                         message_id="msg_executor_disabled_during_backoff",
                         owner_id="usr_run_test",
@@ -1846,7 +1827,6 @@ def test_run_atomic_commands_snapshots_and_executor_lifecycle() -> None:
                     run_id=unavailable_run_id,
                     request_id="req_profile_unavailable_at_claim",
                     fingerprint="3" * 64,
-                    prompt_template_version="run-v2",
                     message=_draft(
                         message_id="msg_profile_unavailable_at_claim",
                         owner_id="usr_run_test",
@@ -1963,7 +1943,6 @@ def test_fail_rejects_invalid_report_message_ownership_and_role() -> None:
                     run_id="run_fail_guard",
                     request_id="req_fail_guard",
                     fingerprint="f" * 64,
-                    prompt_template_version="run-v2",
                     message=_draft(
                         message_id="msg_fail_guard_trigger",
                         owner_id="usr_fail_guard",

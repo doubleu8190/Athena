@@ -3386,8 +3386,6 @@ export interface components {
             pending_subagent_approvals: components["schemas"]["PendingSubagentApprovalResponse"][];
             /** Pending Subagent Inputs */
             pending_subagent_inputs: components["schemas"]["PendingSubagentInputResponse"][];
-            /** Prompt Template Version */
-            prompt_template_version: string;
             /**
              * Queued At
              * Format: date-time

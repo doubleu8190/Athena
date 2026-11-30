@@ -254,7 +254,6 @@ class RunResponse(BaseModel):
     retry_of_run_id: str | None
     model_config_version_id: str
     model_snapshot: RunModelSnapshotResponse
-    prompt_template_version: str
     event_sequence: int
     execution_epoch: int
     queued_at: datetime

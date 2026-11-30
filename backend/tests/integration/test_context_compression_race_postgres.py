@@ -265,7 +265,6 @@ def test_summary_commit_competes_with_cancel_under_session_lock(
                                 compression_prompt_version_id=INITIAL_SYSTEM_PROMPT_IDS[
                                     "compression"
                                 ],
-                                prompt_template_version="run-v2",
                                 event_sequence=0,
                                 execution_epoch=0,
                                 queued_at=now,
@@ -290,7 +289,6 @@ def test_summary_commit_competes_with_cancel_under_session_lock(
                                 compression_prompt_version_id=INITIAL_SYSTEM_PROMPT_IDS[
                                     "compression"
                                 ],
-                                prompt_template_version="run-v2",
                                 event_sequence=0,
                                 execution_epoch=0,
                                 queued_at=now,
@@ -315,7 +313,6 @@ def test_summary_commit_competes_with_cancel_under_session_lock(
                                 compression_prompt_version_id=INITIAL_SYSTEM_PROMPT_IDS[
                                     "compression"
                                 ],
-                                prompt_template_version="run-v2",
                                 event_sequence=0,
                                 execution_epoch=1,
                                 worker_id="worker_compression_pg",
@@ -342,7 +339,6 @@ def test_summary_commit_competes_with_cancel_under_session_lock(
                         run_id="run_snapshot_pg",
                         request_id="req_snapshot_pg",
                         fingerprint="a" * 64,
-                        prompt_template_version="run-v2",
                         message=ConversationMessageDraft(
                             id="msg_snapshot_pg",
                             session_id="ses_snapshot_pg",
@@ -619,7 +615,6 @@ def test_summary_commit_competes_with_cancel_under_session_lock(
                             compression_policy_version_id="cmpol_compression_pg",
                             main_prompt_version_id=INITIAL_SYSTEM_PROMPT_IDS["main"],
                             compression_prompt_version_id=INITIAL_SYSTEM_PROMPT_IDS["compression"],
-                            prompt_template_version="run-v2",
                             event_sequence=0,
                             execution_epoch=1,
                             worker_id="worker_legacy_retry_pg",

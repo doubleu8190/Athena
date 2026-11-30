@@ -212,7 +212,6 @@ def _build_run_row(
         model_snapshot_json=dict(_MODEL_SNAPSHOT),
         main_prompt_version_id=_MAIN_PROMPT_ID,
         compression_prompt_version_id=_COMP_PROMPT_ID,
-        prompt_template_version="run-v2",
         event_sequence=0,
         execution_epoch=0,
         queued_at=timestamp,

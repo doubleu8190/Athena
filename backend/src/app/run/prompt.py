@@ -1,15 +1,6 @@
-"""校验 Run 协议版本并返回其固定的系统提示词正文。"""
+"""渲染 Run 相关的安全上下文提示词块。"""
 
 from __future__ import annotations
-
-from domain.run.model import Run
-
-
-def system_prompt_for_run(run: Run, content: str) -> str:
-    """校验执行协议后返回 Run 绑定的不可变正文。"""
-    if run.prompt_template_version != "run-v2":
-        raise ValueError("run_prompt_template_unsupported")
-    return content
 
 
 def render_project_instructions_context(project_name: str, instructions: str) -> str | None:
@@ -28,4 +19,4 @@ def render_project_instructions_context(project_name: str, instructions: str) ->
     )
 
 
-__all__ = ["render_project_instructions_context", "system_prompt_for_run"]
+__all__ = ["render_project_instructions_context"]

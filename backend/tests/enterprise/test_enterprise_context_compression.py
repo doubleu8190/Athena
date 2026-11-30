@@ -172,7 +172,6 @@ def _make_run(
         ),
         main_prompt_version_id="prompt_main_v2",
         compression_prompt_version_id="prompt_cmp_v2",
-        prompt_template_version="run-v2",
         event_sequence=1,
         execution_epoch=1,
         worker_id="worker_ent_cmp",

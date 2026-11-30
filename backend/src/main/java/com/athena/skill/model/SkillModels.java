@@ -158,7 +158,6 @@ public final class SkillModels {
             String packageSha256,
             Instant createdAt) {
 
-        @SuppressWarnings("unchecked")
         public static SkillVersionResponse fromEntity(SkillVersionEntity entity) {
             Map<String, Object> manifest =
                     entity.getManifest() != null ? entity.getManifest() : Map.of();

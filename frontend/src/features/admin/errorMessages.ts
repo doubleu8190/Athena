@@ -25,7 +25,7 @@ const ADMIN_ERROR_COPY: Record<string, string> = {
   llm_compression_policy_invalid:
     "上下文压缩策略不符合后端约束，请检查比例与模型状态。",
   mcp_request_invalid:
-    "MCP 配置不合法，请检查 transport、地址、命令、参数和秘密名称。",
+    "MCP 配置不合法，请检查 transport、地址、命令、参数和 Secret 名称。",
   mcp_config_invalid:
     "MCP 配置未发生变化或参数不合法，请核对后重试。",
   mcp_conflict:
@@ -46,7 +46,7 @@ const ADMIN_ERROR_COPY: Record<string, string> = {
   mcp_discovery_timeout:
     "服务端连接或工具发现超时，配置未保存。",
   mcp_unavailable:
-    "MCP 目录存储或秘密服务暂时不可用，请稍后重试。",
+    "MCP 目录存储或 Secret 服务暂时不可用，请稍后重试。",
   mcp_query_invalid: "分页参数无效。",
   mcp_tool_policy_invalid: "工具审批策略参数无效。",
   mcp_tool_metadata_invalid:

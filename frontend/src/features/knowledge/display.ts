@@ -9,7 +9,7 @@ const DEGRADED_REASON_LABELS: Record<string, string> = {
   keyword_tokenizer_unavailable: "关键词分词暂不可用",
   keyword_search_unavailable: "关键词检索暂不可用",
   semantic_search_unavailable: "语义检索暂不可用",
-  semantic_profile_incompatible: "语义模型档案不兼容",
+  semantic_profile_incompatible: "语义模型 Profile 不兼容",
   semantic_unavailable: "语义检索暂不可用",
 };
 

@@ -290,7 +290,7 @@ export function AdminMcpPage() {
                   </div>
                   <dl className={ADMIN_DETAIL_GRID_CLASS}>
                     <div className={ADMIN_DETAIL_WIDE_CLASS}>
-                      <dt>秘密名称与保存状态</dt>
+                      <dt>Secret 名称与保存状态</dt>
                       <dd>{secretMetadataLabel(server)}</dd>
                     </div>
                     <div>

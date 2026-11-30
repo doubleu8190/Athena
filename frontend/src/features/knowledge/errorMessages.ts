@@ -43,7 +43,7 @@ const KNOWLEDGE_ERROR_COPY: Record<string, string> = {
   version_superseded: "该版本已被更新的版本替代，不能再重试。",
   source_not_found: "来源文件不存在，或当前版本没有可下载原件。",
   idempotency_conflict:
-    "本次请求键与之前提交的内容不一致，请重新提交当前内容。",
+    "本次请求标识与之前提交的内容不一致，请重新提交当前内容。",
   document_update_in_progress:
     "该文档已有版本正在处理中，请等待处理结束后再提交新版本。",
   document_type_unsupported:

@@ -117,7 +117,7 @@ describe("管理 MCP 页", () => {
     expect(
       screen.getByText("/usr/local/bin/mcp --stdio · cwd=/srv/mcp"),
     ).toBeInTheDocument();
-    expect(screen.getByText("无已保存秘密")).toBeInTheDocument();
+    expect(screen.getByText("无已保存 Secret")).toBeInTheDocument();
     expect(
       screen.getByText("后端尚无成功发现时间"),
     ).toBeInTheDocument();
@@ -234,15 +234,15 @@ describe("管理 MCP 页", () => {
     );
     await user.click(
       within(dialog).getByRole("button", {
-        name: "添加秘密",
+        name: "添加 Secret",
       }),
     );
     await user.type(
-      within(dialog).getByLabelText("秘密名称 1"),
+      within(dialog).getByLabelText("Secret 名称 1"),
       "Authorization",
     );
     await user.type(
-      within(dialog).getByLabelText("秘密值"),
+      within(dialog).getByLabelText("Secret 值"),
       "Bearer plain-input",
     );
     await user.click(
@@ -387,14 +387,14 @@ describe("管理 MCP 页", () => {
     });
     expect(
       await within(dialog).findByText(
-        "秘密值（已加密保存，留空保留原值）",
+        "Secret 值（已加密保存，留空保留原值）",
       ),
     ).toBeInTheDocument();
     expect(
-      within(dialog).getByLabelText("秘密名称 1"),
+      within(dialog).getByLabelText("Secret 名称 1"),
     ).toHaveValue("Authorization");
     const secretValue = within(dialog).getByLabelText(
-      "秘密值（已加密保存，留空保留原值）",
+      "Secret 值（已加密保存，留空保留原值）",
     );
     expect(secretValue).toHaveValue("");
 
@@ -435,21 +435,21 @@ describe("管理 MCP 页", () => {
     expect(within(dialog).getByLabelText("Server 名称")).toHaveValue(
       concurrentServer.name,
     );
-    expect(within(dialog).getByLabelText("秘密名称 1")).toHaveValue(
+    expect(within(dialog).getByLabelText("Secret 名称 1")).toHaveValue(
       "X-Concurrent-Token",
     );
     expect(detailCalls).toBe(2);
 
     // 留空既有秘密 X-Concurrent-Token，新增 X-New-Secret 并开启 rediscover 提交
     await user.click(
-      within(dialog).getByRole("button", { name: "添加秘密" }),
+      within(dialog).getByRole("button", { name: "添加 Secret" }),
     );
     await user.type(
-      within(dialog).getByLabelText("秘密名称 2"),
+      within(dialog).getByLabelText("Secret 名称 2"),
       "X-New-Secret",
     );
     await user.type(
-      within(dialog).getByLabelText("秘密值"),
+      within(dialog).getByLabelText("Secret 值"),
       "new-token-value",
     );
     await user.click(submitButton);
@@ -546,7 +546,7 @@ describe("管理 MCP 页", () => {
       name: "编辑 MCP Server",
     });
     const secretValue = await within(dialog).findByLabelText(
-      "秘密值（已加密保存，留空保留原值）",
+      "Secret 值（已加密保存，留空保留原值）",
     );
     await user.type(secretValue, "replacement-secret");
     await user.click(
@@ -596,7 +596,7 @@ describe("管理 MCP 页", () => {
       }),
     ).toBeEnabled();
     expect(
-      within(dialog).getByLabelText("秘密值（已加密保存，留空保留原值）"),
+      within(dialog).getByLabelText("Secret 值（已加密保存，留空保留原值）"),
     ).toHaveValue("");
   });
 

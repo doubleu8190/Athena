@@ -82,7 +82,7 @@ const SKILL_ERROR_COPY: Record<string, string> = {
   personal_skill_description_invalid: "个人技能描述不合法。",
   personal_skill_guide_invalid: "个人技能 Markdown 正文不合法。",
   skill_scripts_invalid: "脚本登记、路径或参数结构不符合技能协议。",
-  skill_dependency_invalid: "依赖声明不是合法的 PEP 508 需求。",
+  skill_dependency_invalid: "依赖声明不符合 PEP 508 规范。",
   skill_dependencies_too_many: "技能声明的 Python 依赖数量超过上限。",
   skill_dependency_url_unsupported:
     "技能不能声明 URL、Git 或本地路径依赖。",

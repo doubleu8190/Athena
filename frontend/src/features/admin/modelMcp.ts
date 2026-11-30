@@ -123,10 +123,10 @@ function validateSecretName(
   transport: McpTransport,
 ): string | null {
   if (!name) {
-    return "秘密名称不能为空。";
+    return "Secret 名称不能为空。";
   }
   if (name.includes("\x00")) {
-    return "秘密名称不能包含 NUL 字符。";
+    return "Secret 名称不能包含 NUL 字符。";
   }
   if (transport === "streamable_http") {
     const normalized = name.toLowerCase();
@@ -135,13 +135,13 @@ function validateSecretName(
       RESERVED_HTTP_SECRET_NAMES.has(normalized) ||
       normalized.startsWith("mcp-param-")
     ) {
-      return "HTTP 秘密名称必须是合法 header token，且不能使用协议保留名。";
+      return "HTTP Secret 名称必须是合法 header token，且不能使用协议保留名。";
     }
     return null;
   }
   return ENV_NAME_PATTERN.test(name)
     ? null
-    : "stdio 秘密名称必须是合法 POSIX 环境变量名。";
+    : "stdio Secret 名称必须是合法 POSIX 环境变量名。";
 }
 
 function secretDedupeKey(name: string, transport: McpTransport): string {
@@ -243,11 +243,11 @@ export function validateMcpServerForm(values: McpServerFormValues): {
       return;
     }
     if (!secretName || (!row.value && row.existing)) {
-      errors.secrets = "已有秘密必须重新输入值，或显式移除该行。";
+      errors.secrets = "已有 Secret 必须重新输入值，或显式移除该行。";
       return;
     }
     if (!row.value) {
-      errors.secrets = "秘密值不能为空。";
+      errors.secrets = "Secret 值不能为空。";
       return;
     }
     const nameError = validateSecretName(secretName, values.transport);
@@ -257,11 +257,11 @@ export function validateMcpServerForm(values: McpServerFormValues): {
     }
     const duplicateKey = secretDedupeKey(secretName, values.transport);
     if (normalizedNames.has(duplicateKey)) {
-      errors.secrets = "秘密名称不能重复。";
+      errors.secrets = "Secret 名称不能重复。";
       return;
     }
     if (!validateSecretValueCharacters(row.value, values.transport)) {
-      errors.secrets = "秘密值包含不允许的控制字符。";
+      errors.secrets = "Secret 值包含不允许的控制字符。";
       return;
     }
     normalizedNames.add(duplicateKey);
@@ -269,7 +269,7 @@ export function validateMcpServerForm(values: McpServerFormValues): {
     secrets[secretName] = row.value;
   });
   if (secretBytes > MCP_SECRET_MAX_BYTES) {
-    errors.secrets = "秘密名称和值的 UTF-8 总大小不能超过 16 KiB。";
+    errors.secrets = "Secret 名称和值的 UTF-8 总大小不能超过 16 KiB。";
   }
 
   if (Object.keys(errors).length > 0) {
@@ -347,13 +347,13 @@ export function validateMcpServerPatchForm(
       return;
     }
     if (!secretName) {
-      errors.secrets = "秘密名称不能为空。";
+      errors.secrets = "Secret 名称不能为空。";
       return;
     }
     if (row.existing) {
       const dedupeKey = secretDedupeKey(secretName, values.transport);
       if (normalizedNames.has(dedupeKey)) {
-        errors.secrets = "秘密名称不能重复。";
+        errors.secrets = "Secret 名称不能重复。";
         return;
       }
       normalizedNames.add(dedupeKey);
@@ -361,7 +361,7 @@ export function validateMcpServerPatchForm(
       // 既有秘密留空表示保留原加密凭据；仅当输入非空新值时才纳入 secrets_upsert。
       if (row.value) {
         if (!validateSecretValueCharacters(row.value, values.transport)) {
-          errors.secrets = "秘密值包含不允许的控制字符。";
+          errors.secrets = "Secret 值包含不允许的控制字符。";
           return;
         }
         secretBytes += new TextEncoder().encode(secretName + row.value).length;
@@ -372,7 +372,7 @@ export function validateMcpServerPatchForm(
     }
 
     if (!row.value) {
-      errors.secrets = "新增秘密的值不能为空。";
+      errors.secrets = "新增 Secret 的值不能为空。";
       return;
     }
     const nameError = validateSecretName(secretName, values.transport);
@@ -382,11 +382,11 @@ export function validateMcpServerPatchForm(
     }
     const dedupeKey = secretDedupeKey(secretName, values.transport);
     if (normalizedNames.has(dedupeKey)) {
-      errors.secrets = "秘密名称不能重复。";
+      errors.secrets = "Secret 名称不能重复。";
       return;
     }
     if (!validateSecretValueCharacters(row.value, values.transport)) {
-      errors.secrets = "秘密值包含不允许的控制字符。";
+      errors.secrets = "Secret 值包含不允许的控制字符。";
       return;
     }
     normalizedNames.add(dedupeKey);
@@ -396,7 +396,7 @@ export function validateMcpServerPatchForm(
   });
 
   if (secretBytes > MCP_SECRET_MAX_BYTES) {
-    errors.secrets = "秘密名称和值的 UTF-8 总大小不能超过 16 KiB。";
+    errors.secrets = "Secret 名称和值的 UTF-8 总大小不能超过 16 KiB。";
   }
 
   if (Object.keys(errors).length > 0) {

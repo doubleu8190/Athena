@@ -61,7 +61,7 @@ export function discoveredAtLabel(server: McpServer): string {
 
 export function secretMetadataLabel(server: McpServer): string {
   if (server.secrets.length === 0) {
-    return "无已保存秘密";
+    return "无已保存 Secret";
   }
   return server.secrets
     .map(

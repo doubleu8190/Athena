@@ -344,7 +344,7 @@ export function McpServerDialog({
       closeDisabled={pending}
       description={
         editing
-          ? "支持保密局部更新：既有加密凭据留空即保留原值，可按需勾选保存后重新发现工具。"
+          ? "支持 Secret 局部更新：既有加密凭据留空即保留原值，可按需勾选保存后重新发现工具。"
           : "创建时后端会真实连接 MCP Server 并发现工具，连接成功后才写入目录。"
       }
       footer={
@@ -581,7 +581,7 @@ export function McpServerDialog({
                     className="text-xs font-bold text-text-primary"
                     id={fieldId("secrets-title")}
                   >
-                    连接秘密
+                    连接 Secret
                   </h3>
                   <p className="mt-[3px] text-xs text-text-tertiary">
                     {values.transport === "streamable_http"
@@ -608,13 +608,13 @@ export function McpServerDialog({
                     size={13}
                     strokeWidth={1.7}
                   />
-                  添加秘密
+                  添加 Secret
                 </Button>
               </header>
 
               {values.secrets.length === 0 ? (
                 <p className={EMPTY_INLINE_CLASS}>
-                  当前没有秘密。需要认证的 Server 请添加对应名称和值。
+                  当前没有 Secret。需要认证的 Server 请添加对应名称和值。
                 </p>
               ) : (
                 <div className="flex flex-col gap-[9px]">
@@ -630,7 +630,7 @@ export function McpServerDialog({
                         )}
                         htmlFor={`${row.id}-name`}
                       >
-                        <span>秘密名称 {index + 1}</span>
+                        <span>Secret 名称 {index + 1}</span>
                         <input
                           autoComplete="off"
                           className={FIELD_INPUT_CLASS}
@@ -654,8 +654,8 @@ export function McpServerDialog({
                       >
                         <span>
                           {row.existing && row.hasValue !== false
-                            ? "秘密值（已加密保存，留空保留原值）"
-                            : "秘密值"}
+                            ? "Secret 值（已加密保存，留空保留原值）"
+                            : "Secret 值"}
                         </span>
                         <input
                           autoComplete="new-password"
@@ -677,7 +677,7 @@ export function McpServerDialog({
                         />
                       </label>
                       <button
-                        aria-label={`移除秘密 ${row.name || index + 1}`}
+                        aria-label={`移除 Secret ${row.name || index + 1}`}
                         className={cn(
                           ICON_BUTTON_CLASS,
                           ICON_BUTTON_DANGER_CLASS,
@@ -685,7 +685,7 @@ export function McpServerDialog({
                         )}
                         disabled={pending}
                         onClick={() => removeSecret(row.id)}
-                        title="移除秘密"
+                        title="移除 Secret"
                         type="button"
                       >
                         <Trash2

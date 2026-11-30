@@ -770,7 +770,6 @@ public class RunExecutor {
     /**
      * 加载当前 Run 在 execution_messages 中已落库的 assistant(tool_calls) 与 tool 消息，确保审批恢复不丢失工具上下文。
      */
-    @SuppressWarnings("unchecked")
     private void appendPersistedExecutionMessages(String runId, List<ChatMessage> messages) {
         List<ExecutionMessageEntity> execRows =
                 executionMessageMapper.selectList(

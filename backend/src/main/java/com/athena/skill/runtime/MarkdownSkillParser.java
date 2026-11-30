@@ -7,8 +7,6 @@ import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
-import java.security.NoSuchAlgorithmException;
-import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -278,7 +276,6 @@ public class MarkdownSkillParser {
         }
     }
 
-    @SuppressWarnings("unchecked")
     private static Map<String, Object> loadYamlMapping(String yamlText) {
         LoaderOptions options = new LoaderOptions();
         options.setMaxAliasesForCollections(20);

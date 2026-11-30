@@ -342,7 +342,6 @@ public class SkillPackageService {
         return false;
     }
 
-    @SuppressWarnings("unchecked")
     private static Map<String, Object> loadPackageYaml(String yamlText) {
         LoaderOptions options = new LoaderOptions();
         options.setMaxAliasesForCollections(30);

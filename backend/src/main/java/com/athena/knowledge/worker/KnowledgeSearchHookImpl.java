@@ -13,19 +13,19 @@ import java.util.Map;
 import java.util.Optional;
 import org.springframework.context.annotation.Primary;
 import org.springframework.stereotype.Component;
-import com.athena.knowledge.service.KnowledgeService;
+import com.athena.knowledge.service.KnowledgeSearchService;
 
 /**
- * 内置知识库检索工具钩子实现：将 builtin_knowledge_search 接入 KnowledgeService 三层权限隔离混合检索。
+ * 内置知识库检索工具钩子实现：将 builtin_knowledge_search 接入 KnowledgeSearchService 三层权限隔离混合检索。
  */
 @Component
 @Primary
 public class KnowledgeSearchHookImpl implements KnowledgeSearchHook {
 
-    private final KnowledgeService knowledgeService;
+    private final KnowledgeSearchService searchService;
 
-    public KnowledgeSearchHookImpl(KnowledgeService knowledgeService) {
-        this.knowledgeService = knowledgeService;
+    public KnowledgeSearchHookImpl(KnowledgeSearchService searchService) {
+        this.searchService = searchService;
     }
 
     @Override
@@ -61,7 +61,7 @@ public class KnowledgeSearchHookImpl implements KnowledgeSearchHook {
         Optional<List<String>> resolvedIds;
         try {
             resolvedIds =
-                    knowledgeService.resolveSearchableBaseIds(
+                    searchService.resolveSearchableBaseIds(
                             context.ownerId(), context.projectId(), context.knowledgeBaseIds());
         } catch (DomainException e) {
             return BuiltinToolOutcome.error(e.getCode(), "知识库查询范围不可用。");
@@ -76,7 +76,7 @@ public class KnowledgeSearchHookImpl implements KnowledgeSearchHook {
         List<String> baseIds = resolvedIds.get();
         try {
             SearchResult result =
-                    knowledgeService.search(
+                    searchService.search(
                             context.ownerId(),
                             baseIds,
                             queryStr.trim(),

@@ -1,9 +1,9 @@
 package com.athena.run.model;
 
+import com.athena.common.Hashes;
 import com.athena.web.DomainException;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.util.Base64;
@@ -398,13 +398,7 @@ public final class RunModels {
             List<RunToolCallSummaryResponse> items, Long nextAfterOrdinal) {}
 
     public static String sha256Hex(String input) {
-        try {
-            MessageDigest md = MessageDigest.getInstance("SHA-256");
-            byte[] digest = md.digest(input.getBytes(StandardCharsets.UTF_8));
-            return HexFormat.of().formatHex(digest);
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException("SHA-256 unavailable", e);
-        }
+        return Hashes.sha256Hex(input);
     }
 
     public static String encodeCursor(Instant createdAt, String id) {

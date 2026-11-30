@@ -39,7 +39,7 @@ public interface ToolExecutionBridge {
                     false,
                     message,
                     errorCode,
-                    Map.of("status", "failed", "summary", message, "truncated", false),
+                    Map.of("status", "error", "summary", message, "truncated", false),
                     false);
         }
     }

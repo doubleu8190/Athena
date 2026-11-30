@@ -21,7 +21,10 @@ import com.athena.knowledge.model.KnowledgeModels.KnowledgeBaseResponse;
 import com.athena.knowledge.model.KnowledgeModels.KnowledgeImportResponse;
 import com.athena.knowledge.model.KnowledgeModels.SearchHit;
 import com.athena.knowledge.model.KnowledgeModels.SearchResult;
-import com.athena.knowledge.service.KnowledgeService.DownloadedSource;
+import com.athena.knowledge.service.KnowledgeDocumentService;
+import com.athena.knowledge.service.KnowledgeDocumentService.DownloadedSource;
+import com.athena.knowledge.service.KnowledgeSearchService;
+import com.athena.knowledge.service.KnowledgeService;
 import com.athena.security.model.AuthContext;
 import com.athena.security.filter.AuthPrecheckFilter;
 import com.athena.security.model.AuthUser;
@@ -41,7 +44,6 @@ import org.springframework.http.converter.ByteArrayHttpMessageConverter;
 import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
-import com.athena.knowledge.service.KnowledgeService;
 
 /**
  * KnowledgeController 与 ProjectKnowledgeController MockMvc HTTP 契约测试。
@@ -49,11 +51,15 @@ import com.athena.knowledge.service.KnowledgeService;
 class KnowledgeControllerTest {
 
     private KnowledgeService knowledgeService;
+    private KnowledgeDocumentService documentService;
+    private KnowledgeSearchService searchService;
     private MockMvc mvc;
 
     @BeforeEach
     void setUp() {
         knowledgeService = mock(KnowledgeService.class);
+        documentService = mock(KnowledgeDocumentService.class);
+        searchService = mock(KnowledgeSearchService.class);
 
         ObjectMapper mapper = new ObjectMapper();
         mapper.findAndRegisterModules();
@@ -62,7 +68,8 @@ class KnowledgeControllerTest {
 
         mvc =
                 MockMvcBuilders.standaloneSetup(
-                                new KnowledgeController(knowledgeService),
+                                new KnowledgeController(
+                                        knowledgeService, documentService, searchService),
                                 new ProjectKnowledgeController(knowledgeService))
                         .setControllerAdvice(new GlobalExceptionHandler())
                         .setMessageConverters(
@@ -115,7 +122,7 @@ class KnowledgeControllerTest {
                 .andExpect(jsonPath("$.id").value("kb_1"))
                 .andExpect(jsonPath("$.visibility_scope").value("personal"));
 
-        when(knowledgeService.createTextDocument(
+        when(documentService.createTextDocument(
                         "usr_m1", "kb_1", "差旅手册", "一线城市上限 800 元", "idem-1"))
                 .thenReturn(
                         new KnowledgeImportResponse(
@@ -136,7 +143,7 @@ class KnowledgeControllerTest {
                 .andExpect(jsonPath("$.document_id").value("kdoc_1"))
                 .andExpect(jsonPath("$.state").value("queued"));
 
-        when(knowledgeService.search(
+        when(searchService.search(
                         eq("usr_m1"),
                         eq(List.of("kb_1")),
                         eq("差旅"),
@@ -172,7 +179,7 @@ class KnowledgeControllerTest {
                 .andExpect(jsonPath("$.hits[0].chunk_id").value("kchk_1"))
                 .andExpect(jsonPath("$.channels[0]").value("keyword"));
 
-        when(knowledgeService.downloadSource("usr_m1", "kb_1", "kdoc_1", "kver_1"))
+        when(documentService.downloadSource("usr_m1", "kb_1", "kdoc_1", "kver_1"))
                 .thenReturn(
                         new DownloadedSource(
                                 "manual.txt",

@@ -236,7 +236,7 @@ public class SubagentDispatcher {
         }
 
         Map<String, Object> outcome = new LinkedHashMap<>();
-        outcome.put("status", "succeeded");
+        outcome.put("status", "ok");
         outcome.put("subagent_slug", subagent.getSlug());
         outcome.put("subagent_name", subagent.getName());
         outcome.put("summary", finalAnswer.length() > 300 ? finalAnswer.substring(0, 300) : finalAnswer);

@@ -65,7 +65,8 @@ public class ModelProfileService {
             LlmCurrentCompressionPolicyMapper currentPolicyMapper,
             AuthSessionMapper authSessionMapper,
             UserMapper userMapper,
-            AthenaProperties properties) {
+            AthenaProperties properties,
+            Clock clock) {
         this(
                 profileMapper,
                 defaultMapper,
@@ -74,7 +75,7 @@ public class ModelProfileService {
                 authSessionMapper,
                 userMapper,
                 initCipher(properties),
-                Clock.systemUTC());
+                clock);
     }
 
     ModelProfileService(

@@ -45,3 +45,9 @@ athena:
       worker-concurrency: 2
   guardrails:
     enabled: true
+
+logging:
+  level:
+    # 后台 Worker 高频轮询 Mapper 固定为 INFO，避免开启 DEBUG 时每秒刷屏 SQL 日志
+    com.athena.run.mapper: INFO
+    com.athena.knowledge.mapper: INFO

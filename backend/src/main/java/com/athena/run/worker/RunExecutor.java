@@ -89,41 +89,6 @@ public class RunExecutor {
             OpenAiStreamingClient llmClient,
             ToolExecutionBridge toolBridge,
             RunEventPublisher eventPublisher,
-            AutoTitleService autoTitleService) {
-        this(
-                runMapper,
-                runToolCallMapper,
-                sessionMapper,
-                projectMapper,
-                conversationMessageMapper,
-                executionMessageMapper,
-                summaryMapper,
-                systemPromptVersionMapper,
-                preferenceService,
-                modelProfileService,
-                tokenCounter,
-                llmClient,
-                toolBridge,
-                eventPublisher,
-                autoTitleService,
-                Clock.systemUTC());
-    }
-
-    RunExecutor(
-            RunMapper runMapper,
-            RunToolCallMapper runToolCallMapper,
-            SessionMapper sessionMapper,
-            ProjectMapper projectMapper,
-            ConversationMessageMapper conversationMessageMapper,
-            ExecutionMessageMapper executionMessageMapper,
-            SessionContextSummaryMapper summaryMapper,
-            SystemPromptVersionMapper systemPromptVersionMapper,
-            PreferenceService preferenceService,
-            ModelProfileService modelProfileService,
-            TokenCounter tokenCounter,
-            OpenAiStreamingClient llmClient,
-            ToolExecutionBridge toolBridge,
-            RunEventPublisher eventPublisher,
             AutoTitleService autoTitleService,
             Clock clock) {
         this.runMapper = runMapper;
@@ -530,6 +495,7 @@ public class RunExecutor {
             entity.setRound((long) round);
 
             if (needsApproval) {
+                // 需要审批的工具调用此时先落库为 pending_approval 状态，等待人工审批后再执行
                 entity.setStatus("pending_approval");
                 entity.setRequestedAt(now);
                 runToolCallMapper.insert(entity);

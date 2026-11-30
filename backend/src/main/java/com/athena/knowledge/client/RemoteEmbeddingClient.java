@@ -1,7 +1,9 @@
 package com.athena.knowledge.client;
 
+import com.athena.common.Hashes;
 import com.athena.config.AthenaProperties;
 import com.athena.config.AthenaProperties.EmbeddingProperties;
+import com.athena.config.JacksonConfig;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
@@ -10,7 +12,6 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -30,7 +31,7 @@ public class RemoteEmbeddingClient {
     public static final int MAX_PROFILE_ID_LENGTH = 128;
     public static final int MAX_BATCH_SIZE = 256;
 
-    private static final ObjectMapper JSON_MAPPER = new ObjectMapper();
+    private static final ObjectMapper JSON_MAPPER = JacksonConfig.sharedJsonMapper();
 
     private final EmbeddingProperties config;
     private final HttpClient httpClient;
@@ -99,15 +100,8 @@ public class RemoteEmbeddingClient {
         if (candidate.length() <= MAX_PROFILE_ID_LENGTH) {
             return candidate;
         }
-        try {
-            byte[] digest =
-                    MessageDigest.getInstance("SHA-256")
-                            .digest(candidate.getBytes(StandardCharsets.UTF_8));
-            String hex = HexFormat.of().formatHex(digest).substring(0, 32);
-            return "openai_compatible:sha256:" + hex + ":" + dimensions;
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException(e);
-        }
+        String hex = Hashes.sha256Hex(candidate).substring(0, 32);
+        return "openai_compatible:sha256:" + hex + ":" + dimensions;
     }
 
     public int getDimensions() {

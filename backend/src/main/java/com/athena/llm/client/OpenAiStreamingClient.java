@@ -1,10 +1,10 @@
 package com.athena.llm.client;
 
+import com.athena.config.JacksonConfig;
 import com.athena.llm.model.LlmModels.RuntimeModelProfile;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.PropertyNamingStrategies;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
@@ -40,19 +40,12 @@ public class OpenAiStreamingClient {
     public OpenAiStreamingClient() {
         this(
                 HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15)).build(),
-                createDefaultMapper());
+                JacksonConfig.sharedSnakeCaseMapper());
     }
 
     public OpenAiStreamingClient(HttpClient httpClient, ObjectMapper objectMapper) {
         this.httpClient = httpClient;
         this.objectMapper = objectMapper;
-    }
-
-    private static ObjectMapper createDefaultMapper() {
-        ObjectMapper mapper = new ObjectMapper();
-        mapper.findAndRegisterModules();
-        mapper.setPropertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE);
-        return mapper;
     }
 
     public record ChatMessage(

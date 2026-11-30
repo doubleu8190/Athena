@@ -216,6 +216,7 @@ class AthenaToolExecutionBridgeTest {
                                 "{\"id\":\"123\"}"));
         assertTrue(mcpRes.success());
         assertEquals("{\"customer_name\":\"字节\"}", mcpRes.outputText());
+        assertEquals("ok", mcpRes.outcome().get("status"));
     }
 
     @Test
@@ -243,5 +244,24 @@ class AthenaToolExecutionBridgeTest {
                                 "{\"slug\":\"weekly-report\"}"));
         assertTrue(res.success());
         assertEquals("# 周报规范", res.outputText());
+        assertEquals("ok", res.outcome().get("status"));
+    }
+
+    @Test
+    void returnsErrorOutcomeStatusWhenSkillMissing() {
+        when(skillService.listEnabledSkillsForUser("usr_1")).thenReturn(List.of());
+
+        ToolExecutionResult res =
+                bridge.executeToolCall(
+                        new ToolExecutionContext(
+                                "run_1",
+                                "sess_1",
+                                "usr_1",
+                                "call_4",
+                                "skill_load",
+                                "{\"slug\":\"not-exists\"}"));
+        assertFalse(res.success());
+        assertEquals("skill_not_found", res.errorCode());
+        assertEquals("error", res.outcome().get("status"));
     }
 }

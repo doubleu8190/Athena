@@ -61,8 +61,9 @@ public class LoginRateLimiter {
     @Autowired
     public LoginRateLimiter(
             ObjectProvider<StringRedisTemplate> redisTemplateProvider,
-            AthenaProperties properties) {
-        this(redisTemplateProvider.getIfAvailable(), properties.isProduction(), Clock.systemUTC());
+            AthenaProperties properties,
+            Clock clock) {
+        this(redisTemplateProvider.getIfAvailable(), properties.isProduction(), clock);
     }
 
     LoginRateLimiter(StringRedisTemplate redisTemplate, boolean production, Clock clock) {

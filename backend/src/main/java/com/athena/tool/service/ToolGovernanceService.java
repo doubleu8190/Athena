@@ -57,23 +57,6 @@ public class ToolGovernanceService {
             AccessPolicyService accessPolicyService,
             AuthSessionMapper authSessionMapper,
             UserMapper userMapper,
-            TransactionTemplate transactionTemplate) {
-        this(
-                serverMapper,
-                toolMapper,
-                accessPolicyService,
-                authSessionMapper,
-                userMapper,
-                transactionTemplate,
-                Clock.systemUTC());
-    }
-
-    ToolGovernanceService(
-            McpServerMapper serverMapper,
-            McpToolMapper toolMapper,
-            AccessPolicyService accessPolicyService,
-            AuthSessionMapper authSessionMapper,
-            UserMapper userMapper,
             TransactionTemplate transactionTemplate,
             Clock clock) {
         this.serverMapper = serverMapper;

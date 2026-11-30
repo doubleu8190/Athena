@@ -38,23 +38,26 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import com.athena.run.service.RunService;
+import com.athena.run.service.RunStreamService;
 
 class RunControllerTest {
 
     private RunService runService;
+    private RunStreamService runStreamService;
     private MockMvc mvc;
     private final Instant now = Instant.parse("2026-01-01T00:00:00Z");
 
     @BeforeEach
     void setUp() {
         runService = mock(RunService.class);
+        runStreamService = mock(RunStreamService.class);
 
         ObjectMapper mapper = new ObjectMapper();
         mapper.findAndRegisterModules();
         mapper.setPropertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE);
         mapper.disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
 
-        RunController controller = new RunController(runService);
+        RunController controller = new RunController(runService, runStreamService);
         mvc =
                 MockMvcBuilders.standaloneSetup(controller)
                         .setControllerAdvice(new GlobalExceptionHandler())
@@ -276,7 +279,7 @@ class RunControllerTest {
         // 11. GET /api/v1/sessions/{session_id}/runs/{run_id}/stream
         SseEmitter emitter = new SseEmitter(0L);
         emitter.complete();
-        when(runService.streamRun("ses_1", "usr_1", "run_1", 5L)).thenReturn(emitter);
+        when(runStreamService.streamRun("ses_1", "usr_1", "run_1", 5L)).thenReturn(emitter);
         mvc.perform(
                         get("/api/v1/sessions/ses_1/runs/run_1/stream")
                                 .header("Last-Event-ID", "5")

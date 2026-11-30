@@ -50,19 +50,6 @@ public class SystemPromptService {
             SystemPromptVersionMapper versionMapper,
             SystemPromptSettingMapper settingMapper,
             AuthSessionMapper authSessionMapper,
-            UserMapper userMapper) {
-        this(
-                versionMapper,
-                settingMapper,
-                authSessionMapper,
-                userMapper,
-                Clock.systemUTC());
-    }
-
-    SystemPromptService(
-            SystemPromptVersionMapper versionMapper,
-            SystemPromptSettingMapper settingMapper,
-            AuthSessionMapper authSessionMapper,
             UserMapper userMapper,
             Clock clock) {
         this.versionMapper = versionMapper;

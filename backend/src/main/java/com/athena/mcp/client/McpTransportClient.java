@@ -1,6 +1,7 @@
 package com.athena.mcp.client;
 
 import com.athena.config.AthenaProperties;
+import com.athena.config.JacksonConfig;
 import com.athena.mcp.model.McpModels.DiscoveredMcpTool;
 import com.athena.mcp.model.McpModels.McpServerConfig;
 import com.athena.mcp.model.McpModels.StdioConfig;
@@ -52,7 +53,7 @@ public class McpTransportClient {
     public static final int MAX_DISCOVERED_TOOLS = 200;
 
     private static final String MCP_PROTOCOL_VERSION = "2025-03-26";
-    private static final ObjectMapper JSON_MAPPER = new ObjectMapper();
+    private static final ObjectMapper JSON_MAPPER = JacksonConfig.sharedJsonMapper();
 
     private final Set<String> allowedStdioBaseEnvNames;
     private final Map<String, String> stdioBaseEnvironment;

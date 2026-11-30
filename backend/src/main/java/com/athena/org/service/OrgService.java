@@ -73,23 +73,6 @@ public class OrgService {
             UserDepartmentMapper userDepartmentMapper,
             DeptAdminScopeMapper deptAdminScopeMapper,
             AuthSessionMapper authSessionMapper,
-            FeishuClient feishuClient) {
-        this(
-                userMapper,
-                departmentMapper,
-                userDepartmentMapper,
-                deptAdminScopeMapper,
-                authSessionMapper,
-                feishuClient,
-                Clock.systemUTC());
-    }
-
-    OrgService(
-            UserMapper userMapper,
-            DepartmentMapper departmentMapper,
-            UserDepartmentMapper userDepartmentMapper,
-            DeptAdminScopeMapper deptAdminScopeMapper,
-            AuthSessionMapper authSessionMapper,
             FeishuClient feishuClient,
             Clock clock) {
         this.userMapper = userMapper;

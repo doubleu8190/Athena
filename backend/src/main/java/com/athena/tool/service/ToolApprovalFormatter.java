@@ -1,5 +1,6 @@
 package com.athena.tool.service;
 
+import com.athena.config.JacksonConfig;
 import com.athena.tool.model.ToolModels.ApprovalCardProjection;
 import com.athena.tool.model.ToolModels.FormattedToolArgument;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -21,7 +22,7 @@ public class ToolApprovalFormatter {
     public static final int MAX_APPROVAL_SUMMARY_RENDERED_CHARS = 1000;
 
     private static final Pattern SUMMARY_PLACEHOLDER_PATTERN = Pattern.compile("\\{([^{}]+)\\}");
-    private static final ObjectMapper JSON_MAPPER = new ObjectMapper();
+    private static final ObjectMapper JSON_MAPPER = JacksonConfig.sharedJsonMapper();
 
     private static final Map<String, String> BUILTIN_DISPLAY_NAMES =
             Map.ofEntries(

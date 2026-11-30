@@ -1,12 +1,12 @@
 package com.athena.skill.runtime;
 
+import com.athena.common.Hashes;
 import com.athena.skill.model.SkillModels.SkillDraft;
 import com.athena.web.DomainException;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
@@ -229,12 +229,7 @@ public class MarkdownSkillParser {
     }
 
     public static String sha256Hex(byte[] bytes) {
-        try {
-            byte[] digest = MessageDigest.getInstance("SHA-256").digest(bytes);
-            return HexFormat.of().formatHex(digest);
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException("SHA-256 unavailable", e);
-        }
+        return Hashes.sha256Hex(bytes);
     }
 
     private static String decodeUtf8WithOptionalBom(byte[] rawBytes) {

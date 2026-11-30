@@ -1,5 +1,6 @@
 package com.athena.skill.runtime;
 
+import com.athena.common.Hashes;
 import com.athena.skill.model.SkillModels.PackageResource;
 import com.athena.skill.model.SkillModels.SkillScriptDefinition;
 import com.athena.skill.model.SkillModels.ValidatedSkillPackage;
@@ -66,7 +67,7 @@ public class SkillPackageService {
         if (zipBytes == null || zipBytes.length == 0 || zipBytes.length > SkillModels.MAX_PACKAGE_ZIP_BYTES) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "skill_zip_too_large");
         }
-        String packageSha256 = MarkdownSkillParser.sha256Hex(zipBytes);
+        String packageSha256 = Hashes.sha256Hex(zipBytes);
 
         List<PackageResource> resources = new ArrayList<>();
         Set<String> normalizedPaths = new HashSet<>();
@@ -131,7 +132,7 @@ public class SkillPackageService {
                         new PackageResource(
                                 path,
                                 entrySize,
-                                MarkdownSkillParser.sha256Hex(fileBytes),
+                                Hashes.sha256Hex(fileBytes),
                                 isTextResource(path)));
             }
         } catch (DomainException e) {

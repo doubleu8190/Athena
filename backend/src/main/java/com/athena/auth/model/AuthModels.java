@@ -1,11 +1,11 @@
 package com.athena.auth.model;
 
+import com.athena.common.Hashes;
 import com.athena.security.model.AuthUser;
 import com.athena.security.model.UserRole;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.util.HexFormat;
@@ -85,12 +85,6 @@ public final class AuthModels {
         if (token == null) {
             throw new IllegalArgumentException("token_null");
         }
-        try {
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            byte[] hashed = digest.digest(token.getBytes(StandardCharsets.UTF_8));
-            return HexFormat.of().formatHex(hashed);
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException("sha256_unavailable", e);
-        }
+        return Hashes.sha256Hex(token);
     }
 }

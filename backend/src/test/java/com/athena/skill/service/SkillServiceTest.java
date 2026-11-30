@@ -49,6 +49,7 @@ class SkillServiceTest {
     private AccessPolicyService accessPolicyService;
     private ObjectStorageService objectStorageService;
     private SkillService service;
+    private PersonalSkillService personalSkillService;
 
     @BeforeEach
     void setUp() {
@@ -68,6 +69,9 @@ class SkillServiceTest {
                         packageService,
                         accessPolicyService,
                         objectStorageService);
+        personalSkillService =
+                new PersonalSkillService(
+                        service, skillMapper, versionMapper, markdownParser);
     }
 
     @Test
@@ -107,7 +111,7 @@ class SkillServiceTest {
         DomainException ex =
                 assertThrows(
                         DomainException.class,
-                        () -> service.getPersonal(otherAuth, "skill_p1"));
+                        () -> personalSkillService.getPersonal(otherAuth, "skill_p1"));
         assertEquals(HttpStatus.NOT_FOUND, ex.getStatus());
         assertEquals("skill_not_found", ex.getCode());
 
@@ -135,7 +139,7 @@ class SkillServiceTest {
                 assertThrows(
                         DomainException.class,
                         () ->
-                                service.togglePersonal(
+                                personalSkillService.togglePersonal(
                                         auth,
                                         "skill_p1",
                                         new SkillPersonalToggleRequest(false, 2)));
@@ -200,7 +204,7 @@ class SkillServiceTest {
         when(accessPolicyService.listGrants(eq(ResourceType.SKILL), any())).thenReturn(List.of());
 
         SkillAdminDetailsResponse res =
-                service.createPersonal(
+                personalSkillService.createPersonal(
                         auth,
                         new SkillPersonalCreateRequest("代码审查", "辅助审查 PR", "# 审查清单\n1. 安全"),
                         "idem-create-1");

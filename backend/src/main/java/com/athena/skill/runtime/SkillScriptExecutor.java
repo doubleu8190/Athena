@@ -2,6 +2,7 @@ package com.athena.skill.runtime;
 
 import com.athena.common.Ids;
 import com.athena.config.AthenaProperties;
+import com.athena.config.JacksonConfig;
 import com.athena.skill.model.SkillModels.PackageResource;
 import com.athena.storage.ObjectStorageService;
 import com.athena.web.DomainException;
@@ -41,7 +42,7 @@ import com.athena.skill.model.SkillModels;
 public class SkillScriptExecutor {
 
     private static final Logger log = LoggerFactory.getLogger(SkillScriptExecutor.class);
-    private static final ObjectMapper JSON_MAPPER = new ObjectMapper();
+    private static final ObjectMapper JSON_MAPPER = JacksonConfig.sharedJsonMapper();
     private static final Duration DEFAULT_TIMEOUT = Duration.ofSeconds(60);
     private static final int MAX_LOG_BYTES = 512 * 1024;
     private static final int MAX_OUTPUT_CHARS = 32_000;

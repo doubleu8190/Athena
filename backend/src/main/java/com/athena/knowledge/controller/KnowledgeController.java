@@ -14,7 +14,10 @@ import com.athena.knowledge.model.KnowledgeModels.KnowledgeSearchResponse;
 import com.athena.knowledge.model.KnowledgeModels.KnowledgeTextRequest;
 import com.athena.knowledge.model.KnowledgeModels.KnowledgeVersionResponse;
 import com.athena.knowledge.model.KnowledgeModels.SearchResult;
-import com.athena.knowledge.service.KnowledgeService.DownloadedSource;
+import com.athena.knowledge.service.KnowledgeDocumentService;
+import com.athena.knowledge.service.KnowledgeDocumentService.DownloadedSource;
+import com.athena.knowledge.service.KnowledgeSearchService;
+import com.athena.knowledge.service.KnowledgeService;
 import com.athena.security.model.AuthContext;
 import com.athena.security.filter.AuthPrecheckFilter;
 import com.athena.web.DomainException;
@@ -45,7 +48,6 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 import com.athena.knowledge.model.KnowledgeModels;
-import com.athena.knowledge.service.KnowledgeService;
 
 /**
  * 知识库目录、文档管理与混合检索 HTTP REST 接口（挂载于 /api/v1/knowledge-bases，共 18 个端点）。
@@ -56,9 +58,16 @@ import com.athena.knowledge.service.KnowledgeService;
 public class KnowledgeController {
 
     private final KnowledgeService knowledgeService;
+    private final KnowledgeDocumentService documentService;
+    private final KnowledgeSearchService searchService;
 
-    public KnowledgeController(KnowledgeService knowledgeService) {
+    public KnowledgeController(
+            KnowledgeService knowledgeService,
+            KnowledgeDocumentService documentService,
+            KnowledgeSearchService searchService) {
         this.knowledgeService = knowledgeService;
+        this.documentService = documentService;
+        this.searchService = searchService;
     }
 
     /**
@@ -134,7 +143,7 @@ public class KnowledgeController {
             HttpServletRequest request) {
         AuthContext auth = AuthPrecheckFilter.requireAuth(request);
         KnowledgeImportResponse res =
-                knowledgeService.createTextDocument(
+                documentService.createTextDocument(
                         auth.user().id(), baseId, body.title(), body.text(), idempotencyKey);
         return ResponseEntity.status(HttpStatus.ACCEPTED).body(res);
     }
@@ -156,7 +165,7 @@ public class KnowledgeController {
         byte[] content = readBoundedUpload(file);
         String filename = file.getOriginalFilename() != null ? file.getOriginalFilename() : "";
         KnowledgeImportResponse res =
-                knowledgeService.createFileDocument(
+                documentService.createFileDocument(
                         auth.user().id(), baseId, title, filename, content, idempotencyKey);
         return ResponseEntity.status(HttpStatus.ACCEPTED).body(res);
     }
@@ -178,7 +187,7 @@ public class KnowledgeController {
         byte[] content = readBoundedUpload(file);
         String filename = file.getOriginalFilename() != null ? file.getOriginalFilename() : "";
         KnowledgeImportResponse res =
-                knowledgeService.replaceFileDocument(
+                documentService.replaceFileDocument(
                         auth.user().id(), baseId, documentId, filename, content, idempotencyKey);
         return ResponseEntity.status(HttpStatus.ACCEPTED).body(res);
     }
@@ -196,7 +205,7 @@ public class KnowledgeController {
             HttpServletRequest request) {
         AuthContext auth = AuthPrecheckFilter.requireAuth(request);
         KnowledgeImportResponse res =
-                knowledgeService.replaceTextDocument(
+                documentService.replaceTextDocument(
                         auth.user().id(), baseId, documentId, body.text(), idempotencyKey);
         return ResponseEntity.status(HttpStatus.ACCEPTED).body(res);
     }
@@ -211,7 +220,7 @@ public class KnowledgeController {
             @RequestParam(name = "page_size", defaultValue = "20") @Min(1) @Max(100) int pageSize,
             HttpServletRequest request) {
         AuthContext auth = AuthPrecheckFilter.requireAuth(request);
-        return knowledgeService.listDocuments(auth.user().id(), baseId, page, pageSize);
+        return documentService.listDocuments(auth.user().id(), baseId, page, pageSize);
     }
 
     /**
@@ -223,7 +232,7 @@ public class KnowledgeController {
             @PathVariable("document_id") String documentId,
             HttpServletRequest request) {
         AuthContext auth = AuthPrecheckFilter.requireAuth(request);
-        return knowledgeService.getDocument(auth.user().id(), baseId, documentId);
+        return documentService.getDocument(auth.user().id(), baseId, documentId);
     }
 
     /**
@@ -235,7 +244,7 @@ public class KnowledgeController {
             @PathVariable("document_id") String documentId,
             HttpServletRequest request) {
         AuthContext auth = AuthPrecheckFilter.requireAuth(request);
-        return knowledgeService.listVersions(auth.user().id(), baseId, documentId);
+        return documentService.listVersions(auth.user().id(), baseId, documentId);
     }
 
     /**
@@ -249,7 +258,7 @@ public class KnowledgeController {
             HttpServletRequest request) {
         AuthContext auth = AuthPrecheckFilter.requireAuth(request);
         KnowledgeVersionResponse res =
-                knowledgeService.retryVersion(auth.user().id(), baseId, documentId, versionId);
+                documentService.retryVersion(auth.user().id(), baseId, documentId, versionId);
         return ResponseEntity.status(HttpStatus.ACCEPTED).body(res);
     }
 
@@ -263,7 +272,7 @@ public class KnowledgeController {
             @Valid @RequestBody KnowledgeDocumentPatchRequest body,
             HttpServletRequest request) {
         AuthContext auth = AuthPrecheckFilter.requireAuth(request);
-        return knowledgeService.renameDocument(auth.user().id(), baseId, documentId, body.title());
+        return documentService.renameDocument(auth.user().id(), baseId, documentId, body.title());
     }
 
     /**
@@ -275,7 +284,7 @@ public class KnowledgeController {
             @PathVariable("document_id") String documentId,
             HttpServletRequest request) {
         AuthContext auth = AuthPrecheckFilter.requireAuth(request);
-        knowledgeService.deleteDocument(auth.user().id(), baseId, documentId);
+        documentService.deleteDocument(auth.user().id(), baseId, documentId);
         return ResponseEntity.noContent().build();
     }
 
@@ -289,7 +298,7 @@ public class KnowledgeController {
             HttpServletRequest request) {
         AuthContext auth = AuthPrecheckFilter.requireAuth(request);
         SearchResult result =
-                knowledgeService.search(
+                searchService.search(
                         auth.user().id(),
                         List.of(baseId),
                         body.query(),
@@ -313,7 +322,7 @@ public class KnowledgeController {
             HttpServletRequest request) {
         AuthContext auth = AuthPrecheckFilter.requireAuth(request);
         DownloadedSource src =
-                knowledgeService.downloadSource(auth.user().id(), baseId, documentId, versionId);
+                documentService.downloadSource(auth.user().id(), baseId, documentId, versionId);
         String encodedName =
                 URLEncoder.encode(src.filename(), StandardCharsets.UTF_8).replace("+", "%20");
         return ResponseEntity.ok()
@@ -332,7 +341,7 @@ public class KnowledgeController {
             @PathVariable("chunk_id") String chunkId,
             HttpServletRequest request) {
         AuthContext auth = AuthPrecheckFilter.requireAuth(request);
-        return knowledgeService.getChunk(auth.user().id(), baseId, chunkId);
+        return searchService.getChunk(auth.user().id(), baseId, chunkId);
     }
 
     private static byte[] readBoundedUpload(MultipartFile file) {

@@ -37,11 +37,7 @@ public class SessionService {
     private final Clock clock;
 
     @Autowired
-    public SessionService(SessionMapper sessionMapper, ProjectMapper projectMapper) {
-        this(sessionMapper, projectMapper, Clock.systemUTC());
-    }
-
-    SessionService(SessionMapper sessionMapper, ProjectMapper projectMapper, Clock clock) {
+    public SessionService(SessionMapper sessionMapper, ProjectMapper projectMapper, Clock clock) {
         this.sessionMapper = sessionMapper;
         this.projectMapper = projectMapper;
         this.clock = clock;

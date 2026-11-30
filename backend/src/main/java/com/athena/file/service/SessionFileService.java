@@ -1,6 +1,8 @@
 package com.athena.file.service;
 
+import com.athena.common.Hashes;
 import com.athena.common.Ids;
+import com.athena.config.JacksonConfig;
 import com.athena.file.model.FileModels.DownloadedFileStream;
 import com.athena.file.model.FileModels.SessionFileContentResponse;
 import com.athena.file.model.FileModels.SessionFileListResponse;
@@ -22,7 +24,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.text.Normalizer;
 import java.time.Clock;
@@ -102,7 +103,7 @@ public class SessionFileService {
             ".jpeg", new TypeSpec("image/jpeg", Set.of("image/jpeg", "image/jpg")),
             ".webp", new TypeSpec("image/webp", Set.of("image/webp")));
 
-    private static final ObjectMapper JSON_VALIDATOR = new ObjectMapper();
+    private static final ObjectMapper JSON_VALIDATOR = JacksonConfig.sharedJsonMapper();
 
     private final SessionFileMapper sessionFileMapper;
     private final SessionMapper sessionMapper;
@@ -112,19 +113,6 @@ public class SessionFileService {
 
     @Autowired
     public SessionFileService(
-            SessionFileMapper sessionFileMapper,
-            SessionMapper sessionMapper,
-            ObjectStorageService objectStorageService,
-            TransactionTemplate transactionTemplate) {
-        this(
-                sessionFileMapper,
-                sessionMapper,
-                objectStorageService,
-                transactionTemplate,
-                Clock.systemUTC());
-    }
-
-    SessionFileService(
             SessionFileMapper sessionFileMapper,
             SessionMapper sessionMapper,
             ObjectStorageService objectStorageService,
@@ -629,18 +617,8 @@ public class SessionFileService {
     }
 
     private static String sha256File(Path path) throws IOException {
-        try {
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            byte[] buffer = new byte[128 * 1024];
-            try (InputStream in = Files.newInputStream(path)) {
-                int n;
-                while ((n = in.read(buffer)) != -1) {
-                    digest.update(buffer, 0, n);
-                }
-            }
-            return HexFormat.of().formatHex(digest.digest());
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException(e);
+        try (InputStream in = Files.newInputStream(path)) {
+            return Hashes.sha256Hex(in);
         }
     }
 
@@ -651,16 +629,10 @@ public class SessionFileService {
             String mimeType,
             long sizeBytes,
             String sha256) {
-        try {
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            String payload =
-                    sessionId + "\n" + ownerId + "\n" + filename + "\n" + mimeType + "\n"
-                            + sizeBytes + "\n" + sha256;
-            byte[] hash = digest.digest(payload.getBytes(StandardCharsets.UTF_8));
-            return HexFormat.of().formatHex(hash);
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException(e);
-        }
+        String payload =
+                sessionId + "\n" + ownerId + "\n" + filename + "\n" + mimeType + "\n"
+                        + sizeBytes + "\n" + sha256;
+        return Hashes.sha256Hex(payload);
     }
 
     private static String extensionOf(String filename) {

@@ -52,8 +52,8 @@ public class FeishuClient {
     private volatile CachedToken cachedToken;
 
     @Autowired
-    public FeishuClient(AthenaProperties properties) {
-        this(properties, createDefaultRestClient(DEFAULT_BASE_URL), DEFAULT_BASE_URL, Clock.systemUTC());
+    public FeishuClient(AthenaProperties properties, Clock clock) {
+        this(properties, createDefaultRestClient(DEFAULT_BASE_URL), DEFAULT_BASE_URL, clock);
     }
 
     FeishuClient(

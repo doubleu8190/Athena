@@ -74,13 +74,14 @@ public class OpsCliRunner implements ApplicationRunner, ExitCodeGenerator {
             AuthService authService,
             OrgService orgService,
             ObjectStorageService objectStorageService,
-            SessionFileMapper sessionFileMapper) {
+            SessionFileMapper sessionFileMapper,
+            Clock clock) {
         this(
                 authService,
                 orgService,
                 objectStorageService,
                 sessionFileMapper,
-                Clock.systemUTC(),
+                clock,
                 System.out,
                 System.err,
                 System.in);

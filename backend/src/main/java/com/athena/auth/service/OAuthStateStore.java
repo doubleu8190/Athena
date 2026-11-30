@@ -1,6 +1,7 @@
 package com.athena.auth.service;
 
 import com.athena.config.AthenaProperties;
+import com.athena.config.JacksonConfig;
 import com.athena.web.DomainException;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -50,15 +51,16 @@ public class OAuthStateStore {
     private final StringRedisTemplate redisTemplate;
     private final boolean production;
     private final Clock clock;
-    private final ObjectMapper objectMapper = new ObjectMapper();
+    private final ObjectMapper objectMapper = JacksonConfig.sharedJsonMapper();
     private final SecureRandom secureRandom = new SecureRandom();
     private final Map<String, MemoryEntry> memoryEntries = new LinkedHashMap<>();
 
     @Autowired
     public OAuthStateStore(
             ObjectProvider<StringRedisTemplate> redisTemplateProvider,
-            AthenaProperties properties) {
-        this(redisTemplateProvider.getIfAvailable(), properties.isProduction(), Clock.systemUTC());
+            AthenaProperties properties,
+            Clock clock) {
+        this(redisTemplateProvider.getIfAvailable(), properties.isProduction(), clock);
     }
 
     OAuthStateStore(StringRedisTemplate redisTemplate, boolean production, Clock clock) {

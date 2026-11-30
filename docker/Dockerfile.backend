@@ -36,13 +36,19 @@ RUN set -eux; \
         ca-certificates; \
     rm -rf /var/lib/apt/lists/*
 
-# 拷贝编译产物 Fat JAR 与容器入口脚本
+# 创建无登录权限的系统用户与组 athena，避免容器以 root 身份运行
+RUN groupadd -r athena && useradd -r -g athena -d /app -s /sbin/nologin athena
+
+# 拷贝编译产物 Fat JAR 与容器入口脚本，并授权给非 root 用户 athena
 COPY --from=builder /build/app.jar /app/app.jar
 COPY docker/entrypoint.sh /app/entrypoint.sh
-RUN chmod +x /app/entrypoint.sh
+RUN chmod +x /app/entrypoint.sh && chown -R athena:athena /app
 
 # 暴露 Spring Boot HTTP 服务端口
 EXPOSE 8000
+
+# 切换至非 root 运行用户（兼容 /tmp 临时目录与 /usr/bin/python3 子进程执行）
+USER athena
 
 ENTRYPOINT ["/app/entrypoint.sh"]
 CMD ["api"]

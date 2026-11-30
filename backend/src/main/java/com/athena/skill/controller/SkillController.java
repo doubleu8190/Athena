@@ -1,5 +1,6 @@
 package com.athena.skill.controller;
 
+import com.athena.config.JacksonConfig;
 import com.athena.security.model.AuthContext;
 import com.athena.security.filter.AuthPrecheckFilter;
 import com.athena.skill.model.SkillModels.AdminSkillMarkdownCreateRequest;
@@ -42,6 +43,7 @@ import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
+import com.athena.skill.service.PersonalSkillService;
 import com.athena.skill.service.SkillService;
 
 /**
@@ -51,12 +53,14 @@ import com.athena.skill.service.SkillService;
 @Validated
 public class SkillController {
 
-    private static final ObjectMapper JSON_MAPPER = new ObjectMapper();
+    private static final ObjectMapper JSON_MAPPER = JacksonConfig.sharedJsonMapper();
 
     private final SkillService skillService;
+    private final PersonalSkillService personalSkillService;
 
-    public SkillController(SkillService skillService) {
+    public SkillController(SkillService skillService, PersonalSkillService personalSkillService) {
         this.skillService = skillService;
+        this.personalSkillService = personalSkillService;
     }
 
     // =========================================================================
@@ -76,7 +80,7 @@ public class SkillController {
     @GetMapping("/api/v1/me/skills")
     public SkillListResponse listPersonalSkills(HttpServletRequest request) {
         AuthContext auth = AuthPrecheckFilter.requireAuth(request);
-        return skillService.listPersonal(auth);
+        return personalSkillService.listPersonal(auth);
     }
 
     @PostMapping(
@@ -85,7 +89,7 @@ public class SkillController {
     public SkillMarkdownParseResponse parsePersonalMarkdown(
             HttpServletRequest request, @RequestPart("file") MultipartFile file) {
         AuthPrecheckFilter.requireAuth(request);
-        return skillService.parsePersonalDocument(
+        return personalSkillService.parsePersonalDocument(
                 file.getOriginalFilename(), readUploadBytes(file));
     }
 
@@ -96,7 +100,7 @@ public class SkillController {
             @Valid @RequestBody SkillPersonalCreateRequest body) {
         AuthContext auth = AuthPrecheckFilter.requireAuth(request);
         SkillAdminDetailsResponse created =
-                skillService.createPersonal(auth, body, idempotencyKey);
+                personalSkillService.createPersonal(auth, body, idempotencyKey);
         return ResponseEntity.status(HttpStatus.CREATED).body(created);
     }
 
@@ -104,7 +108,7 @@ public class SkillController {
     public SkillAdminDetailsResponse getPersonalSkill(
             HttpServletRequest request, @PathVariable("skill_id") String skillId) {
         AuthContext auth = AuthPrecheckFilter.requireAuth(request);
-        return skillService.getPersonal(auth, skillId);
+        return personalSkillService.getPersonal(auth, skillId);
     }
 
     @PostMapping("/api/v1/me/skills/{skill_id}/versions")
@@ -115,7 +119,7 @@ public class SkillController {
             @Valid @RequestBody SkillPersonalVersionRequest body) {
         AuthContext auth = AuthPrecheckFilter.requireAuth(request);
         SkillAdminDetailsResponse updated =
-                skillService.publishPersonalVersion(auth, skillId, body, idempotencyKey);
+                personalSkillService.publishPersonalVersion(auth, skillId, body, idempotencyKey);
         return ResponseEntity.status(HttpStatus.CREATED).body(updated);
     }
 
@@ -125,7 +129,7 @@ public class SkillController {
             @PathVariable("skill_id") String skillId,
             @Valid @RequestBody SkillPersonalToggleRequest body) {
         AuthContext auth = AuthPrecheckFilter.requireAuth(request);
-        return skillService.togglePersonal(auth, skillId, body);
+        return personalSkillService.togglePersonal(auth, skillId, body);
     }
 
     @DeleteMapping("/api/v1/me/skills/{skill_id}")
@@ -134,7 +138,7 @@ public class SkillController {
             @PathVariable("skill_id") String skillId,
             @RequestParam("expected_revision") @Min(1) int expectedRevision) {
         AuthContext auth = AuthPrecheckFilter.requireAuth(request);
-        skillService.deletePersonal(auth, skillId, expectedRevision);
+        personalSkillService.deletePersonal(auth, skillId, expectedRevision);
         return ResponseEntity.noContent().build();
     }
 

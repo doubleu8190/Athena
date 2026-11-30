@@ -93,9 +93,10 @@ class RunServiceTest {
                         systemPromptSettingMapper,
                         modelProfileService,
                         eventPublisher,
-                        null,
                         new ObjectMapper(),
-                        Clock.fixed(now, ZoneOffset.UTC));
+                        Clock.fixed(now, ZoneOffset.UTC),
+                        new ToolApprovalFormatter(),
+                        null);
     }
 
     private SessionEntity activeSession() {
@@ -293,7 +294,6 @@ class RunServiceTest {
                         systemPromptSettingMapper,
                         modelProfileService,
                         eventPublisher,
-                        null,
                         new ObjectMapper(),
                         Clock.fixed(now, ZoneOffset.UTC),
                         new ToolApprovalFormatter(),
@@ -391,5 +391,71 @@ class RunServiceTest {
                                 r ->
                                         "重启结果".equals(r.get("label"))
                                                 && "是".equals(r.get("value"))));
+    }
+
+    @Test
+    void rejectToolApprovalWritesCancelledOutcomeStatusAndNormalizesLegacyStatuses() {
+        RunEntity waiting = new RunEntity();
+        waiting.setId("run_rej");
+        waiting.setSessionId("ses_1");
+        waiting.setOwnerId("usr_1");
+        waiting.setStatus(RunModels.STATUS_WAITING_FOR_APPROVAL);
+        waiting.setExecutionEpoch(1L);
+        waiting.setQueuedAt(now);
+        waiting.setCreatedAt(now);
+        waiting.setUpdatedAt(now);
+
+        RunToolCallEntity call = new RunToolCallEntity();
+        call.setId("rtcall_rej");
+        call.setRunId("run_rej");
+        call.setSessionId("ses_1");
+        call.setToolCallId("call_rej");
+        call.setToolId("builtin_web_search");
+        call.setToolKind("builtin");
+        call.setModelName("web_search");
+        call.setStatus("pending_approval");
+        call.setOrdinal(1L);
+
+        when(runMapper.selectByIdSessionOwnerForUpdate("run_rej", "ses_1", "usr_1"))
+                .thenReturn(waiting);
+        when(runMapper.selectByIdSessionOwner("run_rej", "ses_1", "usr_1")).thenReturn(waiting);
+        when(runToolCallMapper.selectByRunAndCallIdForUpdate("run_rej", "ses_1", "call_rej"))
+                .thenReturn(call);
+        when(runToolCallMapper.selectByRunAndCallId("run_rej", "ses_1", "rtcall_rej"))
+                .thenReturn(call);
+        when(runToolCallMapper.selectPendingApprovals("run_rej")).thenReturn(List.of());
+        when(runMapper.update(isNull(), any())).thenReturn(1);
+
+        service.approveOrRejectToolCall(
+                "ses_1",
+                "usr_1",
+                "run_rej",
+                "call_rej",
+                new RunToolApprovalRequest("req_rej", "reject"));
+
+        assertEquals("cancelled", call.getStatus());
+        assertNotNull(call.getOutcome());
+        assertEquals("cancelled", call.getOutcome().get("status"));
+
+        // 验证历史库中不同旧状态枚举在 getToolCall 投影时能正确归一化
+        call.setOutcome(Map.of("status", "succeeded", "summary", "done"));
+        assertEquals(
+                "ok",
+                service.getToolCall("ses_1", "usr_1", "run_rej", "rtcall_rej").outcome().get("status"));
+
+        call.setOutcome(Map.of("status", "failed", "summary", "boom"));
+        assertEquals(
+                "error",
+                service.getToolCall("ses_1", "usr_1", "run_rej", "rtcall_rej").outcome().get("status"));
+
+        call.setOutcome(Map.of("status", "rejected", "summary", "no"));
+        assertEquals(
+                "cancelled",
+                service.getToolCall("ses_1", "usr_1", "run_rej", "rtcall_rej").outcome().get("status"));
+
+        call.setOutcome(Map.of("status", "legacy_weird_state", "summary", "?"));
+        assertEquals(
+                "unknown",
+                service.getToolCall("ses_1", "usr_1", "run_rej", "rtcall_rej").outcome().get("status"));
     }
 }

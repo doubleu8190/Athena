@@ -2,6 +2,7 @@ package com.athena.security.crypto;
 
 import com.athena.common.SecretCipherException;
 import com.athena.common.SecretPurpose;
+import com.athena.config.JacksonConfig;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.charset.StandardCharsets;
@@ -28,7 +29,7 @@ public class SecretCipher {
     private static final int NONCE_BYTES = 12;
     private static final int GCM_TAG_BITS = 128;
     private static final String AES_GCM_TRANSFORMATION = "AES/GCM/NoPadding";
-    private static final ObjectMapper JSON_MAPPER = new ObjectMapper();
+    private static final ObjectMapper JSON_MAPPER = JacksonConfig.sharedJsonMapper();
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
     private final byte[] key;

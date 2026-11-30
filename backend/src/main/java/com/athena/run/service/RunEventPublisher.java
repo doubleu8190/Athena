@@ -39,13 +39,14 @@ public class RunEventPublisher {
             RunMapper runMapper,
             RunEventMapper runEventMapper,
             ObjectProvider<StringRedisTemplate> redisTemplateProvider,
-            ObjectMapper objectMapper) {
+            ObjectMapper objectMapper,
+            Clock clock) {
         this(
                 runMapper,
                 runEventMapper,
                 redisTemplateProvider.getIfAvailable(),
                 objectMapper,
-                Clock.systemUTC());
+                clock);
     }
 
     RunEventPublisher(

@@ -86,7 +86,8 @@ public class McpService {
             AuthSessionMapper authSessionMapper,
             UserMapper userMapper,
             TransactionTemplate transactionTemplate,
-            AthenaProperties properties) {
+            AthenaProperties properties,
+            Clock clock) {
         this(
                 serverMapper,
                 toolMapper,
@@ -97,7 +98,7 @@ public class McpService {
                 transactionTemplate,
                 initCipher(properties),
                 Ids::newId,
-                Clock.systemUTC());
+                clock);
     }
 
     McpService(

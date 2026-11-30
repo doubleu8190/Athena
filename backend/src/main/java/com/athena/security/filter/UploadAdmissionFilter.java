@@ -1,14 +1,22 @@
 package com.athena.security.filter;
 
 import jakarta.servlet.FilterChain;
+import jakarta.servlet.ReadListener;
 import jakarta.servlet.ServletException;
+import jakarta.servlet.ServletInputStream;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletRequestWrapper;
 import jakarta.servlet.http.HttpServletResponse;
+import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.InputStreamReader;
+import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.Enumeration;
+import java.util.IdentityHashMap;
 import java.util.Map;
+import java.util.Set;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
 import org.springframework.http.MediaType;
@@ -16,7 +24,8 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 /**
- * 上传准入与 Content-Length 体积限流过滤器（对齐 Athena_v2 UploadAdmissionMiddleware）。
+ * 上传准入与请求体体积限流过滤器（对齐 Athena_v2 UploadAdmissionMiddleware）。
+ * 支持基于 Content-Length 的快速预检以及无 Content-Length（Chunked）场景下的流式字节计数拦截。
  */
 @Component
 @Order(Ordered.HIGHEST_PRECEDENCE + 20)
@@ -59,18 +68,31 @@ public class UploadAdmissionFilter extends OncePerRequestFilter {
         }
 
         Long contentLength = parseContentLength(request);
-        if (contentLength != null && contentLength > policy.maximumBytes()) {
-            byte[] body = ("{\"detail\":\"" + policy.overflowCode() + "\"}")
-                    .getBytes(StandardCharsets.UTF_8);
-            response.setStatus(HttpServletResponse.SC_REQUEST_ENTITY_TOO_LARGE);
-            response.setContentType(MediaType.APPLICATION_JSON_VALUE);
-            response.setCharacterEncoding(StandardCharsets.UTF_8.name());
-            response.setContentLength(body.length);
-            response.getOutputStream().write(body);
+        if (contentLength != null) {
+            if (contentLength > policy.maximumBytes()) {
+                writePayloadTooLargeResponse(response, policy.overflowCode());
+                return;
+            }
+            filterChain.doFilter(request, response);
             return;
         }
 
-        filterChain.doFilter(request, response);
+        // 无 Content-Length（如 Transfer-Encoding: chunked）时，包装请求输入流进行流式字节计数拦截
+        HttpServletRequest wrappedRequest = new LimitedBodyHttpServletRequestWrapper(
+                request, policy.maximumBytes(), policy.overflowCode());
+        try {
+            filterChain.doFilter(wrappedRequest, response);
+        } catch (PayloadTooLargeException ex) {
+            writePayloadTooLargeResponse(response, ex.getOverflowCode());
+        } catch (ServletException | RuntimeException | IOException ex) {
+            // 排查 ServletException / MultipartException 等外层异常包装的 PayloadTooLargeException
+            PayloadTooLargeException cause = findPayloadTooLargeException(ex);
+            if (cause != null) {
+                writePayloadTooLargeResponse(response, cause.getOverflowCode());
+                return;
+            }
+            throw ex;
+        }
     }
 
     /**
@@ -127,5 +149,158 @@ public class UploadAdmissionFilter extends OncePerRequestFilter {
             largest = request.getContentLengthLong();
         }
         return largest;
+    }
+
+    /**
+     * 统一输出 HTTP 413 JSON 错误响应；若响应已提交则跳过写入。
+     */
+    private static void writePayloadTooLargeResponse(
+            HttpServletResponse response, String overflowCode) throws IOException {
+        if (response.isCommitted()) {
+            return;
+        }
+        byte[] body = ("{\"detail\":\"" + overflowCode + "\"}")
+                .getBytes(StandardCharsets.UTF_8);
+        response.setStatus(HttpServletResponse.SC_REQUEST_ENTITY_TOO_LARGE);
+        response.setContentType(MediaType.APPLICATION_JSON_VALUE);
+        response.setCharacterEncoding(StandardCharsets.UTF_8.name());
+        response.setContentLength(body.length);
+        response.getOutputStream().write(body);
+    }
+
+    /**
+     * 沿异常 cause 链提取 PayloadTooLargeException（防止循环引用死循环）。
+     */
+    private static PayloadTooLargeException findPayloadTooLargeException(Throwable throwable) {
+        Set<Throwable> visited = Collections.newSetFromMap(new IdentityHashMap<>());
+        Throwable current = throwable;
+        while (current != null && visited.add(current)) {
+            if (current instanceof PayloadTooLargeException payloadTooLarge) {
+                return payloadTooLarge;
+            }
+            current = current.getCause();
+        }
+        return null;
+    }
+
+    /**
+     * 流式读取请求体超过上传体积上限时抛出的异常。
+     */
+    public static final class PayloadTooLargeException extends RuntimeException {
+        private final String overflowCode;
+
+        public PayloadTooLargeException(String overflowCode) {
+            super("Payload too large: " + overflowCode);
+            this.overflowCode = overflowCode;
+        }
+
+        public String getOverflowCode() {
+            return overflowCode;
+        }
+    }
+
+    /**
+     * 包装请求输入流与字符流，在无 Content-Length 场景下对请求体进行实时字节上限控制。
+     */
+    private static final class LimitedBodyHttpServletRequestWrapper extends HttpServletRequestWrapper {
+        private final long maximumBytes;
+        private final String overflowCode;
+        private ServletInputStream limitedInputStream;
+        private BufferedReader limitedReader;
+
+        private LimitedBodyHttpServletRequestWrapper(
+                HttpServletRequest request, long maximumBytes, String overflowCode) {
+            super(request);
+            this.maximumBytes = maximumBytes;
+            this.overflowCode = overflowCode;
+        }
+
+        @Override
+        public ServletInputStream getInputStream() throws IOException {
+            if (limitedInputStream == null) {
+                limitedInputStream = new CountingLimitedServletInputStream(
+                        super.getInputStream(), maximumBytes, overflowCode);
+            }
+            return limitedInputStream;
+        }
+
+        @Override
+        public BufferedReader getReader() throws IOException {
+            if (limitedReader == null) {
+                String encoding = getCharacterEncoding();
+                Charset charset = encoding != null
+                        ? Charset.forName(encoding)
+                        : StandardCharsets.UTF_8;
+                limitedReader = new BufferedReader(new InputStreamReader(getInputStream(), charset));
+            }
+            return limitedReader;
+        }
+    }
+
+    /**
+     * 带字节计数上限的 ServletInputStream 包装器，超过阈值立即抛出 PayloadTooLargeException。
+     */
+    static final class CountingLimitedServletInputStream extends ServletInputStream {
+        private final ServletInputStream delegate;
+        private final long maximumBytes;
+        private final String overflowCode;
+        private long bytesRead = 0L;
+
+        CountingLimitedServletInputStream(
+                ServletInputStream delegate, long maximumBytes, String overflowCode) {
+            this.delegate = delegate;
+            this.maximumBytes = maximumBytes;
+            this.overflowCode = overflowCode;
+        }
+
+        @Override
+        public int read() throws IOException {
+            int value = delegate.read();
+            if (value != -1) {
+                incrementAndCheck(1L);
+            }
+            return value;
+        }
+
+        @Override
+        public int read(byte[] b, int off, int len) throws IOException {
+            int count = delegate.read(b, off, len);
+            if (count > 0) {
+                incrementAndCheck(count);
+            }
+            return count;
+        }
+
+        @Override
+        public int available() throws IOException {
+            return delegate.available();
+        }
+
+        @Override
+        public void close() throws IOException {
+            delegate.close();
+        }
+
+        @Override
+        public boolean isFinished() {
+            return delegate.isFinished();
+        }
+
+        @Override
+        public boolean isReady() {
+            return delegate.isReady();
+        }
+
+        @Override
+        public void setReadListener(ReadListener readListener) {
+            delegate.setReadListener(readListener);
+        }
+
+        private void incrementAndCheck(long delta) {
+            bytesRead += delta;
+            if (bytesRead > maximumBytes) {
+                throw new PayloadTooLargeException(overflowCode);
+            }
+        }
     }
 }

@@ -41,13 +41,6 @@ public class PreferenceService {
     public PreferenceService(
             UserWorkProfileMapper profileMapper,
             UserMemoryMapper memoryMapper,
-            UserMapper userMapper) {
-        this(profileMapper, memoryMapper, userMapper, Clock.systemUTC());
-    }
-
-    PreferenceService(
-            UserWorkProfileMapper profileMapper,
-            UserMemoryMapper memoryMapper,
             UserMapper userMapper,
             Clock clock) {
         this.profileMapper = profileMapper;

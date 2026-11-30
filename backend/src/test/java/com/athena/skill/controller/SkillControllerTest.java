@@ -34,24 +34,28 @@ import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import com.athena.skill.service.PersonalSkillService;
 import com.athena.skill.service.SkillService;
 
 class SkillControllerTest {
 
     private SkillService skillService;
+    private PersonalSkillService personalSkillService;
     private MockMvc mvc;
     private final Instant now = Instant.parse("2026-06-01T00:00:00Z");
 
     @BeforeEach
     void setUp() {
         skillService = mock(SkillService.class);
+        personalSkillService = mock(PersonalSkillService.class);
         ObjectMapper mapper = new ObjectMapper();
         mapper.findAndRegisterModules();
         mapper.setPropertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE);
         mapper.disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
 
         mvc =
-                MockMvcBuilders.standaloneSetup(new SkillController(skillService))
+                MockMvcBuilders.standaloneSetup(
+                                new SkillController(skillService, personalSkillService))
                         .setControllerAdvice(new GlobalExceptionHandler())
                         .setMessageConverters(new MappingJackson2HttpMessageConverter(mapper))
                         .build();
@@ -102,7 +106,7 @@ class SkillControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items[0].slug").value("weekly-report"));
 
-        when(skillService.parsePersonalDocument(eq("note.md"), any()))
+        when(personalSkillService.parsePersonalDocument(eq("note.md"), any()))
                 .thenReturn(new SkillMarkdownParseResponse("笔记", "整理笔记", "# 正文"));
         MockMultipartFile mdFile =
                 new MockMultipartFile("file", "note.md", "text/markdown", "# 正文".getBytes());
@@ -134,7 +138,7 @@ class SkillControllerTest {
                         false,
                         null,
                         List.of());
-        when(skillService.createPersonal(any(), any(), eq("idem-1"))).thenReturn(details);
+        when(personalSkillService.createPersonal(any(), any(), eq("idem-1"))).thenReturn(details);
 
         mvc.perform(
                         post("/api/v1/me/skills")
@@ -150,7 +154,7 @@ class SkillControllerTest {
                                 .param("expected_revision", "1")
                                 .requestAttr(AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR, userAuth))
                 .andExpect(status().isNoContent());
-        verify(skillService).deletePersonal(any(), eq("skill_p1"), eq(1));
+        verify(personalSkillService).deletePersonal(any(), eq("skill_p1"), eq(1));
     }
 
     @Test

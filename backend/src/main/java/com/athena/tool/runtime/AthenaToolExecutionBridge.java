@@ -4,6 +4,7 @@ import com.athena.access.model.AccessModels.ResourceAccessTarget;
 import com.athena.access.service.AccessPolicyService;
 import com.athena.access.model.ResourceType;
 import com.athena.access.model.VisibilityScope;
+import com.athena.config.JacksonConfig;
 import com.athena.mcp.model.McpModels;
 import com.athena.mcp.model.McpModels.McpServerConfig;
 import com.athena.mcp.entity.McpServerEntity;
@@ -30,6 +31,7 @@ import com.athena.subagent.model.SubagentModels;
 import com.athena.subagent.service.SubagentService;
 import com.athena.tool.runtime.BuiltinToolExecutor.BuiltinExecutionContext;
 import com.athena.tool.runtime.BuiltinToolExecutor.BuiltinToolOutcome;
+import com.athena.tool.model.ToolModels;
 import com.athena.tool.model.ToolModels.FormattedToolArgument;
 import com.athena.web.DomainException;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -55,7 +57,7 @@ import com.athena.tool.service.ToolApprovalFormatter;
 @Primary
 public class AthenaToolExecutionBridge implements ToolExecutionBridge {
 
-    private static final ObjectMapper JSON_MAPPER = new ObjectMapper();
+    private static final ObjectMapper JSON_MAPPER = JacksonConfig.sharedJsonMapper();
     private static final Duration DEFAULT_MCP_TIMEOUT = Duration.ofSeconds(30);
 
     private final BuiltinToolExecutor builtinToolExecutor;
@@ -410,7 +412,7 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
         SkillVersionEntity version = skillService.getVersionEntity(skill.getCurrentVersionId());
         String guide = skillScriptExecutor.loadSkillGuide(skill, version);
         Map<String, Object> outcome = new LinkedHashMap<>();
-        outcome.put("status", "succeeded");
+        outcome.put("status", "ok");
         outcome.put("skill_id", skill.getId());
         outcome.put("slug", skill.getSlug());
         outcome.put("summary", "已加载技能指南: " + skill.getSlug());
@@ -428,7 +430,7 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
         try {
             String content = skillScriptExecutor.readSkillResource(skill, version, path);
             Map<String, Object> outcome = new LinkedHashMap<>();
-            outcome.put("status", "succeeded");
+            outcome.put("status", "ok");
             outcome.put("skill_id", skill.getId());
             outcome.put("path", path);
             outcome.put("summary", "已读取技能资源: " + path);
@@ -474,7 +476,7 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
                                 : execOutcome.outputText());
             }
             Map<String, Object> outcome = new LinkedHashMap<>();
-            outcome.put("status", "succeeded");
+            outcome.put("status", "ok");
             outcome.put("execution_id", execOutcome.executionId());
             outcome.put("skill_id", skill.getId());
             outcome.put("script_path", scriptPath);
@@ -573,7 +575,7 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
 
             String textOutput = extractMcpTextOutput(resultNode);
             Map<String, Object> outcomeData = new LinkedHashMap<>();
-            outcomeData.put("status", "succeeded");
+            outcomeData.put("status", "ok");
             outcomeData.put("text", textOutput);
             if (resultNode != null && resultNode.has("structuredContent")
                     && resultNode.get("structuredContent").isObject()) {
@@ -582,7 +584,7 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
                         JSON_MAPPER.convertValue(
                                 resultNode.get("structuredContent"), new TypeReference<>() {}));
             }
-            Map<String, String> resultLabels = toStringMap(tool.getResultLabelsJson());
+            Map<String, String> resultLabels = ToolModels.toStringMap(tool.getResultLabelsJson());
             List<FormattedToolArgument> formattedResults =
                     approvalFormatter.projectWhitelistedResults(outcomeData, resultLabels);
             outcomeData.put("formatted_results", formattedResults);
@@ -715,7 +717,7 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
                 outputText = outcome.message();
             }
             Map<String, Object> map = new LinkedHashMap<>();
-            map.put("status", "succeeded");
+            map.put("status", "ok");
             map.put("code", outcome.code());
             map.put("summary", outcome.message());
             map.put("data", outcome.data());
@@ -767,18 +769,5 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
             }
         }
         return resultNode.toString();
-    }
-
-    private static Map<String, String> toStringMap(Map<String, Object> raw) {
-        if (raw == null || raw.isEmpty()) {
-            return Map.of();
-        }
-        Map<String, String> result = new LinkedHashMap<>();
-        for (Map.Entry<String, Object> entry : raw.entrySet()) {
-            if (entry.getValue() instanceof String s) {
-                result.put(entry.getKey(), s);
-            }
-        }
-        return result;
     }
 }

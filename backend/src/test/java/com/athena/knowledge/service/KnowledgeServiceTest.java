@@ -65,6 +65,7 @@ class KnowledgeServiceTest {
     private ObjectStorageService objectStorageService;
     private RemoteEmbeddingClient embeddingClient;
     private KnowledgeService service;
+    private KnowledgeSearchService searchService;
 
     @BeforeEach
     void setUp() {
@@ -88,22 +89,20 @@ class KnowledgeServiceTest {
         service =
                 new KnowledgeService(
                         baseMapper,
-                        sourceMapper,
-                        documentMapper,
-                        versionMapper,
-                        chunkMapper,
                         jobMapper,
-                        requestMapper,
                         projectKnowledgeMapper,
                         accessPolicyService,
                         projectService,
-                        objectStorageService,
-                        new DocumentParserService(),
+                        Clock.fixed(Instant.parse("2026-01-01T00:00:00Z"), ZoneOffset.UTC));
+        searchService =
+                new KnowledgeSearchService(
+                        service,
+                        baseMapper,
+                        chunkMapper,
                         new ChineseTokenizer(),
                         embeddingClient,
                         new TokenCounter(),
-                        0.35,
-                        Clock.fixed(Instant.parse("2026-01-01T00:00:00Z"), ZoneOffset.UTC));
+                        0.35);
     }
 
     @Test
@@ -169,7 +168,7 @@ class KnowledgeServiceTest {
                 .thenReturn(List.of("chk_1", "chk_2"));
 
         SearchResult result =
-                service.search("usr_1", List.of("kb_1"), "差旅住宿标准", 5, 2000, true);
+                searchService.search("usr_1", List.of("kb_1"), "差旅住宿标准", 5, 2000, true);
         assertEquals(List.of("keyword", "semantic"), result.channels());
         assertEquals(1, result.hits().size());
         assertTrue(result.hits().get(0).text().contains("800 元"));
@@ -210,7 +209,7 @@ class KnowledgeServiceTest {
         // 显式传 [] 返回 Optional.empty()
         assertEquals(
                 Optional.empty(),
-                service.resolveSearchableBaseIds("usr_1", null, List.of()));
+                searchService.resolveSearchableBaseIds("usr_1", null, List.of()));
 
         // 未显式指定（null）时自动聚合可读的部门库与公司库
         KnowledgeBaseEntity deptKb = new KnowledgeBaseEntity();
@@ -243,7 +242,7 @@ class KnowledgeServiceTest {
                                         "dept_1")));
 
         Optional<List<String>> resolved =
-                service.resolveSearchableBaseIds("usr_1", null, null);
+                searchService.resolveSearchableBaseIds("usr_1", null, null);
         assertTrue(resolved.isPresent());
         // 部门库优先于公司库
         assertEquals(List.of("kb_dept", "kb_comp"), resolved.get());

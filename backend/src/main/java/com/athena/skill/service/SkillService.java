@@ -10,6 +10,7 @@ import com.athena.access.service.AccessPolicyService;
 import com.athena.access.model.ResourceType;
 import com.athena.access.model.VisibilityScope;
 import com.athena.common.Ids;
+import com.athena.config.JacksonConfig;
 import com.athena.security.model.AuthContext;
 import com.athena.security.model.UserRole;
 import com.athena.skill.model.SkillModels.AdminSkillMarkdownCreateRequest;
@@ -20,9 +21,6 @@ import com.athena.skill.model.SkillModels.SkillDraft;
 import com.athena.skill.model.SkillModels.SkillExecutionResponse;
 import com.athena.skill.model.SkillModels.SkillListResponse;
 import com.athena.skill.model.SkillModels.SkillMarkdownParseResponse;
-import com.athena.skill.model.SkillModels.SkillPersonalCreateRequest;
-import com.athena.skill.model.SkillModels.SkillPersonalToggleRequest;
-import com.athena.skill.model.SkillModels.SkillPersonalVersionRequest;
 import com.athena.skill.model.SkillModels.SkillSummaryResponse;
 import com.athena.skill.model.SkillModels.SkillVersionListResponse;
 import com.athena.skill.model.SkillModels.SkillVersionResponse;
@@ -62,7 +60,7 @@ import com.athena.skill.runtime.SkillPackageService;
 @Service
 public class SkillService {
 
-    private static final ObjectMapper JSON_MAPPER = new ObjectMapper();
+    private static final ObjectMapper JSON_MAPPER = JacksonConfig.sharedJsonMapper();
     private static final int MAX_VERSION_PAGE_SIZE = 100;
 
     private final SkillMapper skillMapper;
@@ -131,223 +129,7 @@ public class SkillService {
     }
 
     // =========================================================================
-    // 2. 个人 Markdown Skills（/api/v1/me/skills）
-    // =========================================================================
-
-    public SkillListResponse listPersonal(AuthContext actor) {
-        List<SkillEntity> rows =
-                skillMapper.selectList(
-                        new LambdaQueryWrapper<SkillEntity>()
-                                .eq(SkillEntity::getScope, SkillModels.SCOPE_PERSONAL)
-                                .eq(SkillEntity::getOwnerId, actor.user().id())
-                                .isNull(SkillEntity::getDeletedAt)
-                                .orderByDesc(SkillEntity::getUpdatedAt)
-                                .orderByAsc(SkillEntity::getId));
-        return new SkillListResponse(buildSummaries(rows));
-    }
-
-    public SkillMarkdownParseResponse parsePersonalDocument(String filename, byte[] rawBytes) {
-        SkillDraft draft = markdownParser.parseUploadedMarkdown(filename, rawBytes);
-        return new SkillMarkdownParseResponse(draft.name(), draft.description(), draft.guide());
-    }
-
-    @Transactional
-    public SkillAdminDetailsResponse createPersonal(
-            AuthContext actor, SkillPersonalCreateRequest req, String idempotencyKey) {
-        String userId = actor.user().id();
-        String normKey = requireIdempotencyKey(idempotencyKey);
-        SkillDraft draft = markdownParser.validateContent(req.name(), req.description(), req.guide());
-        String fingerprint =
-                computeFingerprint(
-                        Map.of(
-                                "op",
-                                "personal_create",
-                                "name",
-                                draft.name(),
-                                "description",
-                                draft.description(),
-                                "guide",
-                                draft.guide()));
-
-        // 幂等重放检查
-        SkillVersionEntity existingOp =
-                findIdempotentVersion(userId, "personal_create", normKey, fingerprint);
-        if (existingOp != null) {
-            return buildAdminDetails(requirePersonalSkill(userId, existingOp.getSkillId()));
-        }
-
-        Instant now = Instant.now();
-        String skillId = Ids.newId("skill");
-        String slug = buildGeneratedSlug(draft.name(), skillId);
-        String versionId = Ids.newId("skillver");
-        String guideSha256 =
-                MarkdownSkillParser.sha256Hex(draft.guide().getBytes(StandardCharsets.UTF_8));
-        Map<String, Object> manifest =
-                markdownParser.buildMarkdownManifest(slug, draft, guideSha256);
-
-        SkillEntity skill = new SkillEntity();
-        skill.setId(skillId);
-        skill.setSlug(slug);
-        skill.setScope(SkillModels.SCOPE_PERSONAL);
-        skill.setOwnerId(userId);
-        skill.setOwnerDepartmentId(null);
-        skill.setDeletedAt(null);
-        skill.setCurrentVersionId(null);
-        skill.setEnabled(true);
-        skill.setScriptRequiresApproval(false);
-        skill.setFormat(SkillModels.FORMAT_MARKDOWN);
-        skill.setFeatured(false);
-        skill.setStarterPrompt(null);
-        skill.setRevision(1);
-        skill.setCreatedBy(userId);
-        skill.setCreatedAt(now);
-        skill.setUpdatedAt(now);
-        skillMapper.insert(skill);
-
-        SkillVersionEntity version =
-                insertMarkdownVersion(
-                        versionId,
-                        skillId,
-                        1,
-                        "v1",
-                        draft,
-                        manifest,
-                        guideSha256,
-                        userId,
-                        "personal_create",
-                        normKey,
-                        fingerprint,
-                        null,
-                        now);
-
-        skill.setCurrentVersionId(version.getId());
-        skillMapper.updateById(skill);
-        return SkillAdminDetailsResponse.from(skill, version, List.of(), List.of(version));
-    }
-
-    public SkillAdminDetailsResponse getPersonal(AuthContext actor, String skillId) {
-        SkillEntity skill = requirePersonalSkill(actor.user().id(), skillId);
-        return buildAdminDetails(skill);
-    }
-
-    @Transactional
-    public SkillAdminDetailsResponse publishPersonalVersion(
-            AuthContext actor,
-            String skillId,
-            SkillPersonalVersionRequest req,
-            String idempotencyKey) {
-        String userId = actor.user().id();
-        String normKey = requireIdempotencyKey(idempotencyKey);
-        SkillDraft draft = markdownParser.validateContent(req.name(), req.description(), req.guide());
-        String fingerprint =
-                computeFingerprint(
-                        Map.of(
-                                "op",
-                                "personal_publish",
-                                "skill_id",
-                                skillId,
-                                "name",
-                                draft.name(),
-                                "description",
-                                draft.description(),
-                                "guide",
-                                draft.guide()));
-
-        SkillVersionEntity existingOp =
-                findIdempotentVersion(userId, "personal_publish", normKey, fingerprint);
-        if (existingOp != null) {
-            return buildAdminDetails(requirePersonalSkill(userId, existingOp.getSkillId()));
-        }
-
-        // 加行锁并核对个人归属与乐观锁版本号
-        SkillEntity skill = lockSkillForUpdate(skillId);
-        if (skill == null
-                || skill.getDeletedAt() != null
-                || !SkillModels.SCOPE_PERSONAL.equals(skill.getScope())
-                || !userId.equals(skill.getOwnerId())) {
-            throw new DomainException(HttpStatus.NOT_FOUND, "skill_not_found");
-        }
-        if (!Objects.equals(skill.getRevision(), req.expectedRevision())) {
-            throw new DomainException(HttpStatus.CONFLICT, "skill_revision_conflict");
-        }
-
-        int nextOrdinal = versionMapper.selectMaxOrdinal(skillId) + 1;
-        Instant now = Instant.now();
-        String versionId = Ids.newId("skillver");
-        String guideSha256 =
-                MarkdownSkillParser.sha256Hex(draft.guide().getBytes(StandardCharsets.UTF_8));
-        Map<String, Object> manifest =
-                markdownParser.buildMarkdownManifest(skill.getSlug(), draft, guideSha256);
-
-        insertMarkdownVersion(
-                versionId,
-                skillId,
-                nextOrdinal,
-                "v" + nextOrdinal,
-                draft,
-                manifest,
-                guideSha256,
-                userId,
-                "personal_publish",
-                normKey,
-                fingerprint,
-                skillId,
-                now);
-
-        skill.setCurrentVersionId(versionId);
-        skill.setRevision(skill.getRevision() + 1);
-        skill.setUpdatedAt(now);
-        skillMapper.updateById(skill);
-        return buildAdminDetails(skill);
-    }
-
-    @Transactional
-    public SkillAdminDetailsResponse togglePersonal(
-            AuthContext actor, String skillId, SkillPersonalToggleRequest req) {
-        String userId = actor.user().id();
-        SkillEntity skill = lockSkillForUpdate(skillId);
-        if (skill == null
-                || skill.getDeletedAt() != null
-                || !SkillModels.SCOPE_PERSONAL.equals(skill.getScope())
-                || !userId.equals(skill.getOwnerId())) {
-            throw new DomainException(HttpStatus.NOT_FOUND, "skill_not_found");
-        }
-        if (!Objects.equals(skill.getRevision(), req.expectedRevision())) {
-            throw new DomainException(HttpStatus.CONFLICT, "skill_revision_conflict");
-        }
-        skill.setEnabled(Boolean.TRUE.equals(req.enabled()));
-        skill.setRevision(skill.getRevision() + 1);
-        skill.setUpdatedAt(Instant.now());
-        skillMapper.updateById(skill);
-        return buildAdminDetails(skill);
-    }
-
-    @Transactional
-    public void deletePersonal(AuthContext actor, String skillId, int expectedRevision) {
-        if (expectedRevision < 1) {
-            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "skill_revision_invalid");
-        }
-        String userId = actor.user().id();
-        SkillEntity skill = lockSkillForUpdate(skillId);
-        if (skill == null
-                || skill.getDeletedAt() != null
-                || !SkillModels.SCOPE_PERSONAL.equals(skill.getScope())
-                || !userId.equals(skill.getOwnerId())) {
-            throw new DomainException(HttpStatus.NOT_FOUND, "skill_not_found");
-        }
-        if (!Objects.equals(skill.getRevision(), expectedRevision)) {
-            throw new DomainException(HttpStatus.CONFLICT, "skill_revision_conflict");
-        }
-        Instant now = Instant.now();
-        skill.setEnabled(false);
-        skill.setDeletedAt(now);
-        skill.setRevision(skill.getRevision() + 1);
-        skill.setUpdatedAt(now);
-        skillMapper.updateById(skill);
-    }
-
-    // =========================================================================
-    // 3. 管理端 Skills（/api/v1/admin/skills）
+    // 2. 管理端 Skills（/api/v1/admin/skills）（个人技能已拆分至 PersonalSkillService）
     // =========================================================================
 
     public SkillListResponse listAdmin(AuthContext actor) {
@@ -382,7 +164,12 @@ public class SkillService {
     public SkillMarkdownParseResponse parseAdminMarkdown(
             AuthContext actor, String filename, byte[] rawBytes) {
         requireAdminOrDeptAdmin(actor);
-        return parsePersonalDocument(filename, rawBytes);
+        return parseMarkdownDocument(filename, rawBytes);
+    }
+
+    SkillMarkdownParseResponse parseMarkdownDocument(String filename, byte[] rawBytes) {
+        SkillDraft draft = markdownParser.parseUploadedMarkdown(filename, rawBytes);
+        return new SkillMarkdownParseResponse(draft.name(), draft.description(), draft.guide());
     }
 
     @Transactional
@@ -926,7 +713,7 @@ public class SkillService {
         }
     }
 
-    private SkillEntity requirePersonalSkill(String userId, String skillId) {
+    SkillEntity requirePersonalSkill(String userId, String skillId) {
         SkillEntity skill = skillMapper.selectById(skillId);
         if (skill == null
                 || skill.getDeletedAt() != null
@@ -959,7 +746,7 @@ public class SkillService {
         return skill;
     }
 
-    private SkillEntity lockSkillForUpdate(String skillId) {
+    SkillEntity lockSkillForUpdate(String skillId) {
         SkillEntity locked = skillMapper.selectByIdForUpdate(skillId);
         return locked != null ? locked : skillMapper.selectById(skillId);
     }
@@ -1021,7 +808,7 @@ public class SkillService {
                 skill.getOwnerDepartmentId());
     }
 
-    private List<SkillSummaryResponse> buildSummaries(List<SkillEntity> skills) {
+    List<SkillSummaryResponse> buildSummaries(List<SkillEntity> skills) {
         if (skills.isEmpty()) {
             return List.of();
         }
@@ -1040,7 +827,7 @@ public class SkillService {
         return result;
     }
 
-    private SkillAdminDetailsResponse buildAdminDetails(SkillEntity skill) {
+    SkillAdminDetailsResponse buildAdminDetails(SkillEntity skill) {
         List<SkillVersionEntity> versions =
                 versionMapper.selectList(
                         new LambdaQueryWrapper<SkillVersionEntity>()
@@ -1056,7 +843,7 @@ public class SkillService {
         return SkillAdminDetailsResponse.from(skill, current, grants, versions);
     }
 
-    private SkillVersionEntity insertMarkdownVersion(
+    SkillVersionEntity insertMarkdownVersion(
             String versionId,
             String skillId,
             int ordinal,
@@ -1125,7 +912,7 @@ public class SkillService {
         return version;
     }
 
-    private SkillVersionEntity findIdempotentVersion(
+    SkillVersionEntity findIdempotentVersion(
             String userId, String operation, String key, String fingerprint) {
         SkillVersionEntity existing =
                 versionMapper.selectOne(
@@ -1142,14 +929,14 @@ public class SkillService {
         return existing;
     }
 
-    private static String requireIdempotencyKey(String key) {
+    static String requireIdempotencyKey(String key) {
         if (key == null || key.isBlank() || key.trim().length() > 128) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "idempotency_key_invalid");
         }
         return key.trim();
     }
 
-    private static String buildGeneratedSlug(String name, String skillId) {
+    static String buildGeneratedSlug(String name, String skillId) {
         String ascii =
                 name.toLowerCase(Locale.ROOT)
                         .replaceAll("[^a-z0-9]+", "-")
@@ -1179,7 +966,7 @@ public class SkillService {
         return check;
     }
 
-    private static String computeFingerprint(Map<String, String> payload) {
+    static String computeFingerprint(Map<String, String> payload) {
         try {
             List<String> keys = new ArrayList<>(payload.keySet());
             keys.sort(Comparator.naturalOrder());

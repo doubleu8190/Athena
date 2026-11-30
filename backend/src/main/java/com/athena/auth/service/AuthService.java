@@ -80,29 +80,6 @@ public class AuthService implements Authenticator {
             LoginRateLimiter rateLimiter,
             Argon2PasswordHasher passwordHasher,
             AthenaProperties properties,
-            TransactionTemplate transactionTemplate) {
-        this(
-                userMapper,
-                authSessionMapper,
-                orgService,
-                feishuClient,
-                oauthStateStore,
-                rateLimiter,
-                passwordHasher,
-                properties,
-                transactionTemplate,
-                Clock.systemUTC());
-    }
-
-    AuthService(
-            UserMapper userMapper,
-            AuthSessionMapper authSessionMapper,
-            OrgService orgService,
-            FeishuClient feishuClient,
-            OAuthStateStore oauthStateStore,
-            LoginRateLimiter rateLimiter,
-            Argon2PasswordHasher passwordHasher,
-            AthenaProperties properties,
             TransactionTemplate transactionTemplate,
             Clock clock) {
         this.userMapper = userMapper;

@@ -28,6 +28,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import com.athena.run.service.RunService;
+import com.athena.run.service.RunStreamService;
 
 /**
  * 异步 Run 生命周期、工具审批与 SSE 流式订阅 HTTP 控制器（共 11 个端点）。
@@ -37,9 +38,11 @@ import com.athena.run.service.RunService;
 public class RunController {
 
     private final RunService runService;
+    private final RunStreamService runStreamService;
 
-    public RunController(RunService runService) {
+    public RunController(RunService runService, RunStreamService runStreamService) {
         this.runService = runService;
+        this.runStreamService = runStreamService;
     }
 
     @PostMapping("")
@@ -158,7 +161,7 @@ public class RunController {
             @RequestHeader(value = "Last-Event-ID", required = false) String lastEventId) {
         AuthContext ctx = requireAuth(request);
         long resolvedAfterSeq = resolveAfterSeq(afterSeq, lastEventId);
-        SseEmitter emitter = runService.streamRun(sessionId, ctx.user().id(), runId, resolvedAfterSeq);
+        SseEmitter emitter = runStreamService.streamRun(sessionId, ctx.user().id(), runId, resolvedAfterSeq);
         HttpHeaders headers = new HttpHeaders();
         headers.setCacheControl("no-cache, no-transform");
         headers.set("X-Accel-Buffering", "no");

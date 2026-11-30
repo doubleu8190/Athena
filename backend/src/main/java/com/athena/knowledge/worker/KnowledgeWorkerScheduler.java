@@ -2,6 +2,7 @@ package com.athena.knowledge.worker;
 
 import com.athena.common.Ids;
 import com.athena.config.AthenaProperties;
+import com.athena.config.JacksonConfig;
 import com.athena.config.AthenaProperties.KnowledgeWorkerProperties;
 import com.athena.knowledge.model.KnowledgeModels.DocumentState;
 import com.athena.knowledge.model.KnowledgeModels.ParsedDocument;
@@ -57,7 +58,7 @@ import com.athena.knowledge.pipeline.TextChunker;
 public class KnowledgeWorkerScheduler {
 
     private static final Logger log = LoggerFactory.getLogger(KnowledgeWorkerScheduler.class);
-    private static final ObjectMapper JSON_MAPPER = new ObjectMapper();
+    private static final ObjectMapper JSON_MAPPER = JacksonConfig.sharedJsonMapper();
     private static final int LEASE_SECONDS = 120;
     private static final int HEARTBEAT_SECONDS = 20;
     private static final int MAX_ATTEMPTS = 3;

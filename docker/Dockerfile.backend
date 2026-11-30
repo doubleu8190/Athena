@@ -1,0 +1,48 @@
+# ==============================================================================
+# Athena (Java) 后端多阶段构建 Dockerfile (athena-backend:latest)
+# ==============================================================================
+# 阶段 1：maven:3.9-eclipse-temurin-21 编译打包 Spring Boot Fat JAR
+# 阶段 2：eclipse-temurin:21-jre 精简运行时（安装 python3 与 curl 供 Skill 执行与探活）
+# ==============================================================================
+
+FROM maven:3.9-eclipse-temurin-21 AS builder
+
+WORKDIR /build
+
+# 优先拷贝 pom.xml 并预拉取 Maven 依赖，充分利用 Docker 层缓存
+COPY backend/pom.xml ./pom.xml
+RUN --mount=type=cache,target=/root/.m2 \
+    mvn -B -q dependency:go-offline
+
+# 拷贝后端源码与资源文件，编译打包可执行 JAR（跳过测试以加速镜像构建）
+COPY backend/src ./src
+RUN --mount=type=cache,target=/root/.m2 \
+    mvn -B -q package -DskipTests && \
+    cp target/athena-backend-*.jar /build/app.jar
+
+# ------------------------------------------------------------------------------
+# 阶段二：Java 21 JRE 运行时镜像
+# ------------------------------------------------------------------------------
+FROM eclipse-temurin:21-jre
+
+WORKDIR /app
+
+# 安装 python3（供 Skill 脚本沙箱执行与测试 Mock MCP Server）及 curl（供容器健康探活）
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends \
+        python3 \
+        curl \
+        ca-certificates; \
+    rm -rf /var/lib/apt/lists/*
+
+# 拷贝编译产物 Fat JAR 与容器入口脚本
+COPY --from=builder /build/app.jar /app/app.jar
+COPY docker/entrypoint.sh /app/entrypoint.sh
+RUN chmod +x /app/entrypoint.sh
+
+# 暴露 Spring Boot HTTP 服务端口
+EXPOSE 8000
+
+ENTRYPOINT ["/app/entrypoint.sh"]
+CMD ["api"]

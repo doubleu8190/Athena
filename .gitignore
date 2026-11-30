@@ -1,0 +1,35 @@
+.DS_Store
+# Java / Maven
+backend/target/
+*.jar
+*.war
+*.ear
+*.class
+.mvn/
+.idea/
+*.iml
+
+# Frontend / Node
+node_modules/
+frontend/dist/
+frontend/playwright-report/
+frontend/test-results/
+
+# Python (MCP test servers / helper scripts)
+__pycache__/
+*.py[cod]
+.venv/
+
+# Env & Secrets
+.env
+.env.*
+!.env.example
+!.env.*.example
+!docker/test.env.example
+docker/test.env
+docker/test.env.tmp
+var/
+data/
+secrets/
+.agents/
+AGENTS.md

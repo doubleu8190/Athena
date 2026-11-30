@@ -1,0 +1,97 @@
+package com.athena.knowledge.entity;
+
+import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableId;
+import com.baomidou.mybatisplus.annotation.TableName;
+import java.time.Instant;
+
+/**
+ * 知识库目录实体（映射 knowledge_bases 表，支持 company / department / personal 三层可见性）。
+ */
+@TableName("knowledge_bases")
+public class KnowledgeBaseEntity {
+
+    @TableId(type = IdType.INPUT)
+    private String id;
+
+    private String ownerId;
+    private String name;
+    private String description;
+    private String visibilityScope;
+    private String ownerDepartmentId;
+    private Instant createdAt;
+    private Instant updatedAt;
+    private Instant deletedTime;
+
+    public String getId() {
+        return id;
+    }
+
+    public void setId(String id) {
+        this.id = id;
+    }
+
+    public String getOwnerId() {
+        return ownerId;
+    }
+
+    public void setOwnerId(String ownerId) {
+        this.ownerId = ownerId;
+    }
+
+    public String getName() {
+        return name;
+    }
+
+    public void setName(String name) {
+        this.name = name;
+    }
+
+    public String getDescription() {
+        return description;
+    }
+
+    public void setDescription(String description) {
+        this.description = description;
+    }
+
+    public String getVisibilityScope() {
+        return visibilityScope;
+    }
+
+    public void setVisibilityScope(String visibilityScope) {
+        this.visibilityScope = visibilityScope;
+    }
+
+    public String getOwnerDepartmentId() {
+        return ownerDepartmentId;
+    }
+
+    public void setOwnerDepartmentId(String ownerDepartmentId) {
+        this.ownerDepartmentId = ownerDepartmentId;
+    }
+
+    public Instant getCreatedAt() {
+        return createdAt;
+    }
+
+    public void setCreatedAt(Instant createdAt) {
+        this.createdAt = createdAt;
+    }
+
+    public Instant getUpdatedAt() {
+        return updatedAt;
+    }
+
+    public void setUpdatedAt(Instant updatedAt) {
+        this.updatedAt = updatedAt;
+    }
+
+    public Instant getDeletedTime() {
+        return deletedTime;
+    }
+
+    public void setDeletedTime(Instant deletedTime) {
+        this.deletedTime = deletedTime;
+    }
+}

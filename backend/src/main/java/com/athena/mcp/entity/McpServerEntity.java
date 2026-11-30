@@ -1,0 +1,165 @@
+package com.athena.mcp.entity;
+
+import com.athena.config.typehandler.JsonbMapTypeHandler;
+import com.baomidou.mybatisplus.annotation.TableField;
+import com.baomidou.mybatisplus.annotation.TableId;
+import com.baomidou.mybatisplus.annotation.TableName;
+import java.time.Instant;
+import java.util.Map;
+
+/**
+ * MCP Server 持久化实体（对应 mcp_servers 表）。
+ */
+@TableName(value = "mcp_servers", autoResultMap = true)
+public class McpServerEntity {
+
+    @TableId
+    private String id;
+
+    private String name;
+    private String transport;
+
+    @TableField(typeHandler = JsonbMapTypeHandler.class)
+    private Map<String, Object> configJson;
+
+    private byte[] secretsCiphertext;
+    private byte[] secretsNonce;
+    private Integer keyVersion;
+    private Integer configVersion;
+    private Boolean enabled;
+    private String visibilityScope;
+    private String ownerDepartmentId;
+    private String createdBy;
+    private Instant deletedAt;
+    private Instant createdAt;
+    private Instant updatedAt;
+    private Instant toolsDiscoveredAt;
+
+    public String getId() {
+        return id;
+    }
+
+    public void setId(String id) {
+        this.id = id;
+    }
+
+    public String getName() {
+        return name;
+    }
+
+    public void setName(String name) {
+        this.name = name;
+    }
+
+    public String getTransport() {
+        return transport;
+    }
+
+    public void setTransport(String transport) {
+        this.transport = transport;
+    }
+
+    public Map<String, Object> getConfigJson() {
+        return configJson;
+    }
+
+    public void setConfigJson(Map<String, Object> configJson) {
+        this.configJson = configJson;
+    }
+
+    public byte[] getSecretsCiphertext() {
+        return secretsCiphertext;
+    }
+
+    public void setSecretsCiphertext(byte[] secretsCiphertext) {
+        this.secretsCiphertext = secretsCiphertext;
+    }
+
+    public byte[] getSecretsNonce() {
+        return secretsNonce;
+    }
+
+    public void setSecretsNonce(byte[] secretsNonce) {
+        this.secretsNonce = secretsNonce;
+    }
+
+    public Integer getKeyVersion() {
+        return keyVersion;
+    }
+
+    public void setKeyVersion(Integer keyVersion) {
+        this.keyVersion = keyVersion;
+    }
+
+    public Integer getConfigVersion() {
+        return configVersion;
+    }
+
+    public void setConfigVersion(Integer configVersion) {
+        this.configVersion = configVersion;
+    }
+
+    public Boolean getEnabled() {
+        return enabled;
+    }
+
+    public void setEnabled(Boolean enabled) {
+        this.enabled = enabled;
+    }
+
+    public String getVisibilityScope() {
+        return visibilityScope;
+    }
+
+    public void setVisibilityScope(String visibilityScope) {
+        this.visibilityScope = visibilityScope;
+    }
+
+    public String getOwnerDepartmentId() {
+        return ownerDepartmentId;
+    }
+
+    public void setOwnerDepartmentId(String ownerDepartmentId) {
+        this.ownerDepartmentId = ownerDepartmentId;
+    }
+
+    public String getCreatedBy() {
+        return createdBy;
+    }
+
+    public void setCreatedBy(String createdBy) {
+        this.createdBy = createdBy;
+    }
+
+    public Instant getDeletedAt() {
+        return deletedAt;
+    }
+
+    public void setDeletedAt(Instant deletedAt) {
+        this.deletedAt = deletedAt;
+    }
+
+    public Instant getCreatedAt() {
+        return createdAt;
+    }
+
+    public void setCreatedAt(Instant createdAt) {
+        this.createdAt = createdAt;
+    }
+
+    public Instant getUpdatedAt() {
+        return updatedAt;
+    }
+
+    public void setUpdatedAt(Instant updatedAt) {
+        this.updatedAt = updatedAt;
+    }
+
+    public Instant getToolsDiscoveredAt() {
+        return toolsDiscoveredAt;
+    }
+
+    public void setToolsDiscoveredAt(Instant toolsDiscoveredAt) {
+        this.toolsDiscoveredAt = toolsDiscoveredAt;
+    }
+}

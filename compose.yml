@@ -1,0 +1,129 @@
+# ==============================================================================
+# Athena (Java) 生产环境容器编排配置 (Docker Compose)
+# ------------------------------------------------------------------------------
+# 业务范围：编排 Athena 前端 Nginx 与一体化后端容器（Web API + Flyway + RunWorker + KnowledgeWorker）。
+# 外部依赖（PostgreSQL + pgvector、Redis、MinIO、远程 Embedding）由外部基础设施提供。
+# ==============================================================================
+
+name: athena
+
+services:
+  # ============================================================================
+  # 1. 前端静态托管与反向代理服务 (Frontend & Gateway)
+  # ============================================================================
+  frontend:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.frontend
+    image: athena-frontend:latest
+    container_name: athena-frontend
+    ports:
+      # 对外暴露 Web 统一访问端口，默认 80 端口，可通过宿主机环境变量 PORT 覆盖
+      - "${PORT:-80}:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - athena-network
+
+  # ============================================================================
+  # 2. 后端一体化服务 (Spring Boot API + Flyway + RunWorker + KnowledgeWorker)
+  # ============================================================================
+  backend:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.backend
+    image: athena-backend:latest
+    container_name: athena-backend
+    command: ["api"]
+    expose:
+      - "8000"
+    extra_hosts:
+      # Linux Docker 宿主机网络穿透，支持通过 host.docker.internal 访问宿主机服务
+      - "host.docker.internal:host-gateway"
+    environment:
+      # 核心数据库连接：支持 postgresql+asyncpg:// 或 postgresql://，由 AthenaEnvironmentPostProcessor 自动转为 JDBC
+      ATHENA_DATABASE_URL: ${ATHENA_DATABASE_URL:-postgresql://postgres:postgres@host.docker.internal:5432/athena}
+      ATHENA_DATABASE_POOL_SIZE: ${ATHENA_DATABASE_POOL_SIZE:-5}
+
+      # Redis 事件传输、Pub/Sub 与分布式限流
+      ATHENA_REDIS_URL: ${ATHENA_REDIS_URL:-redis://host.docker.internal:6379/0}
+
+      # MCP 协议凭据加密主密钥（32 字节 Base64 编码字符串）
+      ATHENA_MCP_SECRET_KEY: ${ATHENA_MCP_SECRET_KEY:-}
+      ATHENA_MCP_SECRET_KEY_VERSION: ${ATHENA_MCP_SECRET_KEY_VERSION:-1}
+      ATHENA_MCP_STDIO_BASE_ENV_NAMES: ${ATHENA_MCP_STDIO_BASE_ENV_NAMES:-}
+
+      # 运行环境标识与安全护栏
+      ATHENA_ENV: ${ATHENA_ENV:-development}
+      ATHENA_COOKIE_SECURE: ${ATHENA_COOKIE_SECURE:-false}
+      ATHENA_PUBLIC_ORIGIN: ${ATHENA_PUBLIC_ORIGIN:-http://localhost}
+      ATHENA_AUTH_MOCK_ENABLED: ${ATHENA_AUTH_MOCK_ENABLED:-false}
+
+      # 飞书原生 SSO 与通讯录同步
+      ATHENA_FEISHU_ENABLED: ${ATHENA_FEISHU_ENABLED:-false}
+      ATHENA_FEISHU_APP_ID: ${ATHENA_FEISHU_APP_ID:-}
+      ATHENA_FEISHU_APP_SECRET: ${ATHENA_FEISHU_APP_SECRET:-}
+      ATHENA_FEISHU_REDIRECT_URI: ${ATHENA_FEISHU_REDIRECT_URI:-}
+      ATHENA_FEISHU_BASE_URL: ${ATHENA_FEISHU_BASE_URL:-https://open.feishu.cn}
+
+      # 技能脚本运行时解释器与可写目录
+      ATHENA_SKILL_PYTHON_EXECUTABLE: ${ATHENA_SKILL_PYTHON_EXECUTABLE:-python3}
+      ATHENA_SKILL_TEMP_ROOT: ${ATHENA_SKILL_TEMP_ROOT:-/app/var/skill-executions}
+
+      # 统一单私有桶对象存储（MinIO / S3）
+      ATHENA_STORAGE_ENDPOINT: ${ATHENA_STORAGE_ENDPOINT:-}
+      ATHENA_STORAGE_ACCESS_KEY: ${ATHENA_STORAGE_ACCESS_KEY:-}
+      ATHENA_STORAGE_SECRET_KEY: ${ATHENA_STORAGE_SECRET_KEY:-}
+      ATHENA_STORAGE_BUCKET: ${ATHENA_STORAGE_BUCKET:-}
+      ATHENA_STORAGE_SECURE: ${ATHENA_STORAGE_SECURE:-false}
+
+      # 知识库检索与远程 OpenAI 兼容 Embedding 服务
+      ATHENA_KNOWLEDGE_SEMANTIC_MIN_SCORE: ${ATHENA_KNOWLEDGE_SEMANTIC_MIN_SCORE:-0.35}
+      ATHENA_EMBEDDING_BASE_URL: ${ATHENA_EMBEDDING_BASE_URL:-}
+      ATHENA_EMBEDDING_API_KEY: ${ATHENA_EMBEDDING_API_KEY:-}
+      ATHENA_EMBEDDING_MODEL: ${ATHENA_EMBEDDING_MODEL:-BAAI/bge-m3}
+      ATHENA_EMBEDDING_DIMENSIONS: ${ATHENA_EMBEDDING_DIMENSIONS:-1024}
+      ATHENA_EMBEDDING_SEND_DIMENSIONS: ${ATHENA_EMBEDDING_SEND_DIMENSIONS:-true}
+      ATHENA_EMBEDDING_TIMEOUT_SECONDS: ${ATHENA_EMBEDDING_TIMEOUT_SECONDS:-30.0}
+      ATHENA_EMBEDDING_BATCH_SIZE: ${ATHENA_EMBEDDING_BATCH_SIZE:-32}
+      ATHENA_KNOWLEDGE_WORKER_CONCURRENCY: ${ATHENA_KNOWLEDGE_WORKER_CONCURRENCY:-2}
+      ATHENA_KNOWLEDGE_OWNER_CONCURRENCY: ${ATHENA_KNOWLEDGE_OWNER_CONCURRENCY:-2}
+      ATHENA_KNOWLEDGE_OCR_CACHE_ROOT: ${ATHENA_KNOWLEDGE_OCR_CACHE_ROOT:-}
+
+      # Run Worker 并发与执行租约参数
+      ATHENA_RUN_WORKER_CONCURRENCY: ${ATHENA_RUN_WORKER_CONCURRENCY:-4}
+      ATHENA_RUN_LEASE_SECONDS: ${ATHENA_RUN_LEASE_SECONDS:-30}
+      ATHENA_RUN_HEARTBEAT_SECONDS: ${ATHENA_RUN_HEARTBEAT_SECONDS:-5}
+      ATHENA_RUN_EXECUTION_SECONDS: ${ATHENA_RUN_EXECUTION_SECONDS:-300}
+      ATHENA_RUN_CANCEL_POLL_SECONDS: ${ATHENA_RUN_CANCEL_POLL_SECONDS:-1}
+      ATHENA_RUN_QUEUE_POLL_SECONDS: ${ATHENA_RUN_QUEUE_POLL_SECONDS:-1}
+      ATHENA_RUN_RECLAIM_SECONDS: ${ATHENA_RUN_RECLAIM_SECONDS:-5}
+      ATHENA_RUN_TOOL_TIMEOUT_SECONDS: ${ATHENA_RUN_TOOL_TIMEOUT_SECONDS:-30.0}
+      ATHENA_RUN_TOOL_CONCURRENCY: ${ATHENA_RUN_TOOL_CONCURRENCY:-4}
+
+      # 应用日志级别与可选 JVM 参数
+      ATHENA_LOG_LEVEL: ${ATHENA_LOG_LEVEL:-INFO}
+      JAVA_OPTS: ${JAVA_OPTS:-}
+    volumes:
+      # 挂载工作运行时临时目录以持久化临时脚本输出
+      - athena-var:/app/var
+    healthcheck:
+      # 检查存活端点 /health，确保 JVM 与 Spring 上下文就绪后前端再接入流量
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    restart: unless-stopped
+    networks:
+      - athena-network
+
+networks:
+  athena-network:
+    driver: bridge
+
+volumes:
+  athena-var:
+    driver: local

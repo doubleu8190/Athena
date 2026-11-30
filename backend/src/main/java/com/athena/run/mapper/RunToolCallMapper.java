@@ -1,0 +1,68 @@
+package com.athena.run.mapper;
+
+import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import java.util.List;
+import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.ResultMap;
+import org.apache.ibatis.annotations.Select;
+import com.athena.run.entity.RunToolCallEntity;
+
+@Mapper
+public interface RunToolCallMapper extends BaseMapper<RunToolCallEntity> {
+
+    @Select(
+            "SELECT * FROM run_tool_calls "
+                    + "WHERE run_id = #{runId} AND session_id = #{sessionId} AND ordinal > #{afterOrdinal} "
+                    + "ORDER BY ordinal ASC "
+                    + "LIMIT #{limitPlusOne}")
+    @ResultMap("mybatis-plus_RunToolCallEntity")
+    List<RunToolCallEntity> listAfterOrdinal(
+            @Param("runId") String runId,
+            @Param("sessionId") String sessionId,
+            @Param("afterOrdinal") long afterOrdinal,
+            @Param("limitPlusOne") int limitPlusOne);
+
+    @Select(
+            "SELECT * FROM run_tool_calls "
+                    + "WHERE run_id = #{runId} AND session_id = #{sessionId} "
+                    + "AND (id = #{callId} OR tool_call_id = #{callId})")
+    @ResultMap("mybatis-plus_RunToolCallEntity")
+    RunToolCallEntity selectByRunAndCallId(
+            @Param("runId") String runId,
+            @Param("sessionId") String sessionId,
+            @Param("callId") String callId);
+
+    @Select(
+            "SELECT * FROM run_tool_calls "
+                    + "WHERE run_id = #{runId} AND session_id = #{sessionId} "
+                    + "AND (id = #{callId} OR tool_call_id = #{callId}) "
+                    + "FOR UPDATE")
+    @ResultMap("mybatis-plus_RunToolCallEntity")
+    RunToolCallEntity selectByRunAndCallIdForUpdate(
+            @Param("runId") String runId,
+            @Param("sessionId") String sessionId,
+            @Param("callId") String callId);
+
+    @Select(
+            "SELECT * FROM run_tool_calls "
+                    + "WHERE run_id = #{runId} AND status = 'pending_approval' "
+                    + "ORDER BY ordinal ASC")
+    @ResultMap("mybatis-plus_RunToolCallEntity")
+    List<RunToolCallEntity> selectPendingApprovals(@Param("runId") String runId);
+
+    @Select(
+            "SELECT COUNT(*) FROM run_tool_calls "
+                    + "WHERE run_id = #{runId} AND status = 'unknown'")
+    long countUnknownCalls(@Param("runId") String runId);
+
+    @Select(
+            "SELECT * FROM run_tool_calls "
+                    + "WHERE run_id = #{runId} AND status = 'approved' "
+                    + "ORDER BY ordinal ASC")
+    @ResultMap("mybatis-plus_RunToolCallEntity")
+    List<RunToolCallEntity> selectApprovedCalls(@Param("runId") String runId);
+
+    @Select("SELECT COALESCE(MAX(ordinal), 0) FROM run_tool_calls WHERE run_id = #{runId}")
+    long selectMaxOrdinal(@Param("runId") String runId);
+}

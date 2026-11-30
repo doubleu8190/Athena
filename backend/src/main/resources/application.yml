@@ -1,0 +1,47 @@
+server:
+  port: 8000
+
+spring:
+  application:
+    name: athena-backend
+  threads:
+    virtual:
+      enabled: true
+  jackson:
+    property-naming-strategy: SNAKE_CASE
+    serialization:
+      write-dates-as-timestamps: false
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    baseline-on-migrate: false
+  servlet:
+    multipart:
+      max-file-size: 55MB
+      max-request-size: 55MB
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+  global-config:
+    db-config:
+      id-type: INPUT
+
+athena:
+  env: development
+  cookie-secure: false
+  auth-mock-enabled: false
+  feishu:
+    enabled: false
+  mcp:
+    secret-key-version: 1
+  workers:
+    run:
+      enabled: true
+    knowledge:
+      enabled: true
+      semantic-min-score: 0.35
+      owner-concurrency: 2
+      worker-concurrency: 2
+  guardrails:
+    enabled: true

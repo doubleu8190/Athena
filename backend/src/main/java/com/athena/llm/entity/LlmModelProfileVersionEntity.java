@@ -1,0 +1,258 @@
+package com.athena.llm.entity;
+
+import com.baomidou.mybatisplus.annotation.TableId;
+import com.baomidou.mybatisplus.annotation.TableName;
+import java.time.Instant;
+
+/**
+ * 模型配置版本持久化实体（对应 llm_model_profile_versions 表）。
+ */
+@TableName("llm_model_profile_versions")
+public class LlmModelProfileVersionEntity {
+
+    @TableId
+    private String id;
+
+    private String name;
+    private String protocol;
+    private String baseUrl;
+    private String model;
+    private byte[] apiKeyCiphertext;
+    private byte[] apiKeyNonce;
+    private Integer apiKeyKeyVersion;
+    private Integer contextWindowTokens;
+    private String tokenizerEncoding;
+    private Boolean supportsStream;
+    private Boolean supportsTools;
+    private Boolean supportsParallelToolCalls;
+    private Integer maxOutputTokens;
+    private Integer requestTimeoutSeconds;
+    private Integer executionTimeoutSeconds;
+    private Integer maxConcurrency;
+    private Double temperature;
+    private Boolean enabled;
+    private Boolean visibleToUsers;
+    private String scenarioLabel;
+    private String scenarioDescription;
+    private Boolean supportsVision;
+    private Instant deletedAt;
+    private Integer version;
+    private Instant createdAt;
+    private Instant updatedAt;
+
+    public String getId() {
+        return id;
+    }
+
+    public void setId(String id) {
+        this.id = id;
+    }
+
+    public String getName() {
+        return name;
+    }
+
+    public void setName(String name) {
+        this.name = name;
+    }
+
+    public String getProtocol() {
+        return protocol;
+    }
+
+    public void setProtocol(String protocol) {
+        this.protocol = protocol;
+    }
+
+    public String getBaseUrl() {
+        return baseUrl;
+    }
+
+    public void setBaseUrl(String baseUrl) {
+        this.baseUrl = baseUrl;
+    }
+
+    public String getModel() {
+        return model;
+    }
+
+    public void setModel(String model) {
+        this.model = model;
+    }
+
+    public byte[] getApiKeyCiphertext() {
+        return apiKeyCiphertext;
+    }
+
+    public void setApiKeyCiphertext(byte[] apiKeyCiphertext) {
+        this.apiKeyCiphertext = apiKeyCiphertext;
+    }
+
+    public byte[] getApiKeyNonce() {
+        return apiKeyNonce;
+    }
+
+    public void setApiKeyNonce(byte[] apiKeyNonce) {
+        this.apiKeyNonce = apiKeyNonce;
+    }
+
+    public Integer getApiKeyKeyVersion() {
+        return apiKeyKeyVersion;
+    }
+
+    public void setApiKeyKeyVersion(Integer apiKeyKeyVersion) {
+        this.apiKeyKeyVersion = apiKeyKeyVersion;
+    }
+
+    public Integer getContextWindowTokens() {
+        return contextWindowTokens;
+    }
+
+    public void setContextWindowTokens(Integer contextWindowTokens) {
+        this.contextWindowTokens = contextWindowTokens;
+    }
+
+    public String getTokenizerEncoding() {
+        return tokenizerEncoding;
+    }
+
+    public void setTokenizerEncoding(String tokenizerEncoding) {
+        this.tokenizerEncoding = tokenizerEncoding;
+    }
+
+    public Boolean getSupportsStream() {
+        return supportsStream;
+    }
+
+    public void setSupportsStream(Boolean supportsStream) {
+        this.supportsStream = supportsStream;
+    }
+
+    public Boolean getSupportsTools() {
+        return supportsTools;
+    }
+
+    public void setSupportsTools(Boolean supportsTools) {
+        this.supportsTools = supportsTools;
+    }
+
+    public Boolean getSupportsParallelToolCalls() {
+        return supportsParallelToolCalls;
+    }
+
+    public void setSupportsParallelToolCalls(Boolean supportsParallelToolCalls) {
+        this.supportsParallelToolCalls = supportsParallelToolCalls;
+    }
+
+    public Integer getMaxOutputTokens() {
+        return maxOutputTokens;
+    }
+
+    public void setMaxOutputTokens(Integer maxOutputTokens) {
+        this.maxOutputTokens = maxOutputTokens;
+    }
+
+    public Integer getRequestTimeoutSeconds() {
+        return requestTimeoutSeconds;
+    }
+
+    public void setRequestTimeoutSeconds(Integer requestTimeoutSeconds) {
+        this.requestTimeoutSeconds = requestTimeoutSeconds;
+    }
+
+    public Integer getExecutionTimeoutSeconds() {
+        return executionTimeoutSeconds;
+    }
+
+    public void setExecutionTimeoutSeconds(Integer executionTimeoutSeconds) {
+        this.executionTimeoutSeconds = executionTimeoutSeconds;
+    }
+
+    public Integer getMaxConcurrency() {
+        return maxConcurrency;
+    }
+
+    public void setMaxConcurrency(Integer maxConcurrency) {
+        this.maxConcurrency = maxConcurrency;
+    }
+
+    public Double getTemperature() {
+        return temperature;
+    }
+
+    public void setTemperature(Double temperature) {
+        this.temperature = temperature;
+    }
+
+    public Boolean getEnabled() {
+        return enabled;
+    }
+
+    public void setEnabled(Boolean enabled) {
+        this.enabled = enabled;
+    }
+
+    public Boolean getVisibleToUsers() {
+        return visibleToUsers;
+    }
+
+    public void setVisibleToUsers(Boolean visibleToUsers) {
+        this.visibleToUsers = visibleToUsers;
+    }
+
+    public String getScenarioLabel() {
+        return scenarioLabel;
+    }
+
+    public void setScenarioLabel(String scenarioLabel) {
+        this.scenarioLabel = scenarioLabel;
+    }
+
+    public String getScenarioDescription() {
+        return scenarioDescription;
+    }
+
+    public void setScenarioDescription(String scenarioDescription) {
+        this.scenarioDescription = scenarioDescription;
+    }
+
+    public Boolean getSupportsVision() {
+        return supportsVision;
+    }
+
+    public void setSupportsVision(Boolean supportsVision) {
+        this.supportsVision = supportsVision;
+    }
+
+    public Instant getDeletedAt() {
+        return deletedAt;
+    }
+
+    public void setDeletedAt(Instant deletedAt) {
+        this.deletedAt = deletedAt;
+    }
+
+    public Integer getVersion() {
+        return version;
+    }
+
+    public void setVersion(Integer version) {
+        this.version = version;
+    }
+
+    public Instant getCreatedAt() {
+        return createdAt;
+    }
+
+    public void setCreatedAt(Instant createdAt) {
+        this.createdAt = createdAt;
+    }
+
+    public Instant getUpdatedAt() {
+        return updatedAt;
+    }
+
+    public void setUpdatedAt(Instant updatedAt) {
+        this.updatedAt = updatedAt;
+    }
+}

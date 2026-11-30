@@ -1,0 +1,513 @@
+package com.athena.config;
+
+import org.springframework.boot.context.properties.ConfigurationProperties;
+
+/**
+ * Athena 平台核心配置属性（绑定前缀 athena.*，兼容 ATHENA_* 环境变量）。
+ */
+@ConfigurationProperties(prefix = "athena")
+public class AthenaProperties {
+
+    private String env = "development";
+    private boolean cookieSecure = false;
+    private String publicOrigin;
+    private boolean authMockEnabled = false;
+    private RedisProperties redis = new RedisProperties();
+    private FeishuProperties feishu = new FeishuProperties();
+    private McpProperties mcp = new McpProperties();
+    private SkillProperties skill = new SkillProperties();
+    private StorageProperties storage = new StorageProperties();
+    private EmbeddingProperties embedding = new EmbeddingProperties();
+    private WorkersProperties workers = new WorkersProperties();
+    private GuardrailsProperties guardrails = new GuardrailsProperties();
+
+    public boolean isProduction() {
+        return "production".equalsIgnoreCase(env != null ? env.trim() : "");
+    }
+
+    public String getEnv() {
+        return env;
+    }
+
+    public void setEnv(String env) {
+        this.env = env;
+    }
+
+    public boolean isCookieSecure() {
+        return cookieSecure;
+    }
+
+    public void setCookieSecure(boolean cookieSecure) {
+        this.cookieSecure = cookieSecure;
+    }
+
+    public String getPublicOrigin() {
+        return publicOrigin;
+    }
+
+    public void setPublicOrigin(String publicOrigin) {
+        this.publicOrigin = publicOrigin;
+    }
+
+    public boolean isAuthMockEnabled() {
+        return authMockEnabled;
+    }
+
+    public void setAuthMockEnabled(boolean authMockEnabled) {
+        this.authMockEnabled = authMockEnabled;
+    }
+
+    public RedisProperties getRedis() {
+        return redis;
+    }
+
+    public void setRedis(RedisProperties redis) {
+        this.redis = redis;
+    }
+
+    public FeishuProperties getFeishu() {
+        return feishu;
+    }
+
+    public void setFeishu(FeishuProperties feishu) {
+        this.feishu = feishu;
+    }
+
+    public McpProperties getMcp() {
+        return mcp;
+    }
+
+    public void setMcp(McpProperties mcp) {
+        this.mcp = mcp;
+    }
+
+    public SkillProperties getSkill() {
+        return skill;
+    }
+
+    public void setSkill(SkillProperties skill) {
+        this.skill = skill;
+    }
+
+    public StorageProperties getStorage() {
+        return storage;
+    }
+
+    public void setStorage(StorageProperties storage) {
+        this.storage = storage;
+    }
+
+    public EmbeddingProperties getEmbedding() {
+        return embedding;
+    }
+
+    public void setEmbedding(EmbeddingProperties embedding) {
+        this.embedding = embedding;
+    }
+
+    public WorkersProperties getWorkers() {
+        return workers;
+    }
+
+    public void setWorkers(WorkersProperties workers) {
+        this.workers = workers;
+    }
+
+    public GuardrailsProperties getGuardrails() {
+        return guardrails;
+    }
+
+    public void setGuardrails(GuardrailsProperties guardrails) {
+        this.guardrails = guardrails;
+    }
+
+    public static class RedisProperties {
+        private String url;
+
+        public String getUrl() {
+            return url;
+        }
+
+        public void setUrl(String url) {
+            this.url = url;
+        }
+    }
+
+    public static class FeishuProperties {
+        private boolean enabled = false;
+        private String appId;
+        private String appSecret;
+        private String redirectUri;
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public String getAppId() {
+            return appId;
+        }
+
+        public void setAppId(String appId) {
+            this.appId = appId;
+        }
+
+        public String getAppSecret() {
+            return appSecret;
+        }
+
+        public void setAppSecret(String appSecret) {
+            this.appSecret = appSecret;
+        }
+
+        public String getRedirectUri() {
+            return redirectUri;
+        }
+
+        public void setRedirectUri(String redirectUri) {
+            this.redirectUri = redirectUri;
+        }
+    }
+
+    public static class McpProperties {
+        private String secretKey;
+        private int secretKeyVersion = 1;
+        private String stdioBaseEnvNames;
+
+        public String getSecretKey() {
+            return secretKey;
+        }
+
+        public void setSecretKey(String secretKey) {
+            this.secretKey = secretKey;
+        }
+
+        public int getSecretKeyVersion() {
+            return secretKeyVersion;
+        }
+
+        public void setSecretKeyVersion(int secretKeyVersion) {
+            this.secretKeyVersion = secretKeyVersion;
+        }
+
+        public String getStdioBaseEnvNames() {
+            return stdioBaseEnvNames;
+        }
+
+        public void setStdioBaseEnvNames(String stdioBaseEnvNames) {
+            this.stdioBaseEnvNames = stdioBaseEnvNames;
+        }
+    }
+
+    public static class SkillProperties {
+        private String pythonExecutable;
+        private String tempRoot;
+
+        public String getPythonExecutable() {
+            return pythonExecutable;
+        }
+
+        public void setPythonExecutable(String pythonExecutable) {
+            this.pythonExecutable = pythonExecutable;
+        }
+
+        public String getTempRoot() {
+            return tempRoot;
+        }
+
+        public void setTempRoot(String tempRoot) {
+            this.tempRoot = tempRoot;
+        }
+    }
+
+    public static class StorageProperties {
+        private String endpoint;
+        private String accessKey;
+        private String secretKey;
+        private String bucket;
+        private boolean secure = true;
+
+        public String getEndpoint() {
+            return endpoint;
+        }
+
+        public void setEndpoint(String endpoint) {
+            this.endpoint = endpoint;
+        }
+
+        public String getAccessKey() {
+            return accessKey;
+        }
+
+        public void setAccessKey(String accessKey) {
+            this.accessKey = accessKey;
+        }
+
+        public String getSecretKey() {
+            return secretKey;
+        }
+
+        public void setSecretKey(String secretKey) {
+            this.secretKey = secretKey;
+        }
+
+        public String getBucket() {
+            return bucket;
+        }
+
+        public void setBucket(String bucket) {
+            this.bucket = bucket;
+        }
+
+        public boolean isSecure() {
+            return secure;
+        }
+
+        public void setSecure(boolean secure) {
+            this.secure = secure;
+        }
+    }
+
+    public static class EmbeddingProperties {
+        private String baseUrl;
+        private String apiKey;
+        private String model = "BAAI/bge-m3";
+        private int dimensions = 1024;
+        private boolean sendDimensions = true;
+        private double timeoutSeconds = 30.0;
+        private int batchSize = 32;
+
+        public String getBaseUrl() {
+            return baseUrl;
+        }
+
+        public void setBaseUrl(String baseUrl) {
+            this.baseUrl = baseUrl;
+        }
+
+        public String getApiKey() {
+            return apiKey;
+        }
+
+        public void setApiKey(String apiKey) {
+            this.apiKey = apiKey;
+        }
+
+        public String getModel() {
+            return model;
+        }
+
+        public void setModel(String model) {
+            this.model = model;
+        }
+
+        public int getDimensions() {
+            return dimensions;
+        }
+
+        public void setDimensions(int dimensions) {
+            this.dimensions = dimensions;
+        }
+
+        public boolean isSendDimensions() {
+            return sendDimensions;
+        }
+
+        public void setSendDimensions(boolean sendDimensions) {
+            this.sendDimensions = sendDimensions;
+        }
+
+        public double getTimeoutSeconds() {
+            return timeoutSeconds;
+        }
+
+        public void setTimeoutSeconds(double timeoutSeconds) {
+            this.timeoutSeconds = timeoutSeconds;
+        }
+
+        public int getBatchSize() {
+            return batchSize;
+        }
+
+        public void setBatchSize(int batchSize) {
+            this.batchSize = batchSize;
+        }
+    }
+
+    public static class WorkersProperties {
+        private RunWorkerProperties run = new RunWorkerProperties();
+        private KnowledgeWorkerProperties knowledge = new KnowledgeWorkerProperties();
+
+        public RunWorkerProperties getRun() {
+            return run;
+        }
+
+        public void setRun(RunWorkerProperties run) {
+            this.run = run;
+        }
+
+        public KnowledgeWorkerProperties getKnowledge() {
+            return knowledge;
+        }
+
+        public void setKnowledge(KnowledgeWorkerProperties knowledge) {
+            this.knowledge = knowledge;
+        }
+    }
+
+    public static class RunWorkerProperties {
+        private boolean enabled = true;
+        private int workerConcurrency = 4;
+        private int leaseSeconds = 30;
+        private int heartbeatSeconds = 5;
+        private int executionSeconds = 300;
+        private double cancelPollSeconds = 1.0;
+        private double queuePollSeconds = 1.0;
+        private double reclaimSeconds = 5.0;
+        private double toolTimeoutSeconds = 30.0;
+        private int toolConcurrency = 4;
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public int getWorkerConcurrency() {
+            return workerConcurrency;
+        }
+
+        public void setWorkerConcurrency(int workerConcurrency) {
+            this.workerConcurrency = workerConcurrency;
+        }
+
+        public int getLeaseSeconds() {
+            return leaseSeconds;
+        }
+
+        public void setLeaseSeconds(int leaseSeconds) {
+            this.leaseSeconds = leaseSeconds;
+        }
+
+        public int getHeartbeatSeconds() {
+            return heartbeatSeconds;
+        }
+
+        public void setHeartbeatSeconds(int heartbeatSeconds) {
+            this.heartbeatSeconds = heartbeatSeconds;
+        }
+
+        public int getExecutionSeconds() {
+            return executionSeconds;
+        }
+
+        public void setExecutionSeconds(int executionSeconds) {
+            this.executionSeconds = executionSeconds;
+        }
+
+        public double getCancelPollSeconds() {
+            return cancelPollSeconds;
+        }
+
+        public void setCancelPollSeconds(double cancelPollSeconds) {
+            this.cancelPollSeconds = cancelPollSeconds;
+        }
+
+        public double getQueuePollSeconds() {
+            return queuePollSeconds;
+        }
+
+        public void setQueuePollSeconds(double queuePollSeconds) {
+            this.queuePollSeconds = queuePollSeconds;
+        }
+
+        public double getReclaimSeconds() {
+            return reclaimSeconds;
+        }
+
+        public void setReclaimSeconds(double reclaimSeconds) {
+            this.reclaimSeconds = reclaimSeconds;
+        }
+
+        public double getToolTimeoutSeconds() {
+            return toolTimeoutSeconds;
+        }
+
+        public void setToolTimeoutSeconds(double toolTimeoutSeconds) {
+            this.toolTimeoutSeconds = toolTimeoutSeconds;
+        }
+
+        public int getToolConcurrency() {
+            return toolConcurrency;
+        }
+
+        public void setToolConcurrency(int toolConcurrency) {
+            this.toolConcurrency = toolConcurrency;
+        }
+    }
+
+    public static class KnowledgeWorkerProperties {
+        private boolean enabled = true;
+        private double semanticMinScore = 0.35;
+        private String ocrCacheRoot;
+        private int ownerConcurrency = 2;
+        private int workerConcurrency = 2;
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public double getSemanticMinScore() {
+            return semanticMinScore;
+        }
+
+        public void setSemanticMinScore(double semanticMinScore) {
+            this.semanticMinScore = semanticMinScore;
+        }
+
+        public String getOcrCacheRoot() {
+            return ocrCacheRoot;
+        }
+
+        public void setOcrCacheRoot(String ocrCacheRoot) {
+            this.ocrCacheRoot = ocrCacheRoot;
+        }
+
+        public int getOwnerConcurrency() {
+            return ownerConcurrency;
+        }
+
+        public void setOwnerConcurrency(int ownerConcurrency) {
+            this.ownerConcurrency = ownerConcurrency;
+        }
+
+        public int getWorkerConcurrency() {
+            return workerConcurrency;
+        }
+
+        public void setWorkerConcurrency(int workerConcurrency) {
+            this.workerConcurrency = workerConcurrency;
+        }
+    }
+
+    public static class GuardrailsProperties {
+        private boolean enabled = true;
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+    }
+}

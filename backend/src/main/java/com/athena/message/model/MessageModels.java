@@ -1,0 +1,155 @@
+package com.athena.message.model;
+
+import com.athena.web.DomainException;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import org.springframework.http.HttpStatus;
+import com.athena.message.entity.ConversationMessageEntity;
+
+/**
+ * 会话消息历史 HTTP DTO 与 parts 投影工具。
+ */
+public final class MessageModels {
+
+    private MessageModels() {}
+
+    public record ArtifactFileRefResponse(
+            String fileId, String filename, String label, String mimeType, long sizeBytes) {}
+
+    public record ConversationMessageResponse(
+            String id,
+            String sessionId,
+            String role,
+            String status,
+            long sequence,
+            List<Map<String, Object>> parts,
+            String replyToMessageId,
+            String runId,
+            Instant createdAt,
+            Instant completedAt) {
+
+        public static ConversationMessageResponse fromEntity(ConversationMessageEntity entity) {
+            return new ConversationMessageResponse(
+                    entity.getId(),
+                    entity.getSessionId(),
+                    entity.getRole(),
+                    entity.getStatus(),
+                    entity.getSequence() != null ? entity.getSequence() : 0L,
+                    projectParts(entity.getParts()),
+                    entity.getReplyToMessageId(),
+                    entity.getRunId(),
+                    entity.getCreatedAt(),
+                    entity.getCompletedAt());
+        }
+    }
+
+    public record ConversationMessageListResponse(
+            List<ConversationMessageResponse> items, Long nextBeforeSequence) {}
+
+    /**
+     * 按白名单投影多模态消息内容块，过滤未定义内部字段。
+     */
+    @SuppressWarnings("unchecked")
+    public static List<Map<String, Object>> projectParts(List<Object> rawParts) {
+        if (rawParts == null || rawParts.isEmpty()) {
+            return List.of();
+        }
+        List<Map<String, Object>> projected = new ArrayList<>(rawParts.size());
+        for (Object item : rawParts) {
+            if (!(item instanceof Map<?, ?> rawMap)) {
+                throw new DomainException(
+                        HttpStatus.UNPROCESSABLE_ENTITY, "stored_message_invalid");
+            }
+            Object typeObj = rawMap.get("type");
+            if (!(typeObj instanceof String partType)) {
+                throw new DomainException(
+                        HttpStatus.UNPROCESSABLE_ENTITY, "stored_message_invalid");
+            }
+            Map<String, Object> part = new LinkedHashMap<>();
+            switch (partType) {
+                case "text" -> {
+                    part.put("type", "text");
+                    part.put("text", requireString(rawMap, "text"));
+                }
+                case "file_ref" -> {
+                    part.put("type", "file_ref");
+                    part.put("file_id", requireString(rawMap, "file_id"));
+                    part.put("filename", requireString(rawMap, "filename"));
+                    part.put("mime_type", optionalString(rawMap, "mime_type"));
+                    Object sizeObj = rawMap.get("size_bytes");
+                    part.put(
+                            "size_bytes",
+                            sizeObj instanceof Number n ? n.longValue() : null);
+                }
+                case "tool_call" -> {
+                    part.put("type", "tool_call");
+                    part.put("tool_call_id", requireString(rawMap, "tool_call_id"));
+                    part.put("name", requireString(rawMap, "name"));
+                    Object argsObj = rawMap.get("arguments");
+                    part.put(
+                            "arguments",
+                            argsObj instanceof Map<?, ?> m
+                                    ? (Map<String, Object>) m
+                                    : Map.of());
+                }
+                case "tool_result" -> {
+                    part.put("type", "tool_result");
+                    part.put("tool_call_id", requireString(rawMap, "tool_call_id"));
+                    part.put("status", requireString(rawMap, "status"));
+                    part.put("output", optionalString(rawMap, "output"));
+                    part.put("artifacts", projectArtifacts(rawMap.get("artifacts")));
+                }
+                default ->
+                        throw new DomainException(
+                                HttpStatus.UNPROCESSABLE_ENTITY, "stored_message_invalid");
+            }
+            projected.add(part);
+        }
+        return projected;
+    }
+
+    private static List<ArtifactFileRefResponse> projectArtifacts(Object rawArtifacts) {
+        if (rawArtifacts == null) {
+            return List.of();
+        }
+        if (!(rawArtifacts instanceof List<?> list)) {
+            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "stored_message_invalid");
+        }
+        List<ArtifactFileRefResponse> artifacts = new ArrayList<>(list.size());
+        for (Object item : list) {
+            if (!(item instanceof Map<?, ?> map)) {
+                throw new DomainException(
+                        HttpStatus.UNPROCESSABLE_ENTITY, "stored_message_invalid");
+            }
+            Object sizeObj = map.get("size_bytes");
+            if (!(sizeObj instanceof Number n) || n.longValue() < 0) {
+                throw new DomainException(
+                        HttpStatus.UNPROCESSABLE_ENTITY, "stored_message_invalid");
+            }
+            artifacts.add(
+                    new ArtifactFileRefResponse(
+                            requireString(map, "file_id"),
+                            requireString(map, "filename"),
+                            optionalString(map, "label"),
+                            requireString(map, "mime_type"),
+                            n.longValue()));
+        }
+        return artifacts;
+    }
+
+    private static String requireString(Map<?, ?> map, String key) {
+        Object val = map.get(key);
+        if (!(val instanceof String s)) {
+            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "stored_message_invalid");
+        }
+        return s;
+    }
+
+    private static String optionalString(Map<?, ?> map, String key) {
+        Object val = map.get(key);
+        return val instanceof String s ? s : null;
+    }
+}

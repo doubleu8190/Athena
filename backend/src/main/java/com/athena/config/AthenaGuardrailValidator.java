@@ -1,0 +1,52 @@
+package com.athena.config;
+
+import jakarta.annotation.PostConstruct;
+import org.springframework.core.env.Environment;
+import org.springframework.stereotype.Component;
+import org.springframework.util.StringUtils;
+
+/**
+ * 启动期生产安全护栏校验器（对齐 Athena_v2 bootstrap/api.py 的 Fail-Fast 校验逻辑）。
+ */
+@Component
+public class AthenaGuardrailValidator {
+
+    private final AthenaProperties properties;
+    private final Environment environment;
+
+    public AthenaGuardrailValidator(AthenaProperties properties, Environment environment) {
+        this.properties = properties;
+        this.environment = environment;
+    }
+
+    @PostConstruct
+    public void validate() {
+        if (!properties.getGuardrails().isEnabled() || !properties.isProduction()) {
+            return;
+        }
+
+        // 生产环境严禁开启本地 Mock 快捷登录
+        if (properties.isAuthMockEnabled()) {
+            throw new IllegalStateException("auth_mock_forbidden_in_production");
+        }
+
+        // 生产环境必须配置共享 Redis（用于认证限流、一次性 OAuth state 与 Run 流传输）
+        String redisUrl = properties.getRedis().getUrl();
+        String springRedisUrl = environment.getProperty("spring.data.redis.url");
+        if (!StringUtils.hasText(redisUrl) && !StringUtils.hasText(springRedisUrl)) {
+            throw new IllegalStateException("redis_required_in_production");
+        }
+
+        // 生产环境开启飞书 SSO 必须提供凭据、回调地址且 Cookie 为 Secure
+        if (properties.getFeishu().isEnabled()) {
+            if (!StringUtils.hasText(properties.getFeishu().getAppId())
+                    || !StringUtils.hasText(properties.getFeishu().getAppSecret())
+                    || !StringUtils.hasText(properties.getFeishu().getRedirectUri())) {
+                throw new IllegalStateException("feishu_config_incomplete_in_production");
+            }
+            if (!properties.isCookieSecure()) {
+                throw new IllegalStateException("cookie_secure_required_in_production");
+            }
+        }
+    }
+}

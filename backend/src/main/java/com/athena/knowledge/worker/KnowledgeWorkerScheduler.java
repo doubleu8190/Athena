@@ -1,0 +1,569 @@
+package com.athena.knowledge.worker;
+
+import com.athena.common.Ids;
+import com.athena.config.AthenaProperties;
+import com.athena.config.AthenaProperties.KnowledgeWorkerProperties;
+import com.athena.knowledge.model.KnowledgeModels.DocumentState;
+import com.athena.knowledge.model.KnowledgeModels.ParsedDocument;
+import com.athena.knowledge.model.KnowledgeModels.TextBlock;
+import com.athena.knowledge.client.RemoteEmbeddingClient.EmbeddingException;
+import com.athena.knowledge.pipeline.TextChunker.ChunkPiece;
+import com.athena.storage.ObjectStorageService;
+import com.athena.web.DomainException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.annotation.PostConstruct;
+import jakarta.annotation.PreDestroy;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionTemplate;
+import com.athena.knowledge.client.RemoteEmbeddingClient;
+import com.athena.knowledge.entity.KnowledgeBaseEntity;
+import com.athena.knowledge.entity.KnowledgeDocumentEntity;
+import com.athena.knowledge.entity.KnowledgeDocumentVersionEntity;
+import com.athena.knowledge.entity.KnowledgeJobEntity;
+import com.athena.knowledge.entity.KnowledgeSourceEntity;
+import com.athena.knowledge.mapper.KnowledgeBaseMapper;
+import com.athena.knowledge.mapper.KnowledgeChunkMapper;
+import com.athena.knowledge.mapper.KnowledgeDocumentMapper;
+import com.athena.knowledge.mapper.KnowledgeDocumentVersionMapper;
+import com.athena.knowledge.mapper.KnowledgeJobMapper;
+import com.athena.knowledge.mapper.KnowledgeSourceMapper;
+import com.athena.knowledge.model.KnowledgeModels;
+import com.athena.knowledge.pipeline.ChineseTokenizer;
+import com.athena.knowledge.pipeline.DocumentParserService;
+import com.athena.knowledge.pipeline.TextChunker;
+
+/**
+ * 知识库异步入库与清理调度器：基于 Java 21 虚拟线程、全局并发信号量与单 owner 并发上限执行任务。
+ */
+@Component
+@ConditionalOnProperty(
+        prefix = "athena.workers.knowledge",
+        name = "enabled",
+        havingValue = "true",
+        matchIfMissing = true)
+public class KnowledgeWorkerScheduler {
+
+    private static final Logger log = LoggerFactory.getLogger(KnowledgeWorkerScheduler.class);
+    private static final ObjectMapper JSON_MAPPER = new ObjectMapper();
+    private static final int LEASE_SECONDS = 120;
+    private static final int HEARTBEAT_SECONDS = 20;
+    private static final int MAX_ATTEMPTS = 3;
+
+    private final KnowledgeJobMapper jobMapper;
+    private final KnowledgeBaseMapper baseMapper;
+    private final KnowledgeDocumentMapper documentMapper;
+    private final KnowledgeDocumentVersionMapper versionMapper;
+    private final KnowledgeSourceMapper sourceMapper;
+    private final KnowledgeChunkMapper chunkMapper;
+    private final ObjectStorageService objectStorageService;
+    private final DocumentParserService documentParserService;
+    private final TextChunker textChunker;
+    private final ChineseTokenizer tokenizer;
+    private final RemoteEmbeddingClient embeddingClient;
+    private final TransactionTemplate transactionTemplate;
+    private final KnowledgeWorkerProperties props;
+    private final Semaphore concurrencyLimiter;
+    private final AtomicBoolean running = new AtomicBoolean(false);
+    private ScheduledExecutorService scheduler;
+
+    public KnowledgeWorkerScheduler(
+            KnowledgeJobMapper jobMapper,
+            KnowledgeBaseMapper baseMapper,
+            KnowledgeDocumentMapper documentMapper,
+            KnowledgeDocumentVersionMapper versionMapper,
+            KnowledgeSourceMapper sourceMapper,
+            KnowledgeChunkMapper chunkMapper,
+            ObjectStorageService objectStorageService,
+            DocumentParserService documentParserService,
+            TextChunker textChunker,
+            ChineseTokenizer tokenizer,
+            RemoteEmbeddingClient embeddingClient,
+            TransactionTemplate transactionTemplate,
+            AthenaProperties properties) {
+        this.jobMapper = jobMapper;
+        this.baseMapper = baseMapper;
+        this.documentMapper = documentMapper;
+        this.versionMapper = versionMapper;
+        this.sourceMapper = sourceMapper;
+        this.chunkMapper = chunkMapper;
+        this.objectStorageService = objectStorageService;
+        this.documentParserService = documentParserService;
+        this.textChunker = textChunker;
+        this.tokenizer = tokenizer;
+        this.embeddingClient = embeddingClient;
+        this.transactionTemplate = transactionTemplate;
+        this.props =
+                properties != null && properties.getWorkers() != null
+                        ? properties.getWorkers().getKnowledge()
+                        : new KnowledgeWorkerProperties();
+        int concurrency = Math.max(1, this.props.getWorkerConcurrency());
+        this.concurrencyLimiter = new Semaphore(concurrency);
+    }
+
+    /**
+     * 认领后的任务上下文快照。
+     */
+    record ClaimedJob(
+            String jobId,
+            String ownerId,
+            String kind,
+            String targetId,
+            int fencingToken,
+            String versionId,
+            String documentId,
+            String title,
+            String sourceText,
+            String storageKey,
+            String filename,
+            String profileId,
+            List<String> cleanupKeys) {}
+
+    @PostConstruct
+    public void start() {
+        if (!props.isEnabled() || !running.compareAndSet(false, true)) {
+            return;
+        }
+        scheduler = Executors.newSingleThreadScheduledExecutor();
+        scheduler.scheduleWithFixedDelay(this::pollAndDispatch, 1000L, 1000L, TimeUnit.MILLISECONDS);
+        log.info(
+                "knowledge_worker_started worker_concurrency={} owner_concurrency={}",
+                props.getWorkerConcurrency(),
+                props.getOwnerConcurrency());
+    }
+
+    @PreDestroy
+    public void stop() {
+        running.set(false);
+        if (scheduler != null) {
+            scheduler.shutdownNow();
+        }
+    }
+
+    /**
+     * 轮询抢占队列中的知识库任务并在虚拟线程中执行（受全局并发信号量与单 owner 并发上限控制）。
+     */
+    void pollAndDispatch() {
+        if (!running.get()) {
+            return;
+        }
+        while (running.get() && concurrencyLimiter.tryAcquire()) {
+            ClaimedJob claimed = null;
+            try {
+                claimed = claimNextJob();
+            } catch (Exception e) {
+                log.warn("knowledge_worker_claim_failed err={}", e.getMessage());
+            }
+            if (claimed == null) {
+                concurrencyLimiter.release();
+                return;
+            }
+            final ClaimedJob target = claimed;
+            Thread.ofVirtual()
+                    .name("athena-knowledge-exec-", 0)
+                    .start(() -> executeWithLeaseHeartbeat(target));
+        }
+    }
+
+    /**
+     * 事务内执行 SKIP LOCKED 抢占与单 owner 活跃任务数校验，并递增 fencing_token。
+     */
+    ClaimedJob claimNextJob() {
+        int ownerLimit = Math.max(1, props.getOwnerConcurrency());
+        return transactionTemplate.execute(
+                status -> {
+                    List<String> candidateOwners = jobMapper.findClaimableOwnerIds();
+                    if (candidateOwners == null || candidateOwners.isEmpty()) {
+                        return null;
+                    }
+                    Set<String> uniqueOwners = new LinkedHashSet<>(candidateOwners);
+                    KnowledgeJobEntity job = null;
+                    for (String ownerId : uniqueOwners) {
+                        if (jobMapper.countActiveProcessingByOwner(ownerId) >= ownerLimit) {
+                            continue;
+                        }
+                        job = jobMapper.claimNextJobForOwner(ownerId);
+                        if (job != null) {
+                            break;
+                        }
+                    }
+                    if (job == null) {
+                        return null;
+                    }
+
+                    Instant now = Instant.now();
+                    int nextToken = (job.getFencingToken() != null ? job.getFencingToken() : 0) + 1;
+
+                    if ("cleanup".equals(job.getKind())) {
+                        String targetId = job.getTargetId();
+                        List<String> keys =
+                                targetId != null && targetId.startsWith("doc:")
+                                        ? sourceMapper.findExclusiveStorageKeysByDocument(
+                                                targetId.substring("doc:".length()))
+                                        : sourceMapper.findExclusiveStorageKeysByBase(targetId);
+                        activateJobLease(job, nextToken, now);
+                        return new ClaimedJob(
+                                job.getId(),
+                                job.getOwnerId(),
+                                "cleanup",
+                                targetId,
+                                nextToken,
+                                null,
+                                null,
+                                null,
+                                null,
+                                null,
+                                null,
+                                null,
+                                keys != null ? keys : List.of());
+                    }
+
+                    KnowledgeDocumentVersionEntity version = versionMapper.selectById(job.getTargetId());
+                    if (version == null) {
+                        markJobDead(job, "version_missing", now);
+                        return null;
+                    }
+                    KnowledgeDocumentEntity doc = documentMapper.selectById(version.getDocumentId());
+                    if (doc == null
+                            || doc.getDeletedTime() != null
+                            || !version.getId().equals(doc.getPendingVersionId())) {
+                        markJobDead(job, "version_not_pending", now);
+                        return null;
+                    }
+                    KnowledgeSourceEntity src =
+                            version.getSourceId() != null
+                                    ? sourceMapper.selectById(version.getSourceId())
+                                    : null;
+
+                    activateJobLease(job, nextToken, now);
+                    version.setState(DocumentState.PROCESSING.value());
+                    versionMapper.updateById(version);
+
+                    return new ClaimedJob(
+                            job.getId(),
+                            job.getOwnerId(),
+                            "ingest",
+                            version.getId(),
+                            nextToken,
+                            version.getId(),
+                            doc.getId(),
+                            doc.getTitle(),
+                            version.getSourceText(),
+                            src != null ? src.getStorageKey() : null,
+                            src != null ? src.getFilename() : null,
+                            version.getProfileId(),
+                            List.of());
+                });
+    }
+
+    private void executeWithLeaseHeartbeat(ClaimedJob job) {
+        AtomicBoolean lostLease = new AtomicBoolean(false);
+        AtomicBoolean finished = new AtomicBoolean(false);
+        Thread heartbeatThread =
+                Thread.ofVirtual()
+                        .name("athena-knowledge-hb-", 0)
+                        .start(() -> runHeartbeatLoop(job, lostLease, finished));
+        try {
+            processJob(job, lostLease);
+        } finally {
+            finished.set(true);
+            heartbeatThread.interrupt();
+            concurrencyLimiter.release();
+        }
+    }
+
+    private void runHeartbeatLoop(
+            ClaimedJob job, AtomicBoolean lostLease, AtomicBoolean finished) {
+        while (!finished.get() && running.get()) {
+            try {
+                Thread.sleep(HEARTBEAT_SECONDS * 1000L);
+            } catch (InterruptedException e) {
+                return;
+            }
+            if (finished.get()) {
+                return;
+            }
+            try {
+                int updated =
+                        jobMapper.renewLease(job.jobId(), job.fencingToken(), LEASE_SECONDS);
+                if (updated <= 0) {
+                    lostLease.set(true);
+                    return;
+                }
+            } catch (Exception e) {
+                log.warn("knowledge_worker_heartbeat_failed job_id={} err={}", job.jobId(), e.getMessage());
+            }
+        }
+    }
+
+    private void processJob(ClaimedJob job, AtomicBoolean lostLease) {
+        try {
+            if ("cleanup".equals(job.kind())) {
+                for (String key : job.cleanupKeys()) {
+                    try {
+                        objectStorageService.delete(key);
+                    } catch (Exception ignored) {
+                        // 对象已不存在或存储临时异常时跳过，避免阻塞队列完成
+                    }
+                }
+                if (lostLease.get()) {
+                    return;
+                }
+                finishCleanupJob(job);
+                return;
+            }
+
+            if (!embeddingClient.profileId().equals(job.profileId())) {
+                throw new DomainException(
+                        org.springframework.http.HttpStatus.UNPROCESSABLE_ENTITY,
+                        "knowledge_embedding_profile_mismatch");
+            }
+
+            // 1. 解析原文或原件字节
+            ParsedDocument parsed;
+            if (job.sourceText() != null) {
+                parsed =
+                        new ParsedDocument(
+                                List.of(
+                                        new TextBlock(
+                                                job.sourceText(),
+                                                new KnowledgeModels.ChunkLocator("text"))));
+            } else {
+                byte[] content =
+                        objectStorageService.getBytes(
+                                job.storageKey(), KnowledgeModels.MAX_ORIGINAL_BYTES);
+                parsed = documentParserService.parse(job.filename(), content);
+            }
+
+            // 2. 分块并生成带上下文的索引文本
+            List<ChunkPiece> chunks = textChunker.chunk(parsed.blocks());
+            if (chunks.isEmpty()) {
+                throw new DomainException(
+                        org.springframework.http.HttpStatus.UNPROCESSABLE_ENTITY,
+                        "document_text_empty");
+            }
+            if (lostLease.get()) {
+                return;
+            }
+
+            List<String> indexTexts = new ArrayList<>(chunks.size());
+            for (ChunkPiece piece : chunks) {
+                indexTexts.add(TextChunker.buildIndexText(piece.content(), piece.locator(), job.title()));
+            }
+
+            // 3. 批量调用远程 Embedding
+            List<float[]> vectors = embeddingClient.embed(indexTexts);
+            if (vectors.size() != chunks.size()) {
+                throw new EmbeddingException("embedding_count_mismatch", false);
+            }
+            if (lostLease.get()) {
+                return;
+            }
+
+            // 4. 分词生成全文检索文本
+            List<String> searchDocs = new ArrayList<>(chunks.size());
+            for (String idxText : indexTexts) {
+                searchDocs.add(tokenizer.buildSearchDocumentText(idxText));
+            }
+            if (lostLease.get()) {
+                return;
+            }
+
+            // 5. 短事务发布活动版本与分片
+            publishChunks(job, chunks, searchDocs, vectors, parsed.warnings());
+        } catch (Exception e) {
+            String code = extractErrorCode(e);
+            boolean retryable = isRetryable(e, job.kind());
+            failJob(job, code, retryable);
+        }
+    }
+
+    private void finishCleanupJob(ClaimedJob job) {
+        transactionTemplate.executeWithoutResult(
+                status -> {
+                    KnowledgeJobEntity locked = jobMapper.lockById(job.jobId());
+                    if (locked == null
+                            || !"processing".equals(locked.getState())
+                            || !Integer.valueOf(job.fencingToken()).equals(locked.getFencingToken())) {
+                        return;
+                    }
+                    Instant now = Instant.now();
+                    locked.setState("done");
+                    locked.setLeaseUntil(null);
+                    locked.setUpdatedAt(now);
+                    jobMapper.updateById(locked);
+                });
+    }
+
+    private void publishChunks(
+            ClaimedJob job,
+            List<ChunkPiece> chunks,
+            List<String> searchDocs,
+            List<float[]> vectors,
+            List<String> warnings) {
+        transactionTemplate.executeWithoutResult(
+                status -> {
+                    // 严格维持 知识库 -> 文档 -> 任务 -> 版本 行锁顺序，避免交叉死锁
+                    KnowledgeDocumentEntity docProbe = documentMapper.selectById(job.documentId());
+                    if (docProbe == null) {
+                        return;
+                    }
+                    KnowledgeBaseEntity base = baseMapper.lockActiveById(docProbe.getKnowledgeBaseId());
+                    KnowledgeDocumentEntity doc = documentMapper.lockActiveById(job.documentId());
+                    KnowledgeJobEntity task = jobMapper.lockById(job.jobId());
+                    KnowledgeDocumentVersionEntity version =
+                            versionMapper.lockByIdAndDocumentId(job.versionId(), job.documentId());
+
+                    Instant now = Instant.now();
+                    if (base == null
+                            || doc == null
+                            || task == null
+                            || version == null
+                            || !"processing".equals(task.getState())
+                            || !Integer.valueOf(job.fencingToken()).equals(task.getFencingToken())
+                            || !job.versionId().equals(doc.getPendingVersionId())) {
+                        return;
+                    }
+
+                    chunkMapper.deleteByVersionId(job.versionId());
+                    for (int i = 0; i < chunks.size(); i++) {
+                        ChunkPiece piece = chunks.get(i);
+                        String locatorJson;
+                        try {
+                            locatorJson = JSON_MAPPER.writeValueAsString(piece.locator().toMap());
+                        } catch (Exception ex) {
+                            locatorJson = "{}";
+                        }
+                        String vecLiteral = RemoteEmbeddingClient.toPgVectorLiteral(vectors.get(i));
+                        chunkMapper.insertChunk(
+                                Ids.newId("kchk"),
+                                job.documentId(),
+                                job.versionId(),
+                                i,
+                                piece.content(),
+                                locatorJson,
+                                piece.tokenCount(),
+                                searchDocs.get(i),
+                                vecLiteral);
+                    }
+
+                    version.setState(DocumentState.READY.value());
+                    version.setErrorCode(null);
+                    version.setWarnings(warnings != null ? warnings : List.of());
+                    version.setChunkCount(chunks.size());
+                    version.setCompletedAt(now);
+                    versionMapper.updateById(version);
+
+                    doc.setActiveVersionId(job.versionId());
+                    doc.setPendingVersionId(null);
+                    doc.setUpdatedAt(now);
+                    documentMapper.updateById(doc);
+
+                    task.setState("done");
+                    task.setLeaseUntil(null);
+                    task.setErrorCode(null);
+                    task.setUpdatedAt(now);
+                    jobMapper.updateById(task);
+                });
+    }
+
+    private void failJob(ClaimedJob job, String errorCode, boolean retryable) {
+        transactionTemplate.executeWithoutResult(
+                status -> {
+                    KnowledgeJobEntity task = jobMapper.lockById(job.jobId());
+                    if (task == null
+                            || !"processing".equals(task.getState())
+                            || !Integer.valueOf(job.fencingToken()).equals(task.getFencingToken())) {
+                        return;
+                    }
+                    Instant now = Instant.now();
+                    int attempt = task.getAttempt() != null ? task.getAttempt() : 1;
+                    if (retryable && attempt < MAX_ATTEMPTS) {
+                        long delaySeconds = (long) Math.min(300, Math.pow(2, attempt) * 5);
+                        task.setState("retry");
+                        task.setLeaseUntil(null);
+                        task.setNextAttemptAt(now.plusSeconds(delaySeconds));
+                        task.setErrorCode(errorCode);
+                        task.setUpdatedAt(now);
+                        jobMapper.updateById(task);
+                        return;
+                    }
+
+                    task.setState("failed");
+                    task.setLeaseUntil(null);
+                    task.setErrorCode(errorCode);
+                    task.setUpdatedAt(now);
+                    jobMapper.updateById(task);
+
+                    if ("ingest".equals(job.kind()) && job.versionId() != null) {
+                        KnowledgeDocumentVersionEntity version =
+                                versionMapper.lockByIdAndDocumentId(
+                                        job.versionId(), job.documentId());
+                        if (version != null) {
+                            version.setState(DocumentState.FAILED.value());
+                            version.setErrorCode(errorCode);
+                            version.setCompletedAt(now);
+                            versionMapper.updateById(version);
+                        }
+                        KnowledgeDocumentEntity doc = documentMapper.lockById(job.documentId());
+                        if (doc != null && job.versionId().equals(doc.getPendingVersionId())) {
+                            doc.setPendingVersionId(null);
+                            doc.setUpdatedAt(now);
+                            documentMapper.updateById(doc);
+                        }
+                    }
+                });
+    }
+
+    private void activateJobLease(KnowledgeJobEntity job, int nextToken, Instant now) {
+        job.setState("processing");
+        job.setAttempt((job.getAttempt() != null ? job.getAttempt() : 0) + 1);
+        job.setFencingToken(nextToken);
+        job.setLeaseUntil(now.plusSeconds(LEASE_SECONDS));
+        job.setUpdatedAt(now);
+        jobMapper.updateById(job);
+    }
+
+    private void markJobDead(KnowledgeJobEntity job, String errorCode, Instant now) {
+        job.setState("failed");
+        job.setErrorCode(errorCode);
+        job.setLeaseUntil(null);
+        job.setUpdatedAt(now);
+        jobMapper.updateById(job);
+    }
+
+    private static String extractErrorCode(Exception e) {
+        if (e instanceof DomainException de) {
+            return de.getCode();
+        }
+        if (e instanceof EmbeddingException ee) {
+            return ee.getCode();
+        }
+        return "knowledge_ingest_failed";
+    }
+
+    private static boolean isRetryable(Exception e, String kind) {
+        if ("cleanup".equals(kind)) {
+            return true;
+        }
+        if (e instanceof EmbeddingException ee) {
+            return ee.isRetryable();
+        }
+        if (e instanceof DomainException de) {
+            return de.getStatus().is5xxServerError();
+        }
+        return false;
+    }
+}

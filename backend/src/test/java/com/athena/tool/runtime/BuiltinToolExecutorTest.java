@@ -1,0 +1,134 @@
+package com.athena.tool.runtime;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.athena.file.model.FileModels.SessionFileContentResponse;
+import com.athena.file.model.FileModels.SessionFileListResponse;
+import com.athena.file.model.FileModels.SessionFileResponse;
+import com.athena.file.service.SessionFileService;
+import com.athena.preference.model.PreferenceModels.UserMemoryResponse;
+import com.athena.preference.service.PreferenceService;
+import com.athena.preference.model.UserMemorySource;
+import com.athena.tool.runtime.BuiltinToolExecutor.BuiltinExecutionContext;
+import com.athena.tool.runtime.BuiltinToolExecutor.BuiltinToolOutcome;
+import com.athena.web.DomainException;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpStatus;
+
+class BuiltinToolExecutorTest {
+
+    private PreferenceService preferenceService;
+    private SessionFileService sessionFileService;
+    private BuiltinToolExecutor executor;
+    private final Instant now = Instant.parse("2026-06-01T00:00:00Z");
+
+    @BeforeEach
+    void setUp() {
+        preferenceService = mock(PreferenceService.class);
+        sessionFileService = mock(SessionFileService.class);
+        executor =
+                new BuiltinToolExecutor(
+                        preferenceService,
+                        sessionFileService,
+                        (BuiltinToolExecutor.KnowledgeSearchHook) null);
+    }
+
+    @Test
+    void saveUserMemoryCallsPreferenceServiceWithChatExplicitSourceAndMapsErrors() {
+        BuiltinExecutionContext ctx = new BuiltinExecutionContext("usr_1", "sess_1");
+        when(preferenceService.createMemory("usr_1", "回复保持简洁", UserMemorySource.CHAT_EXPLICIT))
+                .thenReturn(
+                        new UserMemoryResponse(
+                                "mem_1",
+                                "回复保持简洁",
+                                UserMemorySource.CHAT_EXPLICIT,
+                                now,
+                                now));
+
+        BuiltinToolOutcome ok =
+                executor.execute("save_user_memory", ctx, Map.of("content", "回复保持简洁"));
+        assertEquals("ok", ok.status());
+        assertEquals("user_memory_saved", ok.code());
+        assertEquals("mem_1", ok.data().get("id"));
+        assertEquals("chat_explicit", ok.data().get("source"));
+        verify(preferenceService)
+                .createMemory("usr_1", "回复保持简洁", UserMemorySource.CHAT_EXPLICIT);
+
+        when(preferenceService.createMemory("usr_1", "关闭测试", UserMemorySource.CHAT_EXPLICIT))
+                .thenThrow(new DomainException(HttpStatus.FORBIDDEN, "user_memory_disabled"));
+        BuiltinToolOutcome disabled =
+                executor.execute("save_user_memory", ctx, Map.of("content", "关闭测试"));
+        assertEquals("error", disabled.status());
+        assertEquals("user_memory_disabled", disabled.code());
+    }
+
+    @Test
+    void sessionFileListAndReadDelegateToSessionFileService() {
+        BuiltinExecutionContext ctx = new BuiltinExecutionContext("usr_1", "sess_1");
+        SessionFileResponse file =
+                new SessionFileResponse(
+                        "file_1",
+                        "sess_1",
+                        "user_upload",
+                        "report.txt",
+                        "季度报告",
+                        "text/plain",
+                        128L,
+                        "succeeded",
+                        128L,
+                        null,
+                        now);
+
+        when(sessionFileService.list("sess_1", "usr_1", null, 50))
+                .thenReturn(new SessionFileListResponse(List.of(file), null));
+        BuiltinToolOutcome listed = executor.execute("list_session_files", ctx, Map.of());
+        assertEquals("ok", listed.status());
+        assertEquals("session_files_listed", listed.code());
+        assertTrue(listed.data().get("items") instanceof List<?>);
+
+        when(sessionFileService.readText("sess_1", "usr_1", "file_1", 0, 1024))
+                .thenReturn(
+                        new SessionFileContentResponse(
+                                file, "raw_text", 0L, 128L, "第一季度营收增长 20%", true, false));
+        BuiltinToolOutcome read =
+                executor.execute(
+                        "read_session_file",
+                        ctx,
+                        Map.of("file_id", "file_1", "offset", 0, "limit_bytes", 1024));
+        assertEquals("ok", read.status());
+        assertEquals("session_file_read", read.code());
+        assertEquals("第一季度营收增长 20%", read.data().get("content"));
+        assertEquals(true, read.data().get("eof"));
+    }
+
+    @Test
+    void knowledgeSearchHookIsExtensibleForMilestone4() {
+        BuiltinExecutionContext ctx = new BuiltinExecutionContext("usr_1", "sess_1");
+        BuiltinToolOutcome unavailable =
+                executor.execute("knowledge_search", ctx, Map.of("query", "差旅标准"));
+        assertEquals("error", unavailable.status());
+        assertEquals("knowledge_unavailable", unavailable.code());
+
+        BuiltinToolExecutor withHook =
+                new BuiltinToolExecutor(
+                        preferenceService,
+                        sessionFileService,
+                        (c, args) ->
+                                BuiltinToolOutcome.ok(
+                                        "knowledge_searched",
+                                        "检索完成",
+                                        Map.of("query", args.get("query"))));
+        BuiltinToolOutcome ok =
+                withHook.execute("knowledge_search", ctx, Map.of("query", "差旅标准"));
+        assertEquals("ok", ok.status());
+        assertEquals("knowledge_searched", ok.code());
+    }
+}

@@ -1,0 +1,32 @@
+package com.athena.llm.entity;
+
+import com.baomidou.mybatisplus.annotation.TableId;
+import com.baomidou.mybatisplus.annotation.TableName;
+
+/**
+ * 默认模型配置单行指针实体（对应 llm_default_model_profile 表）。
+ */
+@TableName("llm_default_model_profile")
+public class LlmDefaultModelProfileEntity {
+
+    @TableId
+    private Integer singletonId;
+
+    private String profileId;
+
+    public Integer getSingletonId() {
+        return singletonId;
+    }
+
+    public void setSingletonId(Integer singletonId) {
+        this.singletonId = singletonId;
+    }
+
+    public String getProfileId() {
+        return profileId;
+    }
+
+    public void setProfileId(String profileId) {
+        this.profileId = profileId;
+    }
+}

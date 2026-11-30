@@ -1,0 +1,123 @@
+package com.athena.mcp.controller;
+
+import com.athena.mcp.model.McpModels.McpServerCreateRequest;
+import com.athena.mcp.model.McpModels.McpServerEnabledRequest;
+import com.athena.mcp.model.McpModels.McpServerListResponse;
+import com.athena.mcp.model.McpModels.McpServerPatchRequest;
+import com.athena.mcp.model.McpModels.McpServerResponse;
+import com.athena.mcp.model.McpModels.McpServerUpdateRequest;
+import com.athena.security.model.AuthContext;
+import com.athena.security.filter.AuthPrecheckFilter;
+import com.athena.tool.model.ToolModels.AdminToolListResponse;
+import com.athena.web.DomainException;
+import com.fasterxml.jackson.databind.JsonNode;
+import jakarta.servlet.http.HttpServletRequest;
+import java.net.URI;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+import com.athena.mcp.service.McpService;
+
+/**
+ * 管理员 MCP Server 配置、启停、增量重发现与来源工具目录控制器（9 个端点）。
+ */
+@RestController
+@RequestMapping("/api/v1/admin/mcp/servers")
+public class McpController {
+
+    private final McpService mcpService;
+
+    public McpController(McpService mcpService) {
+        this.mcpService = mcpService;
+    }
+
+    @PostMapping("")
+    public ResponseEntity<McpServerResponse> registerServer(
+            HttpServletRequest request, @RequestBody McpServerCreateRequest body) {
+        McpServerResponse created = mcpService.registerMcp(requireAuth(request), body);
+        return ResponseEntity.created(URI.create("/api/v1/admin/mcp/servers/" + created.id()))
+                .body(created);
+    }
+
+    @GetMapping("")
+    public McpServerListResponse listServers(
+            HttpServletRequest request,
+            @RequestParam(name = "page", defaultValue = "1") int page,
+            @RequestParam(name = "page_size", defaultValue = "20") int pageSize) {
+        return mcpService.listMcpServers(requireAuth(request), page, pageSize);
+    }
+
+    @GetMapping("/{server_id}")
+    public McpServerResponse getServer(
+            HttpServletRequest request, @PathVariable("server_id") String serverId) {
+        return mcpService.getMcpServer(requireAuth(request), serverId);
+    }
+
+    @PutMapping("/{server_id}")
+    public McpServerResponse updateServer(
+            HttpServletRequest request,
+            @PathVariable("server_id") String serverId,
+            @RequestBody McpServerUpdateRequest body) {
+        return mcpService.updateMcp(requireAuth(request), serverId, body);
+    }
+
+    @PatchMapping("/{server_id}")
+    public McpServerResponse patchServer(
+            HttpServletRequest request,
+            @PathVariable("server_id") String serverId,
+            @RequestBody JsonNode body) {
+        McpServerPatchRequest patch = McpServerPatchRequest.fromJsonNode(body);
+        return mcpService.patchMcp(requireAuth(request), serverId, patch);
+    }
+
+    @PutMapping("/{server_id}/enabled")
+    public McpServerResponse setServerEnabled(
+            HttpServletRequest request,
+            @PathVariable("server_id") String serverId,
+            @RequestBody McpServerEnabledRequest body) {
+        if (body == null || body.enabled() == null) {
+            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_request_invalid");
+        }
+        return mcpService.setMcpEnabled(
+                requireAuth(request), serverId, body.enabled(), body.expectedConfigVersion());
+    }
+
+    @PostMapping("/{server_id}/rediscover")
+    public McpServerResponse rediscoverServer(
+            HttpServletRequest request, @PathVariable("server_id") String serverId) {
+        return mcpService.rediscoverMcp(requireAuth(request), serverId);
+    }
+
+    @DeleteMapping("/{server_id}")
+    public ResponseEntity<Void> deleteServer(
+            HttpServletRequest request, @PathVariable("server_id") String serverId) {
+        mcpService.unregisterMcp(requireAuth(request), serverId);
+        return ResponseEntity.noContent().build();
+    }
+
+    @GetMapping("/{server_id}/tools")
+    public AdminToolListResponse listServerTools(
+            HttpServletRequest request,
+            @PathVariable("server_id") String serverId,
+            @RequestParam(name = "page", defaultValue = "1") int page,
+            @RequestParam(name = "page_size", defaultValue = "20") int pageSize) {
+        return mcpService.listServerTools(requireAuth(request), serverId, page, pageSize);
+    }
+
+    private static AuthContext requireAuth(HttpServletRequest request) {
+        Object attr = request.getAttribute(AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR);
+        if (attr instanceof AuthContext ctx) {
+            return ctx;
+        }
+        throw new DomainException(HttpStatus.UNAUTHORIZED, "authentication_required");
+    }
+}

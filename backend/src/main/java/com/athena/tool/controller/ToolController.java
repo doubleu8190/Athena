@@ -1,0 +1,105 @@
+package com.athena.tool.controller;
+
+import com.athena.security.model.AuthContext;
+import com.athena.security.filter.AuthPrecheckFilter;
+import com.athena.tool.model.ToolModels.AdminToolBatchApprovalResponse;
+import com.athena.tool.model.ToolModels.AdminToolListResponse;
+import com.athena.tool.model.ToolModels.AdminToolResponse;
+import com.athena.tool.model.ToolModels.PublicToolListResponse;
+import com.athena.tool.model.ToolModels.PublicToolResponse;
+import com.athena.tool.model.ToolModels.ToolBatchApprovalRequest;
+import com.athena.tool.model.ToolModels.ToolMetadataPatch;
+import com.athena.web.DomainException;
+import com.fasterxml.jackson.databind.JsonNode;
+import jakarta.servlet.http.HttpServletRequest;
+import java.util.List;
+import org.springframework.http.CacheControl;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+import com.athena.tool.service.ToolGovernanceService;
+
+/**
+ * 普通用户与管理员工具目录 HTTP 控制器（6 个端点）。
+ */
+@RestController
+public class ToolController {
+
+    private final ToolGovernanceService toolGovernanceService;
+
+    public ToolController(ToolGovernanceService toolGovernanceService) {
+        this.toolGovernanceService = toolGovernanceService;
+    }
+
+    @GetMapping("/api/v1/tools")
+    public PublicToolListResponse listPublicTools(
+            HttpServletRequest request,
+            @RequestParam(name = "page", defaultValue = "1") int page,
+            @RequestParam(name = "page_size", defaultValue = "20") int pageSize) {
+        return toolGovernanceService.listPublicTools(requireAuth(request), page, pageSize);
+    }
+
+    @GetMapping("/api/v1/tools/{tool_id}")
+    public PublicToolResponse getPublicTool(
+            HttpServletRequest request, @PathVariable("tool_id") String toolId) {
+        return toolGovernanceService.getPublicTool(requireAuth(request), toolId);
+    }
+
+    @GetMapping("/api/v1/admin/tools")
+    public ResponseEntity<AdminToolListResponse> listAdminTools(
+            HttpServletRequest request,
+            @RequestParam(name = "page", defaultValue = "1") int page,
+            @RequestParam(name = "page_size", defaultValue = "20") int pageSize) {
+        AdminToolListResponse resp =
+                toolGovernanceService.listAdminTools(requireAuth(request), page, pageSize);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(resp);
+    }
+
+    @GetMapping("/api/v1/admin/tools/{tool_id}")
+    public ResponseEntity<AdminToolResponse> getAdminTool(
+            HttpServletRequest request, @PathVariable("tool_id") String toolId) {
+        AdminToolResponse resp =
+                toolGovernanceService.getAdminTool(requireAuth(request), toolId);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(resp);
+    }
+
+    /**
+     * 单事务原子批量切换目标 MCP 工具的审批开关，任一工具不存在则整批回滚。
+     */
+    @PatchMapping("/api/v1/admin/tools/batch-approval")
+    public ResponseEntity<AdminToolBatchApprovalResponse> batchUpdateApproval(
+            HttpServletRequest request, @RequestBody ToolBatchApprovalRequest body) {
+        List<AdminToolResponse> items =
+                toolGovernanceService.batchUpdateToolApproval(requireAuth(request), body);
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore())
+                .body(new AdminToolBatchApprovalResponse(items.size(), items));
+    }
+
+    /**
+     * 局部更新单个工具的审批开关及业务化展示元信息。
+     */
+    @PatchMapping("/api/v1/admin/tools/{tool_id}")
+    public ResponseEntity<AdminToolResponse> updateToolPolicy(
+            HttpServletRequest request,
+            @PathVariable("tool_id") String toolId,
+            @RequestBody JsonNode body) {
+        ToolMetadataPatch patch = ToolMetadataPatch.fromJsonNode(body);
+        AdminToolResponse resp =
+                toolGovernanceService.updateToolMetadata(requireAuth(request), toolId, patch);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(resp);
+    }
+
+    private static AuthContext requireAuth(HttpServletRequest request) {
+        Object attr = request.getAttribute(AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR);
+        if (attr instanceof AuthContext ctx) {
+            return ctx;
+        }
+        throw new DomainException(HttpStatus.UNAUTHORIZED, "authentication_required");
+    }
+}

@@ -1,0 +1,285 @@
+package com.athena.tool.service;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.athena.access.model.AccessModels.ResourceAccessTarget;
+import com.athena.access.service.AccessPolicyService;
+import com.athena.access.model.ResourceType;
+import com.athena.access.model.VisibilityScope;
+import com.athena.auth.entity.AuthSessionEntity;
+import com.athena.auth.mapper.AuthSessionMapper;
+import com.athena.mcp.entity.McpServerEntity;
+import com.athena.mcp.mapper.McpServerMapper;
+import com.athena.mcp.entity.McpToolEntity;
+import com.athena.mcp.mapper.McpToolMapper;
+import com.athena.org.entity.UserEntity;
+import com.athena.org.mapper.UserMapper;
+import com.athena.security.model.AuthContext;
+import com.athena.security.model.AuthUser;
+import com.athena.security.model.UserRole;
+import com.athena.tool.model.ToolModels.AdminToolResponse;
+import com.athena.tool.model.ToolModels.ApprovalCardProjection;
+import com.athena.tool.model.ToolModels.FormattedToolArgument;
+import com.athena.tool.model.ToolModels.PublicToolListResponse;
+import com.athena.tool.model.ToolModels.ToolBatchApprovalRequest;
+import com.athena.tool.model.ToolModels.ToolMetadataPatch;
+import com.athena.web.DomainException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpStatus;
+import org.springframework.transaction.TransactionStatus;
+import org.springframework.transaction.support.TransactionCallback;
+import org.springframework.transaction.support.TransactionTemplate;
+
+class ToolGovernanceServiceTest {
+
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+
+    private McpServerMapper serverMapper;
+    private McpToolMapper toolMapper;
+    private AccessPolicyService accessPolicyService;
+    private AuthSessionMapper authSessionMapper;
+    private UserMapper userMapper;
+    private TransactionTemplate transactionTemplate;
+    private ToolGovernanceService service;
+    private ToolApprovalFormatter formatter;
+    private Instant now;
+
+    @SuppressWarnings("unchecked")
+    @BeforeEach
+    void setUp() {
+        serverMapper = mock(McpServerMapper.class);
+        toolMapper = mock(McpToolMapper.class);
+        accessPolicyService = mock(AccessPolicyService.class);
+        authSessionMapper = mock(AuthSessionMapper.class);
+        userMapper = mock(UserMapper.class);
+        transactionTemplate = mock(TransactionTemplate.class);
+        now = Instant.parse("2026-06-01T00:00:00Z");
+
+        when(transactionTemplate.execute(any()))
+                .thenAnswer(
+                        inv -> {
+                            TransactionCallback<?> cb = inv.getArgument(0);
+                            return cb.doInTransaction(mock(TransactionStatus.class));
+                        });
+
+        service =
+                new ToolGovernanceService(
+                        serverMapper,
+                        toolMapper,
+                        accessPolicyService,
+                        authSessionMapper,
+                        userMapper,
+                        transactionTemplate,
+                        Clock.fixed(now, ZoneOffset.UTC));
+        formatter = new ToolApprovalFormatter();
+
+        AuthSessionEntity activeSession = new AuthSessionEntity();
+        activeSession.setId("ses_sa");
+        activeSession.setUserId("usr_sa");
+        activeSession.setExpiresAt(now.plusSeconds(3600));
+        when(authSessionMapper.selectOne(any())).thenReturn(activeSession);
+
+        UserEntity adminUser = new UserEntity();
+        adminUser.setId("usr_sa");
+        adminUser.setRole("super_admin");
+        adminUser.setStatus("active");
+        when(userMapper.selectOne(any())).thenReturn(adminUser);
+    }
+
+    private AuthContext adminCtx() {
+        return new AuthContext(
+                new AuthUser(
+                        "usr_sa",
+                        "sa@corp.com",
+                        "SuperAdmin",
+                        "active",
+                        UserRole.SUPER_ADMIN,
+                        "local",
+                        null,
+                        null,
+                        now,
+                        now),
+                "ses_sa");
+    }
+
+    @Test
+    void approvalFormatterRendersChineseCardAndWhitelistedResultsSafely() {
+        Map<String, String> paramLabels = new LinkedHashMap<>();
+        paramLabels.put("employee_name", "员工姓名");
+        paramLabels.put("days", "请假天数");
+        paramLabels.put("urgent", "是否加急");
+
+        Map<String, Object> args = new LinkedHashMap<>();
+        args.put("employee_name", "张三\u0007");
+        args.put("days", 3);
+        args.put("urgent", true);
+        args.put("internal_token", "secret-should-not-appear");
+
+        ApprovalCardProjection card =
+                formatter.formatApprovalCard(
+                        "tool_1",
+                        "mcp",
+                        "mcp__1",
+                        "发起请假审批",
+                        "为 {employee_name} 发起 {days} 天请假申请（未知占位符 {missing}）",
+                        paramLabels,
+                        args);
+
+        assertEquals("发起请假审批", card.displayName());
+        assertEquals("为 张三 发起 3 天请假申请（未知占位符 {missing}）", card.approvalSummary());
+        assertEquals(1, card.hiddenArgumentCount());
+        assertEquals(
+                List.of(
+                        new FormattedToolArgument("employee_name", "员工姓名", "张三"),
+                        new FormattedToolArgument("days", "请假天数", "3"),
+                        new FormattedToolArgument("urgent", "是否加急", "是")),
+                card.formattedArguments());
+        assertFalse(
+                card.formattedArguments().stream()
+                        .anyMatch(item -> item.key().equals("internal_token")));
+
+        // 结果白名单抽取
+        Map<String, String> resultLabels = new LinkedHashMap<>();
+        resultLabels.put("ticket_id", "工单编号");
+        resultLabels.put("approved", "审批状态");
+        List<FormattedToolArgument> results =
+                formatter.projectWhitelistedResults(
+                        Map.of(
+                                "text",
+                                "{\"ticket_id\":\"TK-99\",\"approved\":false,\"raw_secret\":\"leak\"}"),
+                        resultLabels);
+        assertEquals(
+                List.of(
+                        new FormattedToolArgument("ticket_id", "工单编号", "TK-99"),
+                        new FormattedToolArgument("approved", "审批状态", "否")),
+                results);
+    }
+
+    @Test
+    void batchUpdateApprovalUpdatesAtomicallyAndRollsBackOnMissingTool() {
+        McpToolEntity t1 = new McpToolEntity();
+        t1.setId("tool_1");
+        t1.setServerId("mcp_1");
+        t1.setRemoteName("a");
+        t1.setModelName("mcp__1");
+        t1.setDescription("A");
+        t1.setInputSchemaJson(Map.of("type", "object"));
+        t1.setRequiresApproval(false);
+
+        McpToolEntity t2 = new McpToolEntity();
+        t2.setId("tool_2");
+        t2.setServerId("mcp_1");
+        t2.setRemoteName("b");
+        t2.setModelName("mcp__2");
+        t2.setDescription("B");
+        t2.setInputSchemaJson(Map.of("type", "object"));
+        t2.setRequiresApproval(false);
+
+        when(toolMapper.selectActiveByIdsForUpdate(List.of("tool_2", "tool_1")))
+                .thenReturn(List.of(t1, t2));
+
+        List<AdminToolResponse> updated =
+                service.batchUpdateToolApproval(
+                        adminCtx(), new ToolBatchApprovalRequest(List.of("tool_2", "tool_1"), true));
+        assertEquals(2, updated.size());
+        assertEquals("tool_2", updated.get(0).toolId());
+        assertEquals("tool_1", updated.get(1).toolId());
+        assertTrue(updated.get(0).requiresApproval());
+        assertTrue(updated.get(1).requiresApproval());
+        verify(toolMapper).updateById(t1);
+        verify(toolMapper).updateById(t2);
+
+        // 缺失一个工具时抛出 404 mcp_tool_not_found
+        when(toolMapper.selectActiveByIdsForUpdate(List.of("tool_1", "tool_missing")))
+                .thenReturn(List.of(t1));
+        DomainException notFound =
+                assertThrows(
+                        DomainException.class,
+                        () ->
+                                service.batchUpdateToolApproval(
+                                        adminCtx(),
+                                        new ToolBatchApprovalRequest(
+                                                List.of("tool_1", "tool_missing"), false)));
+        assertEquals(HttpStatus.NOT_FOUND, notFound.getStatus());
+        assertEquals("mcp_tool_not_found", notFound.getCode());
+    }
+
+    @Test
+    void updateToolMetadataSupportsPartialUpdateAndClearingDisplayName() throws Exception {
+        McpToolEntity tool = new McpToolEntity();
+        tool.setId("tool_1");
+        tool.setServerId("mcp_1");
+        tool.setRemoteName("r1");
+        tool.setModelName("mcp__1");
+        tool.setDescription("desc");
+        tool.setInputSchemaJson(Map.of("type", "object"));
+        tool.setRequiresApproval(false);
+        tool.setDisplayName("旧名称");
+
+        when(toolMapper.selectActiveByIdForUpdate("tool_1")).thenReturn(tool);
+        ToolMetadataPatch patch =
+                ToolMetadataPatch.fromJsonNode(
+                        MAPPER.readTree(
+                                """
+                                {
+                                  "requires_approval": true,
+                                  "display_name": null,
+                                  "parameter_labels": {"q": "关键词"}
+                                }
+                                """));
+        AdminToolResponse resp = service.updateToolMetadata(adminCtx(), "tool_1", patch);
+        assertTrue(resp.requiresApproval());
+        assertNull(resp.displayName());
+        assertEquals(Map.of("q", "关键词"), resp.parameterLabels());
+    }
+
+    @Test
+    void listPublicToolsFiltersByAccessPolicyAndEnabledStatus() {
+        McpServerEntity s1 = new McpServerEntity();
+        s1.setId("mcp_1");
+        s1.setVisibilityScope("company");
+        s1.setEnabled(true);
+
+        when(serverMapper.selectList(any())).thenReturn(List.of(s1));
+        when(accessPolicyService.filterReadableTargets(
+                        eq("usr_sa"), eq(ResourceType.MCP_SERVER), any()))
+                .thenReturn(
+                        List.of(
+                                new ResourceAccessTarget(
+                                        ResourceType.MCP_SERVER,
+                                        "mcp_1",
+                                        VisibilityScope.COMPANY,
+                                        null,
+                                        null)));
+        when(toolMapper.selectCount(any())).thenReturn(1L);
+
+        McpToolEntity t1 = new McpToolEntity();
+        t1.setId("tool_1");
+        t1.setServerId("mcp_1");
+        t1.setDisplayName("公开工具");
+        t1.setDescription("工具描述");
+        when(toolMapper.selectList(any())).thenReturn(List.of(t1));
+
+        PublicToolListResponse list = service.listPublicTools(adminCtx(), 1, 20);
+        assertEquals(1L, list.total());
+        assertEquals("tool_1", list.items().get(0).toolId());
+        assertEquals("公开工具", list.items().get(0).displayName());
+    }
+}

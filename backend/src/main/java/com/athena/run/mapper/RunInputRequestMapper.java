@@ -1,0 +1,32 @@
+package com.athena.run.mapper;
+
+import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import java.util.List;
+import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
+import com.athena.run.entity.RunInputRequestEntity;
+
+@Mapper
+public interface RunInputRequestMapper extends BaseMapper<RunInputRequestEntity> {
+
+    @Select(
+            "SELECT * FROM run_input_requests "
+                    + "WHERE run_id = #{runId} AND status = 'pending' "
+                    + "LIMIT 1")
+    RunInputRequestEntity selectPendingByRunId(@Param("runId") String runId);
+
+    @Select(
+            "SELECT * FROM run_input_requests "
+                    + "WHERE id = #{id} AND run_id = #{runId} AND session_id = #{sessionId} "
+                    + "FOR UPDATE")
+    RunInputRequestEntity selectByIdAndRunForUpdate(
+            @Param("id") String id,
+            @Param("runId") String runId,
+            @Param("sessionId") String sessionId);
+
+    @Select(
+            "SELECT * FROM run_input_requests "
+                    + "WHERE run_id = #{runId} ORDER BY created_at ASC, id ASC")
+    List<RunInputRequestEntity> listByRunId(@Param("runId") String runId);
+}

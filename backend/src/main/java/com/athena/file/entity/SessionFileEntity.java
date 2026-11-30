@@ -1,0 +1,186 @@
+package com.athena.file.entity;
+
+import com.baomidou.mybatisplus.annotation.TableId;
+import com.baomidou.mybatisplus.annotation.TableName;
+import java.time.Instant;
+
+/**
+ * 会话文件元数据实体（对应 session_files 表）。
+ */
+@TableName("session_files")
+public class SessionFileEntity {
+
+    @TableId
+    private String id;
+
+    private String sessionId;
+    private String ownerId;
+    private String source;
+    private String filename;
+    private String label;
+    private String mimeType;
+    private Long sizeBytes;
+    private String sha256;
+    private String objectKey;
+    private String sourceCallId;
+    private Integer outputIndex;
+    private String idempotencyKey;
+    private String requestFingerprint;
+    private String extractionStatus;
+    private String extractedTextKey;
+    private Long extractedTextBytes;
+    private String extractionErrorCode;
+    private Instant createdAt;
+
+    public String getId() {
+        return id;
+    }
+
+    public void setId(String id) {
+        this.id = id;
+    }
+
+    public String getSessionId() {
+        return sessionId;
+    }
+
+    public void setSessionId(String sessionId) {
+        this.sessionId = sessionId;
+    }
+
+    public String getOwnerId() {
+        return ownerId;
+    }
+
+    public void setOwnerId(String ownerId) {
+        this.ownerId = ownerId;
+    }
+
+    public String getSource() {
+        return source;
+    }
+
+    public void setSource(String source) {
+        this.source = source;
+    }
+
+    public String getFilename() {
+        return filename;
+    }
+
+    public void setFilename(String filename) {
+        this.filename = filename;
+    }
+
+    public String getLabel() {
+        return label;
+    }
+
+    public void setLabel(String label) {
+        this.label = label;
+    }
+
+    public String getMimeType() {
+        return mimeType;
+    }
+
+    public void setMimeType(String mimeType) {
+        this.mimeType = mimeType;
+    }
+
+    public Long getSizeBytes() {
+        return sizeBytes;
+    }
+
+    public void setSizeBytes(Long sizeBytes) {
+        this.sizeBytes = sizeBytes;
+    }
+
+    public String getSha256() {
+        return sha256;
+    }
+
+    public void setSha256(String sha256) {
+        this.sha256 = sha256;
+    }
+
+    public String getObjectKey() {
+        return objectKey;
+    }
+
+    public void setObjectKey(String objectKey) {
+        this.objectKey = objectKey;
+    }
+
+    public String getSourceCallId() {
+        return sourceCallId;
+    }
+
+    public void setSourceCallId(String sourceCallId) {
+        this.sourceCallId = sourceCallId;
+    }
+
+    public Integer getOutputIndex() {
+        return outputIndex;
+    }
+
+    public void setOutputIndex(Integer outputIndex) {
+        this.outputIndex = outputIndex;
+    }
+
+    public String getIdempotencyKey() {
+        return idempotencyKey;
+    }
+
+    public void setIdempotencyKey(String idempotencyKey) {
+        this.idempotencyKey = idempotencyKey;
+    }
+
+    public String getRequestFingerprint() {
+        return requestFingerprint;
+    }
+
+    public void setRequestFingerprint(String requestFingerprint) {
+        this.requestFingerprint = requestFingerprint;
+    }
+
+    public String getExtractionStatus() {
+        return extractionStatus;
+    }
+
+    public void setExtractionStatus(String extractionStatus) {
+        this.extractionStatus = extractionStatus;
+    }
+
+    public String getExtractedTextKey() {
+        return extractedTextKey;
+    }
+
+    public void setExtractedTextKey(String extractedTextKey) {
+        this.extractedTextKey = extractedTextKey;
+    }
+
+    public Long getExtractedTextBytes() {
+        return extractedTextBytes;
+    }
+
+    public void setExtractedTextBytes(Long extractedTextBytes) {
+        this.extractedTextBytes = extractedTextBytes;
+    }
+
+    public String getExtractionErrorCode() {
+        return extractionErrorCode;
+    }
+
+    public void setExtractionErrorCode(String extractionErrorCode) {
+        this.extractionErrorCode = extractionErrorCode;
+    }
+
+    public Instant getCreatedAt() {
+        return createdAt;
+    }
+
+    public void setCreatedAt(Instant createdAt) {
+        this.createdAt = createdAt;
+    }
+}

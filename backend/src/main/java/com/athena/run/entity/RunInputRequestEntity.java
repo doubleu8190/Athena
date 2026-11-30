@@ -1,0 +1,96 @@
+package com.athena.run.entity;
+
+import com.baomidou.mybatisplus.annotation.TableId;
+import com.baomidou.mybatisplus.annotation.TableName;
+import java.time.Instant;
+
+/**
+ * Run 补充输入澄清请求实体（对应 run_input_requests 表）。
+ */
+@TableName("run_input_requests")
+public class RunInputRequestEntity {
+
+    @TableId
+    private String id;
+
+    private String runId;
+    private String sessionId;
+    private String questionMessageId;
+    private String status;
+    private String answerMessageId;
+    private Instant createdAt;
+    private Instant answeredAt;
+    private Instant closedAt;
+
+    public String getId() {
+        return id;
+    }
+
+    public void setId(String id) {
+        this.id = id;
+    }
+
+    public String getRunId() {
+        return runId;
+    }
+
+    public void setRunId(String runId) {
+        this.runId = runId;
+    }
+
+    public String getSessionId() {
+        return sessionId;
+    }
+
+    public void setSessionId(String sessionId) {
+        this.sessionId = sessionId;
+    }
+
+    public String getQuestionMessageId() {
+        return questionMessageId;
+    }
+
+    public void setQuestionMessageId(String questionMessageId) {
+        this.questionMessageId = questionMessageId;
+    }
+
+    public String getStatus() {
+        return status;
+    }
+
+    public void setStatus(String status) {
+        this.status = status;
+    }
+
+    public String getAnswerMessageId() {
+        return answerMessageId;
+    }
+
+    public void setAnswerMessageId(String answerMessageId) {
+        this.answerMessageId = answerMessageId;
+    }
+
+    public Instant getCreatedAt() {
+        return createdAt;
+    }
+
+    public void setCreatedAt(Instant createdAt) {
+        this.createdAt = createdAt;
+    }
+
+    public Instant getAnsweredAt() {
+        return answeredAt;
+    }
+
+    public void setAnsweredAt(Instant answeredAt) {
+        this.answeredAt = answeredAt;
+    }
+
+    public Instant getClosedAt() {
+        return closedAt;
+    }
+
+    public void setClosedAt(Instant closedAt) {
+        this.closedAt = closedAt;
+    }
+}

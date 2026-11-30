@@ -1,0 +1,142 @@
+package com.athena.message.entity;
+
+import com.athena.config.typehandler.JsonbListTypeHandler;
+import com.athena.config.typehandler.JsonbMapTypeHandler;
+import com.baomidou.mybatisplus.annotation.TableField;
+import com.baomidou.mybatisplus.annotation.TableId;
+import com.baomidou.mybatisplus.annotation.TableName;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 公开会话消息持久化实体（对应 conversation_messages 表）。
+ */
+@TableName(value = "conversation_messages", autoResultMap = true)
+public class ConversationMessageEntity {
+
+    @TableId
+    private String id;
+
+    private String sessionId;
+    private String role;
+    private String status;
+    private Long sequence;
+
+    @TableField(typeHandler = JsonbListTypeHandler.class)
+    private List<Object> parts;
+
+    private String replyToMessageId;
+    private String runId;
+    private String contextTurnId;
+    private String clientMessageId;
+    private Instant createdAt;
+    private Instant completedAt;
+
+    @TableField(typeHandler = JsonbMapTypeHandler.class)
+    private Map<String, Object> metadata;
+
+    public String getId() {
+        return id;
+    }
+
+    public void setId(String id) {
+        this.id = id;
+    }
+
+    public String getSessionId() {
+        return sessionId;
+    }
+
+    public void setSessionId(String sessionId) {
+        this.sessionId = sessionId;
+    }
+
+    public String getRole() {
+        return role;
+    }
+
+    public void setRole(String role) {
+        this.role = role;
+    }
+
+    public String getStatus() {
+        return status;
+    }
+
+    public void setStatus(String status) {
+        this.status = status;
+    }
+
+    public Long getSequence() {
+        return sequence;
+    }
+
+    public void setSequence(Long sequence) {
+        this.sequence = sequence;
+    }
+
+    public List<Object> getParts() {
+        return parts;
+    }
+
+    public void setParts(List<Object> parts) {
+        this.parts = parts;
+    }
+
+    public String getReplyToMessageId() {
+        return replyToMessageId;
+    }
+
+    public void setReplyToMessageId(String replyToMessageId) {
+        this.replyToMessageId = replyToMessageId;
+    }
+
+    public String getRunId() {
+        return runId;
+    }
+
+    public void setRunId(String runId) {
+        this.runId = runId;
+    }
+
+    public String getContextTurnId() {
+        return contextTurnId;
+    }
+
+    public void setContextTurnId(String contextTurnId) {
+        this.contextTurnId = contextTurnId;
+    }
+
+    public String getClientMessageId() {
+        return clientMessageId;
+    }
+
+    public void setClientMessageId(String clientMessageId) {
+        this.clientMessageId = clientMessageId;
+    }
+
+    public Instant getCreatedAt() {
+        return createdAt;
+    }
+
+    public void setCreatedAt(Instant createdAt) {
+        this.createdAt = createdAt;
+    }
+
+    public Instant getCompletedAt() {
+        return completedAt;
+    }
+
+    public void setCompletedAt(Instant completedAt) {
+        this.completedAt = completedAt;
+    }
+
+    public Map<String, Object> getMetadata() {
+        return metadata;
+    }
+
+    public void setMetadata(Map<String, Object> metadata) {
+        this.metadata = metadata;
+    }
+}

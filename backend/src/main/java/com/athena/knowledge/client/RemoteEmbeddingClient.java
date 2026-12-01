@@ -3,25 +3,28 @@ package com.athena.knowledge.client;
 import com.athena.common.Hashes;
 import com.athena.config.AthenaProperties;
 import com.athena.config.AthenaProperties.EmbeddingProperties;
+import com.athena.config.HttpClientConfig;
 import com.athena.config.JacksonConfig;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import okhttp3.HttpUrl;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.RequestBody;
+import okhttp3.Response;
+import okhttp3.ResponseBody;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 /**
- * 基于 JDK HttpClient 的 OpenAI 兼容远程 Embedding 客户端（支持分批、维度校验与 send_dimensions 开关）。
+ * 基于 OkHttp 的 OpenAI 兼容远程 Embedding 客户端（支持分批、维度校验与 send_dimensions 开关）。
  */
 @Component
 public class RemoteEmbeddingClient {
@@ -32,28 +35,26 @@ public class RemoteEmbeddingClient {
     private static final ObjectMapper JSON_MAPPER = JacksonConfig.sharedJsonMapper();
 
     private final EmbeddingProperties config;
-    private final HttpClient httpClient;
+    private final OkHttpClient httpClient;
 
     @Autowired
-    public RemoteEmbeddingClient(AthenaProperties properties) {
+    public RemoteEmbeddingClient(AthenaProperties properties, OkHttpClient okHttpClient) {
         this(
                 properties != null && properties.getEmbedding() != null
                         ? properties.getEmbedding()
                         : new EmbeddingProperties(),
-                null);
+                okHttpClient);
     }
 
-    RemoteEmbeddingClient(EmbeddingProperties config, HttpClient httpClient) {
+    RemoteEmbeddingClient(EmbeddingProperties config, OkHttpClient okHttpClient) {
         this.config = config != null ? config : new EmbeddingProperties();
-        double timeoutSec = Math.max(0.1, Math.min(300.0, this.config.getTimeoutSeconds()));
+        // 禁止自动跟随重定向，避免外部 Embedding 端点返回 3xx 导致凭据转发或 SSRF 风险
         this.httpClient =
-                httpClient != null
-                        ? httpClient
-                        : HttpClient.newBuilder()
-                                .connectTimeout(
-                                        Duration.ofMillis((long) (Math.min(10.0, timeoutSec) * 1000)))
-                                .followRedirects(HttpClient.Redirect.NEVER)
-                                .build();
+                (okHttpClient != null ? okHttpClient : new OkHttpClient())
+                        .newBuilder()
+                        .followRedirects(false)
+                        .followSslRedirects(false)
+                        .build();
     }
 
     /**
@@ -133,10 +134,8 @@ public class RemoteEmbeddingClient {
 
     private List<float[]> embedBatch(List<String> batch) {
         String endpoint = config.getBaseUrl().trim().replaceAll("/+$", "") + "/embeddings";
-        URI uri;
-        try {
-            uri = URI.create(endpoint);
-        } catch (IllegalArgumentException e) {
+        HttpUrl parsedUrl = HttpUrl.parse(endpoint);
+        if (parsedUrl == null) {
             throw new EmbeddingException("embedding_base_url_invalid", false);
         }
 
@@ -156,34 +155,51 @@ public class RemoteEmbeddingClient {
         }
 
         double timeoutSec = Math.max(0.1, Math.min(300.0, config.getTimeoutSeconds()));
-        HttpRequest.Builder reqBuilder =
-                HttpRequest.newBuilder(uri)
-                        .timeout(Duration.ofMillis((long) (timeoutSec * 1000)))
+        long totalTimeoutMs = Math.max(100L, Math.round(timeoutSec * 1000.0));
+        long connectTimeoutMs = Math.min(10_000L, totalTimeoutMs);
+
+        Request.Builder reqBuilder =
+                new Request.Builder()
+                        .url(parsedUrl)
                         .header("Content-Type", "application/json")
-                        .POST(HttpRequest.BodyPublishers.ofString(jsonBody, StandardCharsets.UTF_8));
+                        .post(
+                                RequestBody.create(
+                                        jsonBody.getBytes(StandardCharsets.UTF_8),
+                                        HttpClientConfig.JSON_MEDIA_TYPE));
         if (config.getApiKey() != null && !config.getApiKey().isBlank()) {
             reqBuilder.header("Authorization", "Bearer " + config.getApiKey().trim());
         }
 
-        HttpResponse<String> response;
-        try {
-            response = httpClient.send(reqBuilder.build(), HttpResponse.BodyHandlers.ofString());
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new EmbeddingException("embedding_request_interrupted", true);
+        // 派生单批调用超时，复用底层连接池与调度器
+        OkHttpClient callClient =
+                httpClient
+                        .newBuilder()
+                        .connectTimeout(Duration.ofMillis(connectTimeoutMs))
+                        .readTimeout(Duration.ofMillis(totalTimeoutMs))
+                        .callTimeout(Duration.ofMillis(totalTimeoutMs))
+                        .build();
+
+        String rawBody;
+        try (Response response = callClient.newCall(reqBuilder.build()).execute()) {
+            int status = response.code();
+            if (status == 429 || status >= 500) {
+                throw new EmbeddingException("embedding_upstream_error", true);
+            }
+            if (status < 200 || status >= 300) {
+                throw new EmbeddingException("embedding_upstream_rejected", false);
+            }
+            ResponseBody responseBody = response.body();
+            rawBody = responseBody != null ? responseBody.string() : "";
+        } catch (EmbeddingException e) {
+            throw e;
         } catch (IOException e) {
+            if (Thread.currentThread().isInterrupted()) {
+                throw new EmbeddingException("embedding_request_interrupted", true);
+            }
             throw new EmbeddingException("embedding_upstream_unavailable", true);
         }
 
-        int status = response.statusCode();
-        if (status == 429 || status >= 500) {
-            throw new EmbeddingException("embedding_upstream_error", true);
-        }
-        if (status < 200 || status >= 300) {
-            throw new EmbeddingException("embedding_upstream_rejected", false);
-        }
-
-        return parseResponse(response.body(), batch.size());
+        return parseResponse(rawBody, batch.size());
     }
 
     private List<float[]> parseResponse(String rawBody, int expectedCount) {

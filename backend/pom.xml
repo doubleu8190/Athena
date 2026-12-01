@@ -29,6 +29,7 @@
         <pdfbox.version>3.0.3</pdfbox.version>
         <poi.version>5.3.0</poi.version>
         <jieba.version>1.0.2</jieba.version>
+        <okhttp.version>4.12.0</okhttp.version>
     </properties>
 
     <dependencies>
@@ -97,6 +98,18 @@
             <version>${minio.version}</version>
         </dependency>
 
+        <!-- OkHttp 与 SSE 客户端（统一替代 JDK HttpClient，与 minio 传递依赖 4.12.0 对齐） -->
+        <dependency>
+            <groupId>com.squareup.okhttp3</groupId>
+            <artifactId>okhttp</artifactId>
+            <version>${okhttp.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>com.squareup.okhttp3</groupId>
+            <artifactId>okhttp-sse</artifactId>
+            <version>${okhttp.version}</version>
+        </dependency>
+
         <!-- Token 计数（供 M2 Part B llm 模块使用） -->
         <dependency>
             <groupId>com.knuddels</groupId>
@@ -132,6 +145,12 @@
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>com.squareup.okhttp3</groupId>
+            <artifactId>mockwebserver</artifactId>
+            <version>${okhttp.version}</version>
             <scope>test</scope>
         </dependency>
     </dependencies>

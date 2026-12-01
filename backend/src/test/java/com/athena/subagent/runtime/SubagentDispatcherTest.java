@@ -2,6 +2,7 @@ package com.athena.subagent.runtime;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -16,6 +17,7 @@ import com.athena.llm.service.ModelProfileService;
 import com.athena.llm.client.OpenAiStreamingClient;
 import com.athena.llm.client.OpenAiStreamingClient.ChatCompletionRequest;
 import com.athena.llm.client.OpenAiStreamingClient.ChatMessage;
+import com.athena.llm.client.OpenAiStreamingClient.LlmClientException;
 import com.athena.llm.client.OpenAiStreamingClient.MergedToolCall;
 import com.athena.llm.client.OpenAiStreamingClient.StreamResult;
 import com.athena.llm.client.OpenAiStreamingClient.UsageInfo;
@@ -235,5 +237,57 @@ class SubagentDispatcherTest {
         assertEquals("tool", toolMsg.role());
         assertEquals("tc_kb_1", toolMsg.toolCallId());
         assertEquals("命中文档片段 A", toolMsg.content());
+    }
+
+    @Test
+    void propagatesLlmInterruptedWithoutSwallowingAsToolError() {
+        RunEntity parentRun = new RunEntity();
+        parentRun.setId("run_3");
+        parentRun.setOwnerId("usr_1");
+        parentRun.setDepth(0);
+        parentRun.setModelConfigVersionId("prof_default");
+
+        SubagentEntity sub = new SubagentEntity();
+        sub.setId("sub_3");
+        sub.setSlug("analyst");
+        sub.setName("数据分析助手");
+        sub.setSystemPrompt("你是数据分析师");
+        sub.setAllowedToolIds(List.of());
+        sub.setVisibilityScope("company");
+        sub.setEnabled(true);
+        sub.setMaxLlmRequests(2);
+
+        when(subagentMapper.selectOne(any())).thenReturn(sub);
+        when(accessPolicyService.canReadTarget(eq("usr_1"), any())).thenReturn(true);
+        when(modelProfileService.resolveRuntimeCredentials("prof_default"))
+                .thenReturn(
+                        new RuntimeModelProfile(
+                                "prof_default",
+                                "GPT-4o",
+                                "https://api.openai.com/v1",
+                                "gpt-4o",
+                                "sk-1",
+                                128_000,
+                                "o200k_base",
+                                true,
+                                true,
+                                false,
+                                4096,
+                                60,
+                                300,
+                                4,
+                                0.2,
+                                false,
+                                1));
+        when(openAiClient.stream(any(), any(), any()))
+                .thenThrow(new LlmClientException("llm_interrupted", "LLM stream interrupted"));
+
+        LlmClientException ex =
+                assertThrows(
+                        LlmClientException.class,
+                        () ->
+                                dispatcher.dispatch(
+                                        parentRun, "analyst", "请分析", List.of(), null));
+        assertEquals("llm_interrupted", ex.getErrorCode());
     }
 }

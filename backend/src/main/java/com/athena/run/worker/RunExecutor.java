@@ -1,6 +1,7 @@
 package com.athena.run.worker;
 
 import com.athena.common.Ids;
+import com.athena.config.AthenaProperties;
 import com.athena.llm.entity.LlmCompressionPolicyVersionEntity;
 import com.athena.llm.model.LlmModels.RuntimeModelProfile;
 import com.athena.llm.service.ModelProfileService;
@@ -29,6 +30,7 @@ import com.athena.systemprompt.entity.SystemPromptVersionEntity;
 import com.athena.systemprompt.mapper.SystemPromptVersionMapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -72,6 +74,7 @@ public class RunExecutor {
     private final RunEventPublisher eventPublisher;
     private final AutoTitleService autoTitleService;
     private final Clock clock;
+    private final Duration cancelPollInterval;
 
     @Autowired
     public RunExecutor(
@@ -90,7 +93,8 @@ public class RunExecutor {
             ToolExecutionBridge toolBridge,
             RunEventPublisher eventPublisher,
             AutoTitleService autoTitleService,
-            Clock clock) {
+            Clock clock,
+            AthenaProperties properties) {
         this.runMapper = runMapper;
         this.runToolCallMapper = runToolCallMapper;
         this.sessionMapper = sessionMapper;
@@ -107,6 +111,22 @@ public class RunExecutor {
         this.eventPublisher = eventPublisher;
         this.autoTitleService = autoTitleService;
         this.clock = clock;
+        this.cancelPollInterval = resolveCancelPollInterval(properties);
+    }
+
+    private static Duration resolveCancelPollInterval(AthenaProperties properties) {
+        if (properties == null
+                || properties.getWorkers() == null
+                || properties.getWorkers().getRun() == null) {
+            return OpenAiStreamingClient.DEFAULT_CANCEL_POLL_INTERVAL;
+        }
+        double cancelPollSeconds = properties.getWorkers().getRun().getCancelPollSeconds();
+        if (!Double.isFinite(cancelPollSeconds) || cancelPollSeconds <= 0.0) {
+            return OpenAiStreamingClient.DEFAULT_CANCEL_POLL_INTERVAL;
+        }
+        // 取消轮询间隔下限保护 50ms，避免配置过小导致高频率空转查询数据库
+        long pollMs = Math.max(50L, Math.round(cancelPollSeconds * 1000.0));
+        return Duration.ofMillis(pollMs);
     }
 
     /**
@@ -180,6 +200,9 @@ public class RunExecutor {
                     return;
                 }
 
+                // 拆分单块空闲超时（requestTimeoutSeconds）与总超时（受 executionTimeoutSeconds 与任务剩余截止时间封顶）
+                int readTimeoutSec = Math.max(1, runtime.requestTimeoutSeconds());
+                int totalTimeoutSec = resolveStreamTotalTimeoutSeconds(run, runtime);
                 ChatCompletionRequest req =
                         new ChatCompletionRequest(
                                 messages,
@@ -187,7 +210,8 @@ public class RunExecutor {
                                 tools != null && !tools.isEmpty() ? "auto" : null,
                                 runtime.maxOutputTokens(),
                                 runtime.temperature(),
-                                runtime.requestTimeoutSeconds());
+                                readTimeoutSec,
+                                totalTimeoutSec);
 
                 StreamResult result =
                         llmClient.stream(
@@ -209,7 +233,9 @@ public class RunExecutor {
                                                 "reasoning_delta",
                                                 Map.of("text", delta != null ? delta : ""));
                                     }
-                                });
+                                },
+                                () -> isCancellingOrCancelled(runId),
+                                cancelPollInterval);
 
                 UsageInfo u = result.usage();
                 if (u != null && u.isComplete()) {
@@ -254,6 +280,28 @@ public class RunExecutor {
                     usageComplete);
 
         } catch (LlmClientException e) {
+            if ("llm_interrupted".equals(e.getErrorCode())) {
+                // 在访问 DB 与 Redis 发布取消事件前必须先清除线程中断标志，避免 Lettuce/JDBC 触发二次中断异常而误走 markFailed
+                Thread.interrupted();
+                if (isCancellingOrCancelled(runId)) {
+                    log.info("run_llm_cancelled_after_interrupt run_id={}", runId);
+                    markCancelled(run);
+                } else {
+                    // 非取消场景的中断（如心跳发现租约丢失并主动中断工作线程）：直接退出，严禁 markFailed 覆盖新 owner
+                    log.warn(
+                            "run_llm_interrupted_abort run_id={} worker_id={} epoch={}",
+                            runId,
+                            run.getWorkerId(),
+                            run.getExecutionEpoch());
+                }
+                return;
+            }
+            if ("llm_cancelled".equals(e.getErrorCode())) {
+                // 流中命中取消请求：按 owner 条件落库 cancelled 终态
+                log.info("run_llm_cancelled run_id={} code={}", runId, e.getErrorCode());
+                markCancelled(run);
+                return;
+            }
             log.warn("run_llm_failed run_id={} code={}", runId, e.getErrorCode());
             markFailed(run, e.getErrorCode());
         } catch (Exception e) {
@@ -419,7 +467,19 @@ public class RunExecutor {
             summary.setCreatedAt(clock.instant());
             summaryMapper.insert(summary);
             return summary;
+        } catch (LlmClientException lce) {
+            if ("llm_interrupted".equals(lce.getErrorCode())
+                    || Thread.currentThread().isInterrupted()) {
+                // 上下文压缩阶段命中失租/调度中断时立即向上透传，严禁吞掉后继续发起主推流
+                throw lce;
+            }
+            log.warn("context_compression_failed run_id={} err={}", run.getId(), lce.getMessage());
+            return null;
         } catch (Exception e) {
+            if (Thread.currentThread().isInterrupted()) {
+                throw new LlmClientException(
+                        "llm_interrupted", 0, "Context compression interrupted", e);
+            }
             log.warn("context_compression_failed run_id={} err={}", run.getId(), e.getMessage());
             return null;
         }
@@ -844,6 +904,22 @@ public class RunExecutor {
             }
         }
         return result;
+    }
+
+    private int resolveStreamTotalTimeoutSeconds(RunEntity run, RuntimeModelProfile runtime) {
+        int profileCap =
+                Math.max(
+                        1,
+                        Math.max(
+                                runtime.requestTimeoutSeconds(),
+                                runtime.executionTimeoutSeconds()));
+        if (run.getExecutionDeadlineAt() == null) {
+            return profileCap;
+        }
+        long remainingSec =
+                Duration.between(clock.instant(), run.getExecutionDeadlineAt()).getSeconds();
+        long boundedRemaining = Math.max(1L, remainingSec);
+        return (int) Math.min((long) profileCap, boundedRemaining);
     }
 
     private boolean isCancellingOrCancelled(String runId) {

@@ -1,0 +1,143 @@
+package com.athena.run.worker;
+
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+import com.athena.config.AthenaProperties;
+import com.athena.run.entity.RunEntity;
+import com.athena.run.mapper.RunMapper;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+class RunWorkerSchedulerTest {
+
+    private RunMapper runMapper;
+    private RunExecutor runExecutor;
+    private RunWorkerScheduler scheduler;
+
+    @BeforeEach
+    void setUp() {
+        runMapper = mock(RunMapper.class);
+        runExecutor = mock(RunExecutor.class);
+
+        AthenaProperties props = new AthenaProperties();
+        props.getWorkers().getRun().setEnabled(true);
+        props.getWorkers().getRun().setWorkerConcurrency(1);
+        props.getWorkers().getRun().setHeartbeatSeconds(1);
+        props.getWorkers().getRun().setLeaseSeconds(30);
+        // 拉长定时轮询周期，避免后台周期线程干扰单测对 pollAndDispatch 的精确触发
+        props.getWorkers().getRun().setQueuePollSeconds(60.0);
+        props.getWorkers().getRun().setReclaimSeconds(60.0);
+
+        scheduler = new RunWorkerScheduler(runMapper, runExecutor, props);
+    }
+
+    @AfterEach
+    void tearDown() {
+        if (scheduler != null) {
+            scheduler.stop();
+        }
+        Thread.interrupted();
+    }
+
+    @Test
+    void renewLeaseReturningZeroInterruptsExecutingWorkerAndReleasesSemaphore() throws Exception {
+        RunEntity run1 = new RunEntity();
+        run1.setId("run_1");
+        run1.setExecutionEpoch(1L);
+
+        RunEntity run2 = new RunEntity();
+        run2.setId("run_2");
+        run2.setExecutionEpoch(1L);
+
+        when(runMapper.claimNextQueuedRun(any(), any(), any(), any()))
+                .thenReturn(run1, run2, null);
+        when(runMapper.renewLease(eq("run_1"), any(), eq(1L), any(), any())).thenReturn(0);
+        when(runMapper.renewLease(eq("run_2"), any(), eq(1L), any(), any())).thenReturn(1);
+
+        CountDownLatch run1Started = new CountDownLatch(1);
+        CountDownLatch run2Finished = new CountDownLatch(1);
+        AtomicBoolean run1Interrupted = new AtomicBoolean(false);
+        AtomicReference<Thread> run1ThreadRef = new AtomicReference<>();
+
+        doAnswer(
+                        inv -> {
+                            run1ThreadRef.set(Thread.currentThread());
+                            run1Started.countDown();
+                            try {
+                                Thread.sleep(5000L);
+                            } catch (InterruptedException e) {
+                                run1Interrupted.set(true);
+                                Thread.currentThread().interrupt();
+                            }
+                            return null;
+                        })
+                .when(runExecutor)
+                .execute(run1);
+
+        doAnswer(
+                        inv -> {
+                            assertFalse(Thread.currentThread().isInterrupted());
+                            run2Finished.countDown();
+                            return null;
+                        })
+                .when(runExecutor)
+                .execute(run2);
+
+        scheduler.start();
+        scheduler.pollAndDispatch();
+
+        assertTrue(run1Started.await(1, TimeUnit.SECONDS));
+        Thread workerThread = run1ThreadRef.get();
+        workerThread.join(3000L);
+
+        assertFalse(workerThread.isAlive(), "失租中断后虚拟线程应在远小于 5s 内退出");
+        assertTrue(run1Interrupted.get(), "renewLease 返回 0 时心跳线程应立刻中断执行线程");
+
+        // 并发度为 1，仅当 finally 成功释放信号量后才可继续抢占执行 run2
+        scheduler.pollAndDispatch();
+        assertTrue(run2Finished.await(2, TimeUnit.SECONDS));
+    }
+
+    @Test
+    void executeWithLeaseHeartbeatClearsResidualInterruptFlagInFinally() {
+        RunEntity run = new RunEntity();
+        run.setId("run_clear_flag");
+        run.setExecutionEpoch(2L);
+
+        when(runMapper.renewLease(eq("run_clear_flag"), any(), eq(2L), any(), any())).thenReturn(0);
+        AtomicBoolean interrupted = new AtomicBoolean(false);
+        doAnswer(
+                        inv -> {
+                            try {
+                                Thread.sleep(5000L);
+                            } catch (InterruptedException e) {
+                                interrupted.set(true);
+                                // 故意保留中断标志退出 execute()，验证 finally 会使用 Thread.interrupted() 清理
+                                Thread.currentThread().interrupt();
+                            }
+                            return null;
+                        })
+                .when(runExecutor)
+                .execute(run);
+
+        scheduler.start();
+        scheduler.executeWithLeaseHeartbeat(run);
+
+        assertTrue(interrupted.get());
+        assertFalse(
+                Thread.currentThread().isInterrupted(),
+                "executeWithLeaseHeartbeat 的 finally 块必须清理工作线程残留的中断标志");
+    }
+}

@@ -1,6 +1,7 @@
 package com.athena.mcp.client;
 
 import com.athena.config.AthenaProperties;
+import com.athena.config.HttpClientConfig;
 import com.athena.config.JacksonConfig;
 import com.athena.mcp.model.McpModels.DiscoveredMcpTool;
 import com.athena.mcp.model.McpModels.McpServerConfig;
@@ -15,10 +16,6 @@ import java.io.BufferedWriter;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -36,13 +33,20 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicLong;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.RequestBody;
+import okhttp3.Response;
+import okhttp3.ResponseBody;
+import okio.Buffer;
+import okio.BufferedSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 import com.athena.mcp.model.McpModels;
 
 /**
- * 受控 MCP 传输与发现/调用客户端（支持 Streamable HTTP / SSE 与 Stdio JSON-RPC 2.0）。
+ * 受控 MCP 传输与发现/调用客户端（基于 OkHttp 的 Streamable HTTP / SSE 与 Stdio JSON-RPC 2.0）。
  */
 @Component
 public class McpTransportClient {
@@ -57,22 +61,19 @@ public class McpTransportClient {
 
     private final Set<String> allowedStdioBaseEnvNames;
     private final Map<String, String> stdioBaseEnvironment;
-    private final HttpClient httpClient;
+    private final OkHttpClient httpClient;
     private final Duration deadline;
     private final int maxResponseBytes;
 
     @Autowired
-    public McpTransportClient(AthenaProperties properties) {
+    public McpTransportClient(AthenaProperties properties, OkHttpClient okHttpClient) {
         this(
                 parseAllowedEnvNames(
                         properties != null && properties.getMcp() != null
                                 ? properties.getMcp().getStdioBaseEnvNames()
                                 : null),
                 System.getenv(),
-                HttpClient.newBuilder()
-                        .followRedirects(HttpClient.Redirect.NEVER)
-                        .connectTimeout(Duration.ofSeconds(10))
-                        .build(),
+                okHttpClient,
                 DEFAULT_DEADLINE,
                 DEFAULT_MAX_RESPONSE_BYTES);
     }
@@ -80,12 +81,19 @@ public class McpTransportClient {
     McpTransportClient(
             Set<String> allowedStdioBaseEnvNames,
             Map<String, String> hostEnvironment,
-            HttpClient httpClient,
+            OkHttpClient okHttpClient,
             Duration deadline,
             int maxResponseBytes) {
         this.allowedStdioBaseEnvNames = Set.copyOf(allowedStdioBaseEnvNames);
         this.stdioBaseEnvironment = filterBaseEnvironment(this.allowedStdioBaseEnvNames, hostEnvironment);
-        this.httpClient = httpClient;
+        // 强制禁用 HTTP/HTTPS 重定向，避免 3xx 跳转到内网/元数据端点绕过 SSRF 校验
+        this.httpClient =
+                (okHttpClient != null ? okHttpClient : new OkHttpClient())
+                        .newBuilder()
+                        .followRedirects(false)
+                        .followSslRedirects(false)
+                        .connectTimeout(Duration.ofSeconds(10))
+                        .build();
         this.deadline = deadline != null ? deadline : DEFAULT_DEADLINE;
         this.maxResponseBytes = maxResponseBytes;
     }
@@ -317,16 +325,20 @@ public class McpTransportClient {
             long deadlineNanos,
             boolean expectJsonRpcResponse) {
         Duration remaining = remainingDuration(deadlineNanos);
+        // OkHttp 要求非零超时至少为 1ms，避免剩余不足 1ms 时抛出 IllegalArgumentException
+        Duration safeRemaining = remaining.toMillis() < 1L ? Duration.ofMillis(1) : remaining;
         try {
             String jsonBody = JSON_MAPPER.writeValueAsString(payload);
-            HttpRequest.Builder reqBuilder =
-                    HttpRequest.newBuilder()
-                            .uri(URI.create(url))
-                            .timeout(remaining)
+            Request.Builder reqBuilder =
+                    new Request.Builder()
+                            .url(url)
                             .header("Content-Type", "application/json")
                             .header("Accept", "application/json, text/event-stream")
                             .header("MCP-Protocol-Version", MCP_PROTOCOL_VERSION)
-                            .POST(HttpRequest.BodyPublishers.ofString(jsonBody, StandardCharsets.UTF_8));
+                            .post(
+                                    RequestBody.create(
+                                            jsonBody.getBytes(StandardCharsets.UTF_8),
+                                            HttpClientConfig.JSON_MEDIA_TYPE));
             if (sessionId != null && !sessionId.isBlank()) {
                 reqBuilder.header("Mcp-Session-Id", sessionId);
             }
@@ -334,51 +346,76 @@ public class McpTransportClient {
                 reqBuilder.header(h.getKey(), h.getValue());
             }
 
-            HttpResponse<byte[]> response =
-                    httpClient.send(reqBuilder.build(), HttpResponse.BodyHandlers.ofByteArray());
-            int status = response.statusCode();
-            if (status >= 300 && status < 400) {
-                throw new DomainException(HttpStatus.BAD_GATEWAY, "mcp_redirect_rejected");
+            OkHttpClient callClient =
+                    httpClient
+                            .newBuilder()
+                            .callTimeout(safeRemaining)
+                            .readTimeout(safeRemaining)
+                            .build();
+
+            try (Response response = callClient.newCall(reqBuilder.build()).execute()) {
+                int status = response.code();
+                if (status >= 300 && status < 400) {
+                    throw new DomainException(HttpStatus.BAD_GATEWAY, "mcp_redirect_rejected");
+                }
+                if (status == 401 || status == 403) {
+                    throw new DomainException(HttpStatus.BAD_GATEWAY, "mcp_access_denied");
+                }
+                if (status < 200 || status >= 300) {
+                    throw new DomainException(
+                            HttpStatus.BAD_GATEWAY, "mcp_discovery_protocol_failed");
+                }
+
+                String rawSessionId = response.header("Mcp-Session-Id");
+                String nextSessionId =
+                        (rawSessionId != null && !rawSessionId.isBlank())
+                                ? rawSessionId
+                                : sessionId;
+                String rawContentType = response.header("Content-Type");
+                String contentType =
+                        (rawContentType != null && !rawContentType.isBlank()
+                                        ? rawContentType
+                                        : "application/json")
+                                .toLowerCase(Locale.ROOT);
+
+                ResponseBody responseBody = response.body();
+                if (contentType.contains("text/event-stream")) {
+                    if (!expectJsonRpcResponse
+                            && (responseBody == null
+                                    || responseBody.contentLength() == 0
+                                    || responseBody.source().exhausted())) {
+                        return new HttpRpcOutcome(null, nextSessionId);
+                    }
+                    if (responseBody == null) {
+                        throw new DomainException(
+                                HttpStatus.BAD_GATEWAY, "mcp_discovery_protocol_failed");
+                    }
+                    // 流式逐行解析 SSE 并在读取首个 JSON-RPC 后立即关闭响应体断流，严禁等 EOF
+                    JsonNode parsed =
+                            readFirstSseJsonRpc(responseBody.source(), maxResponseBytes);
+                    return new HttpRpcOutcome(parsed, nextSessionId);
+                }
+
+                byte[] bodyBytes =
+                        responseBody != null
+                                ? readBoundedBytes(responseBody.source(), maxResponseBytes)
+                                : new byte[0];
+                if (!expectJsonRpcResponse && bodyBytes.length == 0) {
+                    return new HttpRpcOutcome(null, nextSessionId);
+                }
+                JsonNode parsed = JSON_MAPPER.readTree(bodyBytes);
+                return new HttpRpcOutcome(parsed, nextSessionId);
             }
-            if (status == 401 || status == 403) {
-                throw new DomainException(HttpStatus.BAD_GATEWAY, "mcp_access_denied");
-            }
-            if (status < 200 || status >= 300) {
+        } catch (DomainException e) {
+            throw e;
+        } catch (IOException e) {
+            if (Thread.currentThread().isInterrupted()) {
                 throw new DomainException(
                         HttpStatus.BAD_GATEWAY, "mcp_discovery_protocol_failed");
             }
-            byte[] bodyBytes = response.body() != null ? response.body() : new byte[0];
-            if (bodyBytes.length > maxResponseBytes) {
-                throw new DomainException(
-                        HttpStatus.BAD_GATEWAY, "mcp_discovery_result_invalid");
+            if (HttpClientConfig.isTimeoutException(e)) {
+                throw new DomainException(HttpStatus.GATEWAY_TIMEOUT, "mcp_discovery_timeout");
             }
-
-            String nextSessionId =
-                    response.headers()
-                            .firstValue("Mcp-Session-Id")
-                            .filter(s -> !s.isBlank())
-                            .orElse(sessionId);
-
-            if (!expectJsonRpcResponse && bodyBytes.length == 0) {
-                return new HttpRpcOutcome(null, nextSessionId);
-            }
-            String contentType =
-                    response.headers()
-                            .firstValue("Content-Type")
-                            .orElse("application/json")
-                            .toLowerCase(Locale.ROOT);
-            String bodyText = new String(bodyBytes, StandardCharsets.UTF_8);
-            JsonNode parsed =
-                    contentType.contains("text/event-stream")
-                            ? parseFirstSseJsonRpc(bodyText)
-                            : JSON_MAPPER.readTree(bodyText);
-            return new HttpRpcOutcome(parsed, nextSessionId);
-        } catch (DomainException e) {
-            throw e;
-        } catch (java.net.http.HttpTimeoutException e) {
-            throw new DomainException(HttpStatus.GATEWAY_TIMEOUT, "mcp_discovery_timeout");
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
             throw new DomainException(
                     HttpStatus.BAD_GATEWAY, "mcp_discovery_protocol_failed");
         } catch (Exception e) {
@@ -388,33 +425,77 @@ public class McpTransportClient {
     }
 
     /**
-     * 解析 SSE 流中首个有效 JSON-RPC data 事件。
+     * 有界读取普通 HTTP 响应体字节，最多读 maxResponseBytes + 1 字节防止大响应耗尽内存。
      */
-    static JsonNode parseFirstSseJsonRpc(String ssePayload) throws IOException {
-        if (ssePayload == null || ssePayload.isBlank()) {
+    static byte[] readBoundedBytes(BufferedSource source, int maxResponseBytes) throws IOException {
+        Buffer out = new Buffer();
+        long total = 0L;
+        while (!source.exhausted()) {
+            long toRead = Math.min(8192L, (long) maxResponseBytes + 1L - total);
+            long read = source.read(out, toRead);
+            if (read == -1L) {
+                break;
+            }
+            total += read;
+            if (total > maxResponseBytes) {
+                throw new DomainException(HttpStatus.BAD_GATEWAY, "mcp_discovery_result_invalid");
+            }
+        }
+        return out.readByteArray();
+    }
+
+    /**
+     * 基于 Okio indexOf 按行流式读取 SSE 响应并提取首个有效 JSON-RPC data 事件，总读取字节受 maxResponseBytes 严格限制。
+     */
+    static JsonNode readFirstSseJsonRpc(BufferedSource source, int maxResponseBytes)
+            throws IOException {
+        if (source == null) {
             throw new DomainException(HttpStatus.BAD_GATEWAY, "mcp_discovery_protocol_failed");
         }
         StringBuilder dataBuffer = new StringBuilder();
-        String[] lines = ssePayload.split("\\R", -1);
-        for (String line : lines) {
-            if (line.isEmpty()) {
-                if (!dataBuffer.isEmpty()) {
-                    String raw = dataBuffer.toString().trim();
-                    dataBuffer.setLength(0);
-                    if (!raw.isEmpty() && !"[DONE]".equals(raw)) {
-                        return JSON_MAPPER.readTree(raw);
-                    }
-                }
-                continue;
+        long totalBytes = 0L;
+
+        while (!source.exhausted()) {
+            long remaining = (long) maxResponseBytes - totalBytes;
+            if (remaining <= 0L) {
+                throw new DomainException(HttpStatus.BAD_GATEWAY, "mcp_discovery_result_invalid");
             }
-            if (line.startsWith("data:")) {
-                String dataPart = line.substring("data:".length()).trim();
-                if (!dataBuffer.isEmpty()) {
-                    dataBuffer.append('\n');
+            long nlIndex = source.indexOf((byte) '\n', 0L, remaining + 1L);
+            if (nlIndex >= 0L) {
+                long lineBytes = nlIndex + 1L;
+                if (lineBytes > remaining) {
+                    throw new DomainException(
+                            HttpStatus.BAD_GATEWAY, "mcp_discovery_result_invalid");
                 }
-                dataBuffer.append(dataPart);
+                String line = source.readUtf8(nlIndex);
+                source.skip(1L);
+                if (line.endsWith("\r")) {
+                    line = line.substring(0, line.length() - 1);
+                }
+                totalBytes += lineBytes;
+                JsonNode parsed = processSseLine(line, dataBuffer);
+                if (parsed != null) {
+                    // 收到首个完整 JSON-RPC 事件后立即返回，由上层 try-with-resources 关闭连接断流
+                    return parsed;
+                }
+            } else {
+                // 未命中换行时可能是单行超限或已达 EOF
+                if (source.getBuffer().size() > remaining) {
+                    throw new DomainException(
+                            HttpStatus.BAD_GATEWAY, "mcp_discovery_result_invalid");
+                }
+                String lastLine = source.readUtf8();
+                if (lastLine.endsWith("\r")) {
+                    lastLine = lastLine.substring(0, lastLine.length() - 1);
+                }
+                JsonNode parsed = processSseLine(lastLine, dataBuffer);
+                if (parsed != null) {
+                    return parsed;
+                }
+                break;
             }
         }
+
         if (!dataBuffer.isEmpty()) {
             String raw = dataBuffer.toString().trim();
             if (!raw.isEmpty() && !"[DONE]".equals(raw)) {
@@ -422,6 +503,28 @@ public class McpTransportClient {
             }
         }
         throw new DomainException(HttpStatus.BAD_GATEWAY, "mcp_discovery_protocol_failed");
+    }
+
+    private static JsonNode processSseLine(String line, StringBuilder dataBuffer)
+            throws IOException {
+        if (line.isEmpty()) {
+            if (!dataBuffer.isEmpty()) {
+                String raw = dataBuffer.toString().trim();
+                dataBuffer.setLength(0);
+                if (!raw.isEmpty() && !"[DONE]".equals(raw)) {
+                    return JSON_MAPPER.readTree(raw);
+                }
+            }
+            return null;
+        }
+        if (line.startsWith("data:")) {
+            String dataPart = line.substring("data:".length()).trim();
+            if (!dataBuffer.isEmpty()) {
+                dataBuffer.append('\n');
+            }
+            dataBuffer.append(dataPart);
+        }
+        return null;
     }
 
     // ---------------- Stdio 子进程实现 ----------------

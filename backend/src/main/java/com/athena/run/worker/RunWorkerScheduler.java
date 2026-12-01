@@ -125,7 +125,8 @@ public class RunWorkerScheduler {
         }
     }
 
-    private void executeWithLeaseHeartbeat(RunEntity run) {
+    void executeWithLeaseHeartbeat(RunEntity run) {
+        final Thread execThread = Thread.currentThread();
         AtomicBoolean active = new AtomicBoolean(true);
         long epoch = run.getExecutionEpoch() != null ? run.getExecutionEpoch() : 1L;
         long heartbeatMs = Math.max(1000L, props.getHeartbeatSeconds() * 1000L);
@@ -145,8 +146,23 @@ public class RunWorkerScheduler {
                                             Instant nextLease =
                                                     now.plusSeconds(
                                                             Math.max(5, props.getLeaseSeconds()));
-                                            runMapper.renewLease(
-                                                    run.getId(), workerId, epoch, now, nextLease);
+                                            int renewed =
+                                                    runMapper.renewLease(
+                                                            run.getId(),
+                                                            workerId,
+                                                            epoch,
+                                                            now,
+                                                            nextLease);
+                                            if (renewed == 0 && active.get()) {
+                                                // 租约续期失败（已被回收或代次变更）：立即中断工作虚拟线程，中止在途流阻塞
+                                                log.warn(
+                                                        "run_lease_lost_interrupting_worker run_id={} worker_id={} epoch={}",
+                                                        run.getId(),
+                                                        workerId,
+                                                        epoch);
+                                                execThread.interrupt();
+                                                break;
+                                            }
                                         } catch (InterruptedException e) {
                                             Thread.currentThread().interrupt();
                                             break;
@@ -164,6 +180,8 @@ public class RunWorkerScheduler {
         } finally {
             active.set(false);
             heartbeatThread.interrupt();
+            // 清理虚拟线程可能残留的中断标志后再释放并发信号量
+            Thread.interrupted();
             concurrencyLimiter.release();
         }
     }

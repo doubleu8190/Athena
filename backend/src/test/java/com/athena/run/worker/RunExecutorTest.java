@@ -1,6 +1,7 @@
 package com.athena.run.worker;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -11,11 +12,14 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.athena.config.AthenaProperties;
+import com.athena.llm.entity.LlmCompressionPolicyVersionEntity;
 import com.athena.llm.model.LlmModels.RuntimeModelProfile;
 import com.athena.llm.service.ModelProfileService;
 import com.athena.llm.client.OpenAiStreamingClient;
 import com.athena.llm.client.OpenAiStreamingClient.ChatCompletionRequest;
 import com.athena.llm.client.OpenAiStreamingClient.ChatMessage;
+import com.athena.llm.client.OpenAiStreamingClient.LlmClientException;
 import com.athena.llm.client.OpenAiStreamingClient.StreamResult;
 import com.athena.llm.client.OpenAiStreamingClient.UsageInfo;
 import com.athena.llm.client.TokenCounter;
@@ -32,6 +36,7 @@ import com.athena.session.mapper.SessionMapper;
 import com.athena.systemprompt.entity.SystemPromptVersionEntity;
 import com.athena.systemprompt.mapper.SystemPromptVersionMapper;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
@@ -84,6 +89,9 @@ class RunExecutorTest {
         eventPublisher = mock(RunEventPublisher.class);
         autoTitleService = mock(AutoTitleService.class);
 
+        AthenaProperties props = new AthenaProperties();
+        props.getWorkers().getRun().setCancelPollSeconds(0.25);
+
         executor =
                 new RunExecutor(
                         runMapper,
@@ -101,7 +109,8 @@ class RunExecutorTest {
                         toolBridge,
                         eventPublisher,
                         autoTitleService,
-                        Clock.fixed(now, ZoneOffset.UTC));
+                        Clock.fixed(now, ZoneOffset.UTC),
+                        props);
 
         when(modelProfileService.resolveRuntimeCredentials("llmprof_1"))
                 .thenReturn(
@@ -224,7 +233,7 @@ class RunExecutorTest {
 
         when(runMapper.incrementLlmRequestCountIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any()))
                 .thenReturn(1);
-        when(llmClient.stream(any(), any(), any()))
+        when(llmClient.stream(any(), any(), any(), any(), any()))
                 .thenReturn(
                         new StreamResult(
                                 "根据检索结果，Athena 是企业级智能体平台。",
@@ -248,7 +257,7 @@ class RunExecutorTest {
         // 验证 LLM 请求包含已落库的 assistant(tool_calls) 与 tool 消息
         ArgumentCaptor<ChatCompletionRequest> llmReqCaptor =
                 ArgumentCaptor.forClass(ChatCompletionRequest.class);
-        verify(llmClient).stream(any(), llmReqCaptor.capture(), any());
+        verify(llmClient).stream(any(), llmReqCaptor.capture(), any(), any(), any());
         List<ChatMessage> sentMessages = llmReqCaptor.getValue().messages();
         assertTrue(
                 sentMessages.stream()
@@ -282,7 +291,7 @@ class RunExecutorTest {
 
         executor.execute(run);
 
-        verify(llmClient, never()).stream(any(), any(), any());
+        verify(llmClient, never()).stream(any(), any(), any(), any(), any());
         verify(runMapper, never()).markCompletedIfOwner(any(), any(), anyLong(), any(), any(), any());
         verify(runMapper, never()).updateById(any(RunEntity.class));
         verify(eventPublisher, never()).publish(eq("run_1"), eq("ses_1"), eq("run_completed"), any());
@@ -298,7 +307,7 @@ class RunExecutorTest {
 
         when(runMapper.incrementLlmRequestCountIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any()))
                 .thenReturn(1);
-        when(llmClient.stream(any(), any(), any()))
+        when(llmClient.stream(any(), any(), any(), any(), any()))
                 .thenReturn(
                         new StreamResult("完成回复", "", List.of(), "stop", new UsageInfo(5, 5, 10)));
         // 模拟在 LLM 流结束后、落库完成前租约被回收
@@ -325,7 +334,7 @@ class RunExecutorTest {
         when(toolBridge.requiresApproval(run, "crm__create_ticket")).thenReturn(true);
         when(toolBridge.resolveToolMetadata(run, "crm__create_ticket"))
                 .thenReturn(new ToolExecutionBridge.ToolMetadata("mcp_tool_99", "mcp"));
-        when(llmClient.stream(any(), any(), any()))
+        when(llmClient.stream(any(), any(), any(), any(), any()))
                 .thenReturn(
                         new StreamResult(
                                 "",
@@ -346,5 +355,167 @@ class RunExecutorTest {
         assertEquals("mcp_tool_99", saved.getToolId());
         assertEquals("mcp", saved.getToolKind());
         assertEquals("pending_approval", saved.getStatus());
+    }
+
+    @Test
+    void passesSeparatedTimeoutsAndCapsTotalTimeoutByExecutionDeadline() {
+        when(runMapper.selectStatusById("run_1")).thenReturn(RunModels.STATUS_RUNNING);
+        when(runToolCallMapper.selectApprovedCalls("run_1")).thenReturn(List.of());
+        when(conversationMessageMapper.selectList(any())).thenReturn(List.of());
+        when(executionMessageMapper.selectList(any())).thenReturn(List.of());
+        when(runMapper.incrementLlmRequestCountIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any()))
+                .thenReturn(1);
+        when(runMapper.markCompletedIfOwner(
+                        eq("run_1"), eq("wrk_1"), eq(2L), any(), any(), any()))
+                .thenReturn(1);
+        when(llmClient.stream(any(), any(), any(), any(), any()))
+                .thenReturn(
+                        new StreamResult("完成", "", List.of(), "stop", new UsageInfo(5, 5, 10)));
+
+        // 1. 未设置 executionDeadlineAt 时，totalTimeout 使用 executionTimeoutSeconds=300
+        RunEntity unboundedRun = sampleRun();
+        executor.execute(unboundedRun);
+
+        // 2. 设置 executionDeadlineAt 为 45s 后时，totalTimeout 被封顶为 45s，而 readTimeout 仍为 60s
+        RunEntity cappedRun = sampleRun();
+        cappedRun.setExecutionDeadlineAt(now.plusSeconds(45));
+        executor.execute(cappedRun);
+
+        ArgumentCaptor<ChatCompletionRequest> reqCaptor =
+                ArgumentCaptor.forClass(ChatCompletionRequest.class);
+        ArgumentCaptor<Duration> pollCaptor = ArgumentCaptor.forClass(Duration.class);
+        verify(llmClient, org.mockito.Mockito.times(2))
+                .stream(any(), reqCaptor.capture(), any(), any(), pollCaptor.capture());
+
+        ChatCompletionRequest firstReq = reqCaptor.getAllValues().get(0);
+        assertEquals(60, firstReq.timeoutSeconds());
+        assertEquals(300, firstReq.totalTimeoutSeconds());
+
+        ChatCompletionRequest secondReq = reqCaptor.getAllValues().get(1);
+        assertEquals(60, secondReq.timeoutSeconds());
+        assertEquals(45, secondReq.totalTimeoutSeconds());
+        assertEquals(Duration.ofMillis(250), pollCaptor.getAllValues().get(0));
+    }
+
+    @Test
+    void marksRunCancelledInsteadOfFailedWhenStreamThrowsLlmCancelled() {
+        RunEntity run = sampleRun();
+        when(runMapper.selectStatusById("run_1"))
+                .thenReturn(RunModels.STATUS_RUNNING, RunModels.STATUS_CANCELLING);
+        when(runToolCallMapper.selectApprovedCalls("run_1")).thenReturn(List.of());
+        when(conversationMessageMapper.selectList(any())).thenReturn(List.of());
+        when(executionMessageMapper.selectList(any())).thenReturn(List.of());
+        when(runMapper.incrementLlmRequestCountIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any()))
+                .thenReturn(1);
+        when(llmClient.stream(any(), any(), any(), any(), any()))
+                .thenThrow(new LlmClientException("llm_cancelled", "LLM stream cancelled"));
+        when(runMapper.markCancelledIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any()))
+                .thenReturn(1);
+
+        executor.execute(run);
+
+        verify(runMapper).markCancelledIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any());
+        verify(runMapper, never()).markFailedIfOwner(any(), any(), anyLong(), any(), any());
+        verify(eventPublisher).publish(eq("run_1"), eq("ses_1"), eq("run_cancelled"), any());
+    }
+
+    @Test
+    void abortsWithoutOverwritingStateWhenLeaseLossInterruptsStream() {
+        RunEntity run = sampleRun();
+        when(runMapper.selectStatusById("run_1")).thenReturn(RunModels.STATUS_RUNNING);
+        when(runToolCallMapper.selectApprovedCalls("run_1")).thenReturn(List.of());
+        when(conversationMessageMapper.selectList(any())).thenReturn(List.of());
+        when(executionMessageMapper.selectList(any())).thenReturn(List.of());
+        when(runMapper.incrementLlmRequestCountIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any()))
+                .thenReturn(1);
+        when(llmClient.stream(any(), any(), any(), any(), any()))
+                .thenThrow(new LlmClientException("llm_interrupted", "LLM stream interrupted"));
+
+        executor.execute(run);
+
+        verify(runMapper, never()).markCancelledIfOwner(any(), any(), anyLong(), any());
+        verify(runMapper, never()).markFailedIfOwner(any(), any(), anyLong(), any(), any());
+    }
+
+    @Test
+    void clearsInterruptFlagAndMarksCancelledWhenInterruptedDuringCancellingRun() {
+        RunEntity run = sampleRun();
+        when(runMapper.selectStatusById("run_1"))
+                .thenReturn(RunModels.STATUS_RUNNING, RunModels.STATUS_CANCELLING);
+        when(runToolCallMapper.selectApprovedCalls("run_1")).thenReturn(List.of());
+        when(conversationMessageMapper.selectList(any())).thenReturn(List.of());
+        when(executionMessageMapper.selectList(any())).thenReturn(List.of());
+        when(runMapper.incrementLlmRequestCountIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any()))
+                .thenReturn(1);
+        when(llmClient.stream(any(), any(), any(), any(), any()))
+                .thenAnswer(
+                        inv -> {
+                            Thread.currentThread().interrupt();
+                            throw new LlmClientException("llm_interrupted", "LLM stream interrupted");
+                        });
+        when(runMapper.markCancelledIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any()))
+                .thenAnswer(
+                        inv -> {
+                            assertFalse(
+                                    Thread.currentThread().isInterrupted(),
+                                    "进入取消落库前必须已清除线程中断标志");
+                            return 1;
+                        });
+
+        try {
+            executor.execute(run);
+            assertFalse(Thread.currentThread().isInterrupted());
+            verify(runMapper).markCancelledIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any());
+            verify(runMapper, never()).markFailedIfOwner(any(), any(), anyLong(), any(), any());
+            verify(eventPublisher).publish(eq("run_1"), eq("ses_1"), eq("run_cancelled"), any());
+        } finally {
+            Thread.interrupted();
+        }
+    }
+
+    @Test
+    void abortsWithoutStreamingOrMarkingFailedWhenCompressionInterrupted() {
+        RunEntity run = sampleRun();
+        run.setCompressionPolicyVersionId("cmppol_1");
+        run.setContextCutoffSequence(3L);
+
+        when(runMapper.selectStatusById("run_1")).thenReturn(RunModels.STATUS_RUNNING);
+        when(runToolCallMapper.selectApprovedCalls("run_1")).thenReturn(List.of());
+
+        List<ConversationMessageEntity> history = new java.util.ArrayList<>();
+        for (long seq = 1; seq <= 3; seq++) {
+            ConversationMessageEntity msg = new ConversationMessageEntity();
+            msg.setId("msg_" + seq);
+            msg.setRole(seq % 2 == 1 ? "user" : "assistant");
+            msg.setSequence(seq);
+            msg.setParts(List.of(Map.of("type", "text", "text", "这是一段用于触发压缩的历史文本消息 " + seq)));
+            history.add(msg);
+        }
+        when(conversationMessageMapper.selectList(any())).thenReturn(history);
+
+        LlmCompressionPolicyVersionEntity policy = new LlmCompressionPolicyVersionEntity();
+        policy.setId("cmppol_1");
+        policy.setCompressionModelProfileId("llmprof_1");
+        policy.setTriggerTokens(1L);
+        policy.setSummaryTokenCap(200L);
+        when(modelProfileService.getCompressionPolicyEntity("cmppol_1")).thenReturn(policy);
+
+        when(llmClient.complete(any(), any()))
+                .thenAnswer(
+                        inv -> {
+                            Thread.currentThread().interrupt();
+                            throw new LlmClientException(
+                                    "llm_interrupted", "Compression interrupted");
+                        });
+
+        try {
+            executor.execute(run);
+            assertFalse(Thread.currentThread().isInterrupted());
+            verify(llmClient, never()).stream(any(), any(), any(), any(), any());
+            verify(runMapper, never()).markFailedIfOwner(any(), any(), anyLong(), any(), any());
+            verify(runMapper, never()).markCancelledIfOwner(any(), any(), anyLong(), any());
+        } finally {
+            Thread.interrupted();
+        }
     }
 }

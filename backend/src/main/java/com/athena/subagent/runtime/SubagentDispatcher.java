@@ -9,6 +9,7 @@ import com.athena.llm.service.ModelProfileService;
 import com.athena.llm.client.OpenAiStreamingClient;
 import com.athena.llm.client.OpenAiStreamingClient.ChatCompletionRequest;
 import com.athena.llm.client.OpenAiStreamingClient.ChatMessage;
+import com.athena.llm.client.OpenAiStreamingClient.LlmClientException;
 import com.athena.llm.client.OpenAiStreamingClient.MergedToolCall;
 import com.athena.llm.client.OpenAiStreamingClient.StreamListener;
 import com.athena.llm.client.OpenAiStreamingClient.StreamResult;
@@ -163,6 +164,17 @@ public class SubagentDispatcher {
         }
         String finalAnswer = "";
 
+        // 分离并约束子智能体单块空闲超时与总超时
+        int readTimeout =
+                Math.max(1, Math.min(timeoutSeconds, runtimeProfile.requestTimeoutSeconds()));
+        int totalTimeout =
+                Math.max(
+                        1,
+                        Math.min(
+                                timeoutSeconds,
+                                Math.max(
+                                        runtimeProfile.requestTimeoutSeconds(),
+                                        runtimeProfile.executionTimeoutSeconds())));
         for (int round = 0; round < maxRounds; round++) {
             ChatCompletionRequest req =
                     new ChatCompletionRequest(
@@ -171,11 +183,29 @@ public class SubagentDispatcher {
                             safeTools.isEmpty() ? null : "auto",
                             null,
                             null,
-                            timeoutSeconds);
+                            readTimeout,
+                            totalTimeout);
             StreamResult result;
             try {
                 result = openAiClient.stream(runtimeProfile, req, new StreamListener() {});
+            } catch (LlmClientException lce) {
+                if ("llm_interrupted".equals(lce.getErrorCode())
+                        || Thread.currentThread().isInterrupted()) {
+                    // 失租或调度中断必须直接向上透传终止外层 Run，不可降级吞掉为子智能体工具错误
+                    throw lce;
+                }
+                log.warn(
+                        "subagent_llm_call_failed slug={} round={} err={}",
+                        subagent.getSlug(),
+                        round,
+                        lce.getMessage());
+                return ToolExecutionResult.error(
+                        "subagent_execution_failed", "子智能体推理调用失败。");
             } catch (Exception e) {
+                if (Thread.currentThread().isInterrupted()) {
+                    throw new LlmClientException(
+                            "llm_interrupted", 0, "Subagent execution interrupted", e);
+                }
                 log.warn(
                         "subagent_llm_call_failed slug={} round={} err={}",
                         subagent.getSlug(),

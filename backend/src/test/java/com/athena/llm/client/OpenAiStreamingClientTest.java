@@ -1,49 +1,69 @@
 package com.athena.llm.client;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
 
-import com.athena.llm.model.LlmModels.RuntimeModelProfile;
+import com.athena.config.JacksonConfig;
 import com.athena.llm.client.OpenAiStreamingClient.ChatCompletionRequest;
 import com.athena.llm.client.OpenAiStreamingClient.ChatMessage;
 import com.athena.llm.client.OpenAiStreamingClient.CompleteResult;
+import com.athena.llm.client.OpenAiStreamingClient.LlmClientException;
 import com.athena.llm.client.OpenAiStreamingClient.StreamListener;
 import com.athena.llm.client.OpenAiStreamingClient.StreamResult;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.PropertyNamingStrategies;
-import java.io.ByteArrayInputStream;
-import java.io.InputStream;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
+import com.athena.llm.model.LlmModels.RuntimeModelProfile;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
+import okhttp3.OkHttpClient;
+import okhttp3.mockwebserver.MockResponse;
+import okhttp3.mockwebserver.MockWebServer;
+import okhttp3.mockwebserver.RecordedRequest;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 class OpenAiStreamingClientTest {
 
-    private HttpClient mockHttpClient;
+    private MockWebServer server;
+    private OkHttpClient okHttpClient;
     private OpenAiStreamingClient client;
 
     @BeforeEach
-    void setUp() {
-        mockHttpClient = mock(HttpClient.class);
-        ObjectMapper mapper = new ObjectMapper();
-        mapper.findAndRegisterModules();
-        mapper.setPropertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE);
-        client = new OpenAiStreamingClient(mockHttpClient, mapper);
+    void setUp() throws Exception {
+        server = new MockWebServer();
+        server.start();
+        okHttpClient = new OkHttpClient.Builder().build();
+        client = new OpenAiStreamingClient(okHttpClient, JacksonConfig.sharedSnakeCaseMapper());
+    }
+
+    @AfterEach
+    void tearDown() throws Exception {
+        if (okHttpClient != null) {
+            okHttpClient.dispatcher().executorService().shutdown();
+            okHttpClient.connectionPool().evictAll();
+        }
+        if (server != null) {
+            server.shutdown();
+        }
     }
 
     private RuntimeModelProfile runtimeProfile() {
+        return runtimeProfile(30, 120);
+    }
+
+    private RuntimeModelProfile runtimeProfile(
+            int requestTimeoutSeconds, int executionTimeoutSeconds) {
         return new RuntimeModelProfile(
                 "llmprof_1",
                 "TestModel",
-                "https://api.openai.com/v1",
+                server.url("/v1").toString(),
                 "gpt-4o",
                 "sk-test-secret",
                 128_000,
@@ -52,8 +72,8 @@ class OpenAiStreamingClientTest {
                 true,
                 false,
                 4096,
-                30,
-                120,
+                requestTimeoutSeconds,
+                executionTimeoutSeconds,
                 4,
                 0.2,
                 false,
@@ -61,7 +81,6 @@ class OpenAiStreamingClientTest {
     }
 
     @Test
-    @SuppressWarnings("unchecked")
     void streamsContentReasoningToolCallsAndUsage() throws Exception {
         String sseBody =
                 """
@@ -80,17 +99,15 @@ class OpenAiStreamingClientTest {
                 data: [DONE]
                 """;
 
-        HttpResponse<InputStream> mockResp = mock(HttpResponse.class);
-        when(mockResp.statusCode()).thenReturn(200);
-        when(mockResp.body())
-                .thenReturn(new ByteArrayInputStream(sseBody.getBytes(StandardCharsets.UTF_8)));
-        when(mockHttpClient.send(
-                        any(HttpRequest.class),
-                        any(HttpResponse.BodyHandler.class)))
-                .thenReturn(mockResp);
+        server.enqueue(
+                new MockResponse()
+                        .setResponseCode(200)
+                        .addHeader("Content-Type", "text/event-stream; charset=utf-8")
+                        .setBody(sseBody));
 
         StringBuilder streamedText = new StringBuilder();
         StringBuilder streamedReasoning = new StringBuilder();
+        AtomicReference<StreamResult> completedRef = new AtomicReference<>();
         StreamResult result =
                 client.stream(
                         runtimeProfile(),
@@ -111,7 +128,16 @@ class OpenAiStreamingClientTest {
                             public void onReasoningDelta(String delta) {
                                 streamedReasoning.append(delta);
                             }
+
+                            @Override
+                            public void onCompleted(StreamResult r) {
+                                completedRef.set(r);
+                            }
                         });
+
+        RecordedRequest recorded = server.takeRequest();
+        assertEquals("/v1/chat/completions", recorded.getPath());
+        assertEquals("Bearer sk-test-secret", recorded.getHeader("Authorization"));
 
         assertEquals("你好，Athena！", streamedText.toString());
         assertEquals("思考中...", streamedReasoning.toString());
@@ -126,10 +152,10 @@ class OpenAiStreamingClientTest {
         assertEquals(12, result.usage().inputTokens());
         assertEquals(8, result.usage().outputTokens());
         assertEquals(20, result.usage().totalTokens());
+        assertEquals(result, completedRef.get());
     }
 
     @Test
-    @SuppressWarnings("unchecked")
     void completesNonStreamingRequest() throws Exception {
         String jsonBody =
                 """
@@ -144,13 +170,11 @@ class OpenAiStreamingClientTest {
                 }
                 """;
 
-        HttpResponse<String> mockResp = mock(HttpResponse.class);
-        when(mockResp.statusCode()).thenReturn(200);
-        when(mockResp.body()).thenReturn(jsonBody);
-        when(mockHttpClient.send(
-                        any(HttpRequest.class),
-                        any(HttpResponse.BodyHandler.class)))
-                .thenReturn(mockResp);
+        server.enqueue(
+                new MockResponse()
+                        .setResponseCode(200)
+                        .addHeader("Content-Type", "application/json")
+                        .setBody(jsonBody));
 
         CompleteResult res =
                 client.complete(
@@ -169,8 +193,7 @@ class OpenAiStreamingClientTest {
     }
 
     @Test
-    @SuppressWarnings("unchecked")
-    void buffersMultilineDataEventBeforeParsingJson() throws Exception {
+    void buffersMultilineDataEventBeforeParsingJson() {
         String sseBody =
                 """
                 data: {"choices":[{"delta":
@@ -179,14 +202,11 @@ class OpenAiStreamingClientTest {
                 data: [DONE]
                 """;
 
-        HttpResponse<InputStream> mockResp = mock(HttpResponse.class);
-        when(mockResp.statusCode()).thenReturn(200);
-        when(mockResp.body())
-                .thenReturn(new ByteArrayInputStream(sseBody.getBytes(StandardCharsets.UTF_8)));
-        when(mockHttpClient.send(
-                        any(HttpRequest.class),
-                        any(HttpResponse.BodyHandler.class)))
-                .thenReturn(mockResp);
+        server.enqueue(
+                new MockResponse()
+                        .setResponseCode(200)
+                        .addHeader("Content-Type", "text/event-stream")
+                        .setBody(sseBody));
 
         StreamResult result =
                 client.stream(
@@ -201,5 +221,422 @@ class OpenAiStreamingClientTest {
                         null);
 
         assertEquals("多行分片", result.content());
+    }
+
+    @Test
+    void dualTimeoutSeparationAllowsTrickleStreamExceedingReadTimeout() {
+        // 每块填充 SSE 注释至 256B（大于请求体约 130B），确保 MockWebServer 读请求体与首块零阻塞
+        String c1 = padSseChunk("data: {\"choices\":[{\"delta\":{\"content\":\"A\"}}]}\n\n", 256);
+        String c2 = padSseChunk("data: {\"choices\":[{\"delta\":{\"content\":\"B\"}}]}\n\n", 256);
+        String c3 = padSseChunk("data: {\"choices\":[{\"delta\":{\"content\":\"C\"}}]}\n\n", 256);
+        String c4 = padSseChunk("data: {\"choices\":[{\"delta\":{\"content\":\"D\"}}]}\n\n", 256);
+        String c5 = padSseChunk("data: {\"choices\":[{\"delta\":{\"content\":\"E\"}}]}\n\n", 256);
+        String done = "data: [DONE]\n\n";
+        String fullBody = c1 + c2 + c3 + c4 + c5 + done;
+
+        // readTimeout=1s，totalTimeout=10s；每块 350ms 到达，总耗时约 1.75s (> readTimeout) 仍应成功
+        server.enqueue(
+                new MockResponse()
+                        .setResponseCode(200)
+                        .addHeader("Content-Type", "text/event-stream")
+                        .setBody(fullBody)
+                        .throttleBody(256, 350, TimeUnit.MILLISECONDS));
+
+        StreamResult result =
+                client.stream(
+                        runtimeProfile(1, 10),
+                        new ChatCompletionRequest(
+                                List.of(ChatMessage.ofText("user", "slow")),
+                                null,
+                                null,
+                                512,
+                                null,
+                                1,
+                                10),
+                        null);
+
+        assertEquals("ABCDE", result.content());
+    }
+
+    @Test
+    void idleGapBetweenChunksExceedingReadTimeoutThrowsLlmTimeout() {
+        String chunk1 =
+                padSseChunk("data: {\"choices\":[{\"delta\":{\"content\":\"第一块\"}}]}\n\n", 256);
+        String chunk2 =
+                "data: {\"choices\":[{\"delta\":{\"content\":\"超时块\"}}]}\n\ndata: [DONE]\n\n";
+        int chunk1Bytes = chunk1.getBytes(StandardCharsets.UTF_8).length;
+
+        // 首块立即发送，随后空闲等待 2s 超过 readTimeout=1s
+        server.enqueue(
+                new MockResponse()
+                        .setResponseCode(200)
+                        .addHeader("Content-Type", "text/event-stream")
+                        .setBody(chunk1 + chunk2)
+                        .throttleBody(chunk1Bytes, 2000, TimeUnit.MILLISECONDS));
+
+        LlmClientException ex =
+                assertThrows(
+                        LlmClientException.class,
+                        () ->
+                                client.stream(
+                                        runtimeProfile(1, 10),
+                                        new ChatCompletionRequest(
+                                                List.of(ChatMessage.ofText("user", "hang")),
+                                                null,
+                                                null,
+                                                512,
+                                                null,
+                                                1,
+                                                10),
+                                        null));
+
+        assertEquals("llm_timeout", ex.getErrorCode());
+    }
+
+    @Test
+    void realtimeCancellationThrowsLlmCancelledAndSuppressesSubsequentDeltas() {
+        String chunk1 =
+                padSseChunk("data: {\"choices\":[{\"delta\":{\"content\":\"块1\"}}]}\n\n", 256);
+        String chunk2 = "data: {\"choices\":[{\"delta\":{\"content\":\"块2\"}}]}\n\n";
+        String done = "data: [DONE]\n\n";
+        int chunk1Bytes = chunk1.getBytes(StandardCharsets.UTF_8).length;
+
+        server.enqueue(
+                new MockResponse()
+                        .setResponseCode(200)
+                        .addHeader("Content-Type", "text/event-stream")
+                        .setBody(chunk1 + chunk2 + done)
+                        .throttleBody(chunk1Bytes, 1500, TimeUnit.MILLISECONDS));
+
+        AtomicBoolean cancelled = new AtomicBoolean(false);
+        AtomicBoolean completedCalled = new AtomicBoolean(false);
+        List<String> receivedDeltas = new CopyOnWriteArrayList<>();
+
+        LlmClientException ex =
+                assertThrows(
+                        LlmClientException.class,
+                        () ->
+                                client.stream(
+                                        runtimeProfile(10, 30),
+                                        new ChatCompletionRequest(
+                                                List.of(ChatMessage.ofText("user", "cancel")),
+                                                null,
+                                                null,
+                                                512,
+                                                null,
+                                                10,
+                                                30),
+                                        new StreamListener() {
+                                            @Override
+                                            public void onContentDelta(String delta) {
+                                                receivedDeltas.add(delta);
+                                                // 收到第一块增量后立即触发取消信号
+                                                cancelled.set(true);
+                                            }
+
+                                            @Override
+                                            public void onCompleted(StreamResult result) {
+                                                completedCalled.set(true);
+                                            }
+                                        },
+                                        cancelled::get,
+                                        Duration.ofMillis(40)));
+
+        assertEquals("llm_cancelled", ex.getErrorCode());
+        assertEquals(List.of("块1"), receivedDeltas);
+        assertFalse(completedCalled.get());
+    }
+
+    @Test
+    void mapsHttpStatus401_429_500Correctly() {
+        int[] statuses = {401, 429, 500};
+        String[] expectedCodes = {"llm_auth_failed", "llm_rate_limited", "llm_provider_error"};
+
+        for (int i = 0; i < statuses.length; i++) {
+            int status = statuses[i];
+            String expectedCode = expectedCodes[i];
+
+            server.enqueue(new MockResponse().setResponseCode(status).setBody("{\"error\":\"err\"}"));
+            LlmClientException streamEx =
+                    assertThrows(
+                            LlmClientException.class,
+                            () ->
+                                    client.stream(
+                                            runtimeProfile(),
+                                            new ChatCompletionRequest(
+                                                    List.of(ChatMessage.ofText("user", "hi")),
+                                                    null,
+                                                    null,
+                                                    128,
+                                                    null,
+                                                    10),
+                                            null));
+            assertEquals(expectedCode, streamEx.getErrorCode());
+            assertEquals(status, streamEx.getStatusCode());
+
+            server.enqueue(new MockResponse().setResponseCode(status).setBody("{\"error\":\"err\"}"));
+            LlmClientException completeEx =
+                    assertThrows(
+                            LlmClientException.class,
+                            () ->
+                                    client.complete(
+                                            runtimeProfile(),
+                                            new ChatCompletionRequest(
+                                                    List.of(ChatMessage.ofText("user", "hi")),
+                                                    null,
+                                                    null,
+                                                    128,
+                                                    null,
+                                                    10)));
+            assertEquals(expectedCode, completeEx.getErrorCode());
+            assertEquals(status, completeEx.getStatusCode());
+        }
+    }
+
+    @Test
+    void handlesInStreamErrorAndEofWithoutDoneAndToolArgLimit() {
+        // 1. 流内 error 事件
+        server.enqueue(
+                new MockResponse()
+                        .setResponseCode(200)
+                        .addHeader("Content-Type", "text/event-stream")
+                        .setBody("data: {\"error\":{\"message\":\"upstream failure\"}}\n\n"));
+        LlmClientException errEx =
+                assertThrows(
+                        LlmClientException.class,
+                        () ->
+                                client.stream(
+                                        runtimeProfile(),
+                                        new ChatCompletionRequest(
+                                                List.of(ChatMessage.ofText("user", "err")),
+                                                null,
+                                                null,
+                                                128,
+                                                null,
+                                                10),
+                                        null));
+        assertEquals("llm_provider_error", errEx.getErrorCode());
+
+        // 2. 无 [DONE] 正常关闭连接
+        server.enqueue(
+                new MockResponse()
+                        .setResponseCode(200)
+                        .addHeader("Content-Type", "text/event-stream")
+                        .setBody("data: {\"choices\":[{\"delta\":{\"content\":\"无DONE结束\"},\"finish_reason\":\"stop\"}]}\n\n"));
+        AtomicBoolean completedWithoutDone = new AtomicBoolean(false);
+        StreamResult noDoneResult =
+                client.stream(
+                        runtimeProfile(),
+                        new ChatCompletionRequest(
+                                List.of(ChatMessage.ofText("user", "nodone")),
+                                null,
+                                null,
+                                128,
+                                null,
+                                10),
+                        new StreamListener() {
+                            @Override
+                            public void onCompleted(StreamResult result) {
+                                completedWithoutDone.set(true);
+                            }
+                        });
+        assertEquals("无DONE结束", noDoneResult.content());
+        assertEquals("stop", noDoneResult.finishReason());
+        assertTrue(completedWithoutDone.get());
+
+        // 3. Tool arguments 超出 64KB 上限
+        String oversizedArgs = "a".repeat(OpenAiStreamingClient.MAX_TOOL_ARGUMENT_BYTES + 1);
+        String toolLimitSse =
+                "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_big\",\"function\":{\"name\":\"big_tool\",\"arguments\":\""
+                        + oversizedArgs
+                        + "\"}}]}}]}\n\n";
+        server.enqueue(
+                new MockResponse()
+                        .setResponseCode(200)
+                        .addHeader("Content-Type", "text/event-stream")
+                        .setBody(toolLimitSse));
+        LlmClientException limitEx =
+                assertThrows(
+                        LlmClientException.class,
+                        () ->
+                                client.stream(
+                                        runtimeProfile(),
+                                        new ChatCompletionRequest(
+                                                List.of(ChatMessage.ofText("user", "big")),
+                                                null,
+                                                null,
+                                                128,
+                                                null,
+                                                10),
+                                        null));
+        assertEquals("llm_protocol_error", limitEx.getErrorCode());
+    }
+
+    @Test
+    void doneEventCancelsEventSourceImmediatelyEvenWhenServerDelaysClose() throws Exception {
+        String sseWithDone =
+                padSseChunk(
+                        "data: {\"choices\":[{\"delta\":{\"content\":\"done-fast\"}}]}\n\ndata: [DONE]\n\n",
+                        256);
+        String trailingKeepalive = ": keepalive\n\n";
+        int doneBytes = sseWithDone.getBytes(StandardCharsets.UTF_8).length;
+
+        // 发出 [DONE] 后服务端停顿 3.2s 才继续发心跳与关闭，客户端应立即返回且底层连接立刻取消
+        server.enqueue(
+                new MockResponse()
+                        .setResponseCode(200)
+                        .addHeader("Content-Type", "text/event-stream")
+                        .setBody(sseWithDone + trailingKeepalive)
+                        .throttleBody(doneBytes, 3200, TimeUnit.MILLISECONDS));
+
+        long startNanos = System.nanoTime();
+        StreamResult result =
+                client.stream(
+                        runtimeProfile(10, 20),
+                        new ChatCompletionRequest(
+                                List.of(ChatMessage.ofText("user", "done")),
+                                null,
+                                null,
+                                128,
+                                null,
+                                10,
+                                20),
+                        null);
+        long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
+
+        assertEquals("done-fast", result.content());
+        assertTrue(elapsedMs < 1500L, "收到 [DONE] 后应立即返回而非等待服务端关连接, elapsedMs=" + elapsedMs);
+
+        // 校验 eventSource.cancel() 已被实际调用，Dispatcher 中无残留运行中的 SSE 线程
+        long deadlineWait = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(500);
+        while (okHttpClient.dispatcher().runningCallsCount() > 0
+                && System.nanoTime() < deadlineWait) {
+            Thread.sleep(10);
+        }
+        assertEquals(0, okHttpClient.dispatcher().runningCallsCount());
+    }
+
+    @Test
+    void doesNotFollow302RedirectAndThrowsLlmProviderError() {
+        server.enqueue(
+                new MockResponse()
+                        .setResponseCode(302)
+                        .addHeader("Location", server.url("/v1/redirected").toString()));
+        server.enqueue(
+                new MockResponse()
+                        .setResponseCode(200)
+                        .addHeader("Content-Type", "text/event-stream")
+                        .setBody("data: {\"choices\":[{\"delta\":{\"content\":\"leaked\"}}]}\n\ndata: [DONE]\n\n"));
+
+        LlmClientException streamEx =
+                assertThrows(
+                        LlmClientException.class,
+                        () ->
+                                client.stream(
+                                        runtimeProfile(),
+                                        new ChatCompletionRequest(
+                                                List.of(ChatMessage.ofText("user", "redir")),
+                                                null,
+                                                null,
+                                                128,
+                                                null,
+                                                10),
+                                        null));
+        assertEquals("llm_provider_error", streamEx.getErrorCode());
+        assertEquals(302, streamEx.getStatusCode());
+        assertEquals(1, server.getRequestCount());
+
+        // 验证非流式 complete() 同样禁止跟随 302
+        server = replaceWithCleanQueue(server);
+        server.enqueue(
+                new MockResponse()
+                        .setResponseCode(302)
+                        .addHeader("Location", server.url("/v1/redirected").toString()));
+        server.enqueue(
+                new MockResponse()
+                        .setResponseCode(200)
+                        .setBody("{\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"content\":\"leaked\"}}]}"));
+        LlmClientException completeEx =
+                assertThrows(
+                        LlmClientException.class,
+                        () ->
+                                client.complete(
+                                        runtimeProfile(),
+                                        new ChatCompletionRequest(
+                                                List.of(ChatMessage.ofText("user", "redir")),
+                                                null,
+                                                null,
+                                                128,
+                                                null,
+                                                10)));
+        assertEquals("llm_provider_error", completeEx.getErrorCode());
+        assertEquals(302, completeEx.getStatusCode());
+        assertEquals(1, server.getRequestCount());
+    }
+
+    @Test
+    void continuousSlowStreamExceedingTotalTimeoutAbortsPromptlyAtTotalTimeout() {
+        StringBuilder body = new StringBuilder();
+        for (int i = 0; i < 10; i++) {
+            body.append(
+                    padSseChunk(
+                            "data: {\"choices\":[{\"delta\":{\"content\":\"x\"}}]}\n\n", 256));
+        }
+        body.append("data: [DONE]\n\n");
+
+        // readTimeout=5s, totalTimeout=1s；每 250ms 发送一块（不会触发 readTimeout），应严格在约 1s 时由 totalTimeout 打断
+        server.enqueue(
+                new MockResponse()
+                        .setResponseCode(200)
+                        .addHeader("Content-Type", "text/event-stream")
+                        .setBody(body.toString())
+                        .throttleBody(256, 250, TimeUnit.MILLISECONDS));
+
+        long startNanos = System.nanoTime();
+        LlmClientException ex =
+                assertThrows(
+                        LlmClientException.class,
+                        () ->
+                                client.stream(
+                                        runtimeProfile(5, 1),
+                                        new ChatCompletionRequest(
+                                                List.of(ChatMessage.ofText("user", "slow-total")),
+                                                null,
+                                                null,
+                                                512,
+                                                null,
+                                                5,
+                                                1),
+                                        null));
+        long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
+
+        assertEquals("llm_timeout", ex.getErrorCode());
+        assertTrue(
+                elapsedMs < 2000L,
+                "总超时应按 totalTimeoutSec=1s 严格触发而不应被放宽, elapsedMs=" + elapsedMs);
+    }
+
+    private static MockWebServer replaceWithCleanQueue(MockWebServer oldServer) {
+        try {
+            oldServer.shutdown();
+            MockWebServer fresh = new MockWebServer();
+            fresh.start();
+            return fresh;
+        } catch (Exception e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+    private static String padSseChunk(String sseEvent, int targetBytes) {
+        int current = sseEvent.getBytes(StandardCharsets.UTF_8).length;
+        if (current >= targetBytes) {
+            return sseEvent;
+        }
+        int padNeeded = targetBytes - current;
+        if (padNeeded < 3) {
+            return sseEvent;
+        }
+        String comment = ":" + " ".repeat(padNeeded - 2) + "\n";
+        return comment + sseEvent;
     }
 }

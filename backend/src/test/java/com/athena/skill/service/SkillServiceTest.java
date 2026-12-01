@@ -10,7 +10,6 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.athena.access.model.AccessModels.ResolvedVisibilityConfig;
-import com.athena.access.model.AccessModels.ResourceAccessTarget;
 import com.athena.access.service.AccessPolicyService;
 import com.athena.access.model.ResourceType;
 import com.athena.access.model.VisibilityScope;

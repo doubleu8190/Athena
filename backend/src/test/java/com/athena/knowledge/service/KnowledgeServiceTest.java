@@ -23,7 +23,6 @@ import com.athena.knowledge.model.KnowledgeModels.SearchResult;
 import com.athena.llm.client.TokenCounter;
 import com.athena.project.model.ProjectModels.ProjectResponse;
 import com.athena.project.service.ProjectService;
-import com.athena.storage.ObjectStorageService;
 import com.athena.web.DomainException;
 import java.time.Clock;
 import java.time.Instant;
@@ -38,14 +37,9 @@ import com.athena.knowledge.client.RemoteEmbeddingClient;
 import com.athena.knowledge.entity.KnowledgeBaseEntity;
 import com.athena.knowledge.mapper.KnowledgeBaseMapper;
 import com.athena.knowledge.mapper.KnowledgeChunkMapper;
-import com.athena.knowledge.mapper.KnowledgeDocumentMapper;
-import com.athena.knowledge.mapper.KnowledgeDocumentVersionMapper;
 import com.athena.knowledge.mapper.KnowledgeJobMapper;
-import com.athena.knowledge.mapper.KnowledgeRequestMapper;
-import com.athena.knowledge.mapper.KnowledgeSourceMapper;
 import com.athena.knowledge.mapper.ProjectKnowledgeBaseMapper;
 import com.athena.knowledge.pipeline.ChineseTokenizer;
-import com.athena.knowledge.pipeline.DocumentParserService;
 
 /**
  * KnowledgeService 单元测试：验证三层权限隔离、混合检索 RRF 融合、相邻片段合并与项目知识库绑定。
@@ -53,16 +47,11 @@ import com.athena.knowledge.pipeline.DocumentParserService;
 class KnowledgeServiceTest {
 
     private KnowledgeBaseMapper baseMapper;
-    private KnowledgeSourceMapper sourceMapper;
-    private KnowledgeDocumentMapper documentMapper;
-    private KnowledgeDocumentVersionMapper versionMapper;
     private KnowledgeChunkMapper chunkMapper;
     private KnowledgeJobMapper jobMapper;
-    private KnowledgeRequestMapper requestMapper;
     private ProjectKnowledgeBaseMapper projectKnowledgeMapper;
     private AccessPolicyService accessPolicyService;
     private ProjectService projectService;
-    private ObjectStorageService objectStorageService;
     private RemoteEmbeddingClient embeddingClient;
     private KnowledgeService service;
     private KnowledgeSearchService searchService;
@@ -70,16 +59,11 @@ class KnowledgeServiceTest {
     @BeforeEach
     void setUp() {
         baseMapper = mock(KnowledgeBaseMapper.class);
-        sourceMapper = mock(KnowledgeSourceMapper.class);
-        documentMapper = mock(KnowledgeDocumentMapper.class);
-        versionMapper = mock(KnowledgeDocumentVersionMapper.class);
         chunkMapper = mock(KnowledgeChunkMapper.class);
         jobMapper = mock(KnowledgeJobMapper.class);
-        requestMapper = mock(KnowledgeRequestMapper.class);
         projectKnowledgeMapper = mock(ProjectKnowledgeBaseMapper.class);
         accessPolicyService = mock(AccessPolicyService.class);
         projectService = mock(ProjectService.class);
-        objectStorageService = mock(ObjectStorageService.class);
         embeddingClient = mock(RemoteEmbeddingClient.class);
 
         when(embeddingClient.profileId()).thenReturn("openai_compatible:BAAI/bge-m3:3");

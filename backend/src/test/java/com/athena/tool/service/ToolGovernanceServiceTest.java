@@ -61,7 +61,6 @@ class ToolGovernanceServiceTest {
     private ToolApprovalFormatter formatter;
     private Instant now;
 
-    @SuppressWarnings("unchecked")
     @BeforeEach
     void setUp() {
         serverMapper = mock(McpServerMapper.class);

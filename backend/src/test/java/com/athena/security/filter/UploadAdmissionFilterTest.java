@@ -151,24 +151,23 @@ class UploadAdmissionFilterTest {
                     }
                 };
 
-        UploadAdmissionFilter.CountingLimitedServletInputStream limited =
-                new UploadAdmissionFilter.CountingLimitedServletInputStream(
-                        delegate, 3L, "skill_zip_too_large");
+        try (UploadAdmissionFilter.CountingLimitedServletInputStream limited = new UploadAdmissionFilter.CountingLimitedServletInputStream(
+                delegate, 3L, "skill_zip_too_large")) {
+            assertTrue(limited.isReady());
+            assertFalse(limited.isFinished());
+            limited.setReadListener(null);
+            assertTrue(listenerSet[0]);
 
-        assertTrue(limited.isReady());
-        assertFalse(limited.isFinished());
-        limited.setReadListener(null);
-        assertTrue(listenerSet[0]);
+            // 前 3 个字节（刚好等于上限 3L）应正常读取
+            assertEquals(1, limited.read());
+            byte[] buf = new byte[2];
+            assertEquals(2, limited.read(buf, 0, 2));
 
-        // 前 3 个字节（刚好等于上限 3L）应正常读取
-        assertEquals(1, limited.read());
-        byte[] buf = new byte[2];
-        assertEquals(2, limited.read(buf, 0, 2));
-
-        // 读取第 4 个字节时超过上限 3L，应立即抛出 PayloadTooLargeException
-        UploadAdmissionFilter.PayloadTooLargeException ex =
-                assertThrows(
-                        UploadAdmissionFilter.PayloadTooLargeException.class, limited::read);
-        assertEquals("skill_zip_too_large", ex.getOverflowCode());
+            // 读取第 4 个字节时超过上限 3L，应立即抛出 PayloadTooLargeException
+            UploadAdmissionFilter.PayloadTooLargeException ex =
+                    assertThrows(
+                            UploadAdmissionFilter.PayloadTooLargeException.class, limited::read);
+            assertEquals("skill_zip_too_large", ex.getOverflowCode());
+        }
     }
 }

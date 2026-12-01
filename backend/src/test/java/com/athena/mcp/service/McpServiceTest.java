@@ -39,7 +39,6 @@ import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -75,7 +74,6 @@ class McpServiceTest {
     private Instant now;
     private AtomicInteger seq;
 
-    @SuppressWarnings("unchecked")
     @BeforeEach
     void setUp() {
         serverMapper = mock(McpServerMapper.class);

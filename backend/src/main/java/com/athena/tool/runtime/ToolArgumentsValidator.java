@@ -7,11 +7,29 @@ import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.ObjectReader;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.BigIntegerNode;
+import com.fasterxml.jackson.databind.node.DecimalNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.networknt.schema.InvalidSchemaRefException;
+import com.networknt.schema.JsonNodePath;
+import com.networknt.schema.JsonSchema;
+import com.networknt.schema.JsonSchemaException;
+import com.networknt.schema.JsonSchemaFactory;
+import com.networknt.schema.PathType;
+import com.networknt.schema.SchemaValidatorsConfig;
+import com.networknt.schema.SpecVersion;
+import com.networknt.schema.ValidationMessage;
 import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
@@ -27,14 +45,46 @@ public class ToolArgumentsValidator {
     private static final int MAX_DEPTH = 32;
     private static final int MAX_ERRORS = 10;
     private static final int MAX_PATTERN_LENGTH = 512;
-    private static final int MAX_PATTERN_INPUT_LENGTH = 65_536;
-    private static final int MAX_UNIQUE_ITEMS_CHECK = 500;
-    private static final int MAX_ENUM_DISPLAY = 10;
+    private static final int MAX_SCHEMA_CACHE_SIZE = 512;
+    private static final String EXTERNAL_REF_ERROR =
+            "Schema 包含被禁止的外部 $ref 引用，已拒绝执行";
 
     private static final ObjectMapper JSON_MAPPER = JacksonConfig.sharedJsonMapper();
     private static final ObjectReader STRICT_READER =
             JSON_MAPPER.readerFor(JsonNode.class).with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
     private static final TypeReference<Map<String, Object>> MAP_TYPE_REF = new TypeReference<>() {};
+
+    private static final Set<String> SINGLE_SUBSCHEMA_KEYWORDS =
+            Set.of(
+                    "additionalProperties",
+                    "additionalItems",
+                    "contains",
+                    "not",
+                    "if",
+                    "then",
+                    "else",
+                    "propertyNames",
+                    "unevaluatedProperties",
+                    "unevaluatedItems",
+                    "contentSchema");
+    private static final Set<String> ARRAY_SUBSCHEMA_KEYWORDS =
+            Set.of("allOf", "anyOf", "oneOf", "prefixItems");
+    private static final Set<String> MAP_SUBSCHEMA_KEYWORDS =
+            Set.of("properties", "patternProperties", "$defs", "definitions", "dependentSchemas");
+    private static final Set<String> METADATA_KEYWORDS =
+            Set.of("description", "title", "default", "examples", "$comment");
+
+    private final JsonSchemaFactory schemaFactory;
+    private final SchemaValidatorsConfig validatorConfig;
+    private final Map<String, CompiledSchema> schemaCache =
+            Collections.synchronizedMap(
+                    new LinkedHashMap<>(64, 0.75f, true) {
+                        @Override
+                        protected boolean removeEldestEntry(
+                                Map.Entry<String, CompiledSchema> eldest) {
+                            return size() > MAX_SCHEMA_CACHE_SIZE;
+                        }
+                    });
 
     /**
      * 参数解析与 Schema 校验结果。
@@ -58,7 +108,37 @@ public class ToolArgumentsValidator {
         }
     }
 
-    public ToolArgumentsValidator() {}
+    private record CompiledSchema(JsonSchema schema, String schemaError) {}
+
+    private static final class ExternalRefBlockedException extends RuntimeException {
+        ExternalRefBlockedException(String ref) {
+            super(ref);
+        }
+    }
+
+    public ToolArgumentsValidator() {
+        this.schemaFactory =
+                JsonSchemaFactory.getInstance(
+                        SpecVersion.VersionFlag.V202012,
+                        builder ->
+                                builder.schemaLoaders(
+                                        loaders -> {
+                                            loaders.values(List::clear);
+                                            loaders.add(
+                                                    iri -> {
+                                                        throw new ExternalRefBlockedException(
+                                                                iri.toString());
+                                                    });
+                                        }));
+        this.validatorConfig =
+                SchemaValidatorsConfig.builder()
+                        .nullableKeywordEnabled(true)
+                        .typeLoose(false)
+                        .pathType(PathType.JSON_POINTER)
+                        .locale(Locale.ENGLISH)
+                        .failFast(false)
+                        .build();
+    }
 
     /**
      * 严格解析模型输出的 arguments JSON 字符串并按 JSON Schema 校验。
@@ -86,15 +166,10 @@ public class ToolArgumentsValidator {
             }
         }
 
-        if (schemaMap != null && !schemaMap.isEmpty()) {
-            JsonNode rootSchema = JSON_MAPPER.valueToTree(schemaMap);
-            List<String> errors = new ArrayList<>();
-            validateNode(rootNode, rootSchema, rootSchema, "", errors, 0, new HashSet<>());
-            if (!errors.isEmpty()) {
-                return ValidationResult.failed(errors);
-            }
+        List<String> errors = validateJsonNode(rootNode, schemaMap, "");
+        if (!errors.isEmpty()) {
+            return ValidationResult.failed(errors);
         }
-
         Map<String, Object> parsedMap = JSON_MAPPER.convertValue(rootNode, MAP_TYPE_REF);
         return ValidationResult.ok(parsedMap != null ? parsedMap : Map.of());
     }
@@ -115,652 +190,312 @@ public class ToolArgumentsValidator {
                                     + describeJsonType(rootNode)));
         }
 
-        if (schemaMap != null && !schemaMap.isEmpty()) {
-            JsonNode rootSchema = JSON_MAPPER.valueToTree(schemaMap);
-            String prefix = rootPathPrefix != null ? rootPathPrefix : "";
-            List<String> errors = new ArrayList<>();
-            validateNode(rootNode, rootSchema, rootSchema, prefix, errors, 0, new HashSet<>());
-            if (!errors.isEmpty()) {
-                return ValidationResult.failed(errors);
-            }
+        String prefix = rootPathPrefix != null ? rootPathPrefix : "";
+        List<String> errors = validateJsonNode(rootNode, schemaMap, prefix);
+        if (!errors.isEmpty()) {
+            return ValidationResult.failed(errors);
         }
-
         Map<String, Object> parsedMap = JSON_MAPPER.convertValue(rootNode, MAP_TYPE_REF);
         return ValidationResult.ok(parsedMap != null ? parsedMap : Map.of());
     }
 
-    private void validateNode(
-            JsonNode instance,
-            JsonNode schema,
-            JsonNode rootSchema,
-            String path,
-            List<String> errors,
-            int depth,
-            Set<String> activeRefs) {
-        if (errors.size() >= MAX_ERRORS || depth > MAX_DEPTH || schema == null || schema.isMissingNode() || schema.isNull()) {
-            return;
-        }
-        if (schema.isBoolean()) {
-            if (!schema.asBoolean()) {
-                addError(errors, "参数 \"" + displayPath(path) + "\" 不被允许");
-            }
-            return;
-        }
-        if (!schema.isObject()) {
-            return;
-        }
-
-        // 1. 解析本地 $ref（忽略外部 URL/文件引用，严禁网络或文件访问），并继续评估同级关键字
-        JsonNode refNode = schema.get("$ref");
-        if (refNode != null && refNode.isTextual()) {
-            String ref = refNode.asText();
-            if ("#".equals(ref) || ref.startsWith("#/")) {
-                String refKey = path + "|" + ref;
-                if (activeRefs.add(refKey)) {
-                    try {
-                        JsonNode target = resolveJsonPointer(rootSchema, ref);
-                        if (target != null && !target.isMissingNode()) {
-                            validateNode(
-                                    instance,
-                                    target,
-                                    rootSchema,
-                                    path,
-                                    errors,
-                                    depth + 1,
-                                    activeRefs);
-                        }
-                    } finally {
-                        activeRefs.remove(refKey);
-                    }
-                }
-            }
-        }
-        if (errors.size() >= MAX_ERRORS) {
-            return;
-        }
-
-        boolean nullable = schema.path("nullable").isBoolean() && schema.path("nullable").asBoolean();
-        boolean skipNullConstraintChecks = instance.isNull() && nullable;
-
-        // 2. type 校验（类型不匹配时提前返回，避免产生噪声错误）
-        if (!skipNullConstraintChecks && schema.has("type")) {
-            JsonNode typeNode = schema.get("type");
-            List<String> expectedTypes = extractExpectedTypes(typeNode);
-            if (!expectedTypes.isEmpty()) {
-                boolean matched = false;
-                for (String expected : expectedTypes) {
-                    if (matchesJsonType(instance, expected)) {
-                        matched = true;
-                        break;
-                    }
-                }
-                if (!matched) {
-                    String expectedDesc =
-                            expectedTypes.size() == 1
-                                    ? expectedTypes.get(0)
-                                    : String.join(" | ", expectedTypes);
-                    addError(
-                            errors,
-                            "参数 \""
-                                    + displayPath(path)
-                                    + "\" 类型不匹配：期望 "
-                                    + expectedDesc
-                                    + "，实际为 "
-                                    + describeJsonType(instance));
-                    return;
-                }
-            }
-        }
-
-        // 3. const 与 enum 校验
-        if (schema.has("const") && !skipNullConstraintChecks) {
-            JsonNode constVal = schema.get("const");
-            if (!jsonEquals(instance, constVal)) {
-                addError(
-                        errors,
-                        "参数 \""
-                                + displayPath(path)
-                                + "\" 必须等于固定值 "
-                                + formatJsonPreview(constVal));
-            }
-        }
-        if (!skipNullConstraintChecks && schema.has("enum") && schema.get("enum").isArray()) {
-            JsonNode enumNode = schema.get("enum");
-            boolean enumMatched = false;
-            for (JsonNode option : enumNode) {
-                if (jsonEquals(instance, option)) {
-                    enumMatched = true;
-                    break;
-                }
-            }
-            if (!enumMatched) {
-                addError(
-                        errors,
-                        "参数 \""
-                                + displayPath(path)
-                                + "\" 不在允许的枚举值内，可选值："
-                                + formatEnumOptions(enumNode));
-            }
-        }
-
-        // 4. 组合关键字校验：allOf / anyOf / oneOf / not
-        validateCombinators(instance, schema, rootSchema, path, errors, depth, activeRefs);
-        if (errors.size() >= MAX_ERRORS) {
-            return;
-        }
-
-        // 5. 按节点实际类型执行专属关键字校验
-        if (instance.isObject()) {
-            validateObject(instance, schema, rootSchema, path, errors, depth, activeRefs);
-        } else if (instance.isTextual()) {
-            validateString(instance.asText(), schema, path, errors);
-        } else if (instance.isNumber()) {
-            validateNumber(instance, schema, path, errors);
-        } else if (instance.isArray()) {
-            validateArray(instance, schema, rootSchema, path, errors, depth, activeRefs);
-        }
-    }
-
-    private void validateCombinators(
-            JsonNode instance,
-            JsonNode schema,
-            JsonNode rootSchema,
-            String path,
-            List<String> errors,
-            int depth,
-            Set<String> activeRefs) {
-        JsonNode allOfNode = schema.get("allOf");
-        if (allOfNode != null && allOfNode.isArray()) {
-            for (JsonNode sub : allOfNode) {
-                validateNode(instance, sub, rootSchema, path, errors, depth + 1, activeRefs);
-                if (errors.size() >= MAX_ERRORS) {
-                    return;
-                }
-            }
-        }
-
-        JsonNode anyOfNode = schema.get("anyOf");
-        if (anyOfNode != null && anyOfNode.isArray() && !anyOfNode.isEmpty()) {
-            boolean matched = false;
-            List<List<String>> branchErrorLists = new ArrayList<>(anyOfNode.size());
-            for (JsonNode sub : anyOfNode) {
-                List<String> branchErrors = new ArrayList<>();
-                validateNode(instance, sub, rootSchema, path, branchErrors, depth + 1, activeRefs);
-                if (branchErrors.isEmpty()) {
-                    matched = true;
-                    break;
-                }
-                branchErrorLists.add(branchErrors);
-            }
-            if (!matched) {
-                List<String> nullableSpecific =
-                        extractNullableAnyOfErrors(instance, anyOfNode, branchErrorLists);
-                if (nullableSpecific != null && !nullableSpecific.isEmpty()) {
-                    for (String err : nullableSpecific) {
-                        addError(errors, err);
-                    }
-                } else {
-                    addError(errors, "参数 \"" + displayPath(path) + "\" 不符合任一允许的格式（anyOf）");
-                }
-            }
-        }
-
-        JsonNode oneOfNode = schema.get("oneOf");
-        if (oneOfNode != null && oneOfNode.isArray() && !oneOfNode.isEmpty()) {
-            int matchCount = 0;
-            for (JsonNode sub : oneOfNode) {
-                List<String> branchErrors = new ArrayList<>();
-                validateNode(instance, sub, rootSchema, path, branchErrors, depth + 1, activeRefs);
-                if (branchErrors.isEmpty()) {
-                    matchCount++;
-                }
-            }
-            if (matchCount == 0) {
-                addError(errors, "参数 \"" + displayPath(path) + "\" 不符合任一候选格式（oneOf）");
-            } else if (matchCount > 1) {
-                addError(errors, "参数 \"" + displayPath(path) + "\" 同时匹配了多个互斥格式（oneOf）");
-            }
-        }
-
-        if (schema.has("not")) {
-            List<String> notErrors = new ArrayList<>();
-            validateNode(
-                    instance,
-                    schema.get("not"),
-                    rootSchema,
-                    path,
-                    notErrors,
-                    depth + 1,
-                    activeRefs);
-            if (notErrors.isEmpty()) {
-                addError(errors, "参数 \"" + displayPath(path) + "\" 匹配了被禁止的格式（not）");
-            }
-        }
-    }
-
-    private void validateObject(
-            JsonNode instance,
-            JsonNode schema,
-            JsonNode rootSchema,
-            String path,
-            List<String> errors,
-            int depth,
-            Set<String> activeRefs) {
-        JsonNode requiredNode = schema.get("required");
-        if (requiredNode != null && requiredNode.isArray()) {
-            for (JsonNode req : requiredNode) {
-                if (req.isTextual()) {
-                    String field = req.asText();
-                    if (!instance.has(field)) {
-                        addError(errors, "缺少必填参数 \"" + joinPath(path, field) + "\"");
-                    }
-                }
-            }
-        }
-
-        JsonNode minPropsNode = schema.get("minProperties");
-        if (minPropsNode != null && minPropsNode.isIntegralNumber()) {
-            int minProps = minPropsNode.asInt();
-            if (minProps >= 0 && instance.size() < minProps) {
-                addError(
-                        errors,
-                        "参数 \""
-                                + displayPath(path)
-                                + "\" 属性数量不能少于 "
-                                + minProps
-                                + " 个");
-            }
-        }
-
-        JsonNode maxPropsNode = schema.get("maxProperties");
-        if (maxPropsNode != null && maxPropsNode.isIntegralNumber()) {
-            int maxProps = maxPropsNode.asInt();
-            if (maxProps >= 0 && instance.size() > maxProps) {
-                addError(
-                        errors,
-                        "参数 \""
-                                + displayPath(path)
-                                + "\" 属性数量不能超过 "
-                                + maxProps
-                                + " 个");
-            }
-        }
-
-        JsonNode propertiesNode = schema.get("properties");
-        JsonNode patternPropsNode = schema.get("patternProperties");
-        List<PatternSchemaEntry> compiledPatternProps = compilePatternProperties(patternPropsNode);
-        boolean hasAdditionalProps = schema.has("additionalProperties");
-        JsonNode additionalPropsNode = hasAdditionalProps ? schema.get("additionalProperties") : null;
-
-        Iterator<Map.Entry<String, JsonNode>> fields = instance.fields();
-        while (fields.hasNext() && errors.size() < MAX_ERRORS) {
-            Map.Entry<String, JsonNode> entry = fields.next();
-            String fieldName = entry.getKey();
-            JsonNode fieldValue = entry.getValue();
-            String fieldPath = joinPath(path, fieldName);
-            boolean matched = false;
-
-            if (propertiesNode != null
-                    && propertiesNode.isObject()
-                    && propertiesNode.has(fieldName)) {
-                matched = true;
-                validateNode(
-                        fieldValue,
-                        propertiesNode.get(fieldName),
-                        rootSchema,
-                        fieldPath,
-                        errors,
-                        depth + 1,
-                        activeRefs);
-            }
-
-            if (!compiledPatternProps.isEmpty() && fieldName.length() <= MAX_PATTERN_INPUT_LENGTH) {
-                for (PatternSchemaEntry pse : compiledPatternProps) {
-                    if (pse.pattern().matcher(fieldName).find()) {
-                        matched = true;
-                        validateNode(
-                                fieldValue,
-                                pse.schema(),
-                                rootSchema,
-                                fieldPath,
-                                errors,
-                                depth + 1,
-                                activeRefs);
-                    }
-                }
-            }
-
-            if (!matched && hasAdditionalProps && additionalPropsNode != null) {
-                if (additionalPropsNode.isBoolean()) {
-                    if (!additionalPropsNode.asBoolean()) {
-                        addError(errors, "包含未声明的额外参数 \"" + fieldPath + "\"");
-                    }
-                } else if (additionalPropsNode.isObject()) {
-                    validateNode(
-                            fieldValue,
-                            additionalPropsNode,
-                            rootSchema,
-                            fieldPath,
-                            errors,
-                            depth + 1,
-                            activeRefs);
-                }
-            }
-        }
-    }
-
-    private void validateString(
-            String text, JsonNode schema, String path, List<String> errors) {
-        int codePoints = text.codePointCount(0, text.length());
-        JsonNode minLenNode = schema.get("minLength");
-        if (minLenNode != null && minLenNode.isIntegralNumber()) {
-            int minLen = minLenNode.asInt();
-            if (minLen >= 0 && codePoints < minLen) {
-                addError(
-                        errors,
-                        "参数 \""
-                                + displayPath(path)
-                                + "\" 长度不能少于 "
-                                + minLen
-                                + " 个字符");
-            }
-        }
-
-        JsonNode maxLenNode = schema.get("maxLength");
-        if (maxLenNode != null && maxLenNode.isIntegralNumber()) {
-            int maxLen = maxLenNode.asInt();
-            if (maxLen >= 0 && codePoints > maxLen) {
-                addError(
-                        errors,
-                        "参数 \""
-                                + displayPath(path)
-                                + "\" 长度不能超过 "
-                                + maxLen
-                                + " 个字符");
-            }
-        }
-
-        JsonNode patternNode = schema.get("pattern");
-        if (patternNode != null && patternNode.isTextual()) {
-            String regex = patternNode.asText();
-            if (regex.length() <= MAX_PATTERN_LENGTH
-                    && text.length() <= MAX_PATTERN_INPUT_LENGTH) {
-                try {
-                    if (!Pattern.compile(regex).matcher(text).find()) {
-                        addError(
-                                errors,
-                                "参数 \""
-                                        + displayPath(path)
-                                        + "\" 格式不匹配正则表达式: "
-                                        + regex);
-                    }
-                } catch (PatternSyntaxException ignored) {
-                    // 忽略异常 Schema 正则，防止非标准正则导致调用失败
-                }
-            }
-        }
-    }
-
-    private void validateNumber(
-            JsonNode instance, JsonNode schema, String path, List<String> errors) {
-        if ((instance.isDouble() || instance.isFloat())
-                && !Double.isFinite(instance.doubleValue())) {
-            addError(errors, "参数 \"" + displayPath(path) + "\" 必须是有限数值");
-            return;
-        }
-        BigDecimal value = toBigDecimal(instance);
-
-        JsonNode minNode = schema.get("minimum");
-        JsonNode exMinNode = schema.get("exclusiveMinimum");
-        if (minNode != null && minNode.isNumber()) {
-            BigDecimal minVal = toBigDecimal(minNode);
-            boolean exclusive = exMinNode != null && exMinNode.isBoolean() && exMinNode.asBoolean();
-            if (exclusive) {
-                if (value.compareTo(minVal) <= 0) {
-                    addError(
-                            errors,
-                            "参数 \""
-                                    + displayPath(path)
-                                    + "\" 必须大于 "
-                                    + minVal.toPlainString());
-                }
-            } else if (value.compareTo(minVal) < 0) {
-                addError(
-                        errors,
-                        "参数 \""
-                                + displayPath(path)
-                                + "\" 不能小于 "
-                                + minVal.toPlainString());
-            }
-        }
-        if (exMinNode != null && exMinNode.isNumber()) {
-            BigDecimal exMinVal = toBigDecimal(exMinNode);
-            if (value.compareTo(exMinVal) <= 0) {
-                addError(
-                        errors,
-                        "参数 \""
-                                + displayPath(path)
-                                + "\" 必须大于 "
-                                + exMinVal.toPlainString());
-            }
-        }
-
-        JsonNode maxNode = schema.get("maximum");
-        JsonNode exMaxNode = schema.get("exclusiveMaximum");
-        if (maxNode != null && maxNode.isNumber()) {
-            BigDecimal maxVal = toBigDecimal(maxNode);
-            boolean exclusive = exMaxNode != null && exMaxNode.isBoolean() && exMaxNode.asBoolean();
-            if (exclusive) {
-                if (value.compareTo(maxVal) >= 0) {
-                    addError(
-                            errors,
-                            "参数 \""
-                                    + displayPath(path)
-                                    + "\" 必须小于 "
-                                    + maxVal.toPlainString());
-                }
-            } else if (value.compareTo(maxVal) > 0) {
-                addError(
-                        errors,
-                        "参数 \""
-                                + displayPath(path)
-                                + "\" 不能大于 "
-                                + maxVal.toPlainString());
-            }
-        }
-        if (exMaxNode != null && exMaxNode.isNumber()) {
-            BigDecimal exMaxVal = toBigDecimal(exMaxNode);
-            if (value.compareTo(exMaxVal) >= 0) {
-                addError(
-                        errors,
-                        "参数 \""
-                                + displayPath(path)
-                                + "\" 必须小于 "
-                                + exMaxVal.toPlainString());
-            }
-        }
-
-        JsonNode multNode = schema.get("multipleOf");
-        if (multNode != null && multNode.isNumber()) {
-            BigDecimal divisor = toBigDecimal(multNode);
-            if (divisor.compareTo(BigDecimal.ZERO) > 0
-                    && value.remainder(divisor).compareTo(BigDecimal.ZERO) != 0) {
-                addError(
-                        errors,
-                        "参数 \""
-                                + displayPath(path)
-                                + "\" 必须是 "
-                                + divisor.toPlainString()
-                                + " 的整数倍");
-            }
-        }
-    }
-
-    private void validateArray(
-            JsonNode instance,
-            JsonNode schema,
-            JsonNode rootSchema,
-            String path,
-            List<String> errors,
-            int depth,
-            Set<String> activeRefs) {
-        int size = instance.size();
-        JsonNode minItemsNode = schema.get("minItems");
-        if (minItemsNode != null && minItemsNode.isIntegralNumber()) {
-            int minItems = minItemsNode.asInt();
-            if (minItems >= 0 && size < minItems) {
-                addError(
-                        errors,
-                        "参数 \""
-                                + displayPath(path)
-                                + "\" 元素数量不能少于 "
-                                + minItems
-                                + " 个");
-            }
-        }
-
-        JsonNode maxItemsNode = schema.get("maxItems");
-        if (maxItemsNode != null && maxItemsNode.isIntegralNumber()) {
-            int maxItems = maxItemsNode.asInt();
-            if (maxItems >= 0 && size > maxItems) {
-                addError(
-                        errors,
-                        "参数 \""
-                                + displayPath(path)
-                                + "\" 元素数量不能超过 "
-                                + maxItems
-                                + " 个");
-            }
-        }
-
-        if (schema.path("uniqueItems").isBoolean()
-                && schema.path("uniqueItems").asBoolean()
-                && size <= MAX_UNIQUE_ITEMS_CHECK) {
-            boolean duplicateFound = false;
-            for (int i = 0; i < size && !duplicateFound; i++) {
-                JsonNode left = instance.get(i);
-                for (int j = i + 1; j < size; j++) {
-                    if (jsonEquals(left, instance.get(j))) {
-                        duplicateFound = true;
-                        break;
-                    }
-                }
-            }
-            if (duplicateFound) {
-                addError(errors, "参数 \"" + displayPath(path) + "\" 数组元素不能重复");
-            }
-        }
-
-        JsonNode prefixItemsNode = schema.get("prefixItems");
-        JsonNode itemsNode = schema.get("items");
-        if (prefixItemsNode != null && prefixItemsNode.isArray()) {
-            int prefixLen = Math.min(size, prefixItemsNode.size());
-            for (int i = 0; i < prefixLen && errors.size() < MAX_ERRORS; i++) {
-                validateNode(
-                        instance.get(i),
-                        prefixItemsNode.get(i),
-                        rootSchema,
-                        joinIndexPath(path, i),
-                        errors,
-                        depth + 1,
-                        activeRefs);
-            }
-            if (itemsNode != null && !itemsNode.isArray()) {
-                for (int i = prefixItemsNode.size();
-                        i < size && errors.size() < MAX_ERRORS;
-                        i++) {
-                    validateNode(
-                            instance.get(i),
-                            itemsNode,
-                            rootSchema,
-                            joinIndexPath(path, i),
-                            errors,
-                            depth + 1,
-                            activeRefs);
-                }
-            }
-        } else if (itemsNode != null) {
-            if (itemsNode.isArray()) {
-                int tupleLen = Math.min(size, itemsNode.size());
-                for (int i = 0; i < tupleLen && errors.size() < MAX_ERRORS; i++) {
-                    validateNode(
-                            instance.get(i),
-                            itemsNode.get(i),
-                            rootSchema,
-                            joinIndexPath(path, i),
-                            errors,
-                            depth + 1,
-                            activeRefs);
-                }
-                if (schema.has("additionalItems")) {
-                    JsonNode addItemsNode = schema.get("additionalItems");
-                    for (int i = itemsNode.size();
-                            i < size && errors.size() < MAX_ERRORS;
-                            i++) {
-                        validateNode(
-                                instance.get(i),
-                                addItemsNode,
-                                rootSchema,
-                                joinIndexPath(path, i),
-                                errors,
-                                depth + 1,
-                                activeRefs);
-                    }
-                }
-            } else {
-                for (int i = 0; i < size && errors.size() < MAX_ERRORS; i++) {
-                    validateNode(
-                            instance.get(i),
-                            itemsNode,
-                            rootSchema,
-                            joinIndexPath(path, i),
-                            errors,
-                            depth + 1,
-                            activeRefs);
-                }
-            }
-        }
-    }
-
-    private record PatternSchemaEntry(Pattern pattern, JsonNode schema) {}
-
-    private static List<PatternSchemaEntry> compilePatternProperties(JsonNode patternPropsNode) {
-        if (patternPropsNode == null || !patternPropsNode.isObject() || patternPropsNode.isEmpty()) {
+    private List<String> validateJsonNode(
+            JsonNode rootNode, Map<String, Object> schemaMap, String rootPathPrefix) {
+        if (schemaMap == null || schemaMap.isEmpty()) {
             return List.of();
         }
-        List<PatternSchemaEntry> result = new ArrayList<>();
-        Iterator<Map.Entry<String, JsonNode>> fields = patternPropsNode.fields();
-        while (fields.hasNext()) {
-            Map.Entry<String, JsonNode> entry = fields.next();
-            String regex = entry.getKey();
-            if (regex == null || regex.length() > MAX_PATTERN_LENGTH) {
-                continue;
-            }
-            try {
-                result.add(new PatternSchemaEntry(Pattern.compile(regex), entry.getValue()));
-            } catch (PatternSyntaxException ignored) {
-                // 忽略非法 patternProperties 正则
-            }
+        List<String> errors = new ArrayList<>();
+        JsonNode canonicalInput =
+                canonicalizeNumbersForValidation(
+                        rootNode, rootPathPrefix != null ? rootPathPrefix : "", errors);
+        if (!errors.isEmpty()) {
+            return errors;
         }
-        return result;
+
+        CompiledSchema compiled = getOrCompileSchema(schemaMap);
+        if (compiled.schemaError() != null) {
+            return List.of(compiled.schemaError());
+        }
+
+        try {
+            Set<ValidationMessage> rawMessages = compiled.schema().validate(canonicalInput);
+            return translateValidationMessages(rawMessages, rootPathPrefix);
+        } catch (ExternalRefBlockedException e) {
+            return List.of(EXTERNAL_REF_ERROR);
+        } catch (InvalidSchemaRefException e) {
+            return List.of("Schema 引用无法解析，已拒绝执行");
+        } catch (JsonSchemaException e) {
+            if (containsCause(e, ExternalRefBlockedException.class)) {
+                return List.of(EXTERNAL_REF_ERROR);
+            }
+            return List.of("参数校验异常：" + e.getMessage());
+        }
     }
 
-    private static List<String> extractNullableAnyOfErrors(
-            JsonNode instance, JsonNode anyOfNode, List<List<String>> branchErrorLists) {
-        if (instance.isNull()
-                || anyOfNode.size() != 2
-                || branchErrorLists.size() != 2) {
-            return null;
+    private CompiledSchema getOrCompileSchema(Map<String, Object> schemaMap) {
+        String cacheKey = null;
+        try {
+            cacheKey = JSON_MAPPER.writeValueAsString(schemaMap);
+            CompiledSchema cached = schemaCache.get(cacheKey);
+            if (cached != null) {
+                return cached;
+            }
+        } catch (JsonProcessingException ignored) {
+            // 不可缓存时直接编译
         }
-        boolean firstIsNullOnly = isNullOnlySchema(anyOfNode.get(0));
-        boolean secondIsNullOnly = isNullOnlySchema(anyOfNode.get(1));
-        if (firstIsNullOnly && !secondIsNullOnly) {
-            return branchErrorLists.get(1);
+
+        CompiledSchema compiled = compileSchema(schemaMap);
+        if (cacheKey != null) {
+            schemaCache.put(cacheKey, compiled);
         }
-        if (secondIsNullOnly && !firstIsNullOnly) {
-            return branchErrorLists.get(0);
+        return compiled;
+    }
+
+    private CompiledSchema compileSchema(Map<String, Object> schemaMap) {
+        try {
+            JsonNode rawSchema = JSON_MAPPER.valueToTree(schemaMap);
+            JsonNode normalized = rawSchema.deepCopy();
+            String declaredMeta = rawSchema.path("$schema").asText("");
+            boolean targetIs202012 =
+                    declaredMeta.isEmpty() || declaredMeta.contains("2020-12");
+            normalizeAndGuardSchema(normalized, rawSchema, targetIs202012, 0);
+            JsonSchema compiled = schemaFactory.getSchema(normalized, validatorConfig);
+            return new CompiledSchema(compiled, null);
+        } catch (ExternalRefBlockedException e) {
+            return new CompiledSchema(null, EXTERNAL_REF_ERROR);
+        } catch (JsonSchemaException e) {
+            if (containsCause(e, ExternalRefBlockedException.class)) {
+                return new CompiledSchema(null, EXTERNAL_REF_ERROR);
+            }
+            return new CompiledSchema(null, "工具 Schema 无效：" + e.getMessage());
         }
-        return null;
+    }
+
+    private void normalizeAndGuardSchema(
+            JsonNode node, JsonNode rawRoot, boolean targetIs202012, int depth) {
+        if (depth > MAX_DEPTH || node == null || !node.isObject()) {
+            return;
+        }
+        ObjectNode obj = (ObjectNode) node;
+
+        guardAndNormalizeRefs(obj, rawRoot);
+
+        if (targetIs202012) {
+            normalizeDraft04Bounds(obj);
+            normalizeDraft07TupleItems(obj);
+        }
+
+        sanitizeRegexKeywords(obj);
+
+        for (String kw : SINGLE_SUBSCHEMA_KEYWORDS) {
+            if (obj.has(kw)) {
+                normalizeAndGuardSchema(obj.get(kw), rawRoot, targetIs202012, depth + 1);
+            }
+        }
+        if (obj.has("items")) {
+            JsonNode items = obj.get("items");
+            if (items.isArray()) {
+                for (JsonNode sub : items) {
+                    normalizeAndGuardSchema(sub, rawRoot, targetIs202012, depth + 1);
+                }
+            } else {
+                normalizeAndGuardSchema(items, rawRoot, targetIs202012, depth + 1);
+            }
+        }
+        for (String kw : ARRAY_SUBSCHEMA_KEYWORDS) {
+            JsonNode arr = obj.get(kw);
+            if (arr != null && arr.isArray()) {
+                for (JsonNode sub : arr) {
+                    normalizeAndGuardSchema(sub, rawRoot, targetIs202012, depth + 1);
+                }
+            }
+        }
+        for (String kw : MAP_SUBSCHEMA_KEYWORDS) {
+            normalizeSchemaMapEntries(obj.get(kw), rawRoot, targetIs202012, depth + 1);
+        }
+        JsonNode dependencies = obj.get("dependencies");
+        if (dependencies != null && dependencies.isObject()) {
+            Iterator<JsonNode> values = dependencies.elements();
+            while (values.hasNext()) {
+                JsonNode dep = values.next();
+                if (dep.isObject() || dep.isBoolean()) {
+                    normalizeAndGuardSchema(dep, rawRoot, targetIs202012, depth + 1);
+                }
+            }
+        }
+
+        liftPythonNullableAnyOf(obj);
+    }
+
+    private void normalizeSchemaMapEntries(
+            JsonNode mapNode, JsonNode rawRoot, boolean targetIs202012, int depth) {
+        if (mapNode == null || !mapNode.isObject()) {
+            return;
+        }
+        Iterator<JsonNode> values = mapNode.elements();
+        while (values.hasNext()) {
+            normalizeAndGuardSchema(values.next(), rawRoot, targetIs202012, depth);
+        }
+    }
+
+    private static void guardAndNormalizeRefs(ObjectNode obj, JsonNode rawRoot) {
+        for (String refKey : List.of("$ref", "$dynamicRef", "$recursiveRef")) {
+            JsonNode refNode = obj.get(refKey);
+            if (refNode != null && refNode.isTextual()) {
+                String ref = refNode.asText().trim();
+                if (!isLocalJsonPointerRef(ref)) {
+                    throw new ExternalRefBlockedException(ref);
+                }
+                if ("$ref".equals(refKey) && isUnproductiveRefCycle(rawRoot, ref)) {
+                    obj.remove("$ref");
+                }
+            }
+        }
+    }
+
+    private static boolean isLocalJsonPointerRef(String ref) {
+        return "#".equals(ref) || ref.startsWith("#/");
+    }
+
+    private static boolean isUnproductiveRefCycle(JsonNode rootSchema, String initialRef) {
+        Set<String> visited = new HashSet<>();
+        String currentRef = initialRef;
+        while (currentRef != null) {
+            if (!visited.add(currentRef)) {
+                return true;
+            }
+            JsonNode target = resolveJsonPointer(rootSchema, currentRef);
+            if (target == null || !target.isObject()) {
+                return false;
+            }
+            JsonNode nextRefNode = target.get("$ref");
+            if (nextRefNode == null || !nextRefNode.isTextual()) {
+                return false;
+            }
+            String nextRef = nextRefNode.asText().trim();
+            if (!isLocalJsonPointerRef(nextRef)) {
+                return false;
+            }
+            currentRef = nextRef;
+        }
+        return false;
+    }
+
+    private static void normalizeDraft04Bounds(ObjectNode obj) {
+        JsonNode exMin = obj.get("exclusiveMinimum");
+        if (exMin != null && exMin.isBoolean()) {
+            JsonNode min = obj.get("minimum");
+            if (exMin.asBoolean() && min != null && min.isNumber()) {
+                obj.set("exclusiveMinimum", min);
+                obj.remove("minimum");
+            } else {
+                obj.remove("exclusiveMinimum");
+            }
+        }
+        JsonNode exMax = obj.get("exclusiveMaximum");
+        if (exMax != null && exMax.isBoolean()) {
+            JsonNode max = obj.get("maximum");
+            if (exMax.asBoolean() && max != null && max.isNumber()) {
+                obj.set("exclusiveMaximum", max);
+                obj.remove("maximum");
+            } else {
+                obj.remove("exclusiveMaximum");
+            }
+        }
+    }
+
+    private static void normalizeDraft07TupleItems(ObjectNode obj) {
+        JsonNode items = obj.get("items");
+        if (items != null && items.isArray() && !obj.has("prefixItems")) {
+            obj.set("prefixItems", items);
+            if (obj.has("additionalItems")) {
+                obj.set("items", obj.get("additionalItems"));
+                obj.remove("additionalItems");
+            } else {
+                obj.remove("items");
+            }
+        }
+    }
+
+    private static void sanitizeRegexKeywords(ObjectNode obj) {
+        JsonNode patternNode = obj.get("pattern");
+        if (patternNode != null && patternNode.isTextual() && !isValidRegex(patternNode.asText())) {
+            obj.remove("pattern");
+        }
+        JsonNode patternProps = obj.get("patternProperties");
+        if (patternProps != null && patternProps.isObject()) {
+            ObjectNode patternObj = (ObjectNode) patternProps;
+            List<String> invalidKeys = new ArrayList<>();
+            Iterator<String> fieldNames = patternObj.fieldNames();
+            while (fieldNames.hasNext()) {
+                String regex = fieldNames.next();
+                if (!isValidRegex(regex)) {
+                    invalidKeys.add(regex);
+                }
+            }
+            invalidKeys.forEach(patternObj::remove);
+        }
+    }
+
+    private static boolean isValidRegex(String regex) {
+        if (regex == null || regex.length() > MAX_PATTERN_LENGTH) {
+            return false;
+        }
+        try {
+            Pattern.compile(regex);
+            return true;
+        } catch (PatternSyntaxException e) {
+            return false;
+        }
+    }
+
+    private static void liftPythonNullableAnyOf(ObjectNode obj) {
+        JsonNode anyOfNode = obj.get("anyOf");
+        if (anyOfNode == null || !anyOfNode.isArray() || anyOfNode.size() != 2) {
+            return;
+        }
+        JsonNode first = anyOfNode.get(0);
+        JsonNode second = anyOfNode.get(1);
+        ObjectNode branch = null;
+        if (isNullOnlySchema(first) && second.isObject()) {
+            branch = (ObjectNode) second;
+        } else if (isNullOnlySchema(second) && first.isObject()) {
+            branch = (ObjectNode) first;
+        }
+        if (branch == null
+                || !branch.path("type").isTextual()
+                || "null".equals(branch.path("type").asText())
+                || branch.has("$ref")
+                || branch.has("$dynamicRef")
+                || branch.has("$recursiveRef")
+                || branch.has("const")
+                || branch.has("enum")
+                || branch.has("if")
+                || branch.has("anyOf")
+                || branch.has("oneOf")
+                || branch.has("allOf")
+                || branch.has("not")) {
+            return;
+        }
+
+        Iterator<Map.Entry<String, JsonNode>> fields = branch.fields();
+        while (fields.hasNext()) {
+            Map.Entry<String, JsonNode> entry = fields.next();
+            String key = entry.getKey();
+            if (!METADATA_KEYWORDS.contains(key) && obj.has(key)) {
+                return;
+            }
+        }
+
+        fields = branch.fields();
+        while (fields.hasNext()) {
+            Map.Entry<String, JsonNode> entry = fields.next();
+            if (!obj.has(entry.getKey())) {
+                obj.set(entry.getKey(), entry.getValue().deepCopy());
+            }
+        }
+        obj.put("nullable", true);
+        obj.remove("anyOf");
     }
 
     private static boolean isNullOnlySchema(JsonNode subSchema) {
@@ -777,8 +512,7 @@ public class ToolArgumentsValidator {
         if (rootSchema == null || !ref.startsWith("#/")) {
             return null;
         }
-        String pointer = ref.substring(2);
-        String[] segments = pointer.split("/", -1);
+        String[] segments = ref.substring(2).split("/", -1);
         JsonNode current = rootSchema;
         for (String rawSeg : segments) {
             if (current == null || current.isMissingNode()) {
@@ -801,39 +535,218 @@ public class ToolArgumentsValidator {
         return current;
     }
 
-    private static List<String> extractExpectedTypes(JsonNode typeNode) {
-        if (typeNode == null || typeNode.isNull()) {
-            return List.of();
+    /**
+     * 归一化实例树中的有限数值（例如将 1.0 归一化为整数 1，2.50 归一化为 2.5），
+     * 使得 networknt 的 uniqueItems 集合比较符合 JSON Schema 数值等价语义。
+     */
+    private static JsonNode canonicalizeNumbersForValidation(
+            JsonNode node, String path, List<String> errors) {
+        if (node == null || node.isNull()) {
+            return node;
         }
-        if (typeNode.isTextual()) {
-            return List.of(typeNode.asText());
-        }
-        if (typeNode.isArray()) {
-            List<String> list = new ArrayList<>(typeNode.size());
-            for (JsonNode item : typeNode) {
-                if (item.isTextual()) {
-                    list.add(item.asText());
+        if (node.isNumber()) {
+            if ((node.isDouble() || node.isFloat()) && !Double.isFinite(node.doubleValue())) {
+                if (errors.size() < MAX_ERRORS) {
+                    errors.add("参数 \"" + displayPath(path) + "\" 必须是有限数值");
                 }
+                return node;
             }
-            return list;
+            BigDecimal bd = toBigDecimal(node).stripTrailingZeros();
+            if (bd.compareTo(BigDecimal.ZERO) == 0) {
+                return BigIntegerNode.valueOf(BigInteger.ZERO);
+            }
+            if (bd.scale() <= 0) {
+                return BigIntegerNode.valueOf(bd.toBigIntegerExact());
+            }
+            return DecimalNode.valueOf(bd);
         }
-        return List.of();
+        if (node.isArray()) {
+            ArrayNode copy = JSON_MAPPER.createArrayNode();
+            for (int i = 0; i < node.size(); i++) {
+                copy.add(
+                        canonicalizeNumbersForValidation(
+                                node.get(i), joinIndexPath(path, i), errors));
+            }
+            return copy;
+        }
+        if (node.isObject()) {
+            ObjectNode copy = JSON_MAPPER.createObjectNode();
+            Iterator<Map.Entry<String, JsonNode>> fields = node.fields();
+            while (fields.hasNext()) {
+                Map.Entry<String, JsonNode> entry = fields.next();
+                copy.set(
+                        entry.getKey(),
+                        canonicalizeNumbersForValidation(
+                                entry.getValue(), joinPath(path, entry.getKey()), errors));
+            }
+            return copy;
+        }
+        return node;
     }
 
-    private static boolean matchesJsonType(JsonNode instance, String expectedType) {
-        return switch (expectedType) {
-            case "string" -> instance.isTextual();
-            case "integer" -> instance.isIntegralNumber();
-            case "number" ->
-                    instance.isNumber()
-                            && (!(instance.isDouble() || instance.isFloat())
-                                    || Double.isFinite(instance.doubleValue()));
-            case "boolean" -> instance.isBoolean();
-            case "object" -> instance.isObject();
-            case "array" -> instance.isArray();
-            case "null" -> instance.isNull();
-            default -> false;
+    private static List<String> translateValidationMessages(
+            Set<ValidationMessage> rawMessages, String rootPathPrefix) {
+        if (rawMessages == null || rawMessages.isEmpty()) {
+            return List.of();
+        }
+        Set<String> translated = new LinkedHashSet<>();
+        for (ValidationMessage msg : rawMessages) {
+            translated.add(translateSingleMessage(msg, rootPathPrefix));
+            if (translated.size() >= MAX_ERRORS) {
+                break;
+            }
+        }
+        return List.copyOf(translated);
+    }
+
+    private static String translateSingleMessage(
+            ValidationMessage msg, String rootPathPrefix) {
+        String type = msg.getType() != null ? msg.getType() : "";
+        JsonNodePath loc = msg.getInstanceLocation();
+        String path = formatPath(loc, rootPathPrefix, null);
+        String arg0 = argAsString(msg, 0);
+        String arg1 = argAsString(msg, 1);
+
+        return switch (type) {
+            case "required" -> {
+                String prop = nonBlankOrElse(msg.getProperty(), arg0);
+                yield "缺少必填参数 \"" + formatPath(loc, rootPathPrefix, prop) + "\"";
+            }
+            case "dependentRequired" -> {
+                String missingProp = nonBlankOrElse(arg0, msg.getProperty());
+                String fieldPath = formatPath(loc, rootPathPrefix, missingProp);
+                yield !arg1.isEmpty()
+                        ? "缺少必填参数 \"" + fieldPath + "\"（因存在参数 \"" + arg1 + "\"）"
+                        : "缺少必填参数 \"" + fieldPath + "\"";
+            }
+            case "additionalProperties", "unevaluatedProperties", "notAllowed" -> {
+                String prop = nonBlankOrElse(msg.getProperty(), arg0);
+                yield "包含未声明的额外参数 \"" + formatPath(loc, rootPathPrefix, prop) + "\"";
+            }
+            case "type", "unionType" ->
+                    "参数 \"" + path + "\" 类型不匹配：期望 " + arg1 + "，实际为 " + arg0;
+            case "minLength" -> "参数 \"" + path + "\" 长度不能少于 " + arg0 + " 个字符";
+            case "maxLength" -> "参数 \"" + path + "\" 长度不能超过 " + arg0 + " 个字符";
+            case "pattern" -> "参数 \"" + path + "\" 格式不匹配正则表达式: " + arg0;
+            case "minimum" -> "参数 \"" + path + "\" 不能小于 " + arg0;
+            case "exclusiveMinimum" -> "参数 \"" + path + "\" 必须大于 " + arg0;
+            case "maximum" -> "参数 \"" + path + "\" 不能大于 " + arg0;
+            case "exclusiveMaximum" -> "参数 \"" + path + "\" 必须小于 " + arg0;
+            case "multipleOf" -> "参数 \"" + path + "\" 必须是 " + arg0 + " 的整数倍";
+            case "minProperties" -> "参数 \"" + path + "\" 属性数量不能少于 " + arg0 + " 个";
+            case "maxProperties" -> "参数 \"" + path + "\" 属性数量不能超过 " + arg0 + " 个";
+            case "minItems" -> "参数 \"" + path + "\" 元素数量不能少于 " + arg0 + " 个";
+            case "maxItems" -> "参数 \"" + path + "\" 元素数量不能超过 " + arg0 + " 个";
+            case "uniqueItems" -> "参数 \"" + path + "\" 数组元素不能重复";
+            case "enum" -> "参数 \"" + path + "\" 不在允许的枚举值内，可选值：" + truncatePreview(arg0);
+            case "const" -> "参数 \"" + path + "\" 必须等于固定值 " + truncatePreview(arg0);
+            case "anyOf" -> "参数 \"" + path + "\" 不符合任一允许的格式（anyOf）";
+            case "oneOf" -> parseIntSafe(arg0) > 1
+                    ? "参数 \"" + path + "\" 同时匹配了多个互斥格式（oneOf）"
+                    : "参数 \"" + path + "\" 不符合任一候选格式（oneOf）";
+            case "not" -> "参数 \"" + path + "\" 匹配了被禁止的格式（not）";
+            case "false", "additionalItems", "items", "unevaluatedItems" -> {
+                String targetPath = path;
+                if (!"false".equals(type)
+                        && arg0.matches("\\d+")
+                        && !targetPath.endsWith("[" + arg0 + "]")) {
+                    targetPath =
+                            joinIndexPath(
+                                    "root".equals(targetPath) ? "" : targetPath,
+                                    Integer.parseInt(arg0));
+                }
+                yield "参数 \"" + targetPath + "\" 不被允许";
+            }
+            case "contains", "minContains", "maxContains" ->
+                    "参数 \"" + path + "\" 数组内容不符合包含约束（" + type + "）";
+            case "format" -> {
+                String detail = !arg0.isEmpty() ? arg0 : arg1;
+                yield detail.isEmpty()
+                        ? "参数 \"" + path + "\" 格式不符合要求"
+                        : "参数 \"" + path + "\" 格式不符合要求（" + detail + "）";
+            }
+            default -> "参数 \"" + path + "\" 校验失败（" + type + "）：" + msg.getMessage();
         };
+    }
+
+    private static String formatPath(
+            JsonNodePath location, String rootPrefix, String trailingProperty) {
+        StringBuilder sb = new StringBuilder();
+        if (rootPrefix != null && !rootPrefix.isEmpty()) {
+            sb.append(rootPrefix);
+        }
+        if (location != null) {
+            int count = location.getNameCount();
+            for (int i = 0; i < count; i++) {
+                Object el = location.getElement(i);
+                if (el instanceof Integer index) {
+                    sb.append('[').append(index).append(']');
+                } else if (el != null) {
+                    if (!sb.isEmpty()) {
+                        sb.append('.');
+                    }
+                    sb.append(el);
+                }
+            }
+        }
+        if (trailingProperty != null && !trailingProperty.isEmpty()) {
+            if (!sb.isEmpty()) {
+                sb.append('.');
+            }
+            sb.append(trailingProperty);
+        }
+        return sb.isEmpty() ? "root" : sb.toString();
+    }
+
+    private static String argAsString(ValidationMessage msg, int idx) {
+        Object[] args = msg.getArguments();
+        if (args == null || idx < 0 || idx >= args.length || args[idx] == null) {
+            return "";
+        }
+        return String.valueOf(args[idx]);
+    }
+
+    private static String nonBlankOrElse(String primary, String fallback) {
+        return primary != null && !primary.isEmpty() ? primary : fallback;
+    }
+
+    private static int parseIntSafe(String raw) {
+        try {
+            return Integer.parseInt(raw.trim());
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+    }
+
+    private static String truncatePreview(String raw) {
+        if (raw == null) {
+            return "";
+        }
+        return raw.length() > 160 ? raw.substring(0, 157) + "..." : raw;
+    }
+
+    private static boolean containsCause(Throwable ex, Class<? extends Throwable> target) {
+        Throwable cur = ex;
+        while (cur != null) {
+            if (target.isInstance(cur)) {
+                return true;
+            }
+            cur = cur.getCause();
+        }
+        return false;
+    }
+
+    private static BigDecimal toBigDecimal(JsonNode numberNode) {
+        if (numberNode.isBigDecimal()) {
+            return numberNode.decimalValue();
+        }
+        if (numberNode.isBigInteger()) {
+            return new BigDecimal(numberNode.bigIntegerValue());
+        }
+        if (numberNode.isIntegralNumber()) {
+            return BigDecimal.valueOf(numberNode.longValue());
+        }
+        return BigDecimal.valueOf(numberNode.doubleValue());
     }
 
     private static String describeJsonType(JsonNode node) {
@@ -858,93 +771,7 @@ public class ToolArgumentsValidator {
         if (node.isNumber()) {
             return "number";
         }
-        return node.getNodeType().name().toLowerCase();
-    }
-
-    private static boolean jsonEquals(JsonNode a, JsonNode b) {
-        if (a == b) {
-            return true;
-        }
-        if (a == null || b == null) {
-            return false;
-        }
-        if (a.isNumber() && b.isNumber()) {
-            if (((a.isDouble() || a.isFloat()) && !Double.isFinite(a.doubleValue()))
-                    || ((b.isDouble() || b.isFloat()) && !Double.isFinite(b.doubleValue()))) {
-                return false;
-            }
-            return toBigDecimal(a).compareTo(toBigDecimal(b)) == 0;
-        }
-        if (a.isBoolean() && b.isBoolean()) {
-            return a.asBoolean() == b.asBoolean();
-        }
-        if (a.isTextual() && b.isTextual()) {
-            return a.asText().equals(b.asText());
-        }
-        if (a.isNull() && b.isNull()) {
-            return true;
-        }
-        if (a.isArray() && b.isArray()) {
-            if (a.size() != b.size()) {
-                return false;
-            }
-            for (int i = 0; i < a.size(); i++) {
-                if (!jsonEquals(a.get(i), b.get(i))) {
-                    return false;
-                }
-            }
-            return true;
-        }
-        if (a.isObject() && b.isObject()) {
-            if (a.size() != b.size()) {
-                return false;
-            }
-            Iterator<Map.Entry<String, JsonNode>> fields = a.fields();
-            while (fields.hasNext()) {
-                Map.Entry<String, JsonNode> entry = fields.next();
-                if (!b.has(entry.getKey())
-                        || !jsonEquals(entry.getValue(), b.get(entry.getKey()))) {
-                    return false;
-                }
-            }
-            return true;
-        }
-        return false;
-    }
-
-    private static BigDecimal toBigDecimal(JsonNode numberNode) {
-        if (numberNode.isBigDecimal()) {
-            return numberNode.decimalValue();
-        }
-        if (numberNode.isBigInteger()) {
-            return new BigDecimal(numberNode.bigIntegerValue());
-        }
-        if (numberNode.isIntegralNumber()) {
-            return BigDecimal.valueOf(numberNode.longValue());
-        }
-        return BigDecimal.valueOf(numberNode.doubleValue());
-    }
-
-    private static String formatEnumOptions(JsonNode enumNode) {
-        StringBuilder sb = new StringBuilder("[");
-        int total = enumNode.size();
-        int limit = Math.min(total, MAX_ENUM_DISPLAY);
-        for (int i = 0; i < limit; i++) {
-            if (i > 0) {
-                sb.append(", ");
-            }
-            sb.append(formatJsonPreview(enumNode.get(i)));
-        }
-        if (total > MAX_ENUM_DISPLAY) {
-            sb.append(" ... 等共 ").append(total).append(" 项");
-        }
-        sb.append("]");
-        return sb.toString();
-    }
-
-    private static String formatJsonPreview(JsonNode node) {
-        String raw = node != null ? node.toString() : "null";
-        return raw.length() > 80 ? raw.substring(0, 77) + "..." : raw;
+        return node.getNodeType().name().toLowerCase(Locale.ROOT);
     }
 
     private static String joinPath(String parent, String field) {
@@ -963,11 +790,5 @@ public class ToolArgumentsValidator {
 
     private static String displayPath(String path) {
         return (path == null || path.isEmpty()) ? "root" : path;
-    }
-
-    private static void addError(List<String> errors, String message) {
-        if (errors.size() < MAX_ERRORS) {
-            errors.add(message);
-        }
     }
 }

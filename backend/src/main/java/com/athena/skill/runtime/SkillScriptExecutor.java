@@ -19,6 +19,7 @@ import java.time.Instant;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Stream;
@@ -53,15 +54,22 @@ public class SkillScriptExecutor {
     private final ObjectStorageService objectStorageService;
     private final SkillExecutionMapper executionMapper;
     private final Duration executionTimeout;
-    private final ToolArgumentsValidator argumentsValidator = new ToolArgumentsValidator();
+    private final ToolArgumentsValidator argumentsValidator;
 
     @Autowired
     public SkillScriptExecutor(
             AthenaProperties properties,
             SkillPackageService packageService,
             ObjectStorageService objectStorageService,
-            SkillExecutionMapper executionMapper) {
-        this(properties, packageService, objectStorageService, executionMapper, DEFAULT_TIMEOUT);
+            SkillExecutionMapper executionMapper,
+            ToolArgumentsValidator argumentsValidator) {
+        this(
+                properties,
+                packageService,
+                objectStorageService,
+                executionMapper,
+                DEFAULT_TIMEOUT,
+                argumentsValidator);
     }
 
     SkillScriptExecutor(
@@ -70,11 +78,29 @@ public class SkillScriptExecutor {
             ObjectStorageService objectStorageService,
             SkillExecutionMapper executionMapper,
             Duration executionTimeout) {
+        this(
+                properties,
+                packageService,
+                objectStorageService,
+                executionMapper,
+                executionTimeout,
+                new ToolArgumentsValidator());
+    }
+
+    SkillScriptExecutor(
+            AthenaProperties properties,
+            SkillPackageService packageService,
+            ObjectStorageService objectStorageService,
+            SkillExecutionMapper executionMapper,
+            Duration executionTimeout,
+            ToolArgumentsValidator argumentsValidator) {
         this.properties = properties;
         this.packageService = packageService;
         this.objectStorageService = objectStorageService;
         this.executionMapper = executionMapper;
         this.executionTimeout = executionTimeout != null ? executionTimeout : DEFAULT_TIMEOUT;
+        this.argumentsValidator =
+                Objects.requireNonNullElseGet(argumentsValidator, ToolArgumentsValidator::new);
     }
 
     /**

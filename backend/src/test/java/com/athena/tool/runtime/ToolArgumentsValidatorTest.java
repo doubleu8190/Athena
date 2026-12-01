@@ -74,9 +74,9 @@ class ToolArgumentsValidatorTest {
                         schema);
         assertTrue(valid.valid());
 
-        // integer 必须拒绝 1.5、1.0、"1"、true
+        // integer 按 JSON Schema 规范接受 1.0，但必须拒绝 1.5、"1"、true
+        assertTrue(validator.parseAndValidate("{\"count\":1.0}", schema).valid());
         assertFalse(validator.parseAndValidate("{\"count\":1.5}", schema).valid());
-        assertFalse(validator.parseAndValidate("{\"count\":1.0}", schema).valid());
         assertFalse(validator.parseAndValidate("{\"count\":\"1\"}", schema).valid());
         assertFalse(validator.parseAndValidate("{\"count\":true}", schema).valid());
 
@@ -236,15 +236,39 @@ class ToolArgumentsValidatorTest {
         assertFalse(validator.parseAndValidate("{\"list\":[]}", schema).valid());
         assertFalse(validator.parseAndValidate("{\"list\":[1,2,3,4]}", schema).valid());
         assertFalse(validator.parseAndValidate("{\"prefix\":[\"a\",1,\"bad\"]}", schema).valid());
-        assertFalse(validator.parseAndValidate("{\"tuple\":[\"x\",9,\"extra\"]}", schema).valid());
+        ValidationResult tupleErr =
+                validator.parseAndValidate("{\"tuple\":[\"x\",9,\"extra\"]}", schema);
+        assertFalse(tupleErr.valid());
+        assertTrue(tupleErr.errorMessage().contains("tuple[2]"));
 
-        // uniqueItems 区分 boolean true 与 integer 1
+        // uniqueItems 区分 boolean true 与 integer 1，且按数值语义判定 1 与 1.0 重复（含对象数组与 >500 项）
         Map<String, Object> mixedUniqueSchema =
                 Map.of(
                         "type", "object",
                         "properties", Map.of("arr", Map.of("type", "array", "uniqueItems", true)));
         assertTrue(validator.parseAndValidate("{\"arr\":[true,1]}", mixedUniqueSchema).valid());
         assertFalse(validator.parseAndValidate("{\"arr\":[1,1.0]}", mixedUniqueSchema).valid());
+        assertFalse(
+                validator
+                        .parseAndValidate("{\"arr\":[{\"a\":1},{\"a\":1.0}]}", mixedUniqueSchema)
+                        .valid());
+
+        StringBuilder dupOver500 = new StringBuilder("{\"arr\":[");
+        StringBuilder uniqueOver500 = new StringBuilder("{\"arr\":[");
+        for (int i = 0; i < 502; i++) {
+            if (i > 0) {
+                dupOver500.append(',');
+                uniqueOver500.append(',');
+            }
+            dupOver500.append(i == 501 ? 0 : i);
+            uniqueOver500.append(i);
+        }
+        uniqueOver500.append(",502,503,504]}");
+        dupOver500.append("]}");
+        assertFalse(
+                validator.parseAndValidate(dupOver500.toString(), mixedUniqueSchema).valid());
+        assertTrue(
+                validator.parseAndValidate(uniqueOver500.toString(), mixedUniqueSchema).valid());
     }
 
     @Test
@@ -281,14 +305,27 @@ class ToolArgumentsValidatorTest {
                                                                 Map.of(
                                                                         "type", "integer",
                                                                         "minimum", 3))),
-                                        "forbidden", Map.of("not", Map.of("const", "secret"))));
+                                        "forbidden", Map.of("not", Map.of("const", "secret")),
+                                        "mode",
+                                                Map.of(
+                                                        "anyOf",
+                                                        List.of(
+                                                                Map.of(
+                                                                        "type", "string",
+                                                                        "enum",
+                                                                                List.of(
+                                                                                        "fast",
+                                                                                        "safe")),
+                                                                Map.of("type", "null")))));
 
         assertTrue(
                 validator
                         .parseAndValidate(
-                                "{\"status\":\"open\",\"version\":1,\"note\":null,\"employee_no\":null,\"allChecked\":12,\"choice\":1,\"forbidden\":\"ok\"}",
+                                "{\"status\":\"open\",\"version\":1,\"note\":null,\"employee_no\":null,\"allChecked\":12,\"choice\":1,\"forbidden\":\"ok\",\"mode\":null}",
                                 schema)
                         .valid());
+        assertTrue(validator.parseAndValidate("{\"mode\":\"fast\"}", schema).valid());
+        assertFalse(validator.parseAndValidate("{\"mode\":\"other\"}", schema).valid());
 
         // anyOf(["string(minLength:3)", "null"]) 在收到非 null 错误值时应透出非 null 分支的具体错误
         ValidationResult anyOfSpecific =
@@ -309,8 +346,8 @@ class ToolArgumentsValidatorTest {
     }
 
     @Test
-    void resolvesLocalDefsRefsHandlesRecursionAndIgnoresExternalRefs() {
-        Map<String, Object> schema =
+    void resolvesLocalDefsRefsHandlesRecursionAndBlocksExternalRefs() {
+        Map<String, Object> localSchema =
                 Map.of(
                         "type", "object",
                         "$defs",
@@ -326,27 +363,51 @@ class ToolArgumentsValidatorTest {
                                                                                 "$ref",
                                                                                 "#/$defs/Node")),
                                                 "required", List.of("val"))),
-                        "definitions",
-                                Map.of("ExternalSafe", Map.of("$ref", "https://example.com/s.json")),
-                        "properties",
-                                Map.of(
-                                        "head", Map.of("$ref", "#/$defs/Node"),
-                                        "ext", Map.of("$ref", "#/definitions/ExternalSafe")));
+                        "properties", Map.of("head", Map.of("$ref", "#/$defs/Node")));
 
         assertTrue(
                 validator
                         .parseAndValidate(
-                                "{\"head\":{\"val\":1,\"next\":{\"val\":2}},\"ext\":\"anything\"}",
-                                schema)
+                                "{\"head\":{\"val\":1,\"next\":{\"val\":2}}}", localSchema)
                         .valid());
 
         ValidationResult nestedErr =
                 validator.parseAndValidate(
-                        "{\"head\":{\"val\":1,\"next\":{\"val\":\"bad\"}}}", schema);
+                        "{\"head\":{\"val\":1,\"next\":{\"val\":\"bad\"}}}", localSchema);
         assertFalse(nestedErr.valid());
         assertTrue(nestedErr.errorMessage().contains("head.next.val"));
 
-        // 同路径自引用死循环保护
+        // 外部 URL / 文件 / 相对路径 $ref 一律 fail-closed 拒绝，严禁网络或文件读取
+        for (String externalRef :
+                List.of(
+                        "https://example.com/s.json",
+                        "file:///etc/passwd",
+                        "other.json")) {
+            Map<String, Object> extSchema =
+                    Map.of(
+                            "type", "object",
+                            "definitions", Map.of("ExternalRef", Map.of("$ref", externalRef)),
+                            "properties", Map.of("ext", Map.of("$ref", "#/definitions/ExternalRef")));
+            ValidationResult extRes = validator.parseAndValidate("{\"ext\":\"anything\"}", extSchema);
+            assertFalse(extRes.valid(), "应拒绝外部 $ref: " + externalRef);
+            assertTrue(extRes.errorMessage().contains("外部 $ref"));
+        }
+
+        ValidationResult recursiveRefErr =
+                validator.parseAndValidate(
+                        "{\"ext\":\"anything\"}",
+                        Map.of(
+                                "type", "object",
+                                "properties",
+                                        Map.of(
+                                                "ext",
+                                                Map.of(
+                                                        "$recursiveRef",
+                                                        "https://example.com/s.json"))));
+        assertFalse(recursiveRefErr.valid());
+        assertTrue(recursiveRefErr.errorMessage().contains("外部 $ref"));
+
+        // 同路径自引用死循环保护（不能触发 StackOverflowError）
         Map<String, Object> selfCycleSchema =
                 Map.of("$defs", Map.of("Loop", Map.of("$ref", "#/$defs/Loop")), "$ref", "#/$defs/Loop");
         assertTrue(validator.parseAndValidate("{}", selfCycleSchema).valid());
@@ -368,5 +429,101 @@ class ToolArgumentsValidatorTest {
         ValidationResult missing = validator.validateMap(Map.of(), paramSchema, "parameters");
         assertFalse(missing.valid());
         assertTrue(missing.errorMessage().contains("parameters.month"));
+
+        ValidationResult nanRes =
+                validator.validateMap(
+                        Map.of("month", "2026-11", "ratio", Double.NaN),
+                        paramSchema,
+                        "parameters");
+        assertFalse(nanRes.valid());
+        assertTrue(nanRes.errorMessage().contains("parameters.ratio"));
+        assertTrue(nanRes.errorMessage().contains("有限数值"));
+    }
+
+    @Test
+    void validatesRepresentativeBuiltinMcpAndDraft202012Schemas() {
+        // 1. 内置工具代表性 Schema（read_session_file + knowledge_search + skill_execute）
+        Map<String, Object> readFileSchema =
+                Map.of(
+                        "type", "object",
+                        "properties",
+                                Map.of(
+                                        "file_id", Map.of("type", "string", "minLength", 1),
+                                        "offset", Map.of("type", "integer", "minimum", 0),
+                                        "limit_bytes",
+                                                Map.of(
+                                                        "type", "integer",
+                                                        "minimum", 1,
+                                                        "maximum", 65536)),
+                        "required", List.of("file_id"),
+                        "additionalProperties", false);
+        assertTrue(
+                validator
+                        .parseAndValidate(
+                                "{\"file_id\":\"f_1\",\"offset\":0,\"limit_bytes\":1024}",
+                                readFileSchema)
+                        .valid());
+        assertFalse(
+                validator
+                        .parseAndValidate("{\"file_id\":\"\",\"offset\":-1}", readFileSchema)
+                        .valid());
+
+        // 2. 仓内 HROA / Payroll / Demo ITOps MCP 代表性 Schema（含 Python Optional/Union anyOf null 与默认值）
+        Map<String, Object> hroaLeaveSchema =
+                Map.of(
+                        "type", "object",
+                        "properties",
+                                Map.of(
+                                        "ticket_type",
+                                                Map.of(
+                                                        "anyOf",
+                                                        List.of(
+                                                                Map.of("type", "string"),
+                                                                Map.of("type", "null")),
+                                                        "default",
+                                                        ""),
+                                        "days", Map.of("type", "number"),
+                                        "is_blank_contract", Map.of("type", "boolean")),
+                        "required", List.of("days"));
+        assertTrue(
+                validator
+                        .parseAndValidate(
+                                "{\"ticket_type\":null,\"days\":1.5,\"is_blank_contract\":false}",
+                                hroaLeaveSchema)
+                        .valid());
+        ValidationResult badBool =
+                validator.parseAndValidate(
+                        "{\"ticket_type\":\"leave\",\"days\":1,\"is_blank_contract\":\"yes\"}",
+                        hroaLeaveSchema);
+        assertFalse(badBool.valid());
+        assertTrue(badBool.errorMessage().contains("is_blank_contract"));
+
+        // 3. 标准 Draft 2020-12 关键字（dependentRequired / contains）
+        Map<String, Object> dependentSchema =
+                Map.of(
+                        "type", "object",
+                        "properties",
+                                Map.of(
+                                        "credit_card", Map.of("type", "string"),
+                                        "billing_address", Map.of("type", "string"),
+                                        "tags",
+                                                Map.of(
+                                                        "type", "array",
+                                                        "contains", Map.of("type", "integer"))),
+                        "dependentRequired", Map.of("credit_card", List.of("billing_address")));
+        assertTrue(
+                validator
+                        .parseAndValidate(
+                                "{\"credit_card\":\"4111\",\"billing_address\":\"Beijing\",\"tags\":[\"a\",1]}",
+                                dependentSchema)
+                        .valid());
+        ValidationResult missingDep =
+                validator.parseAndValidate("{\"credit_card\":\"4111\"}", dependentSchema);
+        assertFalse(missingDep.valid());
+        assertTrue(missingDep.errorMessage().contains("billing_address"));
+        assertFalse(
+                validator
+                        .parseAndValidate("{\"tags\":[\"only-string\"]}", dependentSchema)
+                        .valid());
     }
 }

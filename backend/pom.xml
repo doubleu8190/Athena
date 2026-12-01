@@ -30,6 +30,7 @@
         <poi.version>5.3.0</poi.version>
         <jieba.version>1.0.2</jieba.version>
         <okhttp.version>4.12.0</okhttp.version>
+        <json-schema-validator.version>1.5.9</json-schema-validator.version>
     </properties>
 
     <dependencies>
@@ -139,6 +140,13 @@
             <groupId>org.springdoc</groupId>
             <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
             <version>${springdoc.version}</version>
+        </dependency>
+
+        <!-- JSON Schema 校验（统一工具调用参数校验） -->
+        <dependency>
+            <groupId>com.networknt</groupId>
+            <artifactId>json-schema-validator</artifactId>
+            <version>${json-schema-validator.version}</version>
         </dependency>
 
         <!-- 测试 -->

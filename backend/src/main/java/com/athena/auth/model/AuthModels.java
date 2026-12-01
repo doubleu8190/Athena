@@ -76,7 +76,7 @@ public final class AuthModels {
             int maxAgeSeconds) {}
 
     /**
-     * 对高熵原始 Session Token 计算 SHA-256 小写十六进制摘要（对齐 Athena_v2 _hash_token）。
+     * 对高熵原始 Session Token 计算 SHA-256 小写十六进制摘要。
      */
     public static String sha256Hex(String token) {
         if (token == null) {

@@ -5,7 +5,7 @@ import { countCodePoints } from "./text";
 describe("countCodePoints", () => {
   it.each([
     ["空字符串", ""],
-    ["纯 ASCII", "Hello, Athena v2!"],
+    ["纯 ASCII", "Hello, Athena!"],
     ["中文 BMP 与标点", "财务审核规范（2026 年修订版）"],
     ["常见 Emoji 代理对", "财务审核😀🎉🚀"],
     ["国旗与肤色 Emoji", "🇨🇳👍🏽👩🏽‍💻"],

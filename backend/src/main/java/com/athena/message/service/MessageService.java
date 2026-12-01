@@ -15,7 +15,7 @@ import com.athena.message.entity.ConversationMessageEntity;
 import com.athena.message.mapper.ConversationMessageMapper;
 
 /**
- * 会话消息历史只读查询应用服务（对齐 Athena_v2 app/message/service.py）。
+ * 会话消息历史只读查询应用服务。
  */
 @Service
 public class MessageService {

@@ -6,7 +6,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
 /**
- * 启动期生产安全护栏校验器（对齐 Athena_v2 bootstrap/api.py 的 Fail-Fast 校验逻辑）。
+ * 启动期生产安全护栏校验器（Fail-Fast 校验关键密钥、存储及环境开关）。
  */
 @Component
 public class AthenaGuardrailValidator {

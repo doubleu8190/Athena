@@ -43,7 +43,7 @@ import com.athena.llm.mapper.LlmModelProfileVersionMapper;
 import com.athena.llm.model.LlmModels;
 
 /**
- * 模型配置版本、默认指针、压缩策略与运行时凭据解封服务（对齐 Athena_v2 app/llm/profile_service.py）。
+ * 模型配置版本、默认指针、压缩策略与运行时凭据解封服务。
  */
 @Service
 public class ModelProfileService {

@@ -19,8 +19,7 @@ import javax.crypto.spec.SecretKeySpec;
 /**
  * 为 MCP 凭据与 LLM API Key 等敏感配置提供通用 AES-256-GCM 秘密封装。
  *
- * <p>严格对齐 Athena_v2 infrastructure/security/secrets.py 的密文格式、12 字节随机 Nonce、
- * 128-bit GCM Tag、紧凑排序键 JSON 明文及 AAD 拼接规则，确保既有密文 100% 互通。
+ * <p>采用 12 字节随机 Nonce、128-bit GCM Tag、紧凑排序键 JSON 明文及固定 AAD 拼接规则。
  */
 public class SecretCipher {
 
@@ -178,7 +177,7 @@ public class SecretCipher {
     }
 
     private byte[] associatedData(String ownerId, SecretPurpose purpose) {
-        // 严格保持历史 AAD 格式不变，确保既有数据库密文 100% 向后兼容可解密。
+        // 构造 AES-GCM 认证附加数据（AAD），绑定属主、用途与密钥版本。
         String aad = "athena:mcp-secret:" + ownerId + ":" + purpose.value() + ":" + keyVersion;
         return aad.getBytes(StandardCharsets.UTF_8);
     }

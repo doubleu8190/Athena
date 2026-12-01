@@ -31,7 +31,7 @@ import com.athena.systemprompt.mapper.SystemPromptVersionMapper;
 import com.athena.systemprompt.model.SystemPromptModels;
 
 /**
- * 管理员系统提示词版本管理应用服务（对齐 Athena_v2 app/system_prompt/service.py）。
+ * 管理员系统提示词版本管理应用服务。
  */
 @Service
 public class SystemPromptService {

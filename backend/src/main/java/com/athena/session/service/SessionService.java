@@ -23,7 +23,7 @@ import com.athena.session.entity.SessionEntity;
 import com.athena.session.mapper.SessionMapper;
 
 /**
- * 会话目录应用服务（对齐 Athena_v2 app/session/service.py & adapter/session/repository.py）。
+ * 会话目录应用服务。
  */
 @Service
 public class SessionService {

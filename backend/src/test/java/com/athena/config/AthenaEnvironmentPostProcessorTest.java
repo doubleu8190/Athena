@@ -2,6 +2,7 @@ package com.athena.config;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -12,10 +13,10 @@ import org.springframework.core.env.StandardEnvironment;
 class AthenaEnvironmentPostProcessorTest {
 
     @Test
-    void parseAsyncpgAndPostgresqlUrls() {
+    void parsePostgresqlUrls() {
         AthenaEnvironmentPostProcessor.JdbcUrlComponents parsed =
                 AthenaEnvironmentPostProcessor.parseDatabaseUrl(
-                        "postgresql+asyncpg://athena_user:p%40ssword@db.internal:5432/athena?sslmode=require");
+                        "postgresql://athena_user:p%40ssword@db.internal:5432/athena?sslmode=require");
         assertEquals("jdbc:postgresql://db.internal:5432/athena?sslmode=require", parsed.jdbcUrl());
         assertEquals("athena_user", parsed.username());
         assertEquals("p@ssword", parsed.password());
@@ -25,6 +26,12 @@ class AthenaEnvironmentPostProcessorTest {
         assertEquals("jdbc:postgresql://localhost/athena", plain.jdbcUrl());
         assertNull(plain.username());
         assertNull(plain.password());
+
+        assertThrows(
+                IllegalArgumentException.class,
+                () ->
+                        AthenaEnvironmentPostProcessor.parseDatabaseUrl(
+                                "postgresql+asyncpg://localhost/athena"));
     }
 
     @Test

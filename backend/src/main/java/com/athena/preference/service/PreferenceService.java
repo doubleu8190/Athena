@@ -25,7 +25,7 @@ import com.athena.preference.model.PreferenceModels;
 import com.athena.preference.model.UserMemorySource;
 
 /**
- * 个人工作偏好与显式记忆应用服务（对齐 Athena_v2 app/preference/service.py & context.py）。
+ * 个人工作偏好与显式记忆应用服务。
  */
 @Service
 public class PreferenceService {

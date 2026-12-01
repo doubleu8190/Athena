@@ -26,7 +26,7 @@ import com.athena.security.model.Authenticator;
 import com.athena.security.model.UserRole;
 
 /**
- * 全局前置同源校验与登录态鉴权过滤器（对齐 Athena_v2 AuthPrecheckMiddleware）。
+ * 全局前置同源校验与登录态鉴权过滤器。
  *
  * <p>在上传准入、请求体解析和 Controller 分发前执行：
  * 1. 写请求同源 Origin 校验；

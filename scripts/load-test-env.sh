@@ -9,13 +9,6 @@ _athena_clear_test_credentials() {
   unset ATHENA_STORAGE_ACCESS_KEY ATHENA_STORAGE_SECRET_KEY
   unset ATHENA_TEST_MINIO_ENDPOINT ATHENA_TEST_MINIO_BUCKET
   unset ATHENA_TEST_MINIO_ACCESS_KEY ATHENA_TEST_MINIO_SECRET_KEY ATHENA_MCP_SECRET_KEY
-  # 同步清理旧版分桶环境变量，防止宿主 shell 残留配置污染。
-  unset ATHENA_KNOWLEDGE_MINIO_ENDPOINT ATHENA_KNOWLEDGE_MINIO_BUCKET
-  unset ATHENA_KNOWLEDGE_MINIO_ACCESS_KEY ATHENA_KNOWLEDGE_MINIO_SECRET_KEY
-  unset ATHENA_KNOWLEDGE_MINIO_SECURE
-  unset ATHENA_FILE_MINIO_ENDPOINT ATHENA_FILE_MINIO_BUCKET
-  unset ATHENA_FILE_MINIO_ACCESS_KEY ATHENA_FILE_MINIO_SECRET_KEY
-  unset ATHENA_FILE_MINIO_SECURE
 }
 
 _athena_clear_test_credentials
@@ -44,8 +37,7 @@ if [[ ! -f "$_ATHENA_TEST_ROOT/docker/test.env" ]]; then
   return 1
 fi
 
-# Compose 基础设施参数以 docker/test.env 为准；先移除终端同名值，旧配置缺少
-# 新字段时再使用模板默认值，避免宿主 shell 隐式覆盖测试环境。
+# Compose 基础设施参数以 docker/test.env 为准；先移除终端同名值，避免宿主 shell 隐式覆盖测试环境。
 unset POSTGRES_DB POSTGRES_TEST_DB POSTGRES_PORT REDIS_PORT
 unset MINIO_API_PORT MINIO_CONSOLE_PORT
 unset MINIO_DEV_BUCKET MINIO_TEST_BUCKET
@@ -55,7 +47,7 @@ set -a
 # shellcheck disable=SC1091
 source "$_ATHENA_TEST_ROOT/docker/test.env"
 set +a
-# 模板可能由旧版本升级而来，连接密钥一律由下方 secret 文件重新生成。
+# 连接密钥统一从下方 secret 文件派生，避免 docker/test.env 残留覆盖。
 _athena_clear_test_credentials
 POSTGRES_DB="${POSTGRES_DB:-athena}"
 POSTGRES_TEST_DB="${POSTGRES_TEST_DB:-athena_test}"
@@ -106,13 +98,13 @@ ATHENA_MCP_SECRET_KEY="$(_athena_read_secret mcp_secret_key)" || {
 ATHENA_DATABASE_URL="$(ATHENA_TEST_SECRET_DIRECTORY="$_ATHENA_TEST_ROOT/secrets" \
   ATHENA_TEST_DATABASE_HOST="$_ATHENA_TEST_DATABASE_HOST" \
   ATHENA_TEST_DATABASE_NAME="$_ATHENA_TEST_DATABASE_NAME" \
-  python3 -c 'import os; from pathlib import Path; from urllib.parse import quote; root=Path(os.environ["ATHENA_TEST_SECRET_DIRECTORY"]); user=(root/"postgres_user").read_text(); password=(root/"postgres_password").read_text(); print("postgresql+asyncpg://" + quote(user, safe="") + ":" + quote(password, safe="") + "@" + os.environ["ATHENA_TEST_DATABASE_HOST"] + ":" + os.environ["POSTGRES_PORT"] + "/" + quote(os.environ["ATHENA_TEST_DATABASE_NAME"], safe=""))')" || {
+  python3 -c 'import os; from pathlib import Path; from urllib.parse import quote; root=Path(os.environ["ATHENA_TEST_SECRET_DIRECTORY"]); user=(root/"postgres_user").read_text(); password=(root/"postgres_password").read_text(); print("postgresql://" + quote(user, safe="") + ":" + quote(password, safe="") + "@" + os.environ["ATHENA_TEST_DATABASE_HOST"] + ":" + os.environ["POSTGRES_PORT"] + "/" + quote(os.environ["ATHENA_TEST_DATABASE_NAME"], safe=""))')" || {
   _athena_clear_test_credentials
   return 1
 }
 ATHENA_TEST_DATABASE_URL="$(ATHENA_TEST_SECRET_DIRECTORY="$_ATHENA_TEST_ROOT/secrets" \
   ATHENA_TEST_DATABASE_HOST="$_ATHENA_TEST_DATABASE_HOST" \
-  python3 -c 'import os; from pathlib import Path; from urllib.parse import quote; root=Path(os.environ["ATHENA_TEST_SECRET_DIRECTORY"]); user=(root/"postgres_user").read_text(); password=(root/"postgres_password").read_text(); print("postgresql+asyncpg://" + quote(user, safe="") + ":" + quote(password, safe="") + "@" + os.environ["ATHENA_TEST_DATABASE_HOST"] + ":" + os.environ["POSTGRES_PORT"] + "/" + quote(os.environ["POSTGRES_TEST_DB"], safe=""))')" || {
+  python3 -c 'import os; from pathlib import Path; from urllib.parse import quote; root=Path(os.environ["ATHENA_TEST_SECRET_DIRECTORY"]); user=(root/"postgres_user").read_text(); password=(root/"postgres_password").read_text(); print("postgresql://" + quote(user, safe="") + ":" + quote(password, safe="") + "@" + os.environ["ATHENA_TEST_DATABASE_HOST"] + ":" + os.environ["POSTGRES_PORT"] + "/" + quote(os.environ["POSTGRES_TEST_DB"], safe=""))')" || {
   _athena_clear_test_credentials
   return 1
 }

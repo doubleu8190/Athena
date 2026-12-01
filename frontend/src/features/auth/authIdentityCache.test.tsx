@@ -172,7 +172,11 @@ describe("认证身份缓存隔离", () => {
     const app = renderApp("/profile");
 
     const displayName = await screen.findByLabelText(/显示名/);
-    window.dispatchEvent(new CustomEvent(ADMIN_FORBIDDEN_EVENT));
+    window.dispatchEvent(
+      new CustomEvent(ADMIN_FORBIDDEN_EVENT, {
+        detail: { path: "/admin/system-prompts" },
+      }),
+    );
     await waitFor(() => expect(meRequests).toBe(2));
 
     await user.clear(displayName);
@@ -301,7 +305,11 @@ describe("认证身份缓存隔离", () => {
     const app = renderApp("/profile");
 
     const displayName = await screen.findByLabelText(/显示名/);
-    window.dispatchEvent(new CustomEvent(ADMIN_FORBIDDEN_EVENT));
+    window.dispatchEvent(
+      new CustomEvent(ADMIN_FORBIDDEN_EVENT, {
+        detail: { path: "/admin/system-prompts" },
+      }),
+    );
     await waitFor(() => expect(authMeCalls).toBe(2));
 
     await user.clear(displayName);

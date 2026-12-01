@@ -43,7 +43,7 @@ services:
       # Linux Docker 宿主机网络穿透，支持通过 host.docker.internal 访问宿主机服务
       - "host.docker.internal:host-gateway"
     environment:
-      # 核心数据库连接：支持 postgresql+asyncpg:// 或 postgresql://，由 AthenaEnvironmentPostProcessor 自动转为 JDBC
+      # 核心数据库连接：支持 postgresql://，由 AthenaEnvironmentPostProcessor 自动转为 JDBC
       ATHENA_DATABASE_URL: ${ATHENA_DATABASE_URL:-postgresql://postgres:postgres@host.docker.internal:5432/athena}
       ATHENA_DATABASE_POOL_SIZE: ${ATHENA_DATABASE_POOL_SIZE:-5}
 

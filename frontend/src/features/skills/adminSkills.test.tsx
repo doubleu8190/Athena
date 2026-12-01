@@ -267,7 +267,9 @@ describe("管理员技能管理", () => {
       current_version_id: "skill-version-1",
       enabled: true,
       expected_revision: 1,
+      featured: false,
       script_requires_approval: true,
+      starter_prompt: null,
     });
     expect(
       await screen.findByText("技能配置已保存；新 Run 才会使用本次当前版本与审批策略。"),

@@ -31,8 +31,7 @@ import org.springframework.stereotype.Service;
 /**
  * 统一单私有桶对象存储服务（基于 MinIO SDK 封装，通过对象键前缀实现业务域隔离）。
  *
- * <p>对齐 Athena_v2 infrastructure/storage/* 与 adapter/file/storage.py：
- * 未配置或底层不可用时统一抛出 DomainException(503, "file_storage_unavailable")。
+ * <p>未配置或底层不可用时统一抛出 DomainException(503, "file_storage_unavailable")。
  */
 @Service
 public class ObjectStorageService {

@@ -47,10 +47,13 @@ describe("会话消息合并", () => {
 
     const merged = mergeConversationMessages([latest, older], "run-1", [
       {
+        completed_at: null,
         created_at: "2026-11-10T03:00:00Z",
         id: "m4",
         parts: [{ text: "快照第四", type: "text" }],
+        reply_to_message_id: null,
         role: "assistant",
+        run_id: null,
         sequence: 4,
         session_id: "s1",
         status: "completed",
@@ -65,7 +68,7 @@ describe("会话消息合并", () => {
     ]);
   });
 
-  it("快照携带完整结构化 parts 覆盖同序号历史消息，并将 exclude_none 省略的可空字段归零为 null", () => {
+  it("快照携带完整结构化 parts 覆盖同序号历史消息，并在缺失 run_id 时回退保留历史 run_id", () => {
     const filePart = {
       file_id: "file-1",
       filename: "季度报告.pdf",
@@ -113,6 +116,7 @@ describe("会话消息合并", () => {
       "stream-run",
       [
         {
+          completed_at: null,
           created_at: "2026-11-10T03:03:00Z",
           id: "msg-full",
           parts: [
@@ -121,7 +125,9 @@ describe("会话消息合并", () => {
             callPart,
             resultPart,
           ],
+          reply_to_message_id: null,
           role: "assistant",
+          run_id: null,
           sequence: 5,
           session_id: "s1",
           status: "completed",

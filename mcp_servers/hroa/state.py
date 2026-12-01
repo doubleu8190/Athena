@@ -99,7 +99,7 @@ CHANGE_TYPE_ALIASES: dict[str, str] = {
 
 
 def _empty_overlay() -> dict[str, object]:
-    """构造空的状态叠加结构（平滑兼容 V1 既有状态文件）。"""
+    """构造空的状态叠加结构。"""
     return {
         "schema_version": 1,
         "next_ticket_seq": 2001,

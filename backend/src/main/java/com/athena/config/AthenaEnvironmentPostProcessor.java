@@ -13,9 +13,9 @@ import org.springframework.core.env.MapPropertySource;
 import org.springframework.util.StringUtils;
 
 /**
- * 环境变量后置处理器：将历史 Athena_v2 的 ATHENA_* 环境变量映射为 Spring Boot 与 athena.* 配置属性。
+ * 环境变量后置处理器：将 Athena 部署使用的 ATHENA_* 环境变量映射为 Spring Boot 与 athena.* 配置属性。
  *
- * <p>核心职责包括将 postgresql+asyncpg:// / postgresql:// URL 转换为 JDBC URL，
+ * <p>核心职责包括将 postgresql:// / postgres:// URL 转换为 JDBC URL，
  * 并提取内嵌凭据、映射 Redis、认证、Feishu SSO、MCP 密钥及日志级别等配置。
  */
 public class AthenaEnvironmentPostProcessor implements EnvironmentPostProcessor, Ordered {
@@ -119,7 +119,7 @@ public class AthenaEnvironmentPostProcessor implements EnvironmentPostProcessor,
     }
 
     /**
-     * 将 postgresql+asyncpg:// 或 postgresql:// 转换为 jdbc:postgresql://，并分离 userInfo 与 query 参数。
+     * 将 postgresql:// 或 postgres:// 转换为 jdbc:postgresql://，并分离 userInfo 与 query 参数。
      */
     static JdbcUrlComponents parseDatabaseUrl(String rawUrl) {
         String normalized = rawUrl.trim();
@@ -127,9 +127,7 @@ public class AthenaEnvironmentPostProcessor implements EnvironmentPostProcessor,
             return new JdbcUrlComponents(normalized, null, null);
         }
         String withoutScheme;
-        if (normalized.startsWith("postgresql+asyncpg://")) {
-            withoutScheme = "postgresql://" + normalized.substring("postgresql+asyncpg://".length());
-        } else if (normalized.startsWith("postgres://")) {
+        if (normalized.startsWith("postgres://")) {
             withoutScheme = "postgresql://" + normalized.substring("postgres://".length());
         } else if (normalized.startsWith("postgresql://")) {
             withoutScheme = normalized;

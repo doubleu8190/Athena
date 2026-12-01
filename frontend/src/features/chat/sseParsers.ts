@@ -172,7 +172,7 @@ function parseRunStreamMessage(value: unknown): RunStreamMessage | null {
   const sequence = num(value, "sequence");
   const parts = parseStrictArray(value.parts, parseMessagePart);
   if (!role || !status || sequence === null || !parts) return null;
-  // 还原后端 SSE model_dump_json(exclude_none=True) 省略的可空字段为 null。
+  // 统一将缺失的可空字段规范化为 null，对齐强契约类型。
   return {
     ...fields,
     completed_at: str(value, "completed_at"),
@@ -194,7 +194,7 @@ const parseSkillParameterSummaryItem = (v: unknown): SkillParameterSummaryItem |
 function parseSafeSkillInputFile(value: unknown): SafeSkillInputFile | null {
   const fields = reqStrings(value, ["file_id", "filename"]);
   if (!fields || !isRecord(value)) return null;
-  // 显式还原被 exclude_none=True 省略的 mime_type / size_bytes，避免下游按 null 判空时漏判 undefined。
+  // 统一将可空字段规范化为 null，避免下游按 null 判空时漏判 undefined。
   return {
     ...fields,
     available: boolOr(value, "available", true),
@@ -273,7 +273,7 @@ function parsePendingSubagentApproval(value: unknown): PendingSubagentApproval |
   const fields = reqStrings(value, ["batch_message_id", "call_id", "model_name", "requested_at"]);
   const ordinal = num(value, "ordinal");
   if (!base || !fields || ordinal === null) return null;
-  // 还原后端 SSE exclude_none=True 递归省略的可空字段与默认空数组，保证审批卡片强契约不被击穿。
+  // 规范化待审批卡片的可空字段与默认空数组，保证审批卡片强契约不被击穿。
   return {
     ...base,
     ...fields,
@@ -301,7 +301,7 @@ export function parseRunEvent(value: unknown): RunEvent | null {
 /**
  * 解析 SSE 权威 snapshot 帧：
  * - 任一消息解析失败时置位 has_unparseable_messages 且强制 messages_complete=false，通知控制器走权威 HTTP 补拉；
- * - 统一还原后端 model_dump_json(exclude_none=True) 省略的可空字段，防止下游读到 undefined。
+ * - 统一规范化可空字段为 null，防止下游读到 undefined。
  */
 export function parseSnapshotPayload(value: unknown): RunSnapshotPayload | null {
   if (!isRecord(value)) return null;

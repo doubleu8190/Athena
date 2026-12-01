@@ -13,7 +13,7 @@ import java.util.regex.Pattern;
 import org.springframework.stereotype.Component;
 
 /**
- * 工具业务化审批卡片与安全结果投影格式化器（对齐 Athena_v2 domain/tool/model/execution.py）。
+ * 工具业务化审批卡片与安全结果投影格式化器。
  */
 @Component
 public class ToolApprovalFormatter {
@@ -29,10 +29,8 @@ public class ToolApprovalFormatter {
                     Map.entry("builtin_knowledge_search", "查阅企业知识库"),
                     Map.entry("knowledge_search", "查阅企业知识库"),
                     Map.entry("builtin_session_file_list", "查看会话文件"),
-                    Map.entry("session_file_list", "查看会话文件"),
                     Map.entry("list_session_files", "查看会话文件"),
                     Map.entry("builtin_session_file_read", "读取会话文件"),
-                    Map.entry("session_file_read", "读取会话文件"),
                     Map.entry("read_session_file", "读取会话文件"),
                     Map.entry("builtin_save_user_memory", "记录个人工作偏好"),
                     Map.entry("save_user_memory", "记录个人工作偏好"),

@@ -20,7 +20,7 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
 
 /**
- * 全局 Web 异常处理器：统一输出 {"detail": ...}，对齐 Athena_v2 api/errors.py 与 main.py。
+ * 全局 Web 异常处理器：统一输出 {"detail": ...}。
  */
 @RestControllerAdvice
 public class GlobalExceptionHandler {

@@ -316,29 +316,18 @@ export function useAdminSkillDetailState({
     const currentBaseline = baseline;
     const currentForm = form;
     const nextStarterPrompt = normalizeStarterPrompt(currentForm.starterPrompt);
-    const baselineStarterPrompt = normalizeStarterPrompt(
-      currentBaseline.form.starterPrompt,
-    );
-    // 仅在新增配置字段相对基线发生变化时显式携带，未改动时省略以保持向后兼容与契约 3.7 语义。
-    const featuredChanged =
-      currentForm.featured !== currentBaseline.form.featured;
-    const starterPromptChanged = nextStarterPrompt !== baselineStarterPrompt;
-    const grantsChanged =
+    const includeGrants =
       skillScope(currentDetail) === "department" &&
-      Boolean(currentDetail.owner_department_id) &&
-      !visibilityGrantsEqual(
-        currentForm.visibilityGrants,
-        currentBaseline.form.visibilityGrants,
-      );
+      Boolean(currentDetail.owner_department_id);
 
     const payload: SkillConfigurationInput = {
       current_version_id: currentForm.currentVersionId,
       enabled: currentForm.enabled,
       expected_revision: currentBaseline.revision,
+      featured: currentForm.featured,
       script_requires_approval: currentForm.scriptRequiresApproval,
-      ...(featuredChanged ? { featured: currentForm.featured } : {}),
-      ...(starterPromptChanged ? { starter_prompt: nextStarterPrompt } : {}),
-      ...(grantsChanged
+      starter_prompt: nextStarterPrompt,
+      ...(includeGrants
         ? { visibility_grants: currentForm.visibilityGrants }
         : {}),
     };

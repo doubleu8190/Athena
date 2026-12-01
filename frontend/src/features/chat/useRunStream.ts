@@ -37,9 +37,6 @@ import {
   parseSnapshotPayload,
 } from "./sseParsers";
 
-// 保持对外导出兼容，供单测与既有调用方继续从 useRunStream 导入快照解析器。
-export { parseSnapshotPayload } from "./sseParsers";
-
 export type RunStreamConnector = (
   url: string,
   options: ConnectEventStreamOptions,

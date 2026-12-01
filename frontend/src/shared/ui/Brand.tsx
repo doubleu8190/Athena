@@ -11,7 +11,7 @@ export interface BrandProps {
 }
 
 /**
- * Athena v2 品牌标识：深绿几何标志搭配现代无衬线字标，保持既有 Props 完全向后兼容。
+ * Athena 品牌标识：深绿几何标志搭配现代无衬线字标。
  */
 export function Brand({
   className,

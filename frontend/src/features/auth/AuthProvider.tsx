@@ -41,7 +41,6 @@ interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
 type AdminForbiddenScope =
-  | "global"
   | "super_admin_only"
   | "skill_collection"
   | "skill_resource";
@@ -59,17 +58,11 @@ function normalizeAdminPath(rawPath: string): string {
 
 /**
  * 将触发 403 admin_required 的接口路径分级：
- * - global：未附带路径的兼容事件，按全局管理拒止处理；
  * - super_admin_only：仅限超管访问的接口（含技能执行日志排查 /admin/skills/executions*）；
  * - skill_collection：技能管理集合入口 /admin/skills；
  * - skill_resource：单个技能资源或操作端点 /admin/skills/{id}...。
  */
-function classifyAdminForbiddenPath(
-  rawPath: string | undefined,
-): AdminForbiddenScope {
-  if (!rawPath) {
-    return "global";
-  }
+function classifyAdminForbiddenPath(rawPath: string): AdminForbiddenScope {
   const pathname = normalizeAdminPath(rawPath);
   if (
     pathname === "/admin/skills/executions" ||
@@ -151,9 +144,12 @@ export function AuthProvider({ children }: PropsWithChildren) {
               | null
               | undefined)
           : undefined;
-      const scope = classifyAdminForbiddenPath(
-        typeof detail?.path === "string" ? detail.path : undefined,
-      );
+      const rawPath =
+        typeof detail?.path === "string" ? detail.path.trim() : "";
+      if (!rawPath) {
+        return;
+      }
+      const scope = classifyAdminForbiddenPath(rawPath);
       const cachedUser = queryClient.getQueryData<User | null>(
         authKeys.currentUser,
       );
@@ -181,7 +177,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
         return;
       }
 
-      // 集合级 /admin/skills、全局无路径事件或超管被拒时立即 fail-closed 阻断并清缓存复核身份。
+      // 集合级 /admin/skills 或超管被拒时立即 fail-closed 阻断并清缓存复核身份。
       setSuperAdminAccessDenied(true);
       setSkillAdminAccessDenied(true);
       queryClient.removeQueries({ queryKey: ADMIN_QUERY_ROOT });

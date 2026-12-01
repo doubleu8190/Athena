@@ -1602,13 +1602,13 @@ describe("M2.5 吸底沉浸式对话工作台（下）", () => {
     ).toBe("业务工具操作");
     expect(
       resolveToolDisplayName({
-        display_name: "session_file_read",
-        model_name: "session_file_read",
+        display_name: "read_session_file",
+        model_name: "read_session_file",
         tool_kind: "builtin",
       }),
     ).toBe("读取会话文件");
 
-    // 2. 与后端 _BUILTIN_DISPLAY_NAMES 完全对齐的内置映射
+    // 2. 与后端 BUILTIN_DISPLAY_NAMES 完全对齐的内置映射
     expect(
       resolveToolDisplayName({
         display_name: null,
@@ -1619,14 +1619,14 @@ describe("M2.5 吸底沉浸式对话工作台（下）", () => {
     expect(
       resolveToolDisplayName({
         display_name: null,
-        model_name: "session_file_list",
+        model_name: "list_session_files",
         tool_id: "builtin_session_file_list",
       }),
     ).toBe("查看会话文件");
     expect(
       resolveToolDisplayName({
         display_name: null,
-        model_name: "session_file_read",
+        model_name: "read_session_file",
         tool_id: "builtin_session_file_read",
       }),
     ).toBe("读取会话文件");

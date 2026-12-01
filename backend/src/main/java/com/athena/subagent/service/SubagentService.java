@@ -65,7 +65,7 @@ public class SubagentService {
                             null),
                     new AvailableToolItemResponse(
                             BuiltinToolExecutor.SESSION_FILE_LIST_TOOL_ID,
-                            "session_file_list",
+                            "list_session_files",
                             "列出当前会话上传的文件清单",
                             "builtin",
                             false,
@@ -73,7 +73,7 @@ public class SubagentService {
                             null),
                     new AvailableToolItemResponse(
                             BuiltinToolExecutor.SESSION_FILE_READ_TOOL_ID,
-                            "session_file_read",
+                            "read_session_file",
                             "读取当前会话中指定文本文件内容",
                             "builtin",
                             false,

@@ -37,7 +37,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import com.athena.tool.model.ToolModels;
 
 /**
- * 工具目录查询与管理员审批治理服务（对齐 Athena_v2 app/tool/manager.py 工具治理部分）。
+ * 工具目录查询与管理员审批治理服务。
  */
 @Service
 public class ToolGovernanceService {

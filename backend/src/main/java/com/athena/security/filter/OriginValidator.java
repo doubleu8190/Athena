@@ -6,7 +6,7 @@ import java.util.Locale;
 import java.util.Set;
 
 /**
- * 同源 Origin 归一化与写请求校验工具（对齐 Athena_v2 api/security.py）。
+ * 同源 Origin 归一化与写请求校验工具。
  */
 public final class OriginValidator {
 

@@ -25,6 +25,7 @@ const FAILURE_REASON_COPY: Record<string, string> = {
   model_unavailable: "当前所选模型暂时不可用，请稍后重试或切换其他模型。",
   rate_limited: "当前请求过于频繁，请稍候片刻后再重新执行。",
   run_context_safety_stop: "对话上下文已达安全上限，本次任务已中止处理。",
+  run_max_llm_requests_exceeded: "任务推理轮次已达上限，为避免死循环已中止执行。",
   skill_execution_failed: "技能脚本未能顺利完成，请核对输入文件或参数后重试。",
   timeout: "任务处理耗时超出上限，您可以稍后重新执行。",
   tool_execution_failed: "部分业务操作执行失败，导致本次任务未能完成。",

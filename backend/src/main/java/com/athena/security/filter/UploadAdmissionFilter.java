@@ -24,7 +24,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 /**
- * 上传准入与请求体体积限流过滤器（对齐 Athena_v2 UploadAdmissionMiddleware）。
+ * 上传准入与请求体体积限流过滤器。
  * 支持基于 Content-Length 的快速预检以及无 Content-Length（Chunked）场景下的流式字节计数拦截。
  */
 @Component

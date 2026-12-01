@@ -24,7 +24,7 @@ import com.athena.project.entity.ProjectEntity;
 import com.athena.project.mapper.ProjectMapper;
 
 /**
- * 项目目录应用服务（对齐 Athena_v2 app/project/service.py & adapter/project/repository.py）。
+ * 项目目录应用服务。
  */
 @Service
 public class ProjectService {

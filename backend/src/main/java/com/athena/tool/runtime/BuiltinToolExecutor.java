@@ -107,9 +107,9 @@ public class BuiltinToolExecutor {
         return switch (key) {
             case SAVE_USER_MEMORY_TOOL_ID, "save_user_memory" ->
                     executeSaveUserMemory(context, safeArgs);
-            case SESSION_FILE_LIST_TOOL_ID, "session_file_list", "list_session_files" ->
+            case SESSION_FILE_LIST_TOOL_ID, "list_session_files" ->
                     executeListSessionFiles(context, safeArgs);
-            case SESSION_FILE_READ_TOOL_ID, "session_file_read", "read_session_file" ->
+            case SESSION_FILE_READ_TOOL_ID, "read_session_file" ->
                     executeReadSessionFile(context, safeArgs);
             case KNOWLEDGE_SEARCH_TOOL_ID, "knowledge_search" ->
                     executeKnowledgeSearch(context, safeArgs);

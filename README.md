@@ -1,6 +1,6 @@
 # Athena Enterprise Agent Platform (Java 21 + Spring Boot 3.4)
 
-Athena 是一个企业级 Agent 对话、工作流、工具治理与知识库平台。本仓库为 Athena v2 的 **Java 21 + Spring Boot 3.4** 复刻版本，后端采用单进程一体化部署（Web API + Flyway 数据库迁移 + RunWorker + KnowledgeWorker + 离线运维 CLI），前端与测试 MCP Server 复用自 Athena v2。
+Athena 是一个企业级 Agent 对话、工作流、工具治理与知识库平台。后端采用 **Java 21 + Spring Boot 3.4** 单进程一体化部署（Web API + Flyway 数据库迁移 + RunWorker + KnowledgeWorker + 离线运维 CLI），配套前端与测试 MCP Server。
 
 ## 技术架构
 

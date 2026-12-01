@@ -1,4 +1,4 @@
--- Athena v2 初始 PostgreSQL 基线 Schema（39 张业务表）与系统提示词种子数据。
+-- 初始 PostgreSQL 基线 Schema（39 张业务表）与系统提示词种子数据。
 
 -- 1. 确保 pgvector 扩展已安装，支撑知识库分块向量列与 HNSW 索引。
 CREATE EXTENSION IF NOT EXISTS vector;
@@ -261,6 +261,7 @@ CREATE TABLE mcp_tools (
     display_name VARCHAR(120),
     approval_summary_template VARCHAR(500),
     parameter_labels_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    result_labels_json JSONB NOT NULL DEFAULT '{}'::jsonb,
     created_at TIMESTAMPTZ NOT NULL,
     CONSTRAINT uq_mcp_tools_server_remote UNIQUE (server_id, remote_name),
     CONSTRAINT uq_mcp_tools_model_name UNIQUE (model_name)

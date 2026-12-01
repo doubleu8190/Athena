@@ -13,7 +13,7 @@ import com.athena.access.model.ResourceType;
 import com.athena.access.model.VisibilityScope;
 
 /**
- * 统一三层权限引擎纯领域判定规则（无 I/O 与框架依赖，对齐 Athena_v2 domain/access/policy.py）。
+ * 统一三层权限引擎纯领域判定规则（无 I/O 与框架依赖）。
  */
 public final class AccessPolicyEvaluator {
 

@@ -141,7 +141,6 @@ export function AdminSkillMarkdownDialog(props: AdminSkillMarkdownDialogProps) {
                 importingMarkdown={form.parsing}
                 label="技能指南正文（Markdown）"
                 maxLength={PERSONAL_SKILL_GUIDE_MAX_LENGTH}
-                minHeightClassName="min-h-[280px]"
                 onChange={form.handleGuideChange}
                 onImportMarkdownFile={(file) =>
                   void form.handleImportMarkdownFile(file)

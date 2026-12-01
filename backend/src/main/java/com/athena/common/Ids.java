@@ -3,7 +3,7 @@ package com.athena.common;
 import java.util.UUID;
 
 /**
- * 平台通用实体 ID 生成器（对齐 Athena_v2 common/ids.py）。
+ * 平台通用实体 ID 生成器。
  */
 public final class Ids {
 

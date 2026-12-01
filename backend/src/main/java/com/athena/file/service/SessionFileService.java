@@ -45,8 +45,6 @@ import com.athena.file.mapper.SessionFileMapper;
 
 /**
  * 会话文件上传、列表、元数据、安全预览、流式下载与文本分片读取服务。
- *
- * <p>对齐 Athena_v2 app/file/service.py & adapter/file/repository.py。
  */
 @Service
 public class SessionFileService {

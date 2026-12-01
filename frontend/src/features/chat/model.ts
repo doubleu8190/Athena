@@ -45,8 +45,6 @@ export type RunToolCallDetail = ApiSchemas["RunToolCallDetailResponse"];
 export type RunToolCallListResponse = ApiSchemas["RunToolCallListResponse"];
 
 export const BUILTIN_TOOL_DISPLAY_NAMES: Record<string, string> = {
-  ask_user_input: "请求补充信息",
-  builtin_ask_user_input: "请求补充信息",
   builtin_dispatch_subagents: "协调协作助手",
   builtin_knowledge_search: "查阅企业知识库",
   builtin_request_user_input: "请求补充信息",
@@ -58,10 +56,10 @@ export const BUILTIN_TOOL_DISPLAY_NAMES: Record<string, string> = {
   builtin_skill_read_resource: "读取技能资源",
   dispatch_subagents: "协调协作助手",
   knowledge_search: "查阅企业知识库",
+  list_session_files: "查看会话文件",
+  read_session_file: "读取会话文件",
   request_user_input: "请求补充信息",
   save_user_memory: "记录个人工作偏好",
-  session_file_list: "查看会话文件",
-  session_file_read: "读取会话文件",
   skill_execute: "执行技能脚本",
   skill_load: "加载技能指南",
   skill_read_resource: "读取技能资源",
@@ -146,10 +144,9 @@ export interface RunStreamMessage {
   sequence: number;
   created_at: string;
   parts: ConversationMessagePart[];
-  /** 以下可空字段在后端 SSE model_dump_json(exclude_none=True) 时会被省略，消费侧统一映射为 null。 */
-  run_id?: string | null;
-  reply_to_message_id?: string | null;
-  completed_at?: string | null;
+  run_id: string | null;
+  reply_to_message_id: string | null;
+  completed_at: string | null;
 }
 
 export interface RunSnapshotPayload {
@@ -329,21 +326,15 @@ export function mergeConversationMessages(
       bySequence.set(message.sequence, message);
     }
   }
-  // 后端 SSE 快照消息始终携带完整 session_id 与 parts；
-  // 仅对因 model_dump_json(exclude_none=True) 省略的可空字段做 null 归零映射。
   for (const message of snapshotMessages) {
     const previous = bySequence.get(message.sequence) ?? null;
     const existing = previous?.id === message.id ? previous : null;
     bySequence.set(message.sequence, {
-      completed_at:
-        message.completed_at !== undefined ? message.completed_at : null,
+      completed_at: message.completed_at,
       created_at: message.created_at,
       id: message.id,
       parts: message.parts,
-      reply_to_message_id:
-        message.reply_to_message_id !== undefined
-          ? message.reply_to_message_id
-          : null,
+      reply_to_message_id: message.reply_to_message_id,
       role: message.role,
       run_id: message.run_id ?? existing?.run_id ?? runId ?? "",
       sequence: message.sequence,

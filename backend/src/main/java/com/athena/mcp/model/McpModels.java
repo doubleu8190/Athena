@@ -29,7 +29,7 @@ import java.util.regex.Pattern;
 import org.springframework.http.HttpStatus;
 
 /**
- * MCP Server 请求/响应 DTO、连接配置校验与秘密合并规则（对齐 Athena_v2 domain/mcp & api/dto/mcp）。
+ * MCP Server 请求/响应 DTO、连接配置校验与秘密合并规则。
  */
 public final class McpModels {
 

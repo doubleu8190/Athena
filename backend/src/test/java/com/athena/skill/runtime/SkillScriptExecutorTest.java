@@ -2,15 +2,18 @@ package com.athena.skill.runtime;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.athena.config.AthenaProperties;
 import com.athena.skill.runtime.SkillScriptExecutor.ScriptExecutionOutcome;
 import com.athena.storage.ObjectStorageService;
+import com.athena.web.DomainException;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
@@ -23,6 +26,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.springframework.http.HttpStatus;
 import com.athena.skill.entity.SkillEntity;
 import com.athena.skill.entity.SkillExecutionEntity;
 import com.athena.skill.entity.SkillVersionEntity;
@@ -97,6 +101,68 @@ class SkillScriptExecutorTest {
         }
         verify(executionMapper).insert(any(SkillExecutionEntity.class));
         verify(executionMapper).updateById(any(SkillExecutionEntity.class));
+    }
+
+    @Test
+    void rejectsInvalidScriptParametersBeforeCreatingExecutionRecord() throws Exception {
+        AthenaProperties props = new AthenaProperties();
+        props.getSkill().setTempRoot(tempDir.toString());
+        ObjectStorageService storage = mock(ObjectStorageService.class);
+        SkillPackageService packageService = new SkillPackageService(storage);
+        SkillExecutionMapper executionMapper = mock(SkillExecutionMapper.class);
+
+        SkillScriptExecutor executor =
+                new SkillScriptExecutor(
+                        props, packageService, storage, executionMapper, Duration.ofMillis(150));
+
+        SkillEntity skill = new SkillEntity();
+        skill.setId("skill_1");
+        SkillVersionEntity version = new SkillVersionEntity();
+        version.setId("ver_1");
+        version.setSkillId("skill_1");
+        version.setObjectKey("skills/skill_1/ver_1.zip");
+        version.setManifest(
+                Map.of(
+                        "scripts",
+                        List.of(
+                                Map.of(
+                                        "path",
+                                        "scripts/hang.py",
+                                        "label",
+                                        "参数校验测试",
+                                        "purpose",
+                                        "测试脚本参数拦截",
+                                        "parameters",
+                                        Map.of(
+                                                "type",
+                                                "object",
+                                                "properties",
+                                                Map.of(
+                                                        "month",
+                                                        Map.of("type", "string", "minLength", 7)),
+                                                "required",
+                                                List.of("month"))))));
+
+        DomainException ex =
+                assertThrows(
+                        DomainException.class,
+                        () ->
+                                executor.executeScript(
+                                        "run_1",
+                                        "sess_1",
+                                        "call_1",
+                                        skill,
+                                        version,
+                                        "scripts/hang.py",
+                                        Map.of("month", 2026),
+                                        List.of()));
+
+        assertEquals(HttpStatus.UNPROCESSABLE_ENTITY, ex.getStatus());
+        assertEquals("tool_arguments_invalid", ex.getCode());
+        verify(executionMapper, never()).insert(any(SkillExecutionEntity.class));
+        try (var stream = Files.list(tempDir)) {
+            assertEquals(0L, stream.count());
+        }
     }
 
     private static byte[] buildSleepZip() throws Exception {

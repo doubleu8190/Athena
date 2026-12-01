@@ -172,8 +172,12 @@ public class BuiltinToolExecutor {
         }
         try {
             int limit = parseBoundedInt(arguments.get("limit"), 50, 1, 100);
-            String afterFileId =
-                    arguments.get("after_file_id") instanceof String s ? s : null;
+            Object rawAfterFileId = arguments.get("after_file_id");
+            if (rawAfterFileId != null && !(rawAfterFileId instanceof String)) {
+                return BuiltinToolOutcome.error(
+                        "session_file_cursor_invalid", "after_file_id 必须是字符串。");
+            }
+            String afterFileId = rawAfterFileId instanceof String s ? s : null;
             SessionFileListResponse page =
                     sessionFileService.list(
                             context.chatSessionId(), context.ownerId(), afterFileId, limit);

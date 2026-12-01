@@ -5,6 +5,7 @@ import com.athena.access.service.AccessPolicyService;
 import com.athena.access.model.ResourceType;
 import com.athena.access.model.VisibilityScope;
 import com.athena.config.JacksonConfig;
+import com.athena.file.service.SessionFileService;
 import com.athena.mcp.model.McpModels;
 import com.athena.mcp.model.McpModels.McpServerConfig;
 import com.athena.mcp.entity.McpServerEntity;
@@ -31,6 +32,7 @@ import com.athena.subagent.model.SubagentModels;
 import com.athena.subagent.service.SubagentService;
 import com.athena.tool.runtime.BuiltinToolExecutor.BuiltinExecutionContext;
 import com.athena.tool.runtime.BuiltinToolExecutor.BuiltinToolOutcome;
+import com.athena.tool.runtime.ToolArgumentsValidator.ValidationResult;
 import com.athena.tool.model.ToolModels;
 import com.athena.tool.model.ToolModels.FormattedToolArgument;
 import com.athena.web.DomainException;
@@ -60,6 +62,174 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
     private static final ObjectMapper JSON_MAPPER = JacksonConfig.sharedJsonMapper();
     private static final Duration DEFAULT_MCP_TIMEOUT = Duration.ofSeconds(30);
 
+    private static final Map<String, Object> SCHEMA_SAVE_USER_MEMORY =
+            Map.of(
+                    "type",
+                    "object",
+                    "properties",
+                    Map.of(
+                            "content",
+                            Map.of(
+                                    "type",
+                                    "string",
+                                    "minLength",
+                                    1,
+                                    "maxLength",
+                                    500,
+                                    "description",
+                                    "偏好内容")),
+                    "required",
+                    List.of("content"),
+                    "additionalProperties",
+                    false);
+
+    private static final Map<String, Object> SCHEMA_LIST_SESSION_FILES =
+            Map.of(
+                    "type",
+                    "object",
+                    "properties",
+                    Map.of(
+                            "limit",
+                            Map.of(
+                                    "type",
+                                    "integer",
+                                    "minimum",
+                                    1,
+                                    "maximum",
+                                    100,
+                                    "description",
+                                    "每页返回文件数量上限（1-100）"),
+                            "after_file_id",
+                            Map.of(
+                                    "type",
+                                    "string",
+                                    "minLength",
+                                    1,
+                                    "description",
+                                    "分页游标文件 ID")),
+                    "additionalProperties",
+                    false);
+
+    private static final Map<String, Object> SCHEMA_READ_SESSION_FILE =
+            Map.of(
+                    "type",
+                    "object",
+                    "properties",
+                    Map.of(
+                            "file_id",
+                            Map.of("type", "string", "minLength", 1, "description", "会话文件 ID"),
+                            "offset",
+                            Map.of(
+                                    "type",
+                                    "integer",
+                                    "minimum",
+                                    0,
+                                    "description",
+                                    "文本读取起始字节偏移量"),
+                            "limit_bytes",
+                            Map.of(
+                                    "type",
+                                    "integer",
+                                    "minimum",
+                                    1,
+                                    "maximum",
+                                    SessionFileService.MAX_TEXT_READ_LIMIT,
+                                    "description",
+                                    "单次读取最大字节数")),
+                    "required",
+                    List.of("file_id"),
+                    "additionalProperties",
+                    false);
+
+    private static final Map<String, Object> SCHEMA_KNOWLEDGE_SEARCH =
+            Map.of(
+                    "type",
+                    "object",
+                    "properties",
+                    Map.of(
+                            "query",
+                            Map.of(
+                                    "type",
+                                    "string",
+                                    "minLength",
+                                    1,
+                                    "description",
+                                    "检索关键词或问题"),
+                            "limit",
+                            Map.of(
+                                    "type",
+                                    "integer",
+                                    "minimum",
+                                    1,
+                                    "maximum",
+                                    8,
+                                    "description",
+                                    "返回命中片段数量上限（1-8）")),
+                    "required",
+                    List.of("query"),
+                    "additionalProperties",
+                    false);
+
+    private static final Map<String, Object> SCHEMA_SKILL_LOAD =
+            Map.of(
+                    "type",
+                    "object",
+                    "properties",
+                    Map.of(
+                            "slug",
+                            Map.of("type", "string", "minLength", 1, "description", "技能 slug")),
+                    "required",
+                    List.of("slug"),
+                    "additionalProperties",
+                    false);
+
+    private static final Map<String, Object> SCHEMA_SKILL_READ_RESOURCE =
+            Map.of(
+                    "type",
+                    "object",
+                    "properties",
+                    Map.of(
+                            "slug",
+                            Map.of("type", "string", "minLength", 1),
+                            "path",
+                            Map.of("type", "string", "minLength", 1)),
+                    "required",
+                    List.of("slug", "path"),
+                    "additionalProperties",
+                    false);
+
+    private static final Map<String, Object> SCHEMA_SKILL_EXECUTE =
+            Map.of(
+                    "type",
+                    "object",
+                    "properties",
+                    Map.of(
+                            "slug",
+                            Map.of("type", "string", "minLength", 1),
+                            "script_path",
+                            Map.of("type", "string", "minLength", 1),
+                            "parameters",
+                            Map.of("type", "object")),
+                    "required",
+                    List.of("slug", "script_path"),
+                    "additionalProperties",
+                    false);
+
+    private static final Map<String, Object> SCHEMA_DISPATCH_SUBAGENTS =
+            Map.of(
+                    "type",
+                    "object",
+                    "properties",
+                    Map.of(
+                            "subagent_slug",
+                            Map.of("type", "string", "minLength", 1),
+                            "task",
+                            Map.of("type", "string", "minLength", 1)),
+                    "required",
+                    List.of("subagent_slug", "task"),
+                    "additionalProperties",
+                    false);
+
     private final BuiltinToolExecutor builtinToolExecutor;
     private final McpServerMapper mcpServerMapper;
     private final McpToolMapper mcpToolMapper;
@@ -73,6 +243,7 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
     private final ToolApprovalFormatter approvalFormatter;
     private final RunMapper runMapper;
     private final SessionMapper sessionMapper;
+    private final ToolArgumentsValidator argumentsValidator;
 
     public AthenaToolExecutionBridge(
             BuiltinToolExecutor builtinToolExecutor,
@@ -100,7 +271,39 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
                 accessPolicyService,
                 approvalFormatter,
                 runMapper,
-                Optional.empty());
+                Optional.empty(),
+                new ToolArgumentsValidator());
+    }
+
+    public AthenaToolExecutionBridge(
+            BuiltinToolExecutor builtinToolExecutor,
+            McpServerMapper mcpServerMapper,
+            McpToolMapper mcpToolMapper,
+            McpService mcpService,
+            McpTransportClient mcpTransportClient,
+            SkillService skillService,
+            SkillScriptExecutor skillScriptExecutor,
+            SubagentService subagentService,
+            SubagentDispatcher subagentDispatcher,
+            AccessPolicyService accessPolicyService,
+            ToolApprovalFormatter approvalFormatter,
+            RunMapper runMapper,
+            Optional<SessionMapper> sessionMapper) {
+        this(
+                builtinToolExecutor,
+                mcpServerMapper,
+                mcpToolMapper,
+                mcpService,
+                mcpTransportClient,
+                skillService,
+                skillScriptExecutor,
+                subagentService,
+                subagentDispatcher,
+                accessPolicyService,
+                approvalFormatter,
+                runMapper,
+                sessionMapper,
+                new ToolArgumentsValidator());
     }
 
     @Autowired
@@ -117,7 +320,8 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
             AccessPolicyService accessPolicyService,
             ToolApprovalFormatter approvalFormatter,
             RunMapper runMapper,
-            Optional<SessionMapper> sessionMapper) {
+            Optional<SessionMapper> sessionMapper,
+            ToolArgumentsValidator argumentsValidator) {
         this.builtinToolExecutor = builtinToolExecutor;
         this.mcpServerMapper = mcpServerMapper;
         this.mcpToolMapper = mcpToolMapper;
@@ -131,6 +335,8 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
         this.approvalFormatter = approvalFormatter;
         this.runMapper = runMapper;
         this.sessionMapper = sessionMapper != null ? sessionMapper.orElse(null) : null;
+        this.argumentsValidator =
+                argumentsValidator != null ? argumentsValidator : new ToolArgumentsValidator();
     }
 
     /**
@@ -149,46 +355,22 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
                 buildFunctionTool(
                         "save_user_memory",
                         "记录用户的长期偏好与工作上下文",
-                        Map.of(
-                                "type",
-                                "object",
-                                "properties",
-                                Map.of(
-                                        "content",
-                                        Map.of("type", "string", "description", "偏好内容")),
-                                "required",
-                                List.of("content"))));
+                        SCHEMA_SAVE_USER_MEMORY));
         tools.add(
                 buildFunctionTool(
                         "list_session_files",
                         "列出当前会话上传的文件清单",
-                        Map.of("type", "object", "properties", Map.of())));
+                        SCHEMA_LIST_SESSION_FILES));
         tools.add(
                 buildFunctionTool(
                         "read_session_file",
                         "读取当前会话中指定文本文件的内容",
-                        Map.of(
-                                "type",
-                                "object",
-                                "properties",
-                                Map.of(
-                                        "file_id",
-                                        Map.of("type", "string", "description", "会话文件 ID")),
-                                "required",
-                                List.of("file_id"))));
+                        SCHEMA_READ_SESSION_FILE));
         tools.add(
                 buildFunctionTool(
                         "knowledge_search",
                         "检索当前会话关联的企业知识库文档片段",
-                        Map.of(
-                                "type",
-                                "object",
-                                "properties",
-                                Map.of(
-                                        "query",
-                                        Map.of("type", "string", "description", "检索关键词或问题")),
-                                "required",
-                                List.of("query"))));
+                        SCHEMA_KNOWLEDGE_SEARCH));
 
         // 2. 实时权限过滤后的启用 MCP 工具
         for (McpToolEntity mcpTool : listReadableEnabledMcpTools(userId)) {
@@ -223,54 +405,20 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
                     }
                 }
             }
-            tools.add(
-                    buildFunctionTool(
-                            "skill_load",
-                            skillHint.toString(),
-                            Map.of(
-                                    "type",
-                                    "object",
-                                    "properties",
-                                    Map.of(
-                                            "slug",
-                                            Map.of("type", "string", "description", "技能 slug")),
-                                    "required",
-                                    List.of("slug"))));
+            tools.add(buildFunctionTool("skill_load", skillHint.toString(), SCHEMA_SKILL_LOAD));
             if (hasPackage) {
                 tools.add(
                         buildFunctionTool(
                                 "skill_read_resource",
                                 "读取技能包内的模板或参考文件",
-                                Map.of(
-                                        "type",
-                                        "object",
-                                        "properties",
-                                        Map.of(
-                                                "slug",
-                                                Map.of("type", "string"),
-                                                "path",
-                                                Map.of("type", "string")),
-                                        "required",
-                                        List.of("slug", "path"))));
+                                SCHEMA_SKILL_READ_RESOURCE));
             }
             if (hasScripts) {
                 tools.add(
                         buildFunctionTool(
                                 "skill_execute",
                                 "执行已启用技能包中声明的 Python 脚本",
-                                Map.of(
-                                        "type",
-                                        "object",
-                                        "properties",
-                                        Map.of(
-                                                "slug",
-                                                Map.of("type", "string"),
-                                                "script_path",
-                                                Map.of("type", "string"),
-                                                "parameters",
-                                                Map.of("type", "object")),
-                                        "required",
-                                        List.of("slug", "script_path"))));
+                                SCHEMA_SKILL_EXECUTE));
             }
         }
 
@@ -292,17 +440,7 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
                         buildFunctionTool(
                                 "dispatch_subagents",
                                 subHint.toString(),
-                                Map.of(
-                                        "type",
-                                        "object",
-                                        "properties",
-                                        Map.of(
-                                                "subagent_slug",
-                                                Map.of("type", "string"),
-                                                "task",
-                                                Map.of("type", "string")),
-                                        "required",
-                                        List.of("subagent_slug", "task"))));
+                                SCHEMA_DISPATCH_SUBAGENTS));
             }
         }
 
@@ -349,15 +487,24 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
     }
 
     /**
+     * 审批拦截前预校验工具参数，非法参数直接返回错误供模型自纠正，避免创建无效审批卡片。
+     */
+    @Override
+    public Optional<ToolExecutionResult> validateToolCallArguments(ToolExecutionContext context) {
+        return Optional.ofNullable(prepareAndValidateCall(context).error());
+    }
+
+    /**
      * 分发执行单次工具调用。
      */
     @Override
     public ToolExecutionResult executeToolCall(ToolExecutionContext context) {
-        if (context == null || context.toolName() == null || context.toolName().isBlank()) {
-            return ToolExecutionResult.error("tool_unavailable", "工具名称无效。");
+        ValidatedCall validated = prepareAndValidateCall(context);
+        if (validated.error() != null) {
+            return validated.error();
         }
-        Map<String, Object> args = parseArguments(context.argumentsJson());
-        String name = context.toolName().trim();
+        String name = validated.normalizedName();
+        Map<String, Object> args = validated.arguments();
 
         // 1. 内置工具分发
         if (isBuiltinCoreTool(name)) {
@@ -387,7 +534,8 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
             return executeSkillReadResource(context.ownerId(), args);
         }
         if ("skill_execute".equals(name) || SkillModels.SKILL_EXECUTE_TOOL_ID.equals(name)) {
-            return executeSkillScript(context, args);
+            return executeSkillScript(
+                    context, validated.resolvedSkill(), validated.resolvedSkillVersion(), args);
         }
 
         // 3. Subagent 委派分发
@@ -396,8 +544,111 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
             return executeSubagentDispatch(context, args);
         }
 
-        // 4. MCP 工具分发（实时复核权限并解密凭据）
-        return executeMcpTool(context.ownerId(), name, args);
+        // 4. MCP 工具分发（复核服务状态并解密凭据）
+        return executeMcpTool(validated.resolvedMcpTool(), args);
+    }
+
+    // =========================================================================
+    // 统一参数校验与工具解析
+    // =========================================================================
+
+    private record ValidatedCall(
+            String normalizedName,
+            Map<String, Object> arguments,
+            McpToolEntity resolvedMcpTool,
+            SkillEntity resolvedSkill,
+            SkillVersionEntity resolvedSkillVersion,
+            ToolExecutionResult error) {
+
+        static ValidatedCall failure(ToolExecutionResult error) {
+            return new ValidatedCall(null, Map.of(), null, null, null, error);
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private ValidatedCall prepareAndValidateCall(ToolExecutionContext context) {
+        if (context == null || context.toolName() == null || context.toolName().isBlank()) {
+            return ValidatedCall.failure(
+                    ToolExecutionResult.error("tool_unavailable", "工具名称无效。"));
+        }
+        String name = context.toolName().trim();
+        Map<String, Object> builtinSchema = resolveBuiltinSchema(name);
+        if (builtinSchema != null) {
+            ValidationResult validation =
+                    argumentsValidator.parseAndValidate(context.argumentsJson(), builtinSchema);
+            if (!validation.valid()) {
+                return ValidatedCall.failure(
+                        ToolExecutionResult.error(
+                                "tool_arguments_invalid", validation.errorMessage()));
+            }
+            if ("skill_execute".equals(name) || SkillModels.SKILL_EXECUTE_TOOL_ID.equals(name)) {
+                SkillEntity skill = resolveVisibleSkill(context.ownerId(), validation.arguments());
+                if (skill == null) {
+                    return ValidatedCall.failure(
+                            ToolExecutionResult.error("skill_not_found", "未找到可用的技能。"));
+                }
+                SkillVersionEntity version =
+                        skillService.getVersionEntity(skill.getCurrentVersionId());
+                if (version == null) {
+                    return ValidatedCall.failure(
+                            ToolExecutionResult.error("skill_not_found", "未找到可用的技能。"));
+                }
+                String rawScriptPath =
+                        validation.arguments().get("script_path") instanceof String s ? s : "";
+                String scriptPath = rawScriptPath.trim();
+                SkillModels.SkillScriptResponse matchedScript =
+                        SkillModels.extractScripts(version.getManifest()).stream()
+                                .filter(s -> scriptPath.equals(s.path()))
+                                .findFirst()
+                                .orElse(null);
+                if (matchedScript == null) {
+                    if (!isValidSkillScriptPath(scriptPath)) {
+                        return ValidatedCall.failure(
+                                ToolExecutionResult.error(
+                                        "skill_script_path_invalid", "技能脚本路径不合法。"));
+                    }
+                    return ValidatedCall.failure(
+                            ToolExecutionResult.error(
+                                    "skill_script_not_found", "未找到已声明的技能脚本。"));
+                }
+                if (matchedScript.parameters() != null && !matchedScript.parameters().isEmpty()) {
+                    Map<String, Object> scriptParams =
+                            validation.arguments().get("parameters") instanceof Map<?, ?> m
+                                    ? (Map<String, Object>) m
+                                    : Map.of();
+                    ValidationResult scriptValidation =
+                            argumentsValidator.validateMap(
+                                    scriptParams, matchedScript.parameters(), "parameters");
+                    if (!scriptValidation.valid()) {
+                        return ValidatedCall.failure(
+                                ToolExecutionResult.error(
+                                        "tool_arguments_invalid",
+                                        scriptValidation.errorMessage()));
+                    }
+                }
+                return new ValidatedCall(
+                        name, validation.arguments(), null, skill, version, null);
+            }
+            return new ValidatedCall(name, validation.arguments(), null, null, null, null);
+        }
+
+        McpToolEntity mcpTool = findReadableEnabledMcpToolByModelName(context.ownerId(), name);
+        if (mcpTool == null) {
+            return ValidatedCall.failure(
+                    ToolExecutionResult.error("tool_unavailable", "MCP 工具不可用或无权访问。"));
+        }
+        Map<String, Object> mcpSchema =
+                mcpTool.getInputSchemaJson() != null
+                        ? mcpTool.getInputSchemaJson()
+                        : Map.of("type", "object");
+        ValidationResult validation =
+                argumentsValidator.parseAndValidate(context.argumentsJson(), mcpSchema);
+        if (!validation.valid()) {
+            return ValidatedCall.failure(
+                    ToolExecutionResult.error(
+                            "tool_arguments_invalid", validation.errorMessage()));
+        }
+        return new ValidatedCall(name, validation.arguments(), mcpTool, null, null, null);
     }
 
     // =========================================================================
@@ -443,17 +694,24 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
 
     @SuppressWarnings("unchecked")
     private ToolExecutionResult executeSkillScript(
-            ToolExecutionContext context, Map<String, Object> args) {
-        SkillEntity skill = resolveVisibleSkill(context.ownerId(), args);
+            ToolExecutionContext context,
+            SkillEntity resolvedSkill,
+            SkillVersionEntity resolvedVersion,
+            Map<String, Object> args) {
+        SkillEntity skill =
+                resolvedSkill != null ? resolvedSkill : resolveVisibleSkill(context.ownerId(), args);
         if (skill == null) {
             return ToolExecutionResult.error("skill_not_found", "未找到可用的技能。");
         }
-        String scriptPath = args.get("script_path") instanceof String s ? s : "";
+        String scriptPath = args.get("script_path") instanceof String s ? s.trim() : "";
         Map<String, Object> params =
                 args.get("parameters") instanceof Map<?, ?> m
                         ? (Map<String, Object>) m
                         : Map.of();
-        SkillVersionEntity version = skillService.getVersionEntity(skill.getCurrentVersionId());
+        SkillVersionEntity version =
+                resolvedVersion != null
+                        ? resolvedVersion
+                        : skillService.getVersionEntity(skill.getCurrentVersionId());
         RunEntity run = context.runId() != null ? runMapper.selectById(context.runId()) : null;
         List<String> inputFiles =
                 run != null && run.getInputFileIds() != null ? run.getInputFileIds() : List.of();
@@ -550,9 +808,7 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
                 });
     }
 
-    private ToolExecutionResult executeMcpTool(
-            String userId, String modelName, Map<String, Object> args) {
-        McpToolEntity tool = findReadableEnabledMcpToolByModelName(userId, modelName);
+    private ToolExecutionResult executeMcpTool(McpToolEntity tool, Map<String, Object> args) {
         if (tool == null) {
             return ToolExecutionResult.error("tool_unavailable", "MCP 工具不可用或无权访问。");
         }
@@ -656,6 +912,52 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
                 .orElse(null);
     }
 
+    private static Map<String, Object> resolveBuiltinSchema(String name) {
+        return switch (name) {
+            case BuiltinToolExecutor.SAVE_USER_MEMORY_TOOL_ID, "save_user_memory" ->
+                    SCHEMA_SAVE_USER_MEMORY;
+            case BuiltinToolExecutor.SESSION_FILE_LIST_TOOL_ID,
+                    "session_file_list",
+                    "list_session_files" ->
+                    SCHEMA_LIST_SESSION_FILES;
+            case BuiltinToolExecutor.SESSION_FILE_READ_TOOL_ID,
+                    "session_file_read",
+                    "read_session_file" ->
+                    SCHEMA_READ_SESSION_FILE;
+            case BuiltinToolExecutor.KNOWLEDGE_SEARCH_TOOL_ID, "knowledge_search" ->
+                    SCHEMA_KNOWLEDGE_SEARCH;
+            case SkillModels.SKILL_LOAD_TOOL_ID, "skill_load" -> SCHEMA_SKILL_LOAD;
+            case SkillModels.SKILL_READ_RESOURCE_TOOL_ID, "skill_read_resource" ->
+                    SCHEMA_SKILL_READ_RESOURCE;
+            case SkillModels.SKILL_EXECUTE_TOOL_ID, "skill_execute" -> SCHEMA_SKILL_EXECUTE;
+            case SubagentModels.DISPATCH_SUBAGENTS_TOOL_ID, "dispatch_subagents" ->
+                    SCHEMA_DISPATCH_SUBAGENTS;
+            default -> null;
+        };
+    }
+
+    private static boolean isValidSkillScriptPath(String path) {
+        if (path == null
+                || path.isEmpty()
+                || path.startsWith("/")
+                || path.contains("\\")
+                || path.contains(":")) {
+            return false;
+        }
+        for (int i = 0; i < path.length(); i++) {
+            if (Character.getType(path.charAt(i)) == Character.CONTROL) {
+                return false;
+            }
+        }
+        String[] parts = path.split("/", -1);
+        for (String part : parts) {
+            if (part.isEmpty() || ".".equals(part) || "..".equals(part)) {
+                return false;
+            }
+        }
+        return path.startsWith("scripts/") && path.endsWith(".py");
+    }
+
     private static String mapBuiltinToolId(String name) {
         return switch (name) {
             case BuiltinToolExecutor.SAVE_USER_MEMORY_TOOL_ID, "save_user_memory" ->
@@ -734,19 +1036,6 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
         fn.put("description", description);
         fn.put("parameters", parameters);
         return Map.of("type", "function", "function", fn);
-    }
-
-    private static Map<String, Object> parseArguments(String argumentsJson) {
-        if (argumentsJson == null || argumentsJson.isBlank()) {
-            return Map.of();
-        }
-        try {
-            Map<String, Object> parsed =
-                    JSON_MAPPER.readValue(argumentsJson, new TypeReference<>() {});
-            return parsed != null ? parsed : Map.of();
-        } catch (Exception e) {
-            return Map.of();
-        }
     }
 
     private static String extractMcpTextOutput(JsonNode resultNode) {

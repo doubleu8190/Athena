@@ -4,6 +4,8 @@ import com.athena.common.Ids;
 import com.athena.config.AthenaProperties;
 import com.athena.config.JacksonConfig;
 import com.athena.storage.ObjectStorageService;
+import com.athena.tool.runtime.ToolArgumentsValidator;
+import com.athena.tool.runtime.ToolArgumentsValidator.ValidationResult;
 import com.athena.web.DomainException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.ByteArrayOutputStream;
@@ -51,6 +53,7 @@ public class SkillScriptExecutor {
     private final ObjectStorageService objectStorageService;
     private final SkillExecutionMapper executionMapper;
     private final Duration executionTimeout;
+    private final ToolArgumentsValidator argumentsValidator = new ToolArgumentsValidator();
 
     @Autowired
     public SkillScriptExecutor(
@@ -169,11 +172,22 @@ public class SkillScriptExecutor {
             throw new DomainException(
                     HttpStatus.UNPROCESSABLE_ENTITY, "skill_script_path_invalid");
         }
-        boolean scriptRegistered =
+        SkillModels.SkillScriptResponse scriptDef =
                 SkillModels.extractScripts(version.getManifest()).stream()
-                        .anyMatch(s -> normalizedScript.equals(s.path()));
-        if (!scriptRegistered) {
-            throw new DomainException(HttpStatus.NOT_FOUND, "skill_script_not_found");
+                        .filter(s -> normalizedScript.equals(s.path()))
+                        .findFirst()
+                        .orElseThrow(
+                                () ->
+                                        new DomainException(
+                                                HttpStatus.NOT_FOUND, "skill_script_not_found"));
+        if (scriptDef.parameters() != null && !scriptDef.parameters().isEmpty()) {
+            ValidationResult validation =
+                    argumentsValidator.validateMap(
+                            parameters, scriptDef.parameters(), "parameters");
+            if (!validation.valid()) {
+                throw new DomainException(
+                        HttpStatus.UNPROCESSABLE_ENTITY, "tool_arguments_invalid");
+            }
         }
         if (version.getObjectKey() == null || version.getObjectKey().isBlank()) {
             throw new DomainException(

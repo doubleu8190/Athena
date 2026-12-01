@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.athena.file.model.FileModels.SessionFileContentResponse;
@@ -130,5 +131,15 @@ class BuiltinToolExecutorTest {
                 withHook.execute("knowledge_search", ctx, Map.of("query", "差旅标准"));
         assertEquals("ok", ok.status());
         assertEquals("knowledge_searched", ok.code());
+    }
+
+    @Test
+    void rejectsNonStringAfterFileIdCursor() {
+        BuiltinExecutionContext ctx = new BuiltinExecutionContext("usr_1", "sess_1");
+        BuiltinToolOutcome outcome =
+                executor.execute("list_session_files", ctx, Map.of("after_file_id", 123));
+        assertEquals("error", outcome.status());
+        assertEquals("session_file_cursor_invalid", outcome.code());
+        verifyNoInteractions(sessionFileService);
     }
 }

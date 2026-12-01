@@ -41,6 +41,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -517,5 +518,163 @@ class RunExecutorTest {
         } finally {
             Thread.interrupted();
         }
+    }
+
+    @Test
+    void preApprovalValidationFailureMarksFailedAndFeedsErrorToLlmWithoutWaitingApproval() {
+        RunEntity run = sampleRun();
+        when(runMapper.selectStatusById("run_1")).thenReturn(RunModels.STATUS_RUNNING);
+        when(runToolCallMapper.selectApprovedCalls("run_1")).thenReturn(List.of());
+        when(conversationMessageMapper.selectList(any())).thenReturn(List.of());
+        when(executionMessageMapper.selectList(any())).thenReturn(List.of());
+        when(runMapper.incrementLlmRequestCountIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any()))
+                .thenReturn(1);
+        when(runMapper.markCompletedIfOwner(
+                        eq("run_1"), eq("wrk_1"), eq(2L), any(), any(), any()))
+                .thenReturn(1);
+
+        when(toolBridge.requiresApproval(run, "crm__create_ticket")).thenReturn(true);
+        when(toolBridge.resolveToolMetadata(run, "crm__create_ticket"))
+                .thenReturn(new ToolExecutionBridge.ToolMetadata("mcp_tool_99", "mcp"));
+        when(toolBridge.validateToolCallArguments(any()))
+                .thenReturn(
+                        Optional.of(
+                                ToolExecutionResult.error(
+                                        "tool_arguments_invalid",
+                                        "工具参数校验失败：缺少必填参数 \"title\"。请修正参数后重试。")));
+
+        StreamResult round1 =
+                new StreamResult(
+                        "",
+                        "",
+                        List.of(
+                                new OpenAiStreamingClient.MergedToolCall(
+                                        "call_bad_1", "crm__create_ticket", "{}")),
+                        "tool_calls",
+                        new UsageInfo(10, 5, 15));
+        StreamResult round2 =
+                new StreamResult(
+                        "因缺少参数 title，请补充工单标题。",
+                        "",
+                        List.of(),
+                        "stop",
+                        new UsageInfo(20, 10, 30));
+        when(llmClient.stream(any(), any(), any(), any(), any())).thenReturn(round1, round2);
+
+        executor.execute(run);
+
+        // 不得进入 pending_approval 或调用实际工具执行
+        verify(runMapper, never()).markWaitingForApprovalIfOwner(any(), any(), anyLong(), any());
+        verify(toolBridge, never()).executeToolCall(any());
+        verify(eventPublisher, never())
+                .publish(eq("run_1"), eq("ses_1"), eq("run_waiting_for_approval"), any());
+
+        ArgumentCaptor<RunToolCallEntity> callCaptor =
+                ArgumentCaptor.forClass(RunToolCallEntity.class);
+        verify(runToolCallMapper).insert(callCaptor.capture());
+        RunToolCallEntity saved = callCaptor.getValue();
+        assertEquals("failed", saved.getStatus());
+        assertEquals("tool_arguments_invalid", saved.getSafeErrorCode());
+        assertTrue(Boolean.TRUE.equals(saved.getRequiresApproval()));
+        assertNotNull(saved.getResultMessageId());
+
+        // 第二轮应收到 role=tool 错误提示消息并正常完成 Run
+        ArgumentCaptor<ChatCompletionRequest> reqCaptor =
+                ArgumentCaptor.forClass(ChatCompletionRequest.class);
+        verify(llmClient, org.mockito.Mockito.times(2))
+                .stream(any(), reqCaptor.capture(), any(), any(), any());
+        ChatCompletionRequest secondReq = reqCaptor.getAllValues().get(1);
+        assertTrue(
+                secondReq.messages().stream()
+                        .anyMatch(
+                                m ->
+                                        "tool".equals(m.role())
+                                                && "call_bad_1".equals(m.toolCallId())
+                                                && m.content().toString().contains("缺少必填参数 \"title\"")));
+        verify(eventPublisher).publish(eq("run_1"), eq("ses_1"), eq("run_completed"), any());
+    }
+
+    @Test
+    void mixedApprovalRoundFailsInvalidToolAndPausesValidToolForApproval() {
+        RunEntity run = sampleRun();
+        when(runMapper.selectStatusById("run_1")).thenReturn(RunModels.STATUS_RUNNING);
+        when(runToolCallMapper.selectApprovedCalls("run_1")).thenReturn(List.of());
+        when(conversationMessageMapper.selectList(any())).thenReturn(List.of());
+        when(executionMessageMapper.selectList(any())).thenReturn(List.of());
+        when(runMapper.incrementLlmRequestCountIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any()))
+                .thenReturn(1);
+        when(runMapper.markWaitingForApprovalIfOwner(
+                        eq("run_1"), eq("wrk_1"), eq(2L), any()))
+                .thenReturn(1);
+
+        when(toolBridge.requiresApproval(run, "crm__create_ticket")).thenReturn(true);
+        when(toolBridge.resolveToolMetadata(run, "crm__create_ticket"))
+                .thenReturn(new ToolExecutionBridge.ToolMetadata("mcp_tool_99", "mcp"));
+        when(toolBridge.validateToolCallArguments(
+                        eq(
+                                new ToolExecutionContext(
+                                        "run_1",
+                                        "ses_1",
+                                        "usr_1",
+                                        "tc_bad",
+                                        "crm__create_ticket",
+                                        "{}"))))
+                .thenReturn(
+                        Optional.of(
+                                ToolExecutionResult.error(
+                                        "tool_arguments_invalid", "缺少必填参数 \"title\"")));
+        when(toolBridge.validateToolCallArguments(
+                        eq(
+                                new ToolExecutionContext(
+                                        "run_1",
+                                        "ses_1",
+                                        "usr_1",
+                                        "tc_good",
+                                        "crm__create_ticket",
+                                        "{\"title\":\"网络故障\"}"))))
+                .thenReturn(Optional.empty());
+
+        when(llmClient.stream(any(), any(), any(), any(), any()))
+                .thenReturn(
+                        new StreamResult(
+                                "",
+                                "",
+                                List.of(
+                                        new OpenAiStreamingClient.MergedToolCall(
+                                                "tc_bad", "crm__create_ticket", "{}"),
+                                        new OpenAiStreamingClient.MergedToolCall(
+                                                "tc_good",
+                                                "crm__create_ticket",
+                                                "{\"title\":\"网络故障\"}")),
+                                "tool_calls",
+                                new UsageInfo(10, 5, 15)));
+
+        executor.execute(run);
+
+        ArgumentCaptor<RunToolCallEntity> callCaptor =
+                ArgumentCaptor.forClass(RunToolCallEntity.class);
+        verify(runToolCallMapper, org.mockito.Mockito.times(2)).insert(callCaptor.capture());
+        List<RunToolCallEntity> savedCalls = callCaptor.getAllValues();
+        assertEquals("tc_bad", savedCalls.get(0).getToolCallId());
+        assertEquals("failed", savedCalls.get(0).getStatus());
+        assertEquals("tool_arguments_invalid", savedCalls.get(0).getSafeErrorCode());
+
+        assertEquals("tc_good", savedCalls.get(1).getToolCallId());
+        assertEquals("pending_approval", savedCalls.get(1).getStatus());
+
+        // 验证为失败的 tc_bad 写入了 role=tool 消息
+        ArgumentCaptor<ExecutionMessageEntity> msgCaptor =
+                ArgumentCaptor.forClass(ExecutionMessageEntity.class);
+        verify(executionMessageMapper, org.mockito.Mockito.times(2)).insert(msgCaptor.capture());
+        assertTrue(
+                msgCaptor.getAllValues().stream()
+                        .anyMatch(
+                                m ->
+                                        "tool".equals(m.getRole())
+                                                && "tc_bad".equals(m.getToolCallId())));
+
+        verify(runMapper).markWaitingForApprovalIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any());
+        verify(eventPublisher)
+                .publish(eq("run_1"), eq("ses_1"), eq("run_waiting_for_approval"), any());
     }
 }

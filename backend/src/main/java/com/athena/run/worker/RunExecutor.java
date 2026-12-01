@@ -36,6 +36,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -537,6 +538,9 @@ public class RunExecutor {
             boolean needsApproval = toolBridge.requiresApproval(run, tc.name());
             ToolExecutionBridge.ToolMetadata metadata =
                     toolBridge.resolveToolMetadata(run, tc.name());
+            ToolExecutionContext toolCtx =
+                    new ToolExecutionContext(
+                            runId, sessionId, run.getOwnerId(), tc.id(), tc.name(), tc.arguments());
             RunToolCallEntity entity = new RunToolCallEntity();
             entity.setId(Ids.newId("rtcall"));
             entity.setRunId(runId);
@@ -555,6 +559,33 @@ public class RunExecutor {
             entity.setRound((long) round);
 
             if (needsApproval) {
+                Optional<ToolExecutionResult> validationFailure =
+                        toolBridge.validateToolCallArguments(toolCtx);
+                if (validationFailure != null && validationFailure.isPresent()) {
+                    // 参数非法的审批工具直接标记 failed 并回传错误给模型重试，避免触发无效人工审批卡
+                    ToolExecutionResult failure = validationFailure.get();
+                    Instant failedAt = clock.instant();
+                    String resultMsgId =
+                            insertToolResultExecutionMessage(
+                                    runId,
+                                    sessionId,
+                                    nextExecSeq++,
+                                    tc.id(),
+                                    failure.outputText(),
+                                    failedAt);
+                    entity.setStartedAt(failedAt);
+                    entity.setFinishedAt(failedAt);
+                    entity.setResultMessageId(resultMsgId);
+                    entity.setStatus("failed");
+                    entity.setSafeErrorCode(failure.errorCode());
+                    entity.setOutcome(failure.outcome());
+                    runToolCallMapper.insert(entity);
+                    messages.add(
+                            ChatMessage.ofToolResult(
+                                    tc.id(),
+                                    failure.outputText() != null ? failure.outputText() : ""));
+                    continue;
+                }
                 // 需要审批的工具调用此时先落库为 pending_approval 状态，等待人工审批后再执行
                 entity.setStatus("pending_approval");
                 entity.setRequestedAt(now);
@@ -567,36 +598,17 @@ public class RunExecutor {
             entity.setStartedAt(clock.instant());
             runToolCallMapper.insert(entity);
 
-            ToolExecutionResult toolRes =
-                    toolBridge.executeToolCall(
-                            new ToolExecutionContext(
-                                    runId,
-                                    sessionId,
-                                    run.getOwnerId(),
-                                    tc.id(),
-                                    tc.name(),
-                                    tc.arguments()));
+            ToolExecutionResult toolRes = toolBridge.executeToolCall(toolCtx);
 
             Instant finishedAt = clock.instant();
-            String resultMsgId = Ids.newId("emsg");
-            ExecutionMessageEntity toolExecMsg = new ExecutionMessageEntity();
-            toolExecMsg.setId(resultMsgId);
-            toolExecMsg.setSessionId(sessionId);
-            toolExecMsg.setRunId(runId);
-            toolExecMsg.setThreadId(runId);
-            toolExecMsg.setSequence(nextExecSeq++);
-            toolExecMsg.setRole("tool");
-            toolExecMsg.setToolCallId(tc.id());
-            toolExecMsg.setParts(
-                    List.of(
-                            Map.of(
-                                    "type",
-                                    "text",
-                                    "text",
-                                    toolRes.outputText() != null ? toolRes.outputText() : "")));
-            toolExecMsg.setCreatedAt(finishedAt);
-            toolExecMsg.setMetadata(Map.of());
-            executionMessageMapper.insert(toolExecMsg);
+            String resultMsgId =
+                    insertToolResultExecutionMessage(
+                            runId,
+                            sessionId,
+                            nextExecSeq++,
+                            tc.id(),
+                            toolRes.outputText(),
+                            finishedAt);
 
             entity.setResultMessageId(resultMsgId);
             entity.setFinishedAt(finishedAt);
@@ -650,25 +662,14 @@ public class RunExecutor {
                                     entity.getModelName(),
                                     argumentsJson));
             Instant finishedAt = clock.instant();
-            String resultMsgId = Ids.newId("emsg");
-            ExecutionMessageEntity toolExecMsg = new ExecutionMessageEntity();
-            toolExecMsg.setId(resultMsgId);
-            toolExecMsg.setSessionId(run.getSessionId());
-            toolExecMsg.setRunId(run.getId());
-            toolExecMsg.setThreadId(run.getId());
-            toolExecMsg.setSequence(nextExecSeq++);
-            toolExecMsg.setRole("tool");
-            toolExecMsg.setToolCallId(entity.getToolCallId());
-            toolExecMsg.setParts(
-                    List.of(
-                            Map.of(
-                                    "type",
-                                    "text",
-                                    "text",
-                                    toolRes.outputText() != null ? toolRes.outputText() : "")));
-            toolExecMsg.setCreatedAt(finishedAt);
-            toolExecMsg.setMetadata(Map.of());
-            executionMessageMapper.insert(toolExecMsg);
+            String resultMsgId =
+                    insertToolResultExecutionMessage(
+                            run.getId(),
+                            run.getSessionId(),
+                            nextExecSeq++,
+                            entity.getToolCallId(),
+                            toolRes.outputText(),
+                            finishedAt);
 
             entity.setResultMessageId(resultMsgId);
             entity.setFinishedAt(finishedAt);
@@ -677,6 +678,35 @@ public class RunExecutor {
             entity.setOutcome(toolRes.outcome());
             runToolCallMapper.updateById(entity);
         }
+    }
+
+    private String insertToolResultExecutionMessage(
+            String runId,
+            String sessionId,
+            long sequence,
+            String toolCallId,
+            String outputText,
+            Instant createdAt) {
+        String resultMsgId = Ids.newId("emsg");
+        ExecutionMessageEntity toolExecMsg = new ExecutionMessageEntity();
+        toolExecMsg.setId(resultMsgId);
+        toolExecMsg.setSessionId(sessionId);
+        toolExecMsg.setRunId(runId);
+        toolExecMsg.setThreadId(runId);
+        toolExecMsg.setSequence(sequence);
+        toolExecMsg.setRole("tool");
+        toolExecMsg.setToolCallId(toolCallId);
+        toolExecMsg.setParts(
+                List.of(
+                        Map.of(
+                                "type",
+                                "text",
+                                "text",
+                                outputText != null ? outputText : "")));
+        toolExecMsg.setCreatedAt(createdAt);
+        toolExecMsg.setMetadata(Map.of());
+        executionMessageMapper.insert(toolExecMsg);
+        return resultMsgId;
     }
 
     private void completeRunWithAnswer(

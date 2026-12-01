@@ -2,6 +2,7 @@ package com.athena.run.worker;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import com.athena.run.entity.RunEntity;
 
 /**
@@ -66,6 +67,13 @@ public interface ToolExecutionBridge {
      */
     default boolean requiresApproval(RunEntity run, String toolName) {
         return false;
+    }
+
+    /**
+     * 校验单次工具调用的参数是否合法（用于审批拦截前置检查；返回 Optional.empty() 表示通过，否则返回可直接回传模型的失败结果）。
+     */
+    default Optional<ToolExecutionResult> validateToolCallArguments(ToolExecutionContext context) {
+        return Optional.empty();
     }
 
     /**

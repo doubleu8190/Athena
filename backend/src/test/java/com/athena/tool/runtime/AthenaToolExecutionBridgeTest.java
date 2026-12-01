@@ -23,13 +23,13 @@ import com.athena.mcp.mapper.McpToolMapper;
 import com.athena.mcp.client.McpTransportClient;
 import com.athena.run.entity.RunEntity;
 import com.athena.run.mapper.RunMapper;
+import com.athena.run.worker.ToolExecutionBridge.ToolCallInspection;
 import com.athena.run.worker.ToolExecutionBridge.ToolExecutionContext;
 import com.athena.run.worker.ToolExecutionBridge.ToolExecutionResult;
 import com.athena.skill.entity.SkillEntity;
 import com.athena.skill.runtime.SkillScriptExecutor;
 import com.athena.skill.service.SkillService;
 import com.athena.skill.entity.SkillVersionEntity;
-import com.athena.subagent.runtime.SubagentDispatcher;
 import com.athena.subagent.entity.SubagentEntity;
 import com.athena.subagent.service.SubagentService;
 import com.athena.tool.runtime.BuiltinToolExecutor.BuiltinToolOutcome;
@@ -51,7 +51,6 @@ class AthenaToolExecutionBridgeTest {
     private SkillService skillService;
     private SkillScriptExecutor skillScriptExecutor;
     private SubagentService subagentService;
-    private SubagentDispatcher subagentDispatcher;
     private AccessPolicyService accessPolicyService;
     private ToolApprovalFormatter approvalFormatter;
     private RunMapper runMapper;
@@ -67,7 +66,6 @@ class AthenaToolExecutionBridgeTest {
         skillService = mock(SkillService.class);
         skillScriptExecutor = mock(SkillScriptExecutor.class);
         subagentService = mock(SubagentService.class);
-        subagentDispatcher = mock(SubagentDispatcher.class);
         accessPolicyService = mock(AccessPolicyService.class);
         approvalFormatter = new ToolApprovalFormatter();
         runMapper = mock(RunMapper.class);
@@ -82,10 +80,11 @@ class AthenaToolExecutionBridgeTest {
                         skillService,
                         skillScriptExecutor,
                         subagentService,
-                        subagentDispatcher,
                         accessPolicyService,
                         approvalFormatter,
-                        runMapper);
+                        runMapper,
+                        Optional.empty(),
+                        new ToolArgumentsValidator());
     }
 
     @Test
@@ -144,18 +143,35 @@ class AthenaToolExecutionBridgeTest {
         assertTrue(names.contains("skill_load"));
         assertTrue(names.contains("dispatch_subagents"));
 
-        assertFalse(bridge.requiresApproval(run, "save_user_memory"));
-        assertTrue(bridge.requiresApproval(run, "crm__query_customer"));
+        ToolCallInspection builtinIns =
+                bridge.inspectToolCall(
+                        run,
+                        new ToolExecutionContext(
+                                "run_1",
+                                "sess_1",
+                                "usr_1",
+                                "c_meta_b",
+                                "save_user_memory",
+                                "{\"content\":\"偏好简洁回复\"}"));
+        assertFalse(builtinIns.requiresApproval());
+        assertTrue(builtinIns.isValid());
+        assertEquals("builtin_save_user_memory", builtinIns.toolId());
+        assertEquals("builtin", builtinIns.toolKind());
 
-        com.athena.run.worker.ToolExecutionBridge.ToolMetadata builtinMeta =
-                bridge.resolveToolMetadata(run, "save_user_memory");
-        assertEquals("builtin_save_user_memory", builtinMeta.toolId());
-        assertEquals("builtin", builtinMeta.toolKind());
-
-        com.athena.run.worker.ToolExecutionBridge.ToolMetadata mcpMeta =
-                bridge.resolveToolMetadata(run, "crm__query_customer");
-        assertEquals("tool_1", mcpMeta.toolId());
-        assertEquals("mcp", mcpMeta.toolKind());
+        ToolCallInspection mcpIns =
+                bridge.inspectToolCall(
+                        run,
+                        new ToolExecutionContext(
+                                "run_1",
+                                "sess_1",
+                                "usr_1",
+                                "c_meta_m",
+                                "crm__query_customer",
+                                "{}"));
+        assertTrue(mcpIns.requiresApproval());
+        assertTrue(mcpIns.isValid());
+        assertEquals("tool_1", mcpIns.toolId());
+        assertEquals("mcp", mcpIns.toolKind());
     }
 
     @Test
@@ -358,8 +374,9 @@ class AthenaToolExecutionBridgeTest {
         when(mcpToolMapper.selectList(any())).thenReturn(List.of(mcpTool));
 
         // 审批前置校验拦截缺少必填参数
-        Optional<ToolExecutionResult> missingRes =
-                bridge.validateToolCallArguments(
+        ToolCallInspection missingIns =
+                bridge.inspectToolCall(
+                        null,
                         new ToolExecutionContext(
                                 "run_1",
                                 "sess_1",
@@ -367,9 +384,9 @@ class AthenaToolExecutionBridgeTest {
                                 "call_m1",
                                 "hroa__submit_leave",
                                 "{\"leave_type\":\"annual\"}"));
-        assertTrue(missingRes.isPresent());
-        assertEquals("tool_arguments_invalid", missingRes.get().errorCode());
-        assertTrue(missingRes.get().outputText().contains("days"));
+        assertFalse(missingIns.isValid());
+        assertEquals("tool_arguments_invalid", missingIns.validationError().errorCode());
+        assertTrue(missingIns.validationError().outputText().contains("days"));
 
         // 枚举非法 / 整数接收浮点 / 未声明额外参数 -> 拦截且不调用远端 MCP
         ToolExecutionResult invalidEnum =
@@ -388,7 +405,8 @@ class AthenaToolExecutionBridgeTest {
         // 合法参数（含 anyOf null）通过审批预校验并成功调用远端 MCP
         String validArgs = "{\"employee_no\":null,\"leave_type\":\"annual\",\"days\":2}";
         assertTrue(
-                bridge.validateToolCallArguments(
+                bridge.inspectToolCall(
+                                null,
                                 new ToolExecutionContext(
                                         "run_1",
                                         "sess_1",
@@ -396,7 +414,7 @@ class AthenaToolExecutionBridgeTest {
                                         "call_m3",
                                         "hroa__submit_leave",
                                         validArgs))
-                        .isEmpty());
+                        .isValid());
         when(mcpService.decryptServerSecrets(srv)).thenReturn(Map.of());
         when(mcpTransportClient.callTool(any(), any(), eq("submit_leave"), any(), any()))
                 .thenReturn(
@@ -587,10 +605,10 @@ class AthenaToolExecutionBridgeTest {
                         "c_s2",
                         "skill_execute",
                         "{\"slug\":\"payroll-calc\",\"script_path\":\"scripts/calc.py\",\"parameters\":{\"month\":\"invalid\"}}");
-        Optional<ToolExecutionResult> preCheckErr = bridge.validateToolCallArguments(badInnerCtx);
-        assertTrue(preCheckErr.isPresent());
-        assertEquals("tool_arguments_invalid", preCheckErr.get().errorCode());
-        assertTrue(preCheckErr.get().outputText().contains("parameters.month"));
+        ToolCallInspection preCheckErr = bridge.inspectToolCall(null, badInnerCtx);
+        assertFalse(preCheckErr.isValid());
+        assertEquals("tool_arguments_invalid", preCheckErr.validationError().errorCode());
+        assertTrue(preCheckErr.validationError().outputText().contains("parameters.month"));
 
         ToolExecutionResult execErr = bridge.executeToolCall(badInnerCtx);
         assertFalse(execErr.success());
@@ -606,9 +624,9 @@ class AthenaToolExecutionBridgeTest {
                         "c_s3",
                         "skill_execute",
                         "{\"slug\":\"payroll-calc\",\"script_path\":\"scripts/calc.py\",\"parameters\":{\"month\":\"2026-11\"}}");
-        assertTrue(bridge.validateToolCallArguments(validSkillCtx).isEmpty());
+        assertTrue(bridge.inspectToolCall(null, validSkillCtx).isValid());
 
-        // dispatch_subagents 缺少 task 或类型错误 -> 拦截且不调用 subagentDispatcher
+        // dispatch_subagents 缺少 task 或类型错误 -> 参数校验拦截；合法参数校验放行，但直接同步执行返回异步调度提示
         ToolExecutionResult badDispatch =
                 bridge.executeToolCall(
                         new ToolExecutionContext(
@@ -620,6 +638,126 @@ class AthenaToolExecutionBridgeTest {
                                 "{\"subagent_slug\":123}"));
         assertFalse(badDispatch.success());
         assertEquals("tool_arguments_invalid", badDispatch.errorCode());
-        verifyNoInteractions(subagentDispatcher);
+
+        ToolExecutionContext validDispatchCtx =
+                new ToolExecutionContext(
+                        "run_1",
+                        "sess_1",
+                        "usr_1",
+                        "c_d2",
+                        "dispatch_subagents",
+                        "{\"subagent_slug\":\"analyst\",\"task\":\"分析任务\"}");
+        assertTrue(bridge.inspectToolCall(null, validDispatchCtx).isValid());
+        ToolExecutionResult directDispatchRes = bridge.executeToolCall(validDispatchCtx);
+        assertFalse(directDispatchRes.success());
+        assertEquals("subagent_async_dispatch_required", directDispatchRes.errorCode());
+    }
+
+    @Test
+    void subagentRunFiltersListToolsAndBlocksUnauthorizedCalls() {
+        RunEntity subRun = new RunEntity();
+        subRun.setId("sub_run_1");
+        subRun.setOwnerId("usr_1");
+        subRun.setDepth(1);
+        subRun.setToolSnapshot(
+                Map.of("allowed_tool_ids", List.of("builtin_knowledge_search", "mcp_tool_allowed")));
+
+        McpServerEntity srv = new McpServerEntity();
+        srv.setId("srv_1");
+        srv.setVisibilityScope("company");
+        srv.setEnabled(true);
+        when(mcpServerMapper.selectList(any())).thenReturn(List.of(srv));
+        when(accessPolicyService.filterReadableTargets(
+                        eq("usr_1"), eq(ResourceType.MCP_SERVER), any()))
+                .thenReturn(
+                        List.of(
+                                new ResourceAccessTarget(
+                                        ResourceType.MCP_SERVER,
+                                        "srv_1",
+                                        VisibilityScope.COMPANY,
+                                        null,
+                                        null)));
+
+        McpToolEntity allowedMcp = new McpToolEntity();
+        allowedMcp.setId("mcp_tool_allowed");
+        allowedMcp.setServerId("srv_1");
+        allowedMcp.setModelName("crm__search");
+        allowedMcp.setDescription("搜索客户");
+        allowedMcp.setInputSchemaJson(Map.of("type", "object", "properties", Map.of()));
+
+        McpToolEntity forbiddenMcp = new McpToolEntity();
+        forbiddenMcp.setId("mcp_tool_forbidden");
+        forbiddenMcp.setServerId("srv_1");
+        forbiddenMcp.setModelName("crm__delete");
+        forbiddenMcp.setDescription("删除客户");
+        forbiddenMcp.setInputSchemaJson(Map.of("type", "object", "properties", Map.of()));
+
+        when(mcpToolMapper.selectList(any())).thenReturn(List.of(allowedMcp, forbiddenMcp));
+        when(skillService.listEnabledSkillsForUser("usr_1")).thenReturn(List.of());
+        when(runMapper.selectById("sub_run_1")).thenReturn(subRun);
+
+        List<Map<String, Object>> tools = bridge.listToolsForRun(subRun);
+        List<String> names =
+                tools.stream()
+                        .map(t -> (String) ((Map<?, ?>) t.get("function")).get("name"))
+                        .toList();
+        assertEquals(List.of("knowledge_search", "crm__search"), names);
+
+        // 禁止嵌套委派
+        ToolExecutionContext nestedCtx =
+                new ToolExecutionContext(
+                        "sub_run_1",
+                        "sess_1",
+                        "usr_1",
+                        "c_nested",
+                        "dispatch_subagents",
+                        "{\"subagent_slug\":\"analyst\",\"task\":\"嵌套\"}");
+        assertEquals(
+                "subagent_tool_forbidden",
+                bridge.inspectToolCall(subRun, nestedCtx).validationError().errorCode());
+        assertEquals("subagent_tool_forbidden", bridge.executeToolCall(nestedCtx).errorCode());
+
+        // 禁止未授权内置工具
+        ToolExecutionContext unauthorizedBuiltin =
+                new ToolExecutionContext(
+                        "sub_run_1",
+                        "sess_1",
+                        "usr_1",
+                        "c_mem",
+                        "save_user_memory",
+                        "{\"content\":\"secret\"}");
+        assertEquals(
+                "subagent_tool_forbidden",
+                bridge.inspectToolCall(subRun, unauthorizedBuiltin).validationError().errorCode());
+        assertEquals(
+                "subagent_tool_forbidden",
+                bridge.executeToolCall(unauthorizedBuiltin).errorCode());
+
+        // 禁止未授权 MCP 工具
+        ToolExecutionContext unauthorizedMcp =
+                new ToolExecutionContext(
+                        "sub_run_1", "sess_1", "usr_1", "c_del", "crm__delete", "{}");
+        assertEquals(
+                "subagent_tool_forbidden",
+                bridge.inspectToolCall(subRun, unauthorizedMcp).validationError().errorCode());
+
+        // 授权的内置与 MCP 工具校验放行
+        assertTrue(
+                bridge.inspectToolCall(
+                                subRun,
+                                new ToolExecutionContext(
+                                        "sub_run_1",
+                                        "sess_1",
+                                        "usr_1",
+                                        "c_kb",
+                                        "knowledge_search",
+                                        "{\"query\":\"规范\"}"))
+                        .isValid());
+        assertTrue(
+                bridge.inspectToolCall(
+                                subRun,
+                                new ToolExecutionContext(
+                                        "sub_run_1", "sess_1", "usr_1", "c_crm", "crm__search", "{}"))
+                        .isValid());
     }
 }

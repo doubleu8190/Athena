@@ -1,0 +1,113 @@
+package com.athena.message.service;
+
+import com.athena.common.Ids;
+import com.athena.message.entity.ExecutionMessageEntity;
+import com.athena.message.mapper.ExecutionMessageMapper;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionTemplate;
+
+/**
+ * 原子化分配 execution_messages.sequence 并落库的共享组件，防止主/子 Run 并发写入冲突。
+ */
+@Component
+public class ExecutionMessageWriter {
+
+    private final ExecutionMessageMapper executionMessageMapper;
+    private final TransactionTemplate transactionTemplate;
+
+    @Autowired
+    public ExecutionMessageWriter(
+            ExecutionMessageMapper executionMessageMapper,
+            TransactionTemplate transactionTemplate) {
+        this.executionMessageMapper =
+                Objects.requireNonNull(
+                        executionMessageMapper, "executionMessageMapper must not be null");
+        this.transactionTemplate =
+                Objects.requireNonNull(
+                        transactionTemplate, "transactionTemplate must not be null");
+    }
+
+    /**
+     * 在事务级咨询锁下为会话分配唯一递增的 execution_messages.sequence 并落库。
+     */
+    public String writeParts(
+            String id,
+            String sessionId,
+            String runId,
+            String role,
+            List<Object> parts,
+            String toolCallId,
+            String sourceMessageId,
+            Instant now) {
+        String msgId = id != null ? id : Ids.newId("emsg");
+        ExecutionMessageEntity entity = new ExecutionMessageEntity();
+        entity.setId(msgId);
+        entity.setSessionId(sessionId);
+        entity.setRunId(runId);
+        entity.setThreadId(runId);
+        entity.setRole(role);
+        entity.setParts(parts != null ? parts : List.of());
+        entity.setToolCallId(toolCallId);
+        entity.setSourceMessageId(sourceMessageId);
+        entity.setCreatedAt(now != null ? now : Instant.now());
+        entity.setMetadata(Map.of());
+        insertAtomically(entity);
+        return msgId;
+    }
+
+    public String writeText(
+            String sessionId, String runId, String role, String text, Instant now) {
+        return writeParts(
+                null,
+                sessionId,
+                runId,
+                role,
+                List.of(Map.of("type", "text", "text", text != null ? text : "")),
+                null,
+                null,
+                now);
+    }
+
+    public String writeToolResult(
+            String id,
+            String sessionId,
+            String runId,
+            String toolCallId,
+            String outputText,
+            Instant now) {
+        return writeParts(
+                id,
+                sessionId,
+                runId,
+                "tool",
+                List.of(Map.of("type", "text", "text", outputText != null ? outputText : "")),
+                toolCallId,
+                null,
+                now);
+    }
+
+    private void insertAtomically(ExecutionMessageEntity entity) {
+        if (entity == null) {
+            return;
+        }
+        transactionTemplate.executeWithoutResult(status -> insertInternal(entity));
+    }
+
+    private void insertInternal(ExecutionMessageEntity entity) {
+        if (entity.getSessionId() != null) {
+            executionMessageMapper.advisoryLockSessionExecutionSequence(
+                    "exec_seq:" + entity.getSessionId());
+            long nextSeq =
+                    executionMessageMapper.selectMaxSequenceBySessionId(entity.getSessionId()) + 1L;
+            entity.setSequence(nextSeq);
+        } else if (entity.getSequence() == null) {
+            entity.setSequence(1L);
+        }
+        executionMessageMapper.insert(entity);
+    }
+}

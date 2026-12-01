@@ -9,6 +9,7 @@ import org.apache.ibatis.annotations.ResultMap;
 import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
 import com.athena.run.entity.RunEntity;
+import com.athena.run.model.RunModels;
 
 @Mapper
 public interface RunMapper extends BaseMapper<RunEntity> {
@@ -81,7 +82,11 @@ public interface RunMapper extends BaseMapper<RunEntity> {
                     + "worker_id = #{workerId}, "
                     + "lease_expires_at = #{leaseExpiresAt}, "
                     + "execution_started_at = #{now}, "
-                    + "execution_deadline_at = #{executionDeadlineAt}, "
+                    + "execution_deadline_at = CASE "
+                    + "    WHEN timeout_seconds IS NOT NULL AND timeout_seconds > 0 "
+                    + "    THEN CAST(#{now} AS timestamptz) + make_interval(secs => timeout_seconds) "
+                    + "    ELSE CAST(#{executionDeadlineAt} AS timestamptz) "
+                    + "END, "
                     + "first_started_at = COALESCE(first_started_at, #{now}), "
                     + "updated_at = #{now} "
                     + "WHERE id = ("
@@ -115,22 +120,24 @@ public interface RunMapper extends BaseMapper<RunEntity> {
             @Param("leaseExpiresAt") Instant leaseExpiresAt);
 
     /**
-     * 回收已过期租约的 cancelling Run 为 cancelled 终态。
+     * 回收已过期租约的 cancelling Run 为 cancelled 终态并返回受影响行。
      */
-    @Update(
+    @Select(
             "UPDATE runs SET "
                     + "status = 'cancelled', "
                     + "worker_id = NULL, "
                     + "lease_expires_at = NULL, "
                     + "finished_at = #{now}, "
                     + "updated_at = #{now} "
-                    + "WHERE status = 'cancelling' AND lease_expires_at IS NOT NULL AND lease_expires_at < #{now}")
-    int reclaimExpiredCancellingRuns(@Param("now") Instant now);
+                    + "WHERE status = 'cancelling' AND lease_expires_at IS NOT NULL AND lease_expires_at < #{now} "
+                    + "RETURNING *")
+    @ResultMap("mybatis-plus_RunEntity")
+    List<RunEntity> reclaimExpiredCancellingRuns(@Param("now") Instant now);
 
     /**
-     * 回收超过总执行截止时间的 running Run 为 failed 终态。
+     * 回收超过总执行截止时间的 running Run 为 failed 终态并返回受影响行。
      */
-    @Update(
+    @Select(
             "UPDATE runs SET "
                     + "status = 'failed', "
                     + "safe_error_code = 'run_execution_timeout', "
@@ -139,8 +146,10 @@ public interface RunMapper extends BaseMapper<RunEntity> {
                     + "finished_at = #{now}, "
                     + "updated_at = #{now} "
                     + "WHERE status = 'running' AND lease_expires_at IS NOT NULL AND lease_expires_at < #{now} "
-                    + "AND execution_deadline_at IS NOT NULL AND execution_deadline_at <= #{now}")
-    int failDeadlineExceededRuns(@Param("now") Instant now);
+                    + "AND execution_deadline_at IS NOT NULL AND execution_deadline_at <= #{now} "
+                    + "RETURNING *")
+    @ResultMap("mybatis-plus_RunEntity")
+    List<RunEntity> failDeadlineExceededRuns(@Param("now") Instant now);
 
     /**
      * 回收租约过期但未超总执行截止时间的 running Run 重新入队。
@@ -171,16 +180,38 @@ public interface RunMapper extends BaseMapper<RunEntity> {
     String selectStatusById(@Param("runId") String runId);
 
     /**
-     * 仅在仍持有当前租约（worker_id + execution_epoch）且处于 running 状态时递增 LLM 请求计数。
+     * 仅在仍持有当前租约（worker_id + execution_epoch）、处于 running 状态且未达单 Run 最大 LLM 请求次数上限时递增 LLM 请求计数。
      */
     @Update(
             "UPDATE runs SET llm_request_count = llm_request_count + 1, updated_at = #{now} "
                     + "WHERE id = #{runId} AND worker_id = #{workerId} "
-                    + "AND execution_epoch = #{executionEpoch} AND status = 'running'")
+                    + "AND execution_epoch = #{executionEpoch} AND status = 'running' "
+                    + "AND llm_request_count < LEAST(COALESCE(CASE WHEN max_llm_requests > 0 THEN max_llm_requests END, "
+                    + RunModels.MAX_LLM_REQUESTS_PER_RUN
+                    + "), "
+                    + RunModels.MAX_LLM_REQUESTS_PER_RUN
+                    + ")")
     int incrementLlmRequestCountIfOwner(
             @Param("runId") String runId,
             @Param("workerId") String workerId,
             @Param("executionEpoch") long executionEpoch,
+            @Param("now") Instant now);
+
+    /**
+     * 仅在仍持有当前租约（worker_id + execution_epoch）且处于执行/取消中状态时持久化累计 Token 用量。
+     */
+    @Update(
+            "UPDATE runs SET "
+                    + "usage = #{usage, typeHandler=com.athena.config.typehandler.JsonbMapTypeHandler}, "
+                    + "updated_at = #{now} "
+                    + "WHERE id = #{runId} AND worker_id = #{workerId} "
+                    + "AND execution_epoch = #{executionEpoch} "
+                    + "AND status IN ('running', 'cancelling')")
+    int updateUsageIfOwner(
+            @Param("runId") String runId,
+            @Param("workerId") String workerId,
+            @Param("executionEpoch") long executionEpoch,
+            @Param("usage") java.util.Map<String, Object> usage,
             @Param("now") Instant now);
 
     /**
@@ -246,4 +277,77 @@ public interface RunMapper extends BaseMapper<RunEntity> {
             @Param("executionEpoch") long executionEpoch,
             @Param("safeErrorCode") String safeErrorCode,
             @Param("now") Instant now);
+
+    /**
+     * 按 ID 行级锁定 Run 记录。
+     */
+    @Select("SELECT * FROM runs WHERE id = #{runId} FOR UPDATE")
+    @ResultMap("mybatis-plus_RunEntity")
+    RunEntity selectByIdForUpdate(@Param("runId") String runId);
+
+    /**
+     * 按创建顺序查询父 Run 下的全部子 Run。
+     */
+    @Select("SELECT * FROM runs WHERE parent_run_id = #{parentRunId} ORDER BY created_at ASC, id ASC")
+    @ResultMap("mybatis-plus_RunEntity")
+    List<RunEntity> listByParentRunId(@Param("parentRunId") String parentRunId);
+
+    /**
+     * 按固定 ID 顺序锁定父 Run 下的全部子 Run，防止并发死锁。
+     */
+    @Select("SELECT * FROM runs WHERE parent_run_id = #{parentRunId} ORDER BY id ASC FOR UPDATE")
+    @ResultMap("mybatis-plus_RunEntity")
+    List<RunEntity> listByParentRunIdForUpdate(@Param("parentRunId") String parentRunId);
+
+    /**
+     * 统计父 Run 下的子 Run 总数。
+     */
+    @Select("SELECT COUNT(*) FROM runs WHERE parent_run_id = #{parentRunId}")
+    long countByParentRunId(@Param("parentRunId") String parentRunId);
+
+    /**
+     * 统计父 Run 下尚未进入终态的子 Run 数量。
+     */
+    @Select(
+            "SELECT COUNT(*) FROM runs "
+                    + "WHERE parent_run_id = #{parentRunId} "
+                    + "AND status NOT IN ('completed', 'failed', 'cancelled')")
+    long countActiveChildrenByParentRunId(@Param("parentRunId") String parentRunId);
+
+    /**
+     * 仅在仍持有当前租约时将 Run 置为 waiting_for_subagents 并释放租约。
+     */
+    @Update(
+            "UPDATE runs SET status = 'waiting_for_subagents', worker_id = NULL, "
+                    + "lease_expires_at = NULL, updated_at = #{now} "
+                    + "WHERE id = #{runId} AND worker_id = #{workerId} "
+                    + "AND execution_epoch = #{executionEpoch} AND status = 'running'")
+    int markWaitingForSubagentsIfOwner(
+            @Param("runId") String runId,
+            @Param("workerId") String workerId,
+            @Param("executionEpoch") long executionEpoch,
+            @Param("now") Instant now);
+
+    /**
+     * 将处于 waiting_for_subagents 的父 Run 重新入队恢复执行。
+     */
+    @Update(
+            "UPDATE runs SET status = 'queued', queued_at = #{now}, updated_at = #{now} "
+                    + "WHERE id = #{runId} AND status = 'waiting_for_subagents'")
+    int resumeFromWaitingForSubagents(@Param("runId") String runId, @Param("now") Instant now);
+
+    /**
+     * 兜底扫描：查找所有子 Run 均已进入终态但自身仍滞留在 waiting_for_subagents 的父 Run ID。
+     */
+    @Select(
+            "SELECT p.id FROM runs p "
+                    + "WHERE p.status = 'waiting_for_subagents' "
+                    + "AND NOT EXISTS ("
+                    + "    SELECT 1 FROM runs c "
+                    + "    WHERE c.parent_run_id = p.id "
+                    + "    AND c.status NOT IN ('completed', 'failed', 'cancelled')"
+                    + ") "
+                    + "ORDER BY p.updated_at ASC "
+                    + "LIMIT 50")
+    List<String> listReadyWaitingParentRunIds();
 }

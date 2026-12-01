@@ -152,4 +152,64 @@ public final class MessageModels {
         Object val = map.get(key);
         return val instanceof String s ? s : null;
     }
+
+    /**
+     * 顺序提取消息 parts 中所有文本块内容并以换行拼接。
+     */
+    public static String extractText(List<Object> parts) {
+        if (parts == null || parts.isEmpty()) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder();
+        for (Object rawPart : parts) {
+            if (rawPart instanceof Map<?, ?> part && part.get("text") instanceof String text) {
+                if (!sb.isEmpty()) {
+                    sb.append('\n');
+                }
+                sb.append(text);
+            }
+        }
+        return sb.toString();
+    }
+
+    /**
+     * 顺序提取消息 parts 中所有 tool_calls 块携带的工具调用对象。
+     */
+    @SuppressWarnings("unchecked")
+    public static List<Map<String, Object>> extractToolCalls(List<Object> parts) {
+        if (parts == null || parts.isEmpty()) {
+            return List.of();
+        }
+        List<Map<String, Object>> result = new java.util.ArrayList<>();
+        for (Object part : parts) {
+            if (part instanceof Map<?, ?> map && "tool_calls".equals(map.get("type"))) {
+                Object tcList = map.get("tool_calls");
+                if (tcList instanceof List<?> list) {
+                    for (Object item : list) {
+                        if (item instanceof Map<?, ?> tcMap) {
+                            result.add((Map<String, Object>) tcMap);
+                        }
+                    }
+                }
+            }
+        }
+        return result;
+    }
+
+    /**
+     * 在消息 parts 中按 toolCallId 查找对应的 arguments JSON 字符串。
+     */
+    public static String findToolCallArgumentsJson(List<Object> parts, String toolCallId) {
+        if (parts == null || toolCallId == null) {
+            return null;
+        }
+        for (Map<String, Object> tcMap : extractToolCalls(parts)) {
+            if (toolCallId.equals(tcMap.get("id"))
+                    && tcMap.get("function") instanceof Map<?, ?> fn
+                    && fn.get("arguments") instanceof String argsJson) {
+                return argsJson;
+            }
+        }
+        return null;
+    }
 }

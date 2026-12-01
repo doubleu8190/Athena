@@ -1,9 +1,8 @@
 package com.athena.run.worker;
 
+import com.athena.run.entity.RunEntity;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
-import com.athena.run.entity.RunEntity;
 
 /**
  * Run 工具列举与执行扩展点接口（供 M3/M4 接入 MCP、内置工具、Skill、Subagent 与知识库检索）。
@@ -28,11 +27,10 @@ public interface ToolExecutionBridge {
             boolean success,
             String outputText,
             String errorCode,
-            Map<String, Object> outcome,
-            boolean requiresApproval) {
+            Map<String, Object> outcome) {
 
         public static ToolExecutionResult ok(String outputText, Map<String, Object> outcome) {
-            return new ToolExecutionResult(true, outputText, null, outcome, false);
+            return new ToolExecutionResult(true, outputText, null, outcome);
         }
 
         public static ToolExecutionResult error(String errorCode, String message) {
@@ -40,15 +38,36 @@ public interface ToolExecutionBridge {
                     false,
                     message,
                     errorCode,
-                    Map.of("status", "error", "summary", message, "truncated", false),
-                    false);
+                    Map.of("status", "error", "summary", message, "truncated", false));
         }
     }
 
     /**
-     * 工具元信息（持久化工具 ID 与来源类型：builtin / mcp）。
+     * 工具调用单次预检结果：合并 toolId/toolKind、是否需要审批以及参数/权限校验失败结果。
      */
-    record ToolMetadata(String toolId, String toolKind) {}
+    record ToolCallInspection(
+            String toolId,
+            String toolKind,
+            boolean requiresApproval,
+            ToolExecutionResult validationError) {
+
+        public static ToolCallInspection ok(
+                String toolId, String toolKind, boolean requiresApproval) {
+            return new ToolCallInspection(toolId, toolKind, requiresApproval, null);
+        }
+
+        public static ToolCallInspection failed(
+                String toolId,
+                String toolKind,
+                boolean requiresApproval,
+                ToolExecutionResult validationError) {
+            return new ToolCallInspection(toolId, toolKind, requiresApproval, validationError);
+        }
+
+        public boolean isValid() {
+            return validationError == null;
+        }
+    }
 
     /**
      * 为当前 Run 列举可用的 OpenAI tools 定义列表。
@@ -56,24 +75,10 @@ public interface ToolExecutionBridge {
     List<Map<String, Object>> listToolsForRun(RunEntity run);
 
     /**
-     * 解析指定模型工具名称对应的真实 toolId 与 toolKind。
+     * 单次完成工具元数据解析、审批判定与参数/权限校验。
      */
-    default ToolMetadata resolveToolMetadata(RunEntity run, String toolName) {
-        return new ToolMetadata(null, "builtin");
-    }
-
-    /**
-     * 判断指定工具是否需要人工审批。
-     */
-    default boolean requiresApproval(RunEntity run, String toolName) {
-        return false;
-    }
-
-    /**
-     * 校验单次工具调用的参数是否合法（用于审批拦截前置检查；返回 Optional.empty() 表示通过，否则返回可直接回传模型的失败结果）。
-     */
-    default Optional<ToolExecutionResult> validateToolCallArguments(ToolExecutionContext context) {
-        return Optional.empty();
+    default ToolCallInspection inspectToolCall(RunEntity run, ToolExecutionContext context) {
+        return ToolCallInspection.ok(null, "builtin", false);
     }
 
     /**

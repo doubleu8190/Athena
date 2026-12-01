@@ -25,8 +25,6 @@ import com.athena.skill.runtime.SkillScriptExecutor;
 import com.athena.skill.runtime.SkillScriptExecutor.ScriptExecutionOutcome;
 import com.athena.skill.service.SkillService;
 import com.athena.skill.entity.SkillVersionEntity;
-import com.athena.subagent.runtime.SubagentDispatcher;
-import com.athena.subagent.runtime.SubagentDispatcher.SubagentToolCandidate;
 import com.athena.subagent.entity.SubagentEntity;
 import com.athena.subagent.model.SubagentModels;
 import com.athena.subagent.service.SubagentService;
@@ -43,10 +41,12 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Primary;
 import org.springframework.stereotype.Component;
@@ -230,6 +230,84 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
                     "additionalProperties",
                     false);
 
+    private record BuiltinToolSpec(
+            String toolId,
+            String modelName,
+            String description,
+            Map<String, Object> schema,
+            boolean core,
+            boolean alwaysApprovalFree) {}
+
+    private static final List<BuiltinToolSpec> BUILTIN_TOOLS =
+            List.of(
+                    new BuiltinToolSpec(
+                            BuiltinToolExecutor.SAVE_USER_MEMORY_TOOL_ID,
+                            "save_user_memory",
+                            "记录用户的长期偏好与工作上下文",
+                            SCHEMA_SAVE_USER_MEMORY,
+                            true,
+                            true),
+                    new BuiltinToolSpec(
+                            BuiltinToolExecutor.SESSION_FILE_LIST_TOOL_ID,
+                            "list_session_files",
+                            "列出当前会话上传的文件清单",
+                            SCHEMA_LIST_SESSION_FILES,
+                            true,
+                            true),
+                    new BuiltinToolSpec(
+                            BuiltinToolExecutor.SESSION_FILE_READ_TOOL_ID,
+                            "read_session_file",
+                            "读取当前会话中指定文本文件的内容",
+                            SCHEMA_READ_SESSION_FILE,
+                            true,
+                            true),
+                    new BuiltinToolSpec(
+                            BuiltinToolExecutor.KNOWLEDGE_SEARCH_TOOL_ID,
+                            "knowledge_search",
+                            "检索当前会话关联的企业知识库文档片段",
+                            SCHEMA_KNOWLEDGE_SEARCH,
+                            true,
+                            true),
+                    new BuiltinToolSpec(
+                            SkillModels.SKILL_LOAD_TOOL_ID,
+                            "skill_load",
+                            null,
+                            SCHEMA_SKILL_LOAD,
+                            false,
+                            true),
+                    new BuiltinToolSpec(
+                            SkillModels.SKILL_READ_RESOURCE_TOOL_ID,
+                            "skill_read_resource",
+                            "读取技能包内的模板或参考文件",
+                            SCHEMA_SKILL_READ_RESOURCE,
+                            false,
+                            true),
+                    new BuiltinToolSpec(
+                            SkillModels.SKILL_EXECUTE_TOOL_ID,
+                            "skill_execute",
+                            "执行已启用技能包中声明的 Python 脚本",
+                            SCHEMA_SKILL_EXECUTE,
+                            false,
+                            false),
+                    new BuiltinToolSpec(
+                            SubagentModels.DISPATCH_SUBAGENTS_TOOL_ID,
+                            "dispatch_subagents",
+                            null,
+                            SCHEMA_DISPATCH_SUBAGENTS,
+                            false,
+                            true));
+
+    private static final Map<String, BuiltinToolSpec> BUILTIN_TOOLS_BY_KEY;
+
+    static {
+        Map<String, BuiltinToolSpec> index = new LinkedHashMap<>();
+        for (BuiltinToolSpec spec : BUILTIN_TOOLS) {
+            index.put(spec.toolId(), spec);
+            index.put(spec.modelName(), spec);
+        }
+        BUILTIN_TOOLS_BY_KEY = Map.copyOf(index);
+    }
+
     private final BuiltinToolExecutor builtinToolExecutor;
     private final McpServerMapper mcpServerMapper;
     private final McpToolMapper mcpToolMapper;
@@ -238,73 +316,11 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
     private final SkillService skillService;
     private final SkillScriptExecutor skillScriptExecutor;
     private final SubagentService subagentService;
-    private final SubagentDispatcher subagentDispatcher;
     private final AccessPolicyService accessPolicyService;
     private final ToolApprovalFormatter approvalFormatter;
     private final RunMapper runMapper;
     private final SessionMapper sessionMapper;
     private final ToolArgumentsValidator argumentsValidator;
-
-    public AthenaToolExecutionBridge(
-            BuiltinToolExecutor builtinToolExecutor,
-            McpServerMapper mcpServerMapper,
-            McpToolMapper mcpToolMapper,
-            McpService mcpService,
-            McpTransportClient mcpTransportClient,
-            SkillService skillService,
-            SkillScriptExecutor skillScriptExecutor,
-            SubagentService subagentService,
-            SubagentDispatcher subagentDispatcher,
-            AccessPolicyService accessPolicyService,
-            ToolApprovalFormatter approvalFormatter,
-            RunMapper runMapper) {
-        this(
-                builtinToolExecutor,
-                mcpServerMapper,
-                mcpToolMapper,
-                mcpService,
-                mcpTransportClient,
-                skillService,
-                skillScriptExecutor,
-                subagentService,
-                subagentDispatcher,
-                accessPolicyService,
-                approvalFormatter,
-                runMapper,
-                Optional.empty(),
-                new ToolArgumentsValidator());
-    }
-
-    public AthenaToolExecutionBridge(
-            BuiltinToolExecutor builtinToolExecutor,
-            McpServerMapper mcpServerMapper,
-            McpToolMapper mcpToolMapper,
-            McpService mcpService,
-            McpTransportClient mcpTransportClient,
-            SkillService skillService,
-            SkillScriptExecutor skillScriptExecutor,
-            SubagentService subagentService,
-            SubagentDispatcher subagentDispatcher,
-            AccessPolicyService accessPolicyService,
-            ToolApprovalFormatter approvalFormatter,
-            RunMapper runMapper,
-            Optional<SessionMapper> sessionMapper) {
-        this(
-                builtinToolExecutor,
-                mcpServerMapper,
-                mcpToolMapper,
-                mcpService,
-                mcpTransportClient,
-                skillService,
-                skillScriptExecutor,
-                subagentService,
-                subagentDispatcher,
-                accessPolicyService,
-                approvalFormatter,
-                runMapper,
-                sessionMapper,
-                new ToolArgumentsValidator());
-    }
 
     @Autowired
     public AthenaToolExecutionBridge(
@@ -316,7 +332,6 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
             SkillService skillService,
             SkillScriptExecutor skillScriptExecutor,
             SubagentService subagentService,
-            SubagentDispatcher subagentDispatcher,
             AccessPolicyService accessPolicyService,
             ToolApprovalFormatter approvalFormatter,
             RunMapper runMapper,
@@ -330,7 +345,6 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
         this.skillService = skillService;
         this.skillScriptExecutor = skillScriptExecutor;
         this.subagentService = subagentService;
-        this.subagentDispatcher = subagentDispatcher;
         this.accessPolicyService = accessPolicyService;
         this.approvalFormatter = approvalFormatter;
         this.runMapper = runMapper;
@@ -351,29 +365,16 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
         List<Map<String, Object>> tools = new ArrayList<>();
 
         // 1. 内置核心工具
-        tools.add(
-                buildFunctionTool(
-                        "save_user_memory",
-                        "记录用户的长期偏好与工作上下文",
-                        SCHEMA_SAVE_USER_MEMORY));
-        tools.add(
-                buildFunctionTool(
-                        "list_session_files",
-                        "列出当前会话上传的文件清单",
-                        SCHEMA_LIST_SESSION_FILES));
-        tools.add(
-                buildFunctionTool(
-                        "read_session_file",
-                        "读取当前会话中指定文本文件的内容",
-                        SCHEMA_READ_SESSION_FILE));
-        tools.add(
-                buildFunctionTool(
-                        "knowledge_search",
-                        "检索当前会话关联的企业知识库文档片段",
-                        SCHEMA_KNOWLEDGE_SEARCH));
+        for (BuiltinToolSpec spec : BUILTIN_TOOLS) {
+            if (spec.core()) {
+                tools.add(buildFunctionTool(spec.modelName(), spec.description(), spec.schema()));
+            }
+        }
 
         // 2. 实时权限过滤后的启用 MCP 工具
+        Map<String, String> mcpModelToId = new LinkedHashMap<>();
         for (McpToolEntity mcpTool : listReadableEnabledMcpTools(userId)) {
+            mcpModelToId.put(mcpTool.getModelName(), mcpTool.getId());
             Map<String, Object> schema =
                     mcpTool.getInputSchemaJson() != null
                             ? mcpTool.getInputSchemaJson()
@@ -428,7 +429,13 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
             List<SubagentEntity> visibleSubagents =
                     subagentService.listEnabledSubagentsForUser(userId);
             if (!visibleSubagents.isEmpty()) {
-                StringBuilder subHint = new StringBuilder("委派任务给专业子智能体执行。可用子智能体: ");
+                StringBuilder subHint =
+                        new StringBuilder(
+                                "委派任务给专业子智能体异步执行（可在同一轮中发起多个委派并发执行；单轮最多并发 "
+                                        + SubagentModels.MAX_SUBAGENTS_PER_ROUND
+                                        + " 个，单次任务累计最多 "
+                                        + SubagentModels.MAX_SUBAGENTS_PER_RUN
+                                        + " 个）。可用子智能体: ");
                 for (int i = 0; i < visibleSubagents.size(); i++) {
                     SubagentEntity sa = visibleSubagents.get(i);
                     if (i > 0) {
@@ -442,56 +449,27 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
                                 subHint.toString(),
                                 SCHEMA_DISPATCH_SUBAGENTS));
             }
+            return tools;
         }
 
-        return tools;
-    }
-
-    @Override
-    public ToolMetadata resolveToolMetadata(RunEntity run, String toolName) {
-        if (toolName == null || toolName.isBlank()) {
-            return new ToolMetadata(null, "builtin");
-        }
-        String name = toolName.trim();
-        String builtinId = mapBuiltinToolId(name);
-        if (builtinId != null) {
-            return new ToolMetadata(builtinId, "builtin");
-        }
-        if (run != null && run.getOwnerId() != null) {
-            McpToolEntity mcpTool = findReadableEnabledMcpToolByModelName(run.getOwnerId(), name);
-            if (mcpTool != null) {
-                return new ToolMetadata(mcpTool.getId(), "mcp");
-            }
-        }
-        return new ToolMetadata(null, "builtin");
+        // 子 Run 严格按 allowed_tool_ids 过滤可用工具，且始终屏蔽 dispatch_subagents
+        return filterToolsForSubagent(run, tools, mcpModelToId);
     }
 
     /**
-     * 判定指定工具是否需要人工审批（内置工具免审批，MCP 工具读取 mcp_tools.requires_approval）。
+     * 单次完成工具元数据解析、审批判定与参数/权限校验，避免同一轮多次查询与重复解析。
      */
     @Override
-    public boolean requiresApproval(RunEntity run, String toolName) {
-        if (run == null || toolName == null || toolName.isBlank()) {
-            return false;
-        }
-        String name = toolName.trim();
-        if (isAlwaysApprovalFreeBuiltin(name)) {
-            return false;
-        }
-        if ("skill_execute".equals(name) || SkillModels.SKILL_EXECUTE_TOOL_ID.equals(name)) {
-            return skillService.listEnabledSkillsForUser(run.getOwnerId()).stream()
-                    .anyMatch(s -> Boolean.TRUE.equals(s.getScriptRequiresApproval()));
-        }
-        McpToolEntity mcpTool = findReadableEnabledMcpToolByModelName(run.getOwnerId(), name);
-        return mcpTool != null && Boolean.TRUE.equals(mcpTool.getRequiresApproval());
-    }
-
-    /**
-     * 审批拦截前预校验工具参数，非法参数直接返回错误供模型自纠正，避免创建无效审批卡片。
-     */
-    @Override
-    public Optional<ToolExecutionResult> validateToolCallArguments(ToolExecutionContext context) {
-        return Optional.ofNullable(prepareAndValidateCall(context).error());
+    public ToolCallInspection inspectToolCall(RunEntity run, ToolExecutionContext context) {
+        ValidatedCall validated = prepareAndValidateCall(run, context);
+        return validated.error() != null
+                ? ToolCallInspection.failed(
+                        validated.toolId(),
+                        validated.toolKind(),
+                        validated.requiresApproval(),
+                        validated.error())
+                : ToolCallInspection.ok(
+                        validated.toolId(), validated.toolKind(), validated.requiresApproval());
     }
 
     /**
@@ -499,49 +477,50 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
      */
     @Override
     public ToolExecutionResult executeToolCall(ToolExecutionContext context) {
-        ValidatedCall validated = prepareAndValidateCall(context);
+        ValidatedCall validated = prepareAndValidateCall(null, context);
         if (validated.error() != null) {
             return validated.error();
         }
         String name = validated.normalizedName();
         Map<String, Object> args = validated.arguments();
+        BuiltinToolSpec builtinSpec = validated.builtinSpec();
 
-        // 1. 内置工具分发
-        if (isBuiltinCoreTool(name)) {
-            RunEntity run =
-                    context.runId() != null ? runMapper.selectById(context.runId()) : null;
-            SessionEntity session =
-                    context.sessionId() != null && sessionMapper != null
-                            ? sessionMapper.selectById(context.sessionId())
-                            : null;
-            // 保留 knowledgeBaseIds 的 null（未显式指定 -> 默认检索企业/部门库）与 []（显式跳过检索）语义
-            BuiltinExecutionContext execCtx =
-                    new BuiltinExecutionContext(
-                            context.ownerId(),
-                            context.sessionId(),
-                            session != null ? session.getProjectId() : null,
-                            run != null ? run.getKnowledgeBaseIds() : null);
-            BuiltinToolOutcome outcome = builtinToolExecutor.execute(name, execCtx, args);
-            return convertBuiltinOutcome(outcome);
-        }
-
-        // 2. Skill 工具分发
-        if ("skill_load".equals(name) || SkillModels.SKILL_LOAD_TOOL_ID.equals(name)) {
-            return executeSkillLoad(context.ownerId(), args);
-        }
-        if ("skill_read_resource".equals(name)
-                || SkillModels.SKILL_READ_RESOURCE_TOOL_ID.equals(name)) {
-            return executeSkillReadResource(context.ownerId(), args);
-        }
-        if ("skill_execute".equals(name) || SkillModels.SKILL_EXECUTE_TOOL_ID.equals(name)) {
-            return executeSkillScript(
-                    context, validated.resolvedSkill(), validated.resolvedSkillVersion(), args);
-        }
-
-        // 3. Subagent 委派分发
-        if ("dispatch_subagents".equals(name)
-                || SubagentModels.DISPATCH_SUBAGENTS_TOOL_ID.equals(name)) {
-            return executeSubagentDispatch(context, args);
+        // 1 & 2 & 3. 内置核心工具 / Skill 工具 / Subagent 占位路由
+        if (builtinSpec != null) {
+            if (builtinSpec.core()) {
+                RunEntity run = validated.resolvedRun();
+                SessionEntity session =
+                        context.sessionId() != null && sessionMapper != null
+                                ? sessionMapper.selectById(context.sessionId())
+                                : null;
+                // 保留 knowledgeBaseIds 的 null（未显式指定 -> 默认检索企业/部门库）与 []（显式跳过检索）语义
+                BuiltinExecutionContext execCtx =
+                        new BuiltinExecutionContext(
+                                context.ownerId(),
+                                context.sessionId(),
+                                session != null ? session.getProjectId() : null,
+                                run != null ? run.getKnowledgeBaseIds() : null);
+                BuiltinToolOutcome outcome = builtinToolExecutor.execute(name, execCtx, args);
+                return convertBuiltinOutcome(outcome);
+            }
+            return switch (builtinSpec.modelName()) {
+                case "skill_load" -> executeSkillLoad(context.ownerId(), args);
+                case "skill_read_resource" -> executeSkillReadResource(context.ownerId(), args);
+                case "skill_execute" ->
+                        executeSkillScript(
+                                validated.resolvedRun(),
+                                context,
+                                validated.resolvedSkill(),
+                                validated.resolvedSkillVersion(),
+                                args);
+                case "dispatch_subagents" ->
+                        ToolExecutionResult.error(
+                                "subagent_async_dispatch_required",
+                                "子智能体委派须由异步 RunExecutor 调度执行。");
+                default ->
+                        ToolExecutionResult.error(
+                                "tool_unavailable", "内置工具路由未匹配: " + name);
+            };
         }
 
         // 4. MCP 工具分发（复核服务状态并解密凭据）
@@ -554,43 +533,140 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
 
     private record ValidatedCall(
             String normalizedName,
+            String toolId,
+            String toolKind,
+            boolean requiresApproval,
+            BuiltinToolSpec builtinSpec,
             Map<String, Object> arguments,
+            RunEntity resolvedRun,
             McpToolEntity resolvedMcpTool,
             SkillEntity resolvedSkill,
             SkillVersionEntity resolvedSkillVersion,
             ToolExecutionResult error) {
 
-        static ValidatedCall failure(ToolExecutionResult error) {
-            return new ValidatedCall(null, Map.of(), null, null, null, error);
+        static ValidatedCall ok(
+                String normalizedName,
+                String toolId,
+                String toolKind,
+                boolean requiresApproval,
+                BuiltinToolSpec builtinSpec,
+                Map<String, Object> arguments,
+                RunEntity resolvedRun,
+                McpToolEntity resolvedMcpTool,
+                SkillEntity resolvedSkill,
+                SkillVersionEntity resolvedSkillVersion) {
+            return new ValidatedCall(
+                    normalizedName,
+                    toolId,
+                    toolKind,
+                    requiresApproval,
+                    builtinSpec,
+                    arguments,
+                    resolvedRun,
+                    resolvedMcpTool,
+                    resolvedSkill,
+                    resolvedSkillVersion,
+                    null);
+        }
+
+        static ValidatedCall failure(
+                String toolId,
+                String toolKind,
+                boolean requiresApproval,
+                RunEntity resolvedRun,
+                ToolExecutionResult error) {
+            return new ValidatedCall(
+                    null,
+                    toolId,
+                    toolKind,
+                    requiresApproval,
+                    null,
+                    Map.of(),
+                    resolvedRun,
+                    null,
+                    null,
+                    null,
+                    error);
         }
     }
 
     @SuppressWarnings("unchecked")
-    private ValidatedCall prepareAndValidateCall(ToolExecutionContext context) {
+    private ValidatedCall prepareAndValidateCall(
+            RunEntity runOverride, ToolExecutionContext context) {
         if (context == null || context.toolName() == null || context.toolName().isBlank()) {
             return ValidatedCall.failure(
+                    null,
+                    "builtin",
+                    false,
+                    runOverride,
                     ToolExecutionResult.error("tool_unavailable", "工具名称无效。"));
         }
         String name = context.toolName().trim();
-        Map<String, Object> builtinSchema = resolveBuiltinSchema(name);
-        if (builtinSchema != null) {
+        RunEntity currentRun =
+                runOverride != null
+                        ? runOverride
+                        : (context.runId() != null && runMapper != null
+                                ? runMapper.selectById(context.runId())
+                                : null);
+        BuiltinToolSpec builtinSpec = BUILTIN_TOOLS_BY_KEY.get(name);
+        boolean isSubagentRun =
+                currentRun != null
+                        && currentRun.getDepth() != null
+                        && currentRun.getDepth() > 0;
+        Set<String> subagentAllowedIds =
+                isSubagentRun ? resolveSubagentAllowedToolIds(currentRun) : null;
+        if (isSubagentRun && SubagentModels.FORBIDDEN_TOOL_IDS.contains(name)) {
+            return ValidatedCall.failure(
+                    builtinSpec != null ? builtinSpec.toolId() : null,
+                    "builtin",
+                    false,
+                    currentRun,
+                    ToolExecutionResult.error("subagent_tool_forbidden", "子智能体禁止嵌套委派。"));
+        }
+
+        if (builtinSpec != null) {
+            String builtinId = builtinSpec.toolId();
+            if (isSubagentRun && !isToolAllowedForSubagent(subagentAllowedIds, builtinId, name)) {
+                return ValidatedCall.failure(
+                        builtinId,
+                        "builtin",
+                        fallbackApprovalRequired(builtinSpec, context.ownerId()),
+                        currentRun,
+                        ToolExecutionResult.error(
+                                "subagent_tool_forbidden",
+                                "子智能体无权调用未授权工具: " + name));
+            }
             ValidationResult validation =
-                    argumentsValidator.parseAndValidate(context.argumentsJson(), builtinSchema);
+                    argumentsValidator.parseAndValidate(
+                            context.argumentsJson(), builtinSpec.schema());
             if (!validation.valid()) {
                 return ValidatedCall.failure(
+                        builtinId,
+                        "builtin",
+                        fallbackApprovalRequired(builtinSpec, context.ownerId()),
+                        currentRun,
                         ToolExecutionResult.error(
                                 "tool_arguments_invalid", validation.errorMessage()));
             }
-            if ("skill_execute".equals(name) || SkillModels.SKILL_EXECUTE_TOOL_ID.equals(name)) {
+            if ("skill_execute".equals(builtinSpec.modelName())) {
                 SkillEntity skill = resolveVisibleSkill(context.ownerId(), validation.arguments());
                 if (skill == null) {
                     return ValidatedCall.failure(
+                            builtinId,
+                            "builtin",
+                            fallbackApprovalRequired(builtinSpec, context.ownerId()),
+                            currentRun,
                             ToolExecutionResult.error("skill_not_found", "未找到可用的技能。"));
                 }
+                boolean skillApproval = Boolean.TRUE.equals(skill.getScriptRequiresApproval());
                 SkillVersionEntity version =
                         skillService.getVersionEntity(skill.getCurrentVersionId());
                 if (version == null) {
                     return ValidatedCall.failure(
+                            builtinId,
+                            "builtin",
+                            skillApproval,
+                            currentRun,
                             ToolExecutionResult.error("skill_not_found", "未找到可用的技能。"));
                 }
                 String rawScriptPath =
@@ -604,10 +680,18 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
                 if (matchedScript == null) {
                     if (!isValidSkillScriptPath(scriptPath)) {
                         return ValidatedCall.failure(
+                                builtinId,
+                                "builtin",
+                                skillApproval,
+                                currentRun,
                                 ToolExecutionResult.error(
                                         "skill_script_path_invalid", "技能脚本路径不合法。"));
                     }
                     return ValidatedCall.failure(
+                            builtinId,
+                            "builtin",
+                            skillApproval,
+                            currentRun,
                             ToolExecutionResult.error(
                                     "skill_script_not_found", "未找到已声明的技能脚本。"));
                 }
@@ -621,20 +705,59 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
                                     scriptParams, matchedScript.parameters(), "parameters");
                     if (!scriptValidation.valid()) {
                         return ValidatedCall.failure(
+                                builtinId,
+                                "builtin",
+                                skillApproval,
+                                currentRun,
                                 ToolExecutionResult.error(
                                         "tool_arguments_invalid",
                                         scriptValidation.errorMessage()));
                     }
                 }
-                return new ValidatedCall(
-                        name, validation.arguments(), null, skill, version, null);
+                return ValidatedCall.ok(
+                        name,
+                        builtinId,
+                        "builtin",
+                        skillApproval,
+                        builtinSpec,
+                        validation.arguments(),
+                        currentRun,
+                        null,
+                        skill,
+                        version);
             }
-            return new ValidatedCall(name, validation.arguments(), null, null, null, null);
+            return ValidatedCall.ok(
+                    name,
+                    builtinId,
+                    "builtin",
+                    false,
+                    builtinSpec,
+                    validation.arguments(),
+                    currentRun,
+                    null,
+                    null,
+                    null);
         }
 
         McpToolEntity mcpTool = findReadableEnabledMcpToolByModelName(context.ownerId(), name);
+        String mcpToolId = mcpTool != null ? mcpTool.getId() : null;
+        String toolKind = mcpTool != null ? "mcp" : "builtin";
+        boolean mcpApproval = mcpTool != null && Boolean.TRUE.equals(mcpTool.getRequiresApproval());
+        if (isSubagentRun && !isToolAllowedForSubagent(subagentAllowedIds, mcpToolId, name)) {
+            return ValidatedCall.failure(
+                    mcpToolId,
+                    toolKind,
+                    mcpApproval,
+                    currentRun,
+                    ToolExecutionResult.error(
+                            "subagent_tool_forbidden", "子智能体无权调用未授权工具: " + name));
+        }
         if (mcpTool == null) {
             return ValidatedCall.failure(
+                    null,
+                    "builtin",
+                    false,
+                    currentRun,
                     ToolExecutionResult.error("tool_unavailable", "MCP 工具不可用或无权访问。"));
         }
         Map<String, Object> mcpSchema =
@@ -645,10 +768,32 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
                 argumentsValidator.parseAndValidate(context.argumentsJson(), mcpSchema);
         if (!validation.valid()) {
             return ValidatedCall.failure(
+                    mcpToolId,
+                    "mcp",
+                    mcpApproval,
+                    currentRun,
                     ToolExecutionResult.error(
                             "tool_arguments_invalid", validation.errorMessage()));
         }
-        return new ValidatedCall(name, validation.arguments(), mcpTool, null, null, null);
+        return ValidatedCall.ok(
+                name,
+                mcpToolId,
+                "mcp",
+                mcpApproval,
+                null,
+                validation.arguments(),
+                currentRun,
+                mcpTool,
+                null,
+                null);
+    }
+
+    private boolean fallbackApprovalRequired(BuiltinToolSpec spec, String ownerId) {
+        if (spec.alwaysApprovalFree() || ownerId == null) {
+            return false;
+        }
+        return skillService.listEnabledSkillsForUser(ownerId).stream()
+                .anyMatch(s -> Boolean.TRUE.equals(s.getScriptRequiresApproval()));
     }
 
     // =========================================================================
@@ -694,6 +839,7 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
 
     @SuppressWarnings("unchecked")
     private ToolExecutionResult executeSkillScript(
+            RunEntity resolvedRun,
             ToolExecutionContext context,
             SkillEntity resolvedSkill,
             SkillVersionEntity resolvedVersion,
@@ -712,9 +858,10 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
                 resolvedVersion != null
                         ? resolvedVersion
                         : skillService.getVersionEntity(skill.getCurrentVersionId());
-        RunEntity run = context.runId() != null ? runMapper.selectById(context.runId()) : null;
         List<String> inputFiles =
-                run != null && run.getInputFileIds() != null ? run.getInputFileIds() : List.of();
+                resolvedRun != null && resolvedRun.getInputFileIds() != null
+                        ? resolvedRun.getInputFileIds()
+                        : List.of();
         try {
             ScriptExecutionOutcome execOutcome =
                     skillScriptExecutor.executeScript(
@@ -744,68 +891,6 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
         } catch (DomainException e) {
             return ToolExecutionResult.error(e.getCode(), "技能脚本执行失败。");
         }
-    }
-
-    private ToolExecutionResult executeSubagentDispatch(
-            ToolExecutionContext context, Map<String, Object> args) {
-        RunEntity parentRun =
-                context.runId() != null ? runMapper.selectById(context.runId()) : null;
-        if (parentRun == null) {
-            parentRun = new RunEntity();
-            parentRun.setId(context.runId());
-            parentRun.setSessionId(context.sessionId());
-            parentRun.setOwnerId(context.ownerId());
-            parentRun.setDepth(0);
-        }
-        String subagentSlug = args.get("subagent_slug") instanceof String s ? s : "";
-        String task = args.get("task") instanceof String s ? s : "";
-
-        // 构造带真实 toolId 的候选工具清单，交由 SubagentDispatcher 按 allowed_tool_ids 过滤与拦截
-        List<Map<String, Object>> parentTools = listToolsForRun(parentRun);
-        Map<String, String> mcpModelToId = new LinkedHashMap<>();
-        for (McpToolEntity mcpTool : listReadableEnabledMcpTools(parentRun.getOwnerId())) {
-            mcpModelToId.put(mcpTool.getModelName(), mcpTool.getId());
-        }
-        List<SubagentToolCandidate> candidates = new ArrayList<>();
-        for (Map<String, Object> t : parentTools) {
-            Object fn = t.get("function");
-            if (!(fn instanceof Map<?, ?> m)) {
-                continue;
-            }
-            Object nObj = m.get("name");
-            if (!(nObj instanceof String modelName)) {
-                continue;
-            }
-            if (SubagentModels.DISPATCH_SUBAGENTS_MODEL_NAME.equals(modelName)) {
-                continue;
-            }
-            String toolId = mapBuiltinToolId(modelName);
-            if (toolId == null) {
-                toolId = mcpModelToId.getOrDefault(modelName, modelName);
-            }
-            candidates.add(new SubagentToolCandidate(toolId, modelName, t));
-        }
-
-        return subagentDispatcher.dispatch(
-                parentRun,
-                subagentSlug,
-                task,
-                candidates,
-                (run, toolName, argumentsJson) -> {
-                    if (SubagentModels.DISPATCH_SUBAGENTS_MODEL_NAME.equals(toolName)
-                            || SubagentModels.DISPATCH_SUBAGENTS_TOOL_ID.equals(toolName)) {
-                        return ToolExecutionResult.error(
-                                "subagent_tool_forbidden", "子智能体禁止嵌套委派。");
-                    }
-                    return executeToolCall(
-                            new ToolExecutionContext(
-                                    run.getId(),
-                                    run.getSessionId(),
-                                    run.getOwnerId(),
-                                    context.callId(),
-                                    toolName,
-                                    argumentsJson));
-                });
     }
 
     private ToolExecutionResult executeMcpTool(McpToolEntity tool, Map<String, Object> args) {
@@ -860,6 +945,60 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
     // 辅助查询与转换
     // =========================================================================
 
+    private List<Map<String, Object>> filterToolsForSubagent(
+            RunEntity run, List<Map<String, Object>> tools, Map<String, String> mcpModelToId) {
+        Set<String> allowedIds = resolveSubagentAllowedToolIds(run);
+        if (allowedIds.isEmpty()) {
+            return List.of();
+        }
+        List<Map<String, Object>> filtered = new ArrayList<>();
+        for (Map<String, Object> t : tools) {
+            Object fn = t.get("function");
+            if (!(fn instanceof Map<?, ?> m)) {
+                continue;
+            }
+            Object nObj = m.get("name");
+            if (!(nObj instanceof String modelName)) {
+                continue;
+            }
+            BuiltinToolSpec builtinSpec = BUILTIN_TOOLS_BY_KEY.get(modelName);
+            String toolId = builtinSpec != null ? builtinSpec.toolId() : mcpModelToId.get(modelName);
+            if (isToolAllowedForSubagent(allowedIds, toolId, modelName)) {
+                filtered.add(t);
+            }
+        }
+        return filtered;
+    }
+
+    private Set<String> resolveSubagentAllowedToolIds(RunEntity run) {
+        if (run == null || run.getToolSnapshot() == null) {
+            return Set.of();
+        }
+        Object raw = run.getToolSnapshot().get("allowed_tool_ids");
+        if (!(raw instanceof List<?> list)) {
+            return Set.of();
+        }
+        Set<String> ids = new LinkedHashSet<>();
+        for (Object item : list) {
+            if (item instanceof String s && !s.isBlank()) {
+                ids.add(s.trim());
+            }
+        }
+        return Set.copyOf(ids);
+    }
+
+    private static boolean isToolAllowedForSubagent(
+            Set<String> allowedIds, String toolId, String modelName) {
+        if (allowedIds == null || allowedIds.isEmpty()) {
+            return false;
+        }
+        if (SubagentModels.FORBIDDEN_TOOL_IDS.contains(toolId)
+                || SubagentModels.FORBIDDEN_TOOL_IDS.contains(modelName)) {
+            return false;
+        }
+        return toolId != null && allowedIds.contains(toolId);
+    }
+
     private List<McpToolEntity> listReadableEnabledMcpTools(String userId) {
         List<McpServerEntity> servers =
                 mcpServerMapper.selectList(
@@ -912,30 +1051,6 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
                 .orElse(null);
     }
 
-    private static Map<String, Object> resolveBuiltinSchema(String name) {
-        return switch (name) {
-            case BuiltinToolExecutor.SAVE_USER_MEMORY_TOOL_ID, "save_user_memory" ->
-                    SCHEMA_SAVE_USER_MEMORY;
-            case BuiltinToolExecutor.SESSION_FILE_LIST_TOOL_ID,
-                    "session_file_list",
-                    "list_session_files" ->
-                    SCHEMA_LIST_SESSION_FILES;
-            case BuiltinToolExecutor.SESSION_FILE_READ_TOOL_ID,
-                    "session_file_read",
-                    "read_session_file" ->
-                    SCHEMA_READ_SESSION_FILE;
-            case BuiltinToolExecutor.KNOWLEDGE_SEARCH_TOOL_ID, "knowledge_search" ->
-                    SCHEMA_KNOWLEDGE_SEARCH;
-            case SkillModels.SKILL_LOAD_TOOL_ID, "skill_load" -> SCHEMA_SKILL_LOAD;
-            case SkillModels.SKILL_READ_RESOURCE_TOOL_ID, "skill_read_resource" ->
-                    SCHEMA_SKILL_READ_RESOURCE;
-            case SkillModels.SKILL_EXECUTE_TOOL_ID, "skill_execute" -> SCHEMA_SKILL_EXECUTE;
-            case SubagentModels.DISPATCH_SUBAGENTS_TOOL_ID, "dispatch_subagents" ->
-                    SCHEMA_DISPATCH_SUBAGENTS;
-            default -> null;
-        };
-    }
-
     private static boolean isValidSkillScriptPath(String path) {
         if (path == null
                 || path.isEmpty()
@@ -956,58 +1071,6 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
             }
         }
         return path.startsWith("scripts/") && path.endsWith(".py");
-    }
-
-    private static String mapBuiltinToolId(String name) {
-        return switch (name) {
-            case BuiltinToolExecutor.SAVE_USER_MEMORY_TOOL_ID, "save_user_memory" ->
-                    BuiltinToolExecutor.SAVE_USER_MEMORY_TOOL_ID;
-            case BuiltinToolExecutor.SESSION_FILE_LIST_TOOL_ID,
-                    "session_file_list",
-                    "list_session_files" ->
-                    BuiltinToolExecutor.SESSION_FILE_LIST_TOOL_ID;
-            case BuiltinToolExecutor.SESSION_FILE_READ_TOOL_ID,
-                    "session_file_read",
-                    "read_session_file" ->
-                    BuiltinToolExecutor.SESSION_FILE_READ_TOOL_ID;
-            case BuiltinToolExecutor.KNOWLEDGE_SEARCH_TOOL_ID, "knowledge_search" ->
-                    BuiltinToolExecutor.KNOWLEDGE_SEARCH_TOOL_ID;
-            case SkillModels.SKILL_LOAD_TOOL_ID, "skill_load" -> SkillModels.SKILL_LOAD_TOOL_ID;
-            case SkillModels.SKILL_READ_RESOURCE_TOOL_ID, "skill_read_resource" ->
-                    SkillModels.SKILL_READ_RESOURCE_TOOL_ID;
-            case SkillModels.SKILL_EXECUTE_TOOL_ID, "skill_execute" ->
-                    SkillModels.SKILL_EXECUTE_TOOL_ID;
-            case SubagentModels.DISPATCH_SUBAGENTS_TOOL_ID, "dispatch_subagents" ->
-                    SubagentModels.DISPATCH_SUBAGENTS_TOOL_ID;
-            default -> null;
-        };
-    }
-
-    private static boolean isBuiltinCoreTool(String name) {
-        return switch (name) {
-            case BuiltinToolExecutor.SAVE_USER_MEMORY_TOOL_ID,
-                    "save_user_memory",
-                    BuiltinToolExecutor.SESSION_FILE_LIST_TOOL_ID,
-                    "session_file_list",
-                    "list_session_files",
-                    BuiltinToolExecutor.SESSION_FILE_READ_TOOL_ID,
-                    "session_file_read",
-                    "read_session_file",
-                    BuiltinToolExecutor.KNOWLEDGE_SEARCH_TOOL_ID,
-                    "knowledge_search" ->
-                    true;
-            default -> false;
-        };
-    }
-
-    private static boolean isAlwaysApprovalFreeBuiltin(String name) {
-        return isBuiltinCoreTool(name)
-                || "skill_load".equals(name)
-                || SkillModels.SKILL_LOAD_TOOL_ID.equals(name)
-                || "skill_read_resource".equals(name)
-                || SkillModels.SKILL_READ_RESOURCE_TOOL_ID.equals(name)
-                || "dispatch_subagents".equals(name)
-                || SubagentModels.DISPATCH_SUBAGENTS_TOOL_ID.equals(name);
     }
 
     private static ToolExecutionResult convertBuiltinOutcome(BuiltinToolOutcome outcome) {

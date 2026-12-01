@@ -6,6 +6,7 @@ import com.athena.config.AthenaProperties.RunWorkerProperties;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import java.time.Instant;
+import java.util.List;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.Semaphore;
@@ -13,10 +14,12 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 import com.athena.run.entity.RunEntity;
 import com.athena.run.mapper.RunMapper;
+import com.athena.run.model.RunModels;
 
 /**
  * 异步 Run 调度器：使用 Java 21 虚拟线程与信号量控制并发度，定时执行 SKIP LOCKED 抢占、租约续期与超时回收。
@@ -34,19 +37,25 @@ public class RunWorkerScheduler {
     private final RunMapper runMapper;
     private final RunExecutor runExecutor;
     private final RunWorkerProperties props;
+    private final SubagentRunCoordinator subagentRunCoordinator;
     private final String workerId;
     private final Semaphore concurrencyLimiter;
     private final AtomicBoolean running = new AtomicBoolean(false);
     private ScheduledExecutorService scheduler;
 
+    @Autowired
     public RunWorkerScheduler(
-            RunMapper runMapper, RunExecutor runExecutor, AthenaProperties properties) {
+            RunMapper runMapper,
+            RunExecutor runExecutor,
+            AthenaProperties properties,
+            SubagentRunCoordinator subagentRunCoordinator) {
         this.runMapper = runMapper;
         this.runExecutor = runExecutor;
         this.props =
                 properties != null && properties.getWorkers() != null
                         ? properties.getWorkers().getRun()
                         : new RunWorkerProperties();
+        this.subagentRunCoordinator = subagentRunCoordinator;
         this.workerId = Ids.newId("wrk");
         int concurrency = Math.max(1, this.props.getWorkerConcurrency());
         this.concurrencyLimiter = new Semaphore(concurrency);
@@ -109,7 +118,7 @@ public class RunWorkerScheduler {
     }
 
     /**
-     * 定时回收过期租约的 Run（区分 cancelling、超执行截止时间与可重新入队）。
+     * 定时回收过期租约的 Run（区分 cancelling、超执行截止时间、可重新入队，以及子 Run 终态回填与父 Run 兜底唤醒）。
      */
     void reclaimExpiredLeases() {
         if (!running.get()) {
@@ -117,11 +126,51 @@ public class RunWorkerScheduler {
         }
         try {
             Instant now = Instant.now();
-            runMapper.reclaimExpiredCancellingRuns(now);
-            runMapper.failDeadlineExceededRuns(now);
+            notifyReclaimedSubRuns(
+                    runMapper.reclaimExpiredCancellingRuns(now),
+                    RunModels.STATUS_CANCELLED,
+                    "run_cancelled",
+                    "subagent_reclaim_cancel_notify_failed");
+            notifyReclaimedSubRuns(
+                    runMapper.failDeadlineExceededRuns(now),
+                    RunModels.STATUS_FAILED,
+                    "run_execution_timeout",
+                    "subagent_reclaim_timeout_notify_failed");
+
             runMapper.requeueExpiredRunningRuns(now);
+
+            List<String> readyParents = runMapper.listReadyWaitingParentRunIds();
+            if (readyParents != null) {
+                for (String parentId : readyParents) {
+                    try {
+                        subagentRunCoordinator.reconcileWaitingParent(parentId);
+                    } catch (Exception e) {
+                        log.warn(
+                                "subagent_reconcile_parent_failed parent_run_id={} err={}",
+                                parentId,
+                                e.getMessage());
+                    }
+                }
+            }
         } catch (Exception e) {
             log.warn("run_worker_reclaim_failed err={}", e.getMessage());
+        }
+    }
+
+    private void notifyReclaimedSubRuns(
+            List<RunEntity> reclaimedRuns, String status, String errorCode, String logEvent) {
+        if (reclaimedRuns == null || reclaimedRuns.isEmpty()) {
+            return;
+        }
+        for (RunEntity reclaimed : reclaimedRuns) {
+            if (reclaimed.getParentRunId() == null || reclaimed.getParentRunId().isBlank()) {
+                continue;
+            }
+            try {
+                subagentRunCoordinator.onSubRunTerminal(reclaimed, status, null, errorCode);
+            } catch (Exception e) {
+                log.warn("{} sub_run_id={} err={}", logEvent, reclaimed.getId(), e.getMessage());
+            }
         }
     }
 

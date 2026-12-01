@@ -6,20 +6,24 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.athena.common.TestTransactionTemplates;
 import com.athena.config.AthenaProperties;
 import com.athena.llm.entity.LlmCompressionPolicyVersionEntity;
+import com.athena.llm.model.LlmModels.ModelSnapshot;
 import com.athena.llm.model.LlmModels.RuntimeModelProfile;
 import com.athena.llm.service.ModelProfileService;
 import com.athena.llm.client.OpenAiStreamingClient;
 import com.athena.llm.client.OpenAiStreamingClient.ChatCompletionRequest;
 import com.athena.llm.client.OpenAiStreamingClient.ChatMessage;
 import com.athena.llm.client.OpenAiStreamingClient.LlmClientException;
+import com.athena.llm.client.OpenAiStreamingClient.StreamListener;
 import com.athena.llm.client.OpenAiStreamingClient.StreamResult;
 import com.athena.llm.client.OpenAiStreamingClient.UsageInfo;
 import com.athena.llm.client.TokenCounter;
@@ -27,8 +31,10 @@ import com.athena.message.entity.ConversationMessageEntity;
 import com.athena.message.mapper.ConversationMessageMapper;
 import com.athena.message.entity.ExecutionMessageEntity;
 import com.athena.message.mapper.ExecutionMessageMapper;
+import com.athena.message.service.ExecutionMessageWriter;
 import com.athena.preference.service.PreferenceService;
 import com.athena.project.mapper.ProjectMapper;
+import com.athena.run.worker.ToolExecutionBridge.ToolCallInspection;
 import com.athena.run.worker.ToolExecutionBridge.ToolExecutionContext;
 import com.athena.run.worker.ToolExecutionBridge.ToolExecutionResult;
 import com.athena.session.entity.SessionEntity;
@@ -41,7 +47,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -53,6 +59,12 @@ import com.athena.run.mapper.SessionContextSummaryMapper;
 import com.athena.run.model.RunModels;
 import com.athena.run.service.AutoTitleService;
 import com.athena.run.service.RunEventPublisher;
+import com.athena.run.worker.SubagentRunCoordinator.DispatchOutcome;
+import com.athena.run.worker.SubagentRunCoordinator.PendingSubagentDispatch;
+import com.athena.run.worker.SubagentRunCoordinator.PreparedSubagentDispatch;
+import com.athena.run.worker.SubagentRunCoordinator.RejectedDispatchMessage;
+import com.athena.subagent.entity.SubagentEntity;
+import com.athena.subagent.model.SubagentModels;
 
 class RunExecutorTest {
 
@@ -70,6 +82,7 @@ class RunExecutorTest {
     private ToolExecutionBridge toolBridge;
     private RunEventPublisher eventPublisher;
     private AutoTitleService autoTitleService;
+    private SubagentRunCoordinator coordinator;
     private RunExecutor executor;
     private final Instant now = Instant.parse("2026-01-01T00:00:00Z");
 
@@ -89,29 +102,42 @@ class RunExecutorTest {
         toolBridge = mock(ToolExecutionBridge.class);
         eventPublisher = mock(RunEventPublisher.class);
         autoTitleService = mock(AutoTitleService.class);
+        coordinator = mock(SubagentRunCoordinator.class);
 
         AthenaProperties props = new AthenaProperties();
         props.getWorkers().getRun().setCancelPollSeconds(0.25);
 
-        executor =
-                new RunExecutor(
-                        runMapper,
-                        runToolCallMapper,
-                        sessionMapper,
+        RunContextAssembler contextAssembler =
+                new RunContextAssembler(
                         projectMapper,
                         conversationMessageMapper,
                         executionMessageMapper,
+                        runToolCallMapper,
                         summaryMapper,
                         systemPromptVersionMapper,
                         preferenceService,
                         modelProfileService,
                         new TokenCounter(),
                         llmClient,
+                        Clock.fixed(now, ZoneOffset.UTC));
+
+        executor =
+                new RunExecutor(
+                        runMapper,
+                        runToolCallMapper,
+                        sessionMapper,
+                        conversationMessageMapper,
+                        new ExecutionMessageWriter(
+                                executionMessageMapper, TestTransactionTemplates.passthrough()),
+                        modelProfileService,
+                        llmClient,
                         toolBridge,
                         eventPublisher,
                         autoTitleService,
                         Clock.fixed(now, ZoneOffset.UTC),
-                        props);
+                        props,
+                        coordinator,
+                        contextAssembler);
 
         when(modelProfileService.resolveRuntimeCredentials("llmprof_1"))
                 .thenReturn(
@@ -147,6 +173,7 @@ class RunExecutorTest {
         session.setLastMessageSequence(1L);
         when(sessionMapper.selectById("ses_1")).thenReturn(session);
         when(sessionMapper.selectActiveByIdAndOwnerForUpdate("ses_1", "usr_1")).thenReturn(session);
+        when(runMapper.updateUsageIfOwner(any(), any(), anyLong(), any(), any())).thenReturn(1);
     }
 
     private RunEntity sampleRun() {
@@ -332,9 +359,8 @@ class RunExecutorTest {
         when(runMapper.incrementLlmRequestCountIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any()))
                 .thenReturn(1);
 
-        when(toolBridge.requiresApproval(run, "crm__create_ticket")).thenReturn(true);
-        when(toolBridge.resolveToolMetadata(run, "crm__create_ticket"))
-                .thenReturn(new ToolExecutionBridge.ToolMetadata("mcp_tool_99", "mcp"));
+        when(toolBridge.inspectToolCall(eq(run), any()))
+                .thenReturn(ToolCallInspection.ok("mcp_tool_99", "mcp", true));
         when(llmClient.stream(any(), any(), any(), any(), any()))
                 .thenReturn(
                         new StreamResult(
@@ -533,12 +559,12 @@ class RunExecutorTest {
                         eq("run_1"), eq("wrk_1"), eq(2L), any(), any(), any()))
                 .thenReturn(1);
 
-        when(toolBridge.requiresApproval(run, "crm__create_ticket")).thenReturn(true);
-        when(toolBridge.resolveToolMetadata(run, "crm__create_ticket"))
-                .thenReturn(new ToolExecutionBridge.ToolMetadata("mcp_tool_99", "mcp"));
-        when(toolBridge.validateToolCallArguments(any()))
+        when(toolBridge.inspectToolCall(eq(run), any()))
                 .thenReturn(
-                        Optional.of(
+                        ToolCallInspection.failed(
+                                "mcp_tool_99",
+                                "mcp",
+                                true,
                                 ToolExecutionResult.error(
                                         "tool_arguments_invalid",
                                         "工具参数校验失败：缺少必填参数 \"title\"。请修正参数后重试。")));
@@ -607,10 +633,8 @@ class RunExecutorTest {
                         eq("run_1"), eq("wrk_1"), eq(2L), any()))
                 .thenReturn(1);
 
-        when(toolBridge.requiresApproval(run, "crm__create_ticket")).thenReturn(true);
-        when(toolBridge.resolveToolMetadata(run, "crm__create_ticket"))
-                .thenReturn(new ToolExecutionBridge.ToolMetadata("mcp_tool_99", "mcp"));
-        when(toolBridge.validateToolCallArguments(
+        when(toolBridge.inspectToolCall(
+                        eq(run),
                         eq(
                                 new ToolExecutionContext(
                                         "run_1",
@@ -620,10 +644,14 @@ class RunExecutorTest {
                                         "crm__create_ticket",
                                         "{}"))))
                 .thenReturn(
-                        Optional.of(
+                        ToolCallInspection.failed(
+                                "mcp_tool_99",
+                                "mcp",
+                                true,
                                 ToolExecutionResult.error(
                                         "tool_arguments_invalid", "缺少必填参数 \"title\"")));
-        when(toolBridge.validateToolCallArguments(
+        when(toolBridge.inspectToolCall(
+                        eq(run),
                         eq(
                                 new ToolExecutionContext(
                                         "run_1",
@@ -632,7 +660,7 @@ class RunExecutorTest {
                                         "tc_good",
                                         "crm__create_ticket",
                                         "{\"title\":\"网络故障\"}"))))
-                .thenReturn(Optional.empty());
+                .thenReturn(ToolCallInspection.ok("mcp_tool_99", "mcp", true));
 
         when(llmClient.stream(any(), any(), any(), any(), any()))
                 .thenReturn(
@@ -676,5 +704,1206 @@ class RunExecutorTest {
         verify(runMapper).markWaitingForApprovalIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any());
         verify(eventPublisher)
                 .publish(eq("run_1"), eq("ses_1"), eq("run_waiting_for_approval"), any());
+    }
+
+    @Test
+    void skipsRemainingToolsInRoundAndMarksCancelledWhenCancelledBetweenTools() {
+        RunEntity run = sampleRun();
+        AtomicBoolean cancelled = new AtomicBoolean(false);
+        when(runMapper.selectStatusById("run_1"))
+                .thenAnswer(
+                        inv ->
+                                cancelled.get()
+                                        ? RunModels.STATUS_CANCELLING
+                                        : RunModels.STATUS_RUNNING);
+        when(runToolCallMapper.selectApprovedCalls("run_1")).thenReturn(List.of());
+        when(conversationMessageMapper.selectList(any())).thenReturn(List.of());
+        when(executionMessageMapper.selectList(any())).thenReturn(List.of());
+        when(runMapper.incrementLlmRequestCountIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any()))
+                .thenReturn(1);
+        when(runMapper.markCancelledIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any()))
+                .thenReturn(1);
+
+        when(toolBridge.inspectToolCall(eq(run), any()))
+                .thenReturn(ToolCallInspection.ok("builtin_knowledge_search", "builtin", false));
+        when(toolBridge.executeToolCall(any()))
+                .thenAnswer(
+                        inv -> {
+                            cancelled.set(true);
+                            return ToolExecutionResult.ok(
+                                    "命中1", Map.of("status", "ok", "truncated", false));
+                        });
+
+        when(llmClient.stream(any(), any(), any(), any(), any()))
+                .thenReturn(
+                        new StreamResult(
+                                "",
+                                "",
+                                List.of(
+                                        new OpenAiStreamingClient.MergedToolCall(
+                                                "tc_1", "knowledge_search", "{\"query\":\"q1\"}"),
+                                        new OpenAiStreamingClient.MergedToolCall(
+                                                "tc_2", "knowledge_search", "{\"query\":\"q2\"}")),
+                                "tool_calls",
+                                new UsageInfo(10, 5, 15)));
+
+        executor.execute(run);
+
+        ArgumentCaptor<ToolExecutionContext> ctxCaptor =
+                ArgumentCaptor.forClass(ToolExecutionContext.class);
+        verify(toolBridge, org.mockito.Mockito.times(1)).executeToolCall(ctxCaptor.capture());
+        assertEquals("tc_1", ctxCaptor.getValue().callId());
+        verify(llmClient, org.mockito.Mockito.times(1))
+                .stream(any(), any(), any(), any(), any());
+        verify(runMapper).markCancelledIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any());
+        verify(eventPublisher).publish(eq("run_1"), eq("ses_1"), eq("run_cancelled"), any());
+    }
+
+    @Test
+    void stopsApprovedToolLoopWhenCancelledMidway() {
+        RunEntity run = sampleRun();
+        AtomicBoolean cancelled = new AtomicBoolean(false);
+        when(runMapper.selectStatusById("run_1"))
+                .thenAnswer(
+                        inv ->
+                                cancelled.get()
+                                        ? RunModels.STATUS_CANCELLING
+                                        : RunModels.STATUS_RUNNING);
+
+        RunToolCallEntity call1 = new RunToolCallEntity();
+        call1.setId("rtc_1");
+        call1.setRunId("run_1");
+        call1.setSessionId("ses_1");
+        call1.setToolCallId("call_1");
+        call1.setModelName("crm__step1");
+        call1.setStatus("approved");
+
+        RunToolCallEntity call2 = new RunToolCallEntity();
+        call2.setId("rtc_2");
+        call2.setRunId("run_1");
+        call2.setSessionId("ses_1");
+        call2.setToolCallId("call_2");
+        call2.setModelName("crm__step2");
+        call2.setStatus("approved");
+
+        when(runToolCallMapper.selectApprovedCalls("run_1")).thenReturn(List.of(call1, call2));
+        when(toolBridge.executeToolCall(any()))
+                .thenAnswer(
+                        inv -> {
+                            cancelled.set(true);
+                            return ToolExecutionResult.ok(
+                                    "done1", Map.of("status", "ok", "truncated", false));
+                        });
+        when(runMapper.markCancelledIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any()))
+                .thenReturn(1);
+
+        executor.execute(run);
+
+        ArgumentCaptor<ToolExecutionContext> ctxCaptor =
+                ArgumentCaptor.forClass(ToolExecutionContext.class);
+        verify(toolBridge, org.mockito.Mockito.times(1)).executeToolCall(ctxCaptor.capture());
+        assertEquals("call_1", ctxCaptor.getValue().callId());
+        verify(llmClient, never()).stream(any(), any(), any(), any(), any());
+        verify(runMapper).markCancelledIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any());
+        verify(eventPublisher).publish(eq("run_1"), eq("ses_1"), eq("run_cancelled"), any());
+    }
+
+    private PreparedSubagentDispatch validPreparedSubagent(String slug, String task) {
+        SubagentEntity sa = new SubagentEntity();
+        sa.setId("sa_" + slug);
+        sa.setSlug(slug);
+        sa.setName("助手-" + slug);
+        sa.setSystemPrompt("prompt-" + slug);
+        return PreparedSubagentDispatch.ok(
+                sa,
+                new ModelSnapshot(
+                        "llmprof_1",
+                        "GPT-4o",
+                        "gpt-4o",
+                        "通用",
+                        false,
+                        1,
+                        128_000,
+                        "o200k_base",
+                        true,
+                        true,
+                        false,
+                        4096,
+                        60,
+                        300,
+                        4,
+                        0.2),
+                List.of("builtin_knowledge_search"),
+                task,
+                task);
+    }
+
+    @Test
+    void mainRunDispatchesMultipleSubagentsAsynchronouslyAndSuspendsImmediately() {
+        RunEntity run = sampleRun();
+        when(runMapper.selectStatusById("run_1")).thenReturn(RunModels.STATUS_RUNNING);
+        when(runToolCallMapper.selectApprovedCalls("run_1")).thenReturn(List.of());
+        when(conversationMessageMapper.selectList(any())).thenReturn(List.of());
+        when(executionMessageMapper.selectList(any())).thenReturn(List.of());
+        when(runMapper.incrementLlmRequestCountIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any()))
+                .thenReturn(1);
+
+        when(toolBridge.inspectToolCall(eq(run), any()))
+                .thenReturn(
+                        ToolCallInspection.ok(
+                                "builtin_dispatch_subagents", "builtin", false));
+        when(coordinator.prepareSubagentDispatch(
+                        eq(run), eq("{\"subagent_slug\":\"analyst\",\"task\":\"查 2024\"}")))
+                .thenReturn(validPreparedSubagent("analyst", "查 2024"));
+        when(coordinator.prepareSubagentDispatch(
+                        eq(run), eq("{\"subagent_slug\":\"reviewer\",\"task\":\"查 2025\"}")))
+                .thenReturn(validPreparedSubagent("reviewer", "查 2025"));
+        when(coordinator.dispatchSubRunsAndSuspendParent(eq(run), eq(2L), any()))
+                .thenReturn(DispatchOutcome.suspended(List.of()));
+
+        when(llmClient.stream(any(), any(), any(), any(), any()))
+                .thenReturn(
+                        new StreamResult(
+                                "",
+                                "",
+                                List.of(
+                                        new OpenAiStreamingClient.MergedToolCall(
+                                                "c1",
+                                                "dispatch_subagents",
+                                                "{\"subagent_slug\":\"analyst\",\"task\":\"查 2024\"}"),
+                                        new OpenAiStreamingClient.MergedToolCall(
+                                                "c2",
+                                                "dispatch_subagents",
+                                                "{\"subagent_slug\":\"reviewer\",\"task\":\"查 2025\"}")),
+                                "tool_calls",
+                                new UsageInfo(10, 5, 15)));
+
+        executor.execute(run);
+
+        verify(llmClient, org.mockito.Mockito.times(1))
+                .stream(any(), any(), any(), any(), any());
+        verify(toolBridge, never()).executeToolCall(any());
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<PendingSubagentDispatch>> dispatchesCaptor =
+                ArgumentCaptor.forClass(List.class);
+        verify(coordinator)
+                .dispatchSubRunsAndSuspendParent(eq(run), eq(2L), dispatchesCaptor.capture());
+        assertEquals(2, dispatchesCaptor.getValue().size());
+        verify(runMapper, never()).markCompletedIfOwner(any(), any(), anyLong(), any(), any(), any());
+    }
+
+    @Test
+    void mixedRoundWithApprovalDefersSubagentDispatchUntilApprovalResume() {
+        RunEntity run = sampleRun();
+        when(runMapper.selectStatusById("run_1")).thenReturn(RunModels.STATUS_RUNNING);
+        when(runToolCallMapper.selectApprovedCalls("run_1")).thenReturn(List.of());
+        when(conversationMessageMapper.selectList(any())).thenReturn(List.of());
+        when(executionMessageMapper.selectList(any())).thenReturn(List.of());
+        when(runMapper.incrementLlmRequestCountIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any()))
+                .thenReturn(1);
+        when(runMapper.markWaitingForApprovalIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any()))
+                .thenReturn(1);
+
+        when(toolBridge.inspectToolCall(
+                        eq(run),
+                        argThat(ctx -> ctx != null && "crm__create_ticket".equals(ctx.toolName()))))
+                .thenReturn(ToolCallInspection.ok("mcp_1", "mcp", true));
+        when(toolBridge.inspectToolCall(
+                        eq(run),
+                        argThat(ctx -> ctx != null && "dispatch_subagents".equals(ctx.toolName()))))
+                .thenReturn(
+                        ToolCallInspection.ok(
+                                "builtin_dispatch_subagents", "builtin", false));
+        when(coordinator.prepareSubagentDispatch(eq(run), any()))
+                .thenReturn(validPreparedSubagent("analyst", "分析"));
+
+        when(llmClient.stream(any(), any(), any(), any(), any()))
+                .thenReturn(
+                        new StreamResult(
+                                "",
+                                "",
+                                List.of(
+                                        new OpenAiStreamingClient.MergedToolCall(
+                                                "c_mcp",
+                                                "crm__create_ticket",
+                                                "{\"title\":\"工单\"}"),
+                                        new OpenAiStreamingClient.MergedToolCall(
+                                                "c_sub",
+                                                "dispatch_subagents",
+                                                "{\"subagent_slug\":\"analyst\",\"task\":\"分析\"}")),
+                                "tool_calls",
+                                new UsageInfo(10, 5, 15)));
+
+        executor.execute(run);
+
+        verify(coordinator, never()).dispatchSubRunsAndSuspendParent(any(), anyLong(), any());
+        verify(runMapper).markWaitingForApprovalIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any());
+        ArgumentCaptor<RunToolCallEntity> insertedCaptor =
+                ArgumentCaptor.forClass(RunToolCallEntity.class);
+        verify(runToolCallMapper, org.mockito.Mockito.times(2)).insert(insertedCaptor.capture());
+        verify(runToolCallMapper, never()).updateById(any(RunToolCallEntity.class));
+        RunToolCallEntity deferredSub = insertedCaptor.getAllValues().get(1);
+        assertEquals("c_sub", deferredSub.getToolCallId());
+        assertEquals("approved", deferredSub.getStatus());
+    }
+
+    @Test
+    void subagentRunIsolatesConversationMessagesAndNotifiesTerminalOnCompletion() {
+        RunEntity subRun = sampleRun();
+        subRun.setId("sub_1");
+        subRun.setParentRunId("run_parent");
+        subRun.setParentToolCallId("call_sub_1");
+        subRun.setDepth(1);
+        subRun.setSubagentSlug("analyst");
+        subRun.setSubagentName("分析助手");
+        subRun.setSubagentSystemPrompt("你是专业分析助手");
+
+        ExecutionMessageEntity taskMsg = new ExecutionMessageEntity();
+        taskMsg.setRole("user");
+        taskMsg.setParts(List.of(Map.of("type", "text", "text", "请分析利润率")));
+
+        when(runMapper.selectStatusById("sub_1")).thenReturn(RunModels.STATUS_RUNNING);
+        when(runMapper.selectStatusById("run_parent")).thenReturn(RunModels.STATUS_WAITING_FOR_SUBAGENTS);
+        when(runToolCallMapper.selectApprovedCalls("sub_1")).thenReturn(List.of());
+        when(executionMessageMapper.selectList(any())).thenReturn(List.of(taskMsg));
+        when(runMapper.incrementLlmRequestCountIfOwner(eq("sub_1"), eq("wrk_1"), eq(2L), any()))
+                .thenReturn(1);
+        when(runMapper.markCompletedIfOwner(
+                        eq("sub_1"), eq("wrk_1"), eq(2L), eq(null), any(), any()))
+                .thenReturn(1);
+
+        when(llmClient.stream(any(), any(), any(), any(), any()))
+                .thenAnswer(
+                        inv -> {
+                            StreamListener listener = inv.getArgument(2);
+                            listener.onContentDelta("内部增量");
+                            return new StreamResult(
+                                    "利润率结论", "", List.of(), "stop", new UsageInfo(12, 6, 18));
+                        });
+
+        executor.execute(subRun);
+
+        // 子 Run 通知开始执行 & 完成终态汇聚
+        verify(coordinator).notifyParentSubagentStatusChanged(subRun, RunModels.STATUS_RUNNING);
+        verify(coordinator)
+                .onSubRunTerminal(subRun, RunModels.STATUS_COMPLETED, "利润率结论", null);
+
+        // 严格隔离主会话公开消息、自动标题与 text_delta
+        verify(conversationMessageMapper, never()).selectList(any());
+        verify(conversationMessageMapper, never()).insert(any(ConversationMessageEntity.class));
+        verify(autoTitleService, never()).scheduleAutoTitleIfEmpty(any(), any(), any(), any());
+        verify(eventPublisher, never()).publishEphemeral(any(), any(), any());
+
+        // 验证发送给子 Run LLM 的消息仅包含子系统提示词 + 子任务提示词
+        ArgumentCaptor<ChatCompletionRequest> reqCaptor =
+                ArgumentCaptor.forClass(ChatCompletionRequest.class);
+        verify(llmClient).stream(any(), reqCaptor.capture(), any(), any(), any());
+        List<ChatMessage> sent = reqCaptor.getValue().messages();
+        assertEquals(2, sent.size());
+        assertEquals("system", sent.get(0).role());
+        assertEquals("你是专业分析助手", sent.get(0).content());
+        assertEquals("user", sent.get(1).role());
+        assertEquals("请分析利润率", sent.get(1).content());
+    }
+
+    @Test
+    void subagentRunNotifiesParentWhenWaitingForApprovalAndCancelsImmediatelyIfParentCancelled() {
+        // 1. 子 Run 需要人工审批 -> 通知父 Run waiting_for_approval
+        RunEntity subRun = sampleRun();
+        subRun.setId("sub_app");
+        subRun.setParentRunId("run_parent");
+        subRun.setParentToolCallId("call_sub_app");
+        subRun.setDepth(1);
+        subRun.setSubagentSystemPrompt("sys");
+
+        when(runMapper.selectStatusById("sub_app")).thenReturn(RunModels.STATUS_RUNNING);
+        when(runMapper.selectStatusById("run_parent"))
+                .thenReturn(RunModels.STATUS_WAITING_FOR_SUBAGENTS);
+        when(runToolCallMapper.selectApprovedCalls("sub_app")).thenReturn(List.of());
+        when(executionMessageMapper.selectList(any())).thenReturn(List.of());
+        when(runMapper.incrementLlmRequestCountIfOwner(eq("sub_app"), eq("wrk_1"), eq(2L), any()))
+                .thenReturn(1);
+        when(toolBridge.inspectToolCall(eq(subRun), any()))
+                .thenReturn(ToolCallInspection.ok("mcp_danger", "mcp", true));
+        when(runMapper.markWaitingForApprovalIfOwner(eq("sub_app"), eq("wrk_1"), eq(2L), any()))
+                .thenReturn(1);
+        when(llmClient.stream(any(), any(), any(), any(), any()))
+                .thenReturn(
+                        new StreamResult(
+                                "",
+                                "",
+                                List.of(
+                                        new OpenAiStreamingClient.MergedToolCall(
+                                                "tc_d", "mcp_danger", "{}")),
+                                "tool_calls",
+                                new UsageInfo(5, 2, 7)));
+
+        executor.execute(subRun);
+        verify(coordinator)
+                .notifyParentSubagentStatusChanged(subRun, RunModels.STATUS_WAITING_FOR_APPROVAL);
+
+        // 2. 子 Run 启动时发现父 Run 已取消 -> 立刻自取消，不调 LLM
+        RunEntity cancelledChild = sampleRun();
+        cancelledChild.setId("sub_can");
+        cancelledChild.setParentRunId("run_cancelled_parent");
+        cancelledChild.setParentToolCallId("call_sub_can");
+        cancelledChild.setDepth(1);
+        when(runMapper.selectStatusById("sub_can")).thenReturn(RunModels.STATUS_RUNNING);
+        when(runMapper.selectStatusById("run_cancelled_parent"))
+                .thenReturn(RunModels.STATUS_CANCELLED);
+        when(runMapper.markCancelledIfOwner(eq("sub_can"), eq("wrk_1"), eq(2L), any()))
+                .thenReturn(1);
+
+        executor.execute(cancelledChild);
+        verify(runMapper).markCancelledIfOwner(eq("sub_can"), eq("wrk_1"), eq(2L), any());
+        verify(llmClient, org.mockito.Mockito.times(1))
+                .stream(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void approvalResumeDispatchesDeferredSubagentAndSuspendsParentIntoWaitingForSubagents() {
+        RunEntity run = sampleRun();
+        when(runMapper.selectStatusById("run_1")).thenReturn(RunModels.STATUS_RUNNING);
+
+        RunToolCallEntity approvedMcp = new RunToolCallEntity();
+        approvedMcp.setId("rtc_mcp");
+        approvedMcp.setRunId("run_1");
+        approvedMcp.setSessionId("ses_1");
+        approvedMcp.setToolCallId("c_mcp");
+        approvedMcp.setModelName("crm__create_ticket");
+        approvedMcp.setCallMessageId("emsg_call");
+        approvedMcp.setStatus("approved");
+
+        RunToolCallEntity approvedSub = new RunToolCallEntity();
+        approvedSub.setId("rtc_sub");
+        approvedSub.setRunId("run_1");
+        approvedSub.setSessionId("ses_1");
+        approvedSub.setToolCallId("c_sub");
+        approvedSub.setToolId("builtin_dispatch_subagents");
+        approvedSub.setModelName("dispatch_subagents");
+        approvedSub.setCallMessageId("emsg_call");
+        approvedSub.setStatus("approved");
+
+        ExecutionMessageEntity callMsg = new ExecutionMessageEntity();
+        callMsg.setId("emsg_call");
+        callMsg.setParts(
+                List.of(
+                        Map.of(
+                                "type",
+                                "tool_calls",
+                                "tool_calls",
+                                List.of(
+                                        Map.of(
+                                                "id",
+                                                "c_mcp",
+                                                "type",
+                                                "function",
+                                                "function",
+                                                Map.of(
+                                                        "name",
+                                                        "crm__create_ticket",
+                                                        "arguments",
+                                                        "{\"title\":\"工单\"}")),
+                                        Map.of(
+                                                "id",
+                                                "c_sub",
+                                                "type",
+                                                "function",
+                                                "function",
+                                                Map.of(
+                                                        "name",
+                                                        "dispatch_subagents",
+                                                        "arguments",
+                                                        "{\"subagent_slug\":\"analyst\",\"task\":\"后续分析\"}"))))));
+
+        when(runToolCallMapper.selectApprovedCalls("run_1"))
+                .thenReturn(List.of(approvedMcp, approvedSub));
+        when(executionMessageMapper.selectById("emsg_call")).thenReturn(callMsg);
+        when(toolBridge.executeToolCall(any()))
+                .thenReturn(ToolExecutionResult.ok("工单已创建", Map.of("status", "ok")));
+        when(coordinator.prepareSubagentDispatch(eq(run), any()))
+                .thenReturn(validPreparedSubagent("analyst", "后续分析"));
+        when(coordinator.dispatchSubRunsAndSuspendParent(eq(run), eq(2L), any()))
+                .thenReturn(DispatchOutcome.suspended(List.of()));
+
+        executor.execute(run);
+
+        verify(toolBridge, org.mockito.Mockito.times(1)).executeToolCall(any());
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<PendingSubagentDispatch>> approvedDispatches =
+                ArgumentCaptor.forClass(List.class);
+        verify(coordinator)
+                .dispatchSubRunsAndSuspendParent(eq(run), eq(2L), approvedDispatches.capture());
+        assertTrue(approvedDispatches.getValue().get(0).persistedBeforeDispatch());
+        verify(llmClient, never()).stream(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void resumedRunCalculatesRemainingRoundsFromUsedCountAndContinuesRoundIndex() {
+        RunEntity run = sampleRun();
+        run.setMaxLlmRequests(5);
+        run.setLlmRequestCount(3L);
+
+        when(runMapper.selectStatusById("run_1")).thenReturn(RunModels.STATUS_RUNNING);
+        when(runToolCallMapper.selectApprovedCalls("run_1")).thenReturn(List.of());
+        when(conversationMessageMapper.selectList(any())).thenReturn(List.of());
+        when(executionMessageMapper.selectList(any())).thenReturn(List.of());
+        when(runMapper.incrementLlmRequestCountIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any()))
+                .thenReturn(1);
+        when(runMapper.markCompletedIfOwner(
+                        eq("run_1"), eq("wrk_1"), eq(2L), any(), any(), any()))
+                .thenReturn(1);
+        when(toolBridge.inspectToolCall(eq(run), any()))
+                .thenReturn(ToolCallInspection.ok("builtin_knowledge_search", "builtin", false));
+        when(toolBridge.executeToolCall(any()))
+                .thenReturn(
+                        ToolExecutionResult.ok(
+                                "命中结果", Map.of("status", "ok", "truncated", false)));
+
+        StreamResult round3 =
+                new StreamResult(
+                        "",
+                        "",
+                        List.of(
+                                new OpenAiStreamingClient.MergedToolCall(
+                                        "tc_r3", "knowledge_search", "{\"query\":\"athena\"}")),
+                        "tool_calls",
+                        new UsageInfo(10, 5, 15));
+        StreamResult round4 =
+                new StreamResult(
+                        "最终答复", "", List.of(), "stop", new UsageInfo(15, 8, 23));
+        when(llmClient.stream(any(), any(), any(), any(), any())).thenReturn(round3, round4);
+
+        executor.execute(run);
+
+        assertEquals(5L, run.getLlmRequestCount());
+        verify(runMapper, org.mockito.Mockito.times(2))
+                .incrementLlmRequestCountIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any());
+        verify(llmClient, org.mockito.Mockito.times(2))
+                .stream(any(), any(), any(), any(), any());
+
+        ArgumentCaptor<RunToolCallEntity> callCaptor =
+                ArgumentCaptor.forClass(RunToolCallEntity.class);
+        verify(runToolCallMapper).insert(callCaptor.capture());
+        assertEquals(3L, callCaptor.getValue().getRound());
+
+        verify(runMapper)
+                .markCompletedIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any(), any(), any());
+        verify(eventPublisher).publish(eq("run_1"), eq("ses_1"), eq("run_completed"), any());
+    }
+
+    @Test
+    void resumedRunWithExhaustedRoundsFailsImmediatelyWithoutCallingLlmOrApprovedTools() {
+        RunEntity run = sampleRun();
+        run.setMaxLlmRequests(3);
+        run.setLlmRequestCount(3L);
+
+        RunToolCallEntity approvedCall = new RunToolCallEntity();
+        approvedCall.setId("rtc_1");
+        approvedCall.setRunId("run_1");
+        approvedCall.setSessionId("ses_1");
+        approvedCall.setToolCallId("call_1");
+        approvedCall.setModelName("crm__step1");
+        approvedCall.setStatus("approved");
+
+        when(runMapper.selectStatusById("run_1")).thenReturn(RunModels.STATUS_RUNNING);
+        when(runToolCallMapper.selectApprovedCalls("run_1")).thenReturn(List.of(approvedCall));
+        when(runMapper.markFailedIfOwner(
+                        eq("run_1"),
+                        eq("wrk_1"),
+                        eq(2L),
+                        eq(RunModels.ERROR_MAX_LLM_REQUESTS_EXCEEDED),
+                        any()))
+                .thenReturn(1);
+
+        executor.execute(run);
+
+        verify(llmClient, never()).stream(any(), any(), any(), any(), any());
+        verify(toolBridge, never()).executeToolCall(any());
+        verify(coordinator, never()).dispatchSubRunsAndSuspendParent(any(), anyLong(), any());
+        verify(runMapper, never()).markCompletedIfOwner(any(), any(), anyLong(), any(), any(), any());
+        verify(runMapper)
+                .markFailedIfOwner(
+                        eq("run_1"),
+                        eq("wrk_1"),
+                        eq(2L),
+                        eq(RunModels.ERROR_MAX_LLM_REQUESTS_EXCEEDED),
+                        any());
+        verify(eventPublisher)
+                .publish(
+                        eq("run_1"),
+                        eq("ses_1"),
+                        eq("run_failed"),
+                        argThat(
+                                payload ->
+                                        RunModels.ERROR_MAX_LLM_REQUESTS_EXCEEDED.equals(
+                                                payload.get("safe_error_code"))));
+    }
+
+    @Test
+    void finalRemainingRoundReturningToolCallsFailsInsteadOfSuspendingOrCompletingEmpty() {
+        RunEntity subRun = sampleRun();
+        subRun.setId("sub_1");
+        subRun.setParentRunId("run_parent");
+        subRun.setParentToolCallId("call_sub_1");
+        subRun.setDepth(1);
+        subRun.setSubagentSlug("analyst");
+        subRun.setSubagentName("分析助手");
+        subRun.setSubagentSystemPrompt("sys");
+        subRun.setMaxLlmRequests(3);
+        subRun.setLlmRequestCount(2L);
+
+        when(runMapper.selectStatusById("sub_1")).thenReturn(RunModels.STATUS_RUNNING);
+        when(runMapper.selectStatusById("run_parent"))
+                .thenReturn(RunModels.STATUS_WAITING_FOR_SUBAGENTS);
+        when(runToolCallMapper.selectApprovedCalls("sub_1")).thenReturn(List.of());
+        when(executionMessageMapper.selectList(any())).thenReturn(List.of());
+        when(runMapper.incrementLlmRequestCountIfOwner(eq("sub_1"), eq("wrk_1"), eq(2L), any()))
+                .thenReturn(1);
+        when(runMapper.markFailedIfOwner(
+                        eq("sub_1"),
+                        eq("wrk_1"),
+                        eq(2L),
+                        eq(RunModels.ERROR_MAX_LLM_REQUESTS_EXCEEDED),
+                        any()))
+                .thenReturn(1);
+
+        when(llmClient.stream(any(), any(), any(), any(), any()))
+                .thenReturn(
+                        new StreamResult(
+                                "",
+                                "",
+                                List.of(
+                                        new OpenAiStreamingClient.MergedToolCall(
+                                                "tc_last",
+                                                "dispatch_subagents",
+                                                "{\"subagent_slug\":\"analyst\",\"task\":\"分析\"}")),
+                                "tool_calls",
+                                new UsageInfo(10, 5, 15)));
+
+        executor.execute(subRun);
+
+        assertEquals(3L, subRun.getLlmRequestCount());
+        verify(llmClient, org.mockito.Mockito.times(1))
+                .stream(any(), any(), any(), any(), any());
+        verify(runMapper, never()).markWaitingForApprovalIfOwner(any(), any(), anyLong(), any());
+        verify(coordinator, never()).dispatchSubRunsAndSuspendParent(any(), anyLong(), any());
+        verify(runMapper, never()).markCompletedIfOwner(any(), any(), anyLong(), any(), any(), any());
+        verify(toolBridge, never()).executeToolCall(any());
+        verify(runMapper)
+                .markFailedIfOwner(
+                        eq("sub_1"),
+                        eq("wrk_1"),
+                        eq(2L),
+                        eq(RunModels.ERROR_MAX_LLM_REQUESTS_EXCEEDED),
+                        any());
+        verify(coordinator)
+                .onSubRunTerminal(
+                        subRun,
+                        RunModels.STATUS_FAILED,
+                        null,
+                        RunModels.ERROR_MAX_LLM_REQUESTS_EXCEEDED);
+    }
+
+    @Test
+    void mainRunExhaustedAtDefaultCapFailsImmediately() {
+        RunEntity run = sampleRun();
+        run.setMaxLlmRequests(null);
+        run.setLlmRequestCount((long) RunModels.MAX_LLM_REQUESTS_PER_RUN);
+
+        when(runMapper.selectStatusById("run_1")).thenReturn(RunModels.STATUS_RUNNING);
+        when(runMapper.markFailedIfOwner(
+                        eq("run_1"),
+                        eq("wrk_1"),
+                        eq(2L),
+                        eq(RunModels.ERROR_MAX_LLM_REQUESTS_EXCEEDED),
+                        any()))
+                .thenReturn(1);
+
+        executor.execute(run);
+
+        verify(llmClient, never()).stream(any(), any(), any(), any(), any());
+        verify(runMapper, never()).markCompletedIfOwner(any(), any(), anyLong(), any(), any(), any());
+        verify(runMapper)
+                .markFailedIfOwner(
+                        eq("run_1"),
+                        eq("wrk_1"),
+                        eq(2L),
+                        eq(RunModels.ERROR_MAX_LLM_REQUESTS_EXCEEDED),
+                        any());
+    }
+
+    @Test
+    void delegatesAllPreparedSubagentDispatchesToCoordinatorWithoutPreQueryingQuota() {
+        RunEntity run = sampleRun();
+        when(runMapper.selectStatusById("run_1")).thenReturn(RunModels.STATUS_RUNNING);
+        when(runToolCallMapper.selectApprovedCalls("run_1")).thenReturn(List.of());
+        when(conversationMessageMapper.selectList(any())).thenReturn(List.of());
+        when(executionMessageMapper.selectList(any())).thenReturn(List.of());
+        when(runMapper.incrementLlmRequestCountIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any()))
+                .thenReturn(1);
+
+        when(toolBridge.inspectToolCall(eq(run), any()))
+                .thenReturn(
+                        ToolCallInspection.ok(
+                                "builtin_dispatch_subagents", "builtin", false));
+        when(coordinator.prepareSubagentDispatch(eq(run), any()))
+                .thenReturn(validPreparedSubagent("analyst", "子任务"));
+        when(coordinator.dispatchSubRunsAndSuspendParent(eq(run), eq(2L), any()))
+                .thenReturn(
+                        DispatchOutcome.suspended(
+                                List.of(
+                                        new RejectedDispatchMessage(
+                                                "c6",
+                                                SubagentRunCoordinator.roundDispatchLimitFailure()
+                                                        .outputText()))));
+
+        List<OpenAiStreamingClient.MergedToolCall> calls = new java.util.ArrayList<>();
+        for (int i = 1; i <= 6; i++) {
+            calls.add(
+                    new OpenAiStreamingClient.MergedToolCall(
+                            "c" + i,
+                            "dispatch_subagents",
+                            "{\"subagent_slug\":\"analyst\",\"task\":\"任务" + i + "\"}"));
+        }
+        when(llmClient.stream(any(), any(), any(), any(), any()))
+                .thenReturn(
+                        new StreamResult(
+                                "", "", calls, "tool_calls", new UsageInfo(10, 5, 15)));
+
+        executor.execute(run);
+
+        verify(runMapper, never()).countByParentRunId(any());
+        verify(runToolCallMapper, never()).insert(any(RunToolCallEntity.class));
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<PendingSubagentDispatch>> dispatchesCaptor =
+                ArgumentCaptor.forClass(List.class);
+        verify(coordinator)
+                .dispatchSubRunsAndSuspendParent(eq(run), eq(2L), dispatchesCaptor.capture());
+        assertEquals(6, dispatchesCaptor.getValue().size());
+        assertTrue(dispatchesCaptor.getValue().stream().noneMatch(PendingSubagentDispatch::persistedBeforeDispatch));
+        verify(runMapper, never()).markCompletedIfOwner(any(), any(), anyLong(), any(), any(), any());
+    }
+
+    @Test
+    void continuesNextLlmRoundWhenCoordinatorRejectsAllDispatchesForExhaustedQuota() {
+        RunEntity exhaustedRun = sampleRun();
+        exhaustedRun.setId("run_exhausted");
+        when(runMapper.selectStatusById("run_exhausted")).thenReturn(RunModels.STATUS_RUNNING);
+        when(runToolCallMapper.selectApprovedCalls("run_exhausted")).thenReturn(List.of());
+        when(conversationMessageMapper.selectList(any())).thenReturn(List.of());
+        when(executionMessageMapper.selectList(any())).thenReturn(List.of());
+        when(runMapper.incrementLlmRequestCountIfOwner(
+                        eq("run_exhausted"), eq("wrk_1"), eq(2L), any()))
+                .thenReturn(1);
+        when(runMapper.markCompletedIfOwner(
+                        eq("run_exhausted"), eq("wrk_1"), eq(2L), any(), any(), any()))
+                .thenReturn(1);
+        when(toolBridge.inspectToolCall(eq(exhaustedRun), any()))
+                .thenReturn(
+                        ToolCallInspection.ok(
+                                "builtin_dispatch_subagents", "builtin", false));
+        when(coordinator.prepareSubagentDispatch(eq(exhaustedRun), any()))
+                .thenReturn(validPreparedSubagent("analyst", "超出上限任务"));
+        when(coordinator.dispatchSubRunsAndSuspendParent(eq(exhaustedRun), eq(2L), any()))
+                .thenReturn(
+                        DispatchOutcome.allRejectedContinue(
+                                List.of(
+                                        new RejectedDispatchMessage(
+                                                "c_over_10",
+                                                SubagentRunCoordinator.totalDispatchLimitFailure()
+                                                        .outputText()))));
+
+        StreamResult toolRound =
+                new StreamResult(
+                        "",
+                        "",
+                        List.of(
+                                new OpenAiStreamingClient.MergedToolCall(
+                                        "c_over_10",
+                                        "dispatch_subagents",
+                                        "{\"subagent_slug\":\"analyst\",\"task\":\"第11个\"}")),
+                        "tool_calls",
+                        new UsageInfo(10, 5, 15));
+        StreamResult finalRound =
+                new StreamResult(
+                        "基于已有子任务结果完成整合。",
+                        "",
+                        List.of(),
+                        "stop",
+                        new UsageInfo(20, 10, 30));
+        when(llmClient.stream(any(), any(), any(), any(), any()))
+                .thenReturn(toolRound, finalRound);
+
+        executor.execute(exhaustedRun);
+
+        verify(runMapper, never()).countByParentRunId(any());
+        verify(runToolCallMapper, never()).insert(any(RunToolCallEntity.class));
+        verify(coordinator)
+                .dispatchSubRunsAndSuspendParent(eq(exhaustedRun), eq(2L), any());
+        ArgumentCaptor<ChatCompletionRequest> reqCaptor =
+                ArgumentCaptor.forClass(ChatCompletionRequest.class);
+        verify(llmClient, org.mockito.Mockito.times(2))
+                .stream(any(), reqCaptor.capture(), any(), any(), any());
+        ChatCompletionRequest exhaustedNextReq = reqCaptor.getAllValues().get(1);
+        assertTrue(
+                exhaustedNextReq.messages().stream()
+                        .anyMatch(
+                                m ->
+                                        "tool".equals(m.role())
+                                                && "c_over_10".equals(m.toolCallId())
+                                                && m.content().toString().contains("上限")));
+        verify(runMapper)
+                .markCompletedIfOwner(
+                        eq("run_exhausted"), eq("wrk_1"), eq(2L), any(), any(), any());
+        verify(eventPublisher)
+                .publish(eq("run_exhausted"), eq("ses_1"), eq("run_completed"), any());
+    }
+
+    @Test
+    void persistsUsageBeforeSubagentSuspendAndAccumulatesAfterResume() {
+        // 第 1 段：主 Run 发起子智能体委派并挂起，先持久化累计用量
+        RunEntity firstRun = sampleRun();
+        when(runMapper.selectStatusById("run_1")).thenReturn(RunModels.STATUS_RUNNING);
+        when(runToolCallMapper.selectApprovedCalls("run_1")).thenReturn(List.of());
+        when(conversationMessageMapper.selectList(any())).thenReturn(List.of());
+        when(executionMessageMapper.selectList(any())).thenReturn(List.of());
+        when(runMapper.incrementLlmRequestCountIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any()))
+                .thenReturn(1);
+        when(runMapper.countByParentRunId("run_1")).thenReturn(0L);
+        when(toolBridge.inspectToolCall(eq(firstRun), any()))
+                .thenReturn(
+                        ToolCallInspection.ok(
+                                "builtin_dispatch_subagents", "builtin", false));
+        when(coordinator.prepareSubagentDispatch(eq(firstRun), any()))
+                .thenReturn(validPreparedSubagent("analyst", "查财报"));
+        when(coordinator.dispatchSubRunsAndSuspendParent(eq(firstRun), eq(2L), any()))
+                .thenReturn(DispatchOutcome.suspended(List.of()));
+        when(llmClient.stream(any(), any(), any(), any(), any()))
+                .thenReturn(
+                        new StreamResult(
+                                "",
+                                "",
+                                List.of(
+                                        new OpenAiStreamingClient.MergedToolCall(
+                                                "c_sub",
+                                                "dispatch_subagents",
+                                                "{\"subagent_slug\":\"analyst\",\"task\":\"查财报\"}")),
+                                "tool_calls",
+                                new UsageInfo(100, 40, 140)));
+
+        executor.execute(firstRun);
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Map<String, Object>> checkpointCaptor = ArgumentCaptor.forClass(Map.class);
+        verify(runMapper)
+                .updateUsageIfOwner(
+                        eq("run_1"), eq("wrk_1"), eq(2L), checkpointCaptor.capture(), any());
+        Map<String, Object> persistedUsage = checkpointCaptor.getValue();
+        assertEquals(100L, persistedUsage.get("input_tokens"));
+        assertEquals(40L, persistedUsage.get("output_tokens"));
+        assertEquals(140L, persistedUsage.get("total_tokens"));
+        assertEquals(true, persistedUsage.get("complete"));
+
+        // 第 2 段：子智能体全部结束后恢复主 Run，携带 DB 中已持久化的 usage 与 llmRequestCount 继续累加
+        RunEntity resumedRun = sampleRun();
+        resumedRun.setExecutionEpoch(3L);
+        resumedRun.setLlmRequestCount(1L);
+        resumedRun.setUsage(persistedUsage);
+        when(runMapper.incrementLlmRequestCountIfOwner(eq("run_1"), eq("wrk_1"), eq(3L), any()))
+                .thenReturn(1);
+        when(runMapper.markCompletedIfOwner(
+                        eq("run_1"), eq("wrk_1"), eq(3L), any(), any(), any()))
+                .thenReturn(1);
+        when(llmClient.stream(any(), any(), any(), any(), any()))
+                .thenReturn(
+                        new StreamResult(
+                                "最终汇总完成。",
+                                "",
+                                List.of(),
+                                "stop",
+                                new UsageInfo(200, 60, 260)));
+
+        executor.execute(resumedRun);
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Map<String, Object>> finalUsageCaptor = ArgumentCaptor.forClass(Map.class);
+        verify(runMapper)
+                .markCompletedIfOwner(
+                        eq("run_1"),
+                        eq("wrk_1"),
+                        eq(3L),
+                        any(),
+                        finalUsageCaptor.capture(),
+                        any());
+        Map<String, Object> finalUsage = finalUsageCaptor.getValue();
+        assertEquals(300L, finalUsage.get("input_tokens"));
+        assertEquals(100L, finalUsage.get("output_tokens"));
+        assertEquals(400L, finalUsage.get("total_tokens"));
+        assertEquals(true, finalUsage.get("complete"));
+    }
+
+    @Test
+    void preservesIncompleteFlagAcrossSubagentSuspendWhenFirstSegmentMissingUsage() {
+        // 第 1 段缺失 usage 后挂起，恢复后即使第 2 段返回完整 usage，最终 complete 仍必须为 false
+        RunEntity firstRun = sampleRun();
+        when(runMapper.selectStatusById("run_1")).thenReturn(RunModels.STATUS_RUNNING);
+        when(runToolCallMapper.selectApprovedCalls("run_1")).thenReturn(List.of());
+        when(conversationMessageMapper.selectList(any())).thenReturn(List.of());
+        when(executionMessageMapper.selectList(any())).thenReturn(List.of());
+        when(runMapper.incrementLlmRequestCountIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any()))
+                .thenReturn(1);
+        when(runMapper.countByParentRunId("run_1")).thenReturn(0L);
+        when(toolBridge.inspectToolCall(eq(firstRun), any()))
+                .thenReturn(
+                        ToolCallInspection.ok(
+                                "builtin_dispatch_subagents", "builtin", false));
+        when(coordinator.prepareSubagentDispatch(eq(firstRun), any()))
+                .thenReturn(validPreparedSubagent("analyst", "查财报"));
+        when(coordinator.dispatchSubRunsAndSuspendParent(eq(firstRun), eq(2L), any()))
+                .thenReturn(DispatchOutcome.suspended(List.of()));
+        when(llmClient.stream(any(), any(), any(), any(), any()))
+                .thenReturn(
+                        new StreamResult(
+                                "",
+                                "",
+                                List.of(
+                                        new OpenAiStreamingClient.MergedToolCall(
+                                                "c_sub",
+                                                "dispatch_subagents",
+                                                "{\"subagent_slug\":\"analyst\",\"task\":\"查财报\"}")),
+                                "tool_calls",
+                                new UsageInfo(null, null, null)));
+
+        executor.execute(firstRun);
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Map<String, Object>> checkpointCaptor = ArgumentCaptor.forClass(Map.class);
+        verify(runMapper)
+                .updateUsageIfOwner(
+                        eq("run_1"), eq("wrk_1"), eq(2L), checkpointCaptor.capture(), any());
+        Map<String, Object> persistedUsage = checkpointCaptor.getValue();
+        assertEquals(0L, persistedUsage.get("input_tokens"));
+        assertEquals(0L, persistedUsage.get("output_tokens"));
+        assertEquals(0L, persistedUsage.get("total_tokens"));
+        assertEquals(false, persistedUsage.get("complete"));
+
+        RunEntity resumedRun = sampleRun();
+        resumedRun.setExecutionEpoch(3L);
+        resumedRun.setLlmRequestCount(1L);
+        resumedRun.setUsage(persistedUsage);
+        when(runMapper.incrementLlmRequestCountIfOwner(eq("run_1"), eq("wrk_1"), eq(3L), any()))
+                .thenReturn(1);
+        when(runMapper.markCompletedIfOwner(
+                        eq("run_1"), eq("wrk_1"), eq(3L), any(), any(), any()))
+                .thenReturn(1);
+        when(llmClient.stream(any(), any(), any(), any(), any()))
+                .thenReturn(
+                        new StreamResult(
+                                "第二段回复",
+                                "",
+                                List.of(),
+                                "stop",
+                                new UsageInfo(200, 60, 260)));
+
+        executor.execute(resumedRun);
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Map<String, Object>> finalUsageCaptor = ArgumentCaptor.forClass(Map.class);
+        verify(runMapper)
+                .markCompletedIfOwner(
+                        eq("run_1"),
+                        eq("wrk_1"),
+                        eq(3L),
+                        any(),
+                        finalUsageCaptor.capture(),
+                        any());
+        Map<String, Object> finalUsage = finalUsageCaptor.getValue();
+        assertEquals(200L, finalUsage.get("input_tokens"));
+        assertEquals(60L, finalUsage.get("output_tokens"));
+        assertEquals(260L, finalUsage.get("total_tokens"));
+        assertEquals(false, finalUsage.get("complete"));
+    }
+
+    @Test
+    void preservesUsageAcrossApprovalSuspendAndDeferredSubagentSuspendAndFinalResume() {
+        // 第 1 段：混合审批 + 委派挂起（waiting_for_approval），持久化首段用量
+        RunEntity stage1 = sampleRun();
+        when(runMapper.selectStatusById("run_1")).thenReturn(RunModels.STATUS_RUNNING);
+        when(runToolCallMapper.selectApprovedCalls("run_1")).thenReturn(List.of());
+        when(conversationMessageMapper.selectList(any())).thenReturn(List.of());
+        when(executionMessageMapper.selectList(any())).thenReturn(List.of());
+        when(runMapper.incrementLlmRequestCountIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any()))
+                .thenReturn(1);
+        when(runMapper.markWaitingForApprovalIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any()))
+                .thenReturn(1);
+        when(toolBridge.inspectToolCall(
+                        eq(stage1),
+                        argThat(ctx -> ctx != null && "crm__create_ticket".equals(ctx.toolName()))))
+                .thenReturn(ToolCallInspection.ok("mcp_1", "mcp", true));
+        when(toolBridge.inspectToolCall(
+                        eq(stage1),
+                        argThat(ctx -> ctx != null && "dispatch_subagents".equals(ctx.toolName()))))
+                .thenReturn(
+                        ToolCallInspection.ok(
+                                "builtin_dispatch_subagents", "builtin", false));
+        when(coordinator.prepareSubagentDispatch(eq(stage1), any()))
+                .thenReturn(validPreparedSubagent("analyst", "后续分析"));
+        when(llmClient.stream(any(), any(), any(), any(), any()))
+                .thenReturn(
+                        new StreamResult(
+                                "",
+                                "",
+                                List.of(
+                                        new OpenAiStreamingClient.MergedToolCall(
+                                                "c_mcp",
+                                                "crm__create_ticket",
+                                                "{\"title\":\"工单\"}"),
+                                        new OpenAiStreamingClient.MergedToolCall(
+                                                "c_sub",
+                                                "dispatch_subagents",
+                                                "{\"subagent_slug\":\"analyst\",\"task\":\"后续分析\"}")),
+                                "tool_calls",
+                                new UsageInfo(100, 50, 150)));
+
+        executor.execute(stage1);
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Map<String, Object>> stage1Captor = ArgumentCaptor.forClass(Map.class);
+        verify(runMapper)
+                .updateUsageIfOwner(
+                        eq("run_1"), eq("wrk_1"), eq(2L), stage1Captor.capture(), any());
+        Map<String, Object> persistedUsage = stage1Captor.getValue();
+        assertEquals(100L, persistedUsage.get("input_tokens"));
+        assertEquals(50L, persistedUsage.get("output_tokens"));
+        assertEquals(150L, persistedUsage.get("total_tokens"));
+        assertEquals(true, persistedUsage.get("complete"));
+
+        // 第 2 段：审批恢复后直接派发延迟子智能体并进入 waiting_for_subagents（本段未调 LLM，绝不能覆写已有 usage）
+        RunEntity stage2 = sampleRun();
+        stage2.setExecutionEpoch(3L);
+        stage2.setLlmRequestCount(1L);
+        stage2.setUsage(persistedUsage);
+
+        RunToolCallEntity approvedMcp = new RunToolCallEntity();
+        approvedMcp.setId("rtc_mcp");
+        approvedMcp.setRunId("run_1");
+        approvedMcp.setSessionId("ses_1");
+        approvedMcp.setToolCallId("c_mcp");
+        approvedMcp.setModelName("crm__create_ticket");
+        approvedMcp.setCallMessageId("emsg_call");
+        approvedMcp.setStatus("approved");
+
+        RunToolCallEntity approvedSub = new RunToolCallEntity();
+        approvedSub.setId("rtc_sub");
+        approvedSub.setRunId("run_1");
+        approvedSub.setSessionId("ses_1");
+        approvedSub.setToolCallId("c_sub");
+        approvedSub.setToolId("builtin_dispatch_subagents");
+        approvedSub.setModelName("dispatch_subagents");
+        approvedSub.setCallMessageId("emsg_call");
+        approvedSub.setStatus("approved");
+
+        ExecutionMessageEntity callMsg = new ExecutionMessageEntity();
+        callMsg.setId("emsg_call");
+        callMsg.setParts(
+                List.of(
+                        Map.of(
+                                "type",
+                                "tool_calls",
+                                "tool_calls",
+                                List.of(
+                                        Map.of(
+                                                "id",
+                                                "c_mcp",
+                                                "type",
+                                                "function",
+                                                "function",
+                                                Map.of(
+                                                        "name",
+                                                        "crm__create_ticket",
+                                                        "arguments",
+                                                        "{\"title\":\"工单\"}")),
+                                        Map.of(
+                                                "id",
+                                                "c_sub",
+                                                "type",
+                                                "function",
+                                                "function",
+                                                Map.of(
+                                                        "name",
+                                                        "dispatch_subagents",
+                                                        "arguments",
+                                                        "{\"subagent_slug\":\"analyst\",\"task\":\"后续分析\"}"))))));
+
+        when(runToolCallMapper.selectApprovedCalls("run_1"))
+                .thenReturn(List.of(approvedMcp, approvedSub));
+        when(executionMessageMapper.selectById("emsg_call")).thenReturn(callMsg);
+        when(toolBridge.executeToolCall(any()))
+                .thenReturn(ToolExecutionResult.ok("工单已创建", Map.of("status", "ok")));
+        when(coordinator.prepareSubagentDispatch(eq(stage2), any()))
+                .thenReturn(validPreparedSubagent("analyst", "后续分析"));
+        when(coordinator.dispatchSubRunsAndSuspendParent(eq(stage2), eq(3L), any()))
+                .thenReturn(DispatchOutcome.suspended(List.of()));
+
+        executor.execute(stage2);
+
+        verify(runMapper, never())
+                .updateUsageIfOwner(eq("run_1"), eq("wrk_1"), eq(3L), any(), any());
+
+        // 第 3 段：子智能体完成后恢复主 Run 生成最终答复，累加首段与末段总用量
+        RunEntity stage3 = sampleRun();
+        stage3.setExecutionEpoch(4L);
+        stage3.setLlmRequestCount(1L);
+        stage3.setUsage(persistedUsage);
+        when(runToolCallMapper.selectApprovedCalls("run_1")).thenReturn(List.of());
+        when(runMapper.incrementLlmRequestCountIfOwner(eq("run_1"), eq("wrk_1"), eq(4L), any()))
+                .thenReturn(1);
+        when(runMapper.markCompletedIfOwner(
+                        eq("run_1"), eq("wrk_1"), eq(4L), any(), any(), any()))
+                .thenReturn(1);
+        when(llmClient.stream(any(), any(), any(), any(), any()))
+                .thenReturn(
+                        new StreamResult(
+                                "全部完成", "", List.of(), "stop", new UsageInfo(80, 20, 100)));
+
+        executor.execute(stage3);
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Map<String, Object>> finalCaptor = ArgumentCaptor.forClass(Map.class);
+        verify(runMapper)
+                .markCompletedIfOwner(
+                        eq("run_1"), eq("wrk_1"), eq(4L), any(), finalCaptor.capture(), any());
+        Map<String, Object> finalUsage = finalCaptor.getValue();
+        assertEquals(180L, finalUsage.get("input_tokens"));
+        assertEquals(70L, finalUsage.get("output_tokens"));
+        assertEquals(250L, finalUsage.get("total_tokens"));
+        assertEquals(true, finalUsage.get("complete"));
+    }
+
+    @Test
+    void flushesIncompleteUsageWhenSecondRoundFailsMidStream() {
+        RunEntity run = sampleRun();
+        when(runMapper.selectStatusById("run_1")).thenReturn(RunModels.STATUS_RUNNING);
+        when(runToolCallMapper.selectApprovedCalls("run_1")).thenReturn(List.of());
+        when(conversationMessageMapper.selectList(any())).thenReturn(List.of());
+        when(executionMessageMapper.selectList(any())).thenReturn(List.of());
+        when(runMapper.incrementLlmRequestCountIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any()))
+                .thenReturn(1);
+        when(runMapper.markFailedIfOwner(
+                        eq("run_1"), eq("wrk_1"), eq(2L), eq("llm_timeout"), any()))
+                .thenReturn(1);
+        when(toolBridge.inspectToolCall(eq(run), any()))
+                .thenReturn(ToolCallInspection.ok("builtin_knowledge_search", "builtin", false));
+        when(toolBridge.executeToolCall(any()))
+                .thenReturn(
+                        ToolExecutionResult.ok(
+                                "命中结果", Map.of("status", "ok", "truncated", false)));
+
+        StreamResult round1 =
+                new StreamResult(
+                        "",
+                        "",
+                        List.of(
+                                new OpenAiStreamingClient.MergedToolCall(
+                                        "tc_1", "knowledge_search", "{\"query\":\"athena\"}")),
+                        "tool_calls",
+                        new UsageInfo(100, 40, 140));
+        when(llmClient.stream(any(), any(), any(), any(), any()))
+                .thenReturn(round1)
+                .thenThrow(new LlmClientException("llm_timeout", "stream timeout"));
+
+        executor.execute(run);
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Map<String, Object>> usageCaptor = ArgumentCaptor.forClass(Map.class);
+        org.mockito.InOrder inOrder = org.mockito.Mockito.inOrder(runMapper);
+        inOrder.verify(runMapper, org.mockito.Mockito.times(2))
+                .updateUsageIfOwner(
+                        eq("run_1"), eq("wrk_1"), eq(2L), usageCaptor.capture(), any());
+        inOrder.verify(runMapper)
+                .markFailedIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), eq("llm_timeout"), any());
+
+        Map<String, Object> firstFlush = usageCaptor.getAllValues().get(0);
+        assertEquals(100L, firstFlush.get("input_tokens"));
+        assertEquals(40L, firstFlush.get("output_tokens"));
+        assertEquals(140L, firstFlush.get("total_tokens"));
+        assertEquals(true, firstFlush.get("complete"));
+
+        Map<String, Object> failureFlush = usageCaptor.getAllValues().get(1);
+        assertEquals(100L, failureFlush.get("input_tokens"));
+        assertEquals(40L, failureFlush.get("output_tokens"));
+        assertEquals(140L, failureFlush.get("total_tokens"));
+        assertEquals(false, failureFlush.get("complete"));
+    }
+
+    @Test
+    void abortsToolExecutionAndSuspendWhenUpdateUsageIfOwnerDetectsLeaseLoss() {
+        RunEntity run = sampleRun();
+        when(runMapper.selectStatusById("run_1")).thenReturn(RunModels.STATUS_RUNNING);
+        when(runToolCallMapper.selectApprovedCalls("run_1")).thenReturn(List.of());
+        when(conversationMessageMapper.selectList(any())).thenReturn(List.of());
+        when(executionMessageMapper.selectList(any())).thenReturn(List.of());
+        when(runMapper.incrementLlmRequestCountIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any()))
+                .thenReturn(1);
+        when(runMapper.updateUsageIfOwner(any(), any(), anyLong(), any(), any())).thenReturn(0);
+        when(llmClient.stream(any(), any(), any(), any(), any()))
+                .thenReturn(
+                        new StreamResult(
+                                "",
+                                "",
+                                List.of(
+                                        new OpenAiStreamingClient.MergedToolCall(
+                                                "c_sub",
+                                                "dispatch_subagents",
+                                                "{\"subagent_slug\":\"analyst\",\"task\":\"分析\"}")),
+                                "tool_calls",
+                                new UsageInfo(10, 5, 15)));
+
+        executor.execute(run);
+
+        verify(toolBridge, never()).executeToolCall(any());
+        verify(coordinator, never()).dispatchSubRunsAndSuspendParent(any(), anyLong(), any());
+        verify(runMapper, never()).markWaitingForApprovalIfOwner(any(), any(), anyLong(), any());
+        verify(runMapper, never()).markCompletedIfOwner(any(), any(), anyLong(), any(), any(), any());
+    }
+
+    @Test
+    void marksUsageIncompleteWhenResumedWithPriorRoundsButEmptyPersistedUsage() {
+        RunEntity run = sampleRun();
+        run.setLlmRequestCount(2L);
+        run.setUsage(Map.of());
+
+        when(runMapper.selectStatusById("run_1")).thenReturn(RunModels.STATUS_RUNNING);
+        when(runToolCallMapper.selectApprovedCalls("run_1")).thenReturn(List.of());
+        when(conversationMessageMapper.selectList(any())).thenReturn(List.of());
+        when(executionMessageMapper.selectList(any())).thenReturn(List.of());
+        when(runMapper.incrementLlmRequestCountIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any()))
+                .thenReturn(1);
+        when(runMapper.markCompletedIfOwner(
+                        eq("run_1"), eq("wrk_1"), eq(2L), any(), any(), any()))
+                .thenReturn(1);
+        when(llmClient.stream(any(), any(), any(), any(), any()))
+                .thenReturn(
+                        new StreamResult(
+                                "兜底回复", "", List.of(), "stop", new UsageInfo(50, 25, 75)));
+
+        executor.execute(run);
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Map<String, Object>> finalUsageCaptor = ArgumentCaptor.forClass(Map.class);
+        verify(runMapper)
+                .markCompletedIfOwner(
+                        eq("run_1"),
+                        eq("wrk_1"),
+                        eq(2L),
+                        any(),
+                        finalUsageCaptor.capture(),
+                        any());
+        Map<String, Object> finalUsage = finalUsageCaptor.getValue();
+        assertEquals(50L, finalUsage.get("input_tokens"));
+        assertEquals(25L, finalUsage.get("output_tokens"));
+        assertEquals(75L, finalUsage.get("total_tokens"));
+        assertEquals(false, finalUsage.get("complete"));
     }
 }

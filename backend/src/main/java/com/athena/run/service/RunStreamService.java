@@ -9,6 +9,7 @@ import com.athena.run.mapper.RunEventMapper;
 import com.athena.run.mapper.RunMapper;
 import com.athena.run.model.RunModels;
 import com.athena.run.model.RunModels.RunEventResponse;
+import com.athena.run.service.SubagentProjectionService.SubagentProjectionBundle;
 import com.athena.web.DomainException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
@@ -24,7 +25,6 @@ import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicLong;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -59,6 +59,7 @@ public class RunStreamService {
     private final RedisMessageListenerContainer redisListenerContainer;
     private final ObjectMapper objectMapper;
     private final Clock clock;
+    private final SubagentProjectionService subagentProjectionService;
 
     @Autowired
     public RunStreamService(
@@ -67,14 +68,16 @@ public class RunStreamService {
             ConversationMessageMapper conversationMessageMapper,
             ObjectProvider<RedisMessageListenerContainer> redisListenerContainerProvider,
             ObjectMapper objectMapper,
-            Clock clock) {
+            Clock clock,
+            SubagentProjectionService subagentProjectionService) {
         this(
                 runMapper,
                 runEventMapper,
                 conversationMessageMapper,
                 redisListenerContainerProvider.getIfAvailable(),
                 objectMapper,
-                clock);
+                clock,
+                subagentProjectionService);
     }
 
     RunStreamService(
@@ -83,13 +86,15 @@ public class RunStreamService {
             ConversationMessageMapper conversationMessageMapper,
             RedisMessageListenerContainer redisListenerContainer,
             ObjectMapper objectMapper,
-            Clock clock) {
+            Clock clock,
+            SubagentProjectionService subagentProjectionService) {
         this.runMapper = runMapper;
         this.runEventMapper = runEventMapper;
         this.conversationMessageMapper = conversationMessageMapper;
         this.redisListenerContainer = redisListenerContainer;
         this.objectMapper = objectMapper;
         this.clock = clock;
+        this.subagentProjectionService = subagentProjectionService;
     }
 
     /**
@@ -128,8 +133,7 @@ public class RunStreamService {
             String ownerId,
             String runId,
             long initialAfterSeq) {
-        long cursor = Math.max(0L, initialAfterSeq);
-        AtomicLong streamSequence = new AtomicLong(0L);
+        SseSession session = new SseSession(emitter, runId, 0L, Math.max(0L, initialAfterSeq));
         MessageListener pubsubListener = null;
         ChannelTopic pubsubTopic = null;
         BlockingQueue<String> pubsubQueue = new LinkedBlockingQueue<>();
@@ -154,32 +158,19 @@ public class RunStreamService {
             // 2. 首帧必须下发权威 snapshot（前端凭此初始化或直接优雅收敛终态/等待态）
             RunEntity latest = runMapper.selectByIdSessionOwner(runId, sessionId, ownerId);
             if (latest == null) {
-                sendSseFrame(
-                        emitter,
-                        "stream_interrupted",
-                        runId,
-                        0L,
-                        streamSequence.getAndIncrement(),
-                        Map.of("reason", "stream_gap"),
-                        null);
+                sendSseFrame(session, "stream_interrupted", Map.of("reason", "stream_gap"), null);
                 emitter.complete();
                 return;
             }
-            long executionEpoch = executionEpochOf(latest);
+            session.executionEpoch = executionEpochOf(latest);
             String lastStatus = latest.getStatus();
-            sendSseFrame(
-                    emitter,
-                    "snapshot",
-                    runId,
-                    executionEpoch,
-                    streamSequence.getAndIncrement(),
-                    buildSnapshotPayload(latest, sessionId),
-                    null);
+            sendSseFrame(session, "snapshot", buildSnapshotPayload(latest, sessionId), null);
             long snapshotEventSeq =
                     latest.getEventSequence() != null ? latest.getEventSequence() : 0L;
-            if (snapshotEventSeq > cursor) {
-                cursor = snapshotEventSeq;
+            if (snapshotEventSeq > session.cursor) {
+                session.cursor = snapshotEventSeq;
             }
+            long lastSnapshotEventSeq = snapshotEventSeq;
 
             // 若建连时已处于终态或人工等待态，首帧 snapshot 已完成状态同步，直接优雅关闭
             if (TERMINAL_OR_WAITING_STATUSES.contains(lastStatus)) {
@@ -187,103 +178,53 @@ public class RunStreamService {
                 return;
             }
 
-            // 3. 实时推送 text_delta / run_event / heartbeat，并在状态变更或进入终态/等待态时下发权威 snapshot
+            // 3. 实时推送 text_delta / reasoning_delta / run_event / heartbeat，并在状态变更或进入终态/等待态时下发权威 snapshot
             long lastHeartbeatAt = System.currentTimeMillis();
             while (!closed.get()) {
                 if (pubsubListener != null) {
-                    String rawMsg =
-                            pubsubQueue.poll(SSE_DB_POLL_INTERVAL_MS, TimeUnit.MILLISECONDS);
-                    if (rawMsg != null) {
-                        cursor =
-                                handlePubSubMessage(
-                                        emitter,
-                                        rawMsg,
-                                        runId,
-                                        executionEpoch,
-                                        streamSequence,
-                                        cursor);
-                        while ((rawMsg = pubsubQueue.poll()) != null) {
-                            cursor =
-                                    handlePubSubMessage(
-                                            emitter,
-                                            rawMsg,
-                                            runId,
-                                            executionEpoch,
-                                            streamSequence,
-                                            cursor);
-                        }
+                    for (String rawMsg =
+                                    pubsubQueue.poll(
+                                            SSE_DB_POLL_INTERVAL_MS, TimeUnit.MILLISECONDS);
+                            rawMsg != null;
+                            rawMsg = pubsubQueue.poll()) {
+                        handlePubSubMessage(session, rawMsg);
                     }
                 } else {
                     Thread.sleep(SSE_DB_POLL_INTERVAL_MS);
-                    cursor =
-                            replayPersistedEvents(
-                                    emitter,
-                                    sessionId,
-                                    runId,
-                                    executionEpoch,
-                                    streamSequence,
-                                    cursor);
+                    replayPersistedEvents(session, sessionId);
                 }
 
                 long nowMs = System.currentTimeMillis();
                 if (nowMs - lastHeartbeatAt >= SSE_HEARTBEAT_INTERVAL_MS) {
-                    sendSseFrame(
-                            emitter,
-                            "heartbeat",
-                            runId,
-                            executionEpoch,
-                            streamSequence.getAndIncrement(),
-                            Map.of("at", clock.instant().toString()),
-                            null);
+                    sendSseFrame(session, "heartbeat", Map.of("at", clock.instant().toString()), null);
                     lastHeartbeatAt = nowMs;
                 }
 
                 latest = runMapper.selectByIdSessionOwner(runId, sessionId, ownerId);
                 if (latest == null) {
                     sendSseFrame(
-                            emitter,
-                            "stream_interrupted",
-                            runId,
-                            executionEpoch,
-                            streamSequence.getAndIncrement(),
-                            Map.of("reason", "stream_gap"),
-                            null);
+                            session, "stream_interrupted", Map.of("reason", "stream_gap"), null);
                     emitter.complete();
                     return;
                 }
-                executionEpoch = executionEpochOf(latest);
+                session.executionEpoch = executionEpochOf(latest);
                 String currentStatus = latest.getStatus();
+                long currentEventSeq =
+                        latest.getEventSequence() != null ? latest.getEventSequence() : 0L;
                 if (TERMINAL_OR_WAITING_STATUSES.contains(currentStatus)) {
                     // 终态/等待态退出前先补放未发出的持久事件，再发送终态权威 snapshot，最后优雅关闭
-                    cursor =
-                            replayPersistedEvents(
-                                    emitter,
-                                    sessionId,
-                                    runId,
-                                    executionEpoch,
-                                    streamSequence,
-                                    cursor);
-                    sendSseFrame(
-                            emitter,
-                            "snapshot",
-                            runId,
-                            executionEpoch,
-                            streamSequence.getAndIncrement(),
-                            buildSnapshotPayload(latest, sessionId),
-                            null);
+                    replayPersistedEvents(session, sessionId);
+                    sendSseFrame(session, "snapshot", buildSnapshotPayload(latest, sessionId), null);
                     emitter.complete();
                     return;
                 }
-                if (!currentStatus.equals(lastStatus)) {
+                boolean waitingSubagentsUpdated =
+                        RunModels.STATUS_WAITING_FOR_SUBAGENTS.equals(currentStatus)
+                                && currentEventSeq > lastSnapshotEventSeq;
+                if (!currentStatus.equals(lastStatus) || waitingSubagentsUpdated) {
                     lastStatus = currentStatus;
-                    sendSseFrame(
-                            emitter,
-                            "snapshot",
-                            runId,
-                            executionEpoch,
-                            streamSequence.getAndIncrement(),
-                            buildSnapshotPayload(latest, sessionId),
-                            null);
+                    lastSnapshotEventSeq = currentEventSeq;
+                    sendSseFrame(session, "snapshot", buildSnapshotPayload(latest, sessionId), null);
                 }
             }
         } catch (InterruptedException e) {
@@ -308,71 +249,45 @@ public class RunStreamService {
         }
     }
 
-    private long replayPersistedEvents(
-            SseEmitter emitter,
-            String sessionId,
-            String runId,
-            long executionEpoch,
-            AtomicLong streamSequence,
-            long cursor)
-            throws IOException {
-        long current = cursor;
+    private void replayPersistedEvents(SseSession session, String sessionId) throws IOException {
         while (true) {
             List<RunEventEntity> events =
-                    runEventMapper.listAfterSequence(runId, sessionId, current, 100);
+                    runEventMapper.listAfterSequence(session.runId, sessionId, session.cursor, 100);
             if (events.isEmpty()) {
                 break;
             }
             for (RunEventEntity ev : events) {
                 RunEventResponse eventDto = RunEventResponse.fromEntity(ev);
                 sendSseFrame(
-                        emitter,
+                        session,
                         "run_event",
-                        runId,
-                        executionEpoch,
-                        streamSequence.getAndIncrement(),
                         Map.of("event", eventDto),
                         String.valueOf(ev.getSequence()));
-                current = ev.getSequence();
+                session.cursor = ev.getSequence();
             }
             if (events.size() < 100) {
                 break;
             }
         }
-        return current;
     }
 
-    private long handlePubSubMessage(
-            SseEmitter emitter,
-            String rawJson,
-            String runId,
-            long executionEpoch,
-            AtomicLong streamSequence,
-            long cursor)
-            throws IOException {
+    void handlePubSubMessage(SseSession session, String rawJson) throws IOException {
         Map<?, ?> envelope = objectMapper.readValue(rawJson, Map.class);
         boolean ephemeral = Boolean.TRUE.equals(envelope.get("ephemeral"));
         String type = String.valueOf(envelope.get("type"));
         if (ephemeral) {
-            if ("text_delta".equals(type) && envelope.get("payload") instanceof Map<?, ?> p) {
-                Object rawText = p.get("text") != null ? p.get("text") : p.get("delta");
-                if (rawText instanceof String text && !text.isEmpty()) {
-                    sendSseFrame(
-                            emitter,
-                            "text_delta",
-                            runId,
-                            executionEpoch,
-                            streamSequence.getAndIncrement(),
-                            Map.of("text", text),
-                            null);
-                }
+            if (("text_delta".equals(type) || "reasoning_delta".equals(type))
+                    && envelope.get("payload") instanceof Map<?, ?> p
+                    && p.get("text") instanceof String text
+                    && !text.isEmpty()) {
+                sendSseFrame(session, type, Map.of("text", text), null);
             }
-            return cursor;
+            return;
         }
         long seq =
-                envelope.get("sequence") instanceof Number n ? n.longValue() : cursor;
-        if (seq <= cursor) {
-            return cursor;
+                envelope.get("sequence") instanceof Number n ? n.longValue() : session.cursor;
+        if (seq <= session.cursor) {
+            return;
         }
         Map<String, Object> eventMap = new LinkedHashMap<>();
         eventMap.put("id", envelope.get("id"));
@@ -381,40 +296,42 @@ public class RunStreamService {
         eventMap.put("type", type);
         eventMap.put("payload", envelope.get("payload") != null ? envelope.get("payload") : Map.of());
         eventMap.put("created_at", envelope.get("created_at"));
-        sendSseFrame(
-                emitter,
-                "run_event",
-                runId,
-                executionEpoch,
-                streamSequence.getAndIncrement(),
-                Map.of("event", eventMap),
-                String.valueOf(seq));
-        return seq;
+        sendSseFrame(session, "run_event", Map.of("event", eventMap), String.valueOf(seq));
+        session.cursor = seq;
     }
 
     private void sendSseFrame(
-            SseEmitter emitter,
-            String eventName,
-            String runId,
-            long executionEpoch,
-            long streamSeq,
-            Object payload,
-            String eventId)
+            SseSession session, String eventName, Object payload, String eventId)
             throws IOException {
         Map<String, Object> frame = new LinkedHashMap<>();
-        frame.put("run_id", runId);
-        frame.put("execution_epoch", executionEpoch);
-        frame.put("stream_sequence", streamSeq);
+        frame.put("run_id", session.runId);
+        frame.put("execution_epoch", session.executionEpoch);
+        frame.put("stream_sequence", session.streamSequence++);
         frame.put("payload", payload != null ? payload : Map.of());
         String json = objectMapper.writeValueAsString(frame);
         SseEmitter.SseEventBuilder builder = SseEmitter.event().name(eventName).data(json);
         if (eventId != null) {
             builder.id(eventId);
         }
-        emitter.send(builder);
+        session.emitter.send(builder);
     }
 
-    private Map<String, Object> buildSnapshotPayload(RunEntity run, String sessionId) {
+    static final class SseSession {
+        final SseEmitter emitter;
+        final String runId;
+        long executionEpoch;
+        long streamSequence;
+        long cursor;
+
+        SseSession(SseEmitter emitter, String runId, long executionEpoch, long cursor) {
+            this.emitter = emitter;
+            this.runId = runId;
+            this.executionEpoch = executionEpoch;
+            this.cursor = cursor;
+        }
+    }
+
+    Map<String, Object> buildSnapshotPayload(RunEntity run, String sessionId) {
         List<ConversationMessageEntity> descMessages =
                 conversationMessageMapper.listMainRunMessages(sessionId, null, 200);
         List<ConversationMessageEntity> ascMessages = new ArrayList<>(descMessages);
@@ -424,19 +341,13 @@ public class RunStreamService {
         String assistantMessageId = null;
         for (ConversationMessageEntity msg : ascMessages) {
             List<Map<String, Object>> projectedParts = MessageModels.projectParts(msg.getParts());
-            StringBuilder textBuilder = new StringBuilder();
-            for (Map<String, Object> part : projectedParts) {
-                if ("text".equals(part.get("type")) && part.get("text") instanceof String t) {
-                    textBuilder.append(t);
-                }
-            }
             Map<String, Object> dto = new LinkedHashMap<>();
             dto.put("id", msg.getId());
             dto.put("session_id", msg.getSessionId());
             dto.put("role", msg.getRole());
             dto.put("status", msg.getStatus());
             dto.put("sequence", msg.getSequence() != null ? msg.getSequence() : 0L);
-            dto.put("text", textBuilder.toString());
+            dto.put("text", MessageModels.extractText(msg.getParts()));
             dto.put("parts", projectedParts);
             dto.put("reply_to_message_id", msg.getReplyToMessageId());
             dto.put("run_id", msg.getRunId());
@@ -465,9 +376,11 @@ public class RunStreamService {
         payload.put("events", eventDtos);
         payload.put("messages_complete", true);
         payload.put("events_complete", true);
-        payload.put("subagent_tasks", List.of());
-        payload.put("pending_subagent_inputs", List.of());
-        payload.put("pending_subagent_approvals", List.of());
+        SubagentProjectionBundle subagentBundle =
+                subagentProjectionService.projectForParentRun(run);
+        payload.put("subagent_tasks", subagentBundle.subagentTasks());
+        payload.put("pending_subagent_inputs", subagentBundle.pendingSubagentInputs());
+        payload.put("pending_subagent_approvals", subagentBundle.pendingSubagentApprovals());
         return payload;
     }
 

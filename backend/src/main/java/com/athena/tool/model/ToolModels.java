@@ -11,7 +11,7 @@ import java.util.Set;
 import org.springframework.http.HttpStatus;
 
 /**
- * 工具目录 DTO、审批展示元信息校验与投影模型（对齐 Athena_v2 domain/tool & api/dto/tool）。
+ * 工具目录 DTO、审批展示元信息校验与投影模型。
  */
 public final class ToolModels {
 
@@ -307,5 +307,25 @@ public final class ToolModels {
             }
         }
         return false;
+    }
+
+    /**
+     * 将格式化工具参数/结果条目转换为前端卡片展示结构。
+     */
+    public static List<Map<String, Object>> toFormattedArgumentMaps(
+            List<FormattedToolArgument> items) {
+        if (items == null || items.isEmpty()) {
+            return List.of();
+        }
+        return items.stream()
+                .map(
+                        item -> {
+                            Map<String, Object> map = new LinkedHashMap<>();
+                            map.put("key", item.key());
+                            map.put("label", item.label());
+                            map.put("value", item.value());
+                            return map;
+                        })
+                .toList();
     }
 }

@@ -37,6 +37,12 @@ public final class SubagentModels {
     public static final int MAX_SUBAGENT_MODEL_PROFILE_ID_LENGTH = 64;
     public static final int MAX_SUBAGENT_TOOL_ID_LENGTH = 128;
     public static final int MAX_SUBAGENT_DEPTH = 1;
+    public static final int MAX_SUBAGENTS_PER_ROUND = 5;
+    public static final int MAX_SUBAGENTS_PER_RUN = 10;
+    public static final String ERROR_SUBAGENT_ROUND_LIMIT_EXCEEDED =
+            "subagent_round_dispatch_limit_exceeded";
+    public static final String ERROR_SUBAGENT_TOTAL_LIMIT_EXCEEDED =
+            "subagent_total_dispatch_limit_exceeded";
 
     public record SubagentResponse(
             String id,

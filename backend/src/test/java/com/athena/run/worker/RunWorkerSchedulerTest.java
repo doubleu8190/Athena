@@ -3,15 +3,17 @@ package com.athena.run.worker;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.athena.config.AthenaProperties;
 import com.athena.run.entity.RunEntity;
 import com.athena.run.mapper.RunMapper;
+import com.athena.run.model.RunModels;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -24,12 +26,14 @@ class RunWorkerSchedulerTest {
 
     private RunMapper runMapper;
     private RunExecutor runExecutor;
+    private SubagentRunCoordinator coordinator;
     private RunWorkerScheduler scheduler;
 
     @BeforeEach
     void setUp() {
         runMapper = mock(RunMapper.class);
         runExecutor = mock(RunExecutor.class);
+        coordinator = mock(SubagentRunCoordinator.class);
 
         AthenaProperties props = new AthenaProperties();
         props.getWorkers().getRun().setEnabled(true);
@@ -40,7 +44,7 @@ class RunWorkerSchedulerTest {
         props.getWorkers().getRun().setQueuePollSeconds(60.0);
         props.getWorkers().getRun().setReclaimSeconds(60.0);
 
-        scheduler = new RunWorkerScheduler(runMapper, runExecutor, props);
+        scheduler = new RunWorkerScheduler(runMapper, runExecutor, props, coordinator);
     }
 
     @AfterEach
@@ -139,5 +143,42 @@ class RunWorkerSchedulerTest {
         assertFalse(
                 Thread.currentThread().isInterrupted(),
                 "executeWithLeaseHeartbeat 的 finally 块必须清理工作线程残留的中断标志");
+    }
+
+    @Test
+    void reclaimExpiredLeasesNotifiesParentForTimedOutSubRunsAndReconcilesWaitingParents() {
+        RunEntity cancelledSub = new RunEntity();
+        cancelledSub.setId("sub_can");
+        cancelledSub.setSessionId("ses_1");
+        cancelledSub.setParentRunId("run_parent_1");
+        cancelledSub.setParentToolCallId("call_can");
+
+        RunEntity timedOutSub = new RunEntity();
+        timedOutSub.setId("sub_to");
+        timedOutSub.setSessionId("ses_1");
+        timedOutSub.setParentRunId("run_parent_1");
+        timedOutSub.setParentToolCallId("call_to");
+
+        RunEntity timedOutMain = new RunEntity();
+        timedOutMain.setId("run_main_to");
+        timedOutMain.setSessionId("ses_1");
+        timedOutMain.setParentRunId(null);
+
+        when(runMapper.reclaimExpiredCancellingRuns(any())).thenReturn(List.of(cancelledSub));
+        when(runMapper.failDeadlineExceededRuns(any()))
+                .thenReturn(List.of(timedOutSub, timedOutMain));
+        when(runMapper.listReadyWaitingParentRunIds()).thenReturn(List.of("run_parent_2"));
+
+        scheduler.start();
+        scheduler.reclaimExpiredLeases();
+
+        verify(coordinator)
+                .onSubRunTerminal(
+                        cancelledSub, RunModels.STATUS_CANCELLED, null, "run_cancelled");
+        verify(coordinator)
+                .onSubRunTerminal(
+                        timedOutSub, RunModels.STATUS_FAILED, null, "run_execution_timeout");
+        verify(runMapper).requeueExpiredRunningRuns(any());
+        verify(coordinator).reconcileWaitingParent("run_parent_2");
     }
 }

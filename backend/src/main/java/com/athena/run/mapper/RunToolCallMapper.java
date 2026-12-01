@@ -65,4 +65,25 @@ public interface RunToolCallMapper extends BaseMapper<RunToolCallEntity> {
 
     @Select("SELECT COALESCE(MAX(ordinal), 0) FROM run_tool_calls WHERE run_id = #{runId}")
     long selectMaxOrdinal(@Param("runId") String runId);
+
+    /**
+     * 查询处于 executing 状态的委派子智能体工具调用。
+     */
+    @Select(
+            "SELECT * FROM run_tool_calls "
+                    + "WHERE run_id = #{runId} AND status = 'executing' "
+                    + "AND (model_name = 'dispatch_subagents' OR tool_id = 'builtin_dispatch_subagents') "
+                    + "ORDER BY ordinal ASC")
+    @ResultMap("mybatis-plus_RunToolCallEntity")
+    List<RunToolCallEntity> selectExecutingDispatchCalls(@Param("runId") String runId);
+
+    /**
+     * 查询已拒绝/取消但尚未写入 tool 执行轨迹结果的工具调用（用于审批拒绝恢复时补齐工具回执）。
+     */
+    @Select(
+            "SELECT * FROM run_tool_calls "
+                    + "WHERE run_id = #{runId} AND status = 'cancelled' AND result_message_id IS NULL "
+                    + "ORDER BY ordinal ASC")
+    @ResultMap("mybatis-plus_RunToolCallEntity")
+    List<RunToolCallEntity> selectCancelledCallsWithoutResult(@Param("runId") String runId);
 }

@@ -14,6 +14,8 @@ import com.athena.run.entity.RunEntity;
 import com.athena.run.entity.RunEventEntity;
 import com.athena.run.entity.RunInputRequestEntity;
 import com.athena.run.entity.RunToolCallEntity;
+import com.athena.tool.model.ToolModels;
+import com.athena.tool.model.ToolModels.ApprovalCardProjection;
 
 /**
  * Run 领域常量、请求/响应 DTO 与游标/指纹工具。
@@ -46,6 +48,7 @@ public final class RunModels {
     public static final int MAX_LIST_LIMIT = 100;
     public static final int MAX_TOOL_CALL_ID_LENGTH = 256;
     public static final int MAX_LLM_REQUESTS_PER_RUN = 50;
+    public static final String ERROR_MAX_LLM_REQUESTS_EXCEEDED = "run_max_llm_requests_exceeded";
 
     private RunModels() {}
 
@@ -98,8 +101,12 @@ public final class RunModels {
             Integer answerTokens,
             Integer compressionTokens) {
 
-        @SuppressWarnings("unchecked")
         public static RunUsageResponse fromMap(Map<String, Object> map) {
+            return fromMap(map, true);
+        }
+
+        @SuppressWarnings("unchecked")
+        public static RunUsageResponse fromMap(Map<String, Object> map, boolean finalized) {
             if (map == null || map.isEmpty()) {
                 return new RunUsageResponse(null, null, null, false, List.of(), null, null);
             }
@@ -111,7 +118,7 @@ public final class RunModels {
                     asInt(map.get("input_tokens")),
                     asInt(map.get("output_tokens")),
                     asInt(map.get("total_tokens")),
-                    Boolean.TRUE.equals(map.get("complete")),
+                    finalized && Boolean.TRUE.equals(map.get("complete")),
                     attempts,
                     asInt(map.get("answer_tokens")),
                     asInt(map.get("compression_tokens")));
@@ -146,13 +153,8 @@ public final class RunModels {
             List<Map<String, Object>> formattedArguments,
             int hiddenArgumentCount) {
 
-        public static RunPendingToolApprovalResponse fromEntity(RunToolCallEntity entity) {
-            return fromEntity(entity, null);
-        }
-
         public static RunPendingToolApprovalResponse fromEntity(
-                RunToolCallEntity entity,
-                com.athena.tool.model.ToolModels.ApprovalCardProjection projection) {
+                RunToolCallEntity entity, ApprovalCardProjection projection) {
             String displayName =
                     projection != null && projection.displayName() != null
                             ? projection.displayName()
@@ -160,17 +162,8 @@ public final class RunModels {
             String approvalSummary =
                     projection != null ? projection.approvalSummary() : null;
             List<Map<String, Object>> formattedArgs =
-                    projection != null && projection.formattedArguments() != null
-                            ? projection.formattedArguments().stream()
-                                    .map(
-                                            arg -> {
-                                                Map<String, Object> m = new java.util.LinkedHashMap<>();
-                                                m.put("key", arg.key());
-                                                m.put("label", arg.label());
-                                                m.put("value", arg.value());
-                                                return m;
-                                            })
-                                    .toList()
+                    projection != null
+                            ? ToolModels.toFormattedArgumentMaps(projection.formattedArguments())
                             : List.of();
             int hiddenCount = projection != null ? projection.hiddenArgumentCount() : 0;
             return new RunPendingToolApprovalResponse(
@@ -187,6 +180,57 @@ public final class RunModels {
                     hiddenCount);
         }
     }
+
+    public record SubagentTaskResponse(
+            String subRunId,
+            String parentToolCallId,
+            String subagentProfileId,
+            String subagentSlug,
+            String subagentName,
+            int taskIndex,
+            String taskSummary,
+            String status,
+            String safeErrorCode,
+            Instant createdAt,
+            Instant firstStartedAt,
+            Instant finishedAt) {}
+
+    public record PendingSubagentInputResponse(
+            String subRunId,
+            String subagentSlug,
+            String subagentName,
+            int taskIndex,
+            String taskSummary,
+            String inputRequestId,
+            String questionMessageId,
+            String questionText,
+            Instant createdAt) {}
+
+    public record PendingSubagentApprovalResponse(
+            String subRunId,
+            String subagentSlug,
+            String subagentName,
+            int taskIndex,
+            String taskSummary,
+            String callId,
+            String batchMessageId,
+            long ordinal,
+            String modelName,
+            String displayName,
+            String approvalSummary,
+            List<Map<String, Object>> formattedArguments,
+            int hiddenArgumentCount,
+            String toolKind,
+            Instant requestedAt,
+            Map<String, Object> safeSkillProjection) {}
+
+    public record RunInputInteractionResponse(
+            String inputRequestId,
+            String status,
+            String questionText,
+            String answerText,
+            Instant createdAt,
+            Instant answeredAt) {}
 
     public record RunResponse(
             String id,
@@ -221,31 +265,21 @@ public final class RunModels {
             String subagentProfileId,
             String subagentSlug,
             String subagentName,
-            List<Object> subagentTasks,
-            List<Object> pendingSubagentInputs,
-            List<Object> pendingSubagentApprovals,
-            List<Object> inputInteractions,
+            List<SubagentTaskResponse> subagentTasks,
+            List<PendingSubagentInputResponse> pendingSubagentInputs,
+            List<PendingSubagentApprovalResponse> pendingSubagentApprovals,
+            List<RunInputInteractionResponse> inputInteractions,
             boolean replayed,
             String retryWarning) {
-
-        public static RunResponse fromEntity(
-                RunEntity row,
-                RunInputRequestEntity pendingInput,
-                List<RunToolCallEntity> pendingApprovals,
-                boolean replayed) {
-            List<RunPendingToolApprovalResponse> projected =
-                    pendingApprovals != null
-                            ? pendingApprovals.stream()
-                                    .map(RunPendingToolApprovalResponse::fromEntity)
-                                    .toList()
-                            : List.of();
-            return fromEntityProjected(row, pendingInput, projected, replayed);
-        }
 
         public static RunResponse fromEntityProjected(
                 RunEntity row,
                 RunInputRequestEntity pendingInput,
                 List<RunPendingToolApprovalResponse> pendingApprovals,
+                List<SubagentTaskResponse> subagentTasks,
+                List<PendingSubagentInputResponse> pendingSubagentInputs,
+                List<PendingSubagentApprovalResponse> pendingSubagentApprovals,
+                List<RunInputInteractionResponse> inputInteractions,
                 boolean replayed) {
             return new RunResponse(
                     row.getId(),
@@ -267,7 +301,9 @@ public final class RunModels {
                     row.getSafeErrorCode(),
                     row.getReportMessageId(),
                     row.getReportMessageId(),
-                    RunUsageResponse.fromMap(row.getUsage()),
+                    RunUsageResponse.fromMap(
+                            row.getUsage(),
+                            row.getStatus() != null && !ACTIVE_STATUSES.contains(row.getStatus())),
                     row.getSkillSnapshot(),
                     row.getInputFileIds() != null ? row.getInputFileIds() : List.of(),
                     row.getKnowledgeBaseIds(),
@@ -280,10 +316,10 @@ public final class RunModels {
                     row.getSubagentProfileId(),
                     row.getSubagentSlug(),
                     row.getSubagentName(),
-                    List.of(),
-                    List.of(),
-                    List.of(),
-                    List.of(),
+                    subagentTasks != null ? subagentTasks : List.of(),
+                    pendingSubagentInputs != null ? pendingSubagentInputs : List.of(),
+                    pendingSubagentApprovals != null ? pendingSubagentApprovals : List.of(),
+                    inputInteractions != null ? inputInteractions : List.of(),
                     replayed,
                     null);
         }
@@ -367,8 +403,16 @@ public final class RunModels {
             List<Object> artifacts,
             Map<String, Object> safeSkillProjection) {
 
-        public static RunToolCallDetailResponse fromEntity(RunToolCallEntity row) {
+        public static RunToolCallDetailResponse fromEntityProjected(
+                RunToolCallEntity row,
+                ApprovalCardProjection card,
+                List<Map<String, Object>> formattedArgs,
+                Map<String, Object> outcome) {
             RunToolCallSummaryResponse base = RunToolCallSummaryResponse.fromEntity(row);
+            String displayName =
+                    card != null && card.displayName() != null
+                            ? card.displayName()
+                            : base.displayName();
             return new RunToolCallDetailResponse(
                     base.id(),
                     base.toolCallId(),
@@ -376,17 +420,17 @@ public final class RunModels {
                     base.toolId(),
                     base.toolKind(),
                     base.modelName(),
-                    base.displayName(),
+                    displayName,
                     base.status(),
                     base.startedAt(),
                     base.finishedAt(),
                     base.durationMs(),
                     base.safeErrorCode(),
                     base.truncated(),
-                    null,
-                    List.of(),
-                    0,
-                    row.getOutcome(),
+                    card != null ? card.approvalSummary() : null,
+                    formattedArgs != null ? formattedArgs : List.of(),
+                    card != null ? card.hiddenArgumentCount() : 0,
+                    outcome,
                     List.of(),
                     row.getSafeSkillProjection());
         }

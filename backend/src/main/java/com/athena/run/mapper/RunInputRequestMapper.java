@@ -1,10 +1,12 @@
 package com.athena.run.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import java.time.Instant;
 import java.util.List;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
 import com.athena.run.entity.RunInputRequestEntity;
 
 @Mapper
@@ -15,6 +17,11 @@ public interface RunInputRequestMapper extends BaseMapper<RunInputRequestEntity>
                     + "WHERE run_id = #{runId} AND status = 'pending' "
                     + "LIMIT 1")
     RunInputRequestEntity selectPendingByRunId(@Param("runId") String runId);
+
+    @Update(
+            "UPDATE run_input_requests SET status = 'closed', closed_at = #{now} "
+                    + "WHERE run_id = #{runId} AND status = 'pending'")
+    int closePendingByRunId(@Param("runId") String runId, @Param("now") Instant now);
 
     @Select(
             "SELECT * FROM run_input_requests "

@@ -1,5 +1,6 @@
 package com.athena.config;
 
+import java.time.Duration;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 /**
@@ -448,6 +449,17 @@ public class AthenaProperties {
 
         public void setToolConcurrency(int toolConcurrency) {
             this.toolConcurrency = toolConcurrency;
+        }
+
+        /**
+         * 解析取消轮询间隔，保底 50ms 避免高频率空转查询数据库。
+         */
+        public Duration resolveCancelPollInterval() {
+            if (!Double.isFinite(cancelPollSeconds) || cancelPollSeconds <= 0.0) {
+                return Duration.ofSeconds(1);
+            }
+            long pollMs = Math.max(50L, Math.round(cancelPollSeconds * 1000.0));
+            return Duration.ofMillis(pollMs);
         }
     }
 

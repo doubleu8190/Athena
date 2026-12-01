@@ -419,4 +419,51 @@ public class RunEntity {
     public void setTimeoutSeconds(Integer timeoutSeconds) {
         this.timeoutSeconds = timeoutSeconds;
     }
+
+    /**
+     * 构造处于 queued 初始状态的 Run 实体并填充公共初始字段。
+     */
+    public static RunEntity newQueued(
+            String id,
+            String sessionId,
+            String ownerId,
+            String triggerMessageId,
+            Long contextCutoffSequence,
+            String modelConfigVersionId,
+            Map<String, Object> modelSnapshotJson,
+            String mainPromptVersionId,
+            String compressionPromptVersionId,
+            String compressionPolicyVersionId,
+            List<String> inputFileIds,
+            List<String> knowledgeBaseIds,
+            String authSessionId,
+            String rootRunId,
+            int depth,
+            Instant now) {
+        RunEntity run = new RunEntity();
+        run.setId(id);
+        run.setSessionId(sessionId);
+        run.setOwnerId(ownerId);
+        run.setStatus("queued");
+        run.setTriggerMessageId(triggerMessageId);
+        run.setContextCutoffSequence(contextCutoffSequence);
+        run.setModelConfigVersionId(modelConfigVersionId);
+        run.setModelSnapshotJson(modelSnapshotJson);
+        run.setMainPromptVersionId(mainPromptVersionId);
+        run.setCompressionPromptVersionId(compressionPromptVersionId);
+        run.setCompressionPolicyVersionId(compressionPolicyVersionId);
+        run.setInputFileIds(inputFileIds != null ? inputFileIds : List.of());
+        run.setKnowledgeBaseIds(knowledgeBaseIds);
+        run.setAuthSessionId(authSessionId);
+        run.setLlmRequestCount(0L);
+        run.setEventSequence(0L);
+        run.setExecutionEpoch(0L);
+        run.setQueuedAt(now);
+        run.setCreatedAt(now);
+        run.setUpdatedAt(now);
+        run.setUsage(Map.of());
+        run.setRootRunId(rootRunId != null ? rootRunId : id);
+        run.setDepth(depth);
+        return run;
+    }
 }

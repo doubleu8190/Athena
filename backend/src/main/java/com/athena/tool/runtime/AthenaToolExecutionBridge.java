@@ -5,6 +5,8 @@ import com.athena.access.service.AccessPolicyService;
 import com.athena.access.model.ResourceType;
 import com.athena.access.model.VisibilityScope;
 import com.athena.config.JacksonConfig;
+import com.athena.file.entity.SessionFileEntity;
+import com.athena.file.mapper.SessionFileMapper;
 import com.athena.file.service.SessionFileService;
 import com.athena.mcp.model.McpModels;
 import com.athena.mcp.model.McpModels.McpServerConfig;
@@ -40,6 +42,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -320,7 +323,39 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
     private final ToolApprovalFormatter approvalFormatter;
     private final RunMapper runMapper;
     private final SessionMapper sessionMapper;
+    private final SessionFileMapper sessionFileMapper;
     private final ToolArgumentsValidator argumentsValidator;
+
+    public AthenaToolExecutionBridge(
+            BuiltinToolExecutor builtinToolExecutor,
+            McpServerMapper mcpServerMapper,
+            McpToolMapper mcpToolMapper,
+            McpService mcpService,
+            McpTransportClient mcpTransportClient,
+            SkillService skillService,
+            SkillScriptExecutor skillScriptExecutor,
+            SubagentService subagentService,
+            AccessPolicyService accessPolicyService,
+            ToolApprovalFormatter approvalFormatter,
+            RunMapper runMapper,
+            Optional<SessionMapper> sessionMapper,
+            ToolArgumentsValidator argumentsValidator) {
+        this(
+                builtinToolExecutor,
+                mcpServerMapper,
+                mcpToolMapper,
+                mcpService,
+                mcpTransportClient,
+                skillService,
+                skillScriptExecutor,
+                subagentService,
+                accessPolicyService,
+                approvalFormatter,
+                runMapper,
+                sessionMapper,
+                Optional.empty(),
+                argumentsValidator);
+    }
 
     @Autowired
     public AthenaToolExecutionBridge(
@@ -336,6 +371,7 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
             ToolApprovalFormatter approvalFormatter,
             RunMapper runMapper,
             Optional<SessionMapper> sessionMapper,
+            Optional<SessionFileMapper> sessionFileMapper,
             ToolArgumentsValidator argumentsValidator) {
         this.builtinToolExecutor = builtinToolExecutor;
         this.mcpServerMapper = mcpServerMapper;
@@ -349,6 +385,7 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
         this.approvalFormatter = approvalFormatter;
         this.runMapper = runMapper;
         this.sessionMapper = sessionMapper != null ? sessionMapper.orElse(null) : null;
+        this.sessionFileMapper = sessionFileMapper != null ? sessionFileMapper.orElse(null) : null;
         this.argumentsValidator =
                 argumentsValidator != null ? argumentsValidator : new ToolArgumentsValidator();
     }
@@ -389,19 +426,30 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
         // 3. 实时权限过滤后的启用 Skills
         List<SkillEntity> visibleSkills = skillService.listEnabledSkillsForUser(userId);
         if (!visibleSkills.isEmpty()) {
+            Set<String> selectedSkillIds = extractSelectedSkillIds(run);
             StringBuilder skillHint = new StringBuilder("加载已启用技能的操作指南。可用技能: ");
             boolean hasPackage = false;
             boolean hasScripts = false;
             for (int i = 0; i < visibleSkills.size(); i++) {
                 SkillEntity s = visibleSkills.get(i);
                 if (i > 0) {
-                    skillHint.append(", ");
+                    skillHint.append("；");
                 }
-                skillHint.append(s.getSlug());
+                SkillVersionEntity ver = skillService.getVersionEntity(s.getCurrentVersionId());
+                Map<String, Object> manifest = ver != null ? ver.getManifest() : null;
+                String skillName = manifestString(manifest, "name", s.getSlug());
+                String skillDesc = truncateHint(manifestString(manifest, "description", ""), 80);
+                skillHint.append(s.getSlug()).append("（").append(skillName);
+                if (!skillDesc.isBlank()) {
+                    skillHint.append("：").append(skillDesc);
+                }
+                skillHint.append("）");
+                if (selectedSkillIds.contains(s.getId())) {
+                    skillHint.append("[项目默认/已选]");
+                }
                 if (SkillModels.FORMAT_PACKAGE.equals(s.getFormat())) {
                     hasPackage = true;
-                    SkillVersionEntity ver = skillService.getVersionEntity(s.getCurrentVersionId());
-                    if (ver != null && !SkillModels.extractScripts(ver.getManifest()).isEmpty()) {
+                    if (ver != null && !SkillModels.extractScripts(manifest).isEmpty()) {
                         hasScripts = true;
                     }
                 }
@@ -439,9 +487,14 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
                 for (int i = 0; i < visibleSubagents.size(); i++) {
                     SubagentEntity sa = visibleSubagents.get(i);
                     if (i > 0) {
-                        subHint.append(", ");
+                        subHint.append("；");
                     }
-                    subHint.append(sa.getSlug()).append("(").append(sa.getName()).append(")");
+                    subHint.append(sa.getSlug()).append("（").append(sa.getName());
+                    String subDesc = truncateHint(sa.getDescription(), 80);
+                    if (!subDesc.isBlank()) {
+                        subHint.append("：").append(subDesc);
+                    }
+                    subHint.append("）");
                 }
                 tools.add(
                         buildFunctionTool(
@@ -469,7 +522,10 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
                         validated.requiresApproval(),
                         validated.error())
                 : ToolCallInspection.ok(
-                        validated.toolId(), validated.toolKind(), validated.requiresApproval());
+                        validated.toolId(),
+                        validated.toolKind(),
+                        validated.requiresApproval(),
+                        validated.safeSkillProjection());
     }
 
     /**
@@ -542,6 +598,7 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
             McpToolEntity resolvedMcpTool,
             SkillEntity resolvedSkill,
             SkillVersionEntity resolvedSkillVersion,
+            Map<String, Object> safeSkillProjection,
             ToolExecutionResult error) {
 
         static ValidatedCall ok(
@@ -555,6 +612,32 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
                 McpToolEntity resolvedMcpTool,
                 SkillEntity resolvedSkill,
                 SkillVersionEntity resolvedSkillVersion) {
+            return ok(
+                    normalizedName,
+                    toolId,
+                    toolKind,
+                    requiresApproval,
+                    builtinSpec,
+                    arguments,
+                    resolvedRun,
+                    resolvedMcpTool,
+                    resolvedSkill,
+                    resolvedSkillVersion,
+                    null);
+        }
+
+        static ValidatedCall ok(
+                String normalizedName,
+                String toolId,
+                String toolKind,
+                boolean requiresApproval,
+                BuiltinToolSpec builtinSpec,
+                Map<String, Object> arguments,
+                RunEntity resolvedRun,
+                McpToolEntity resolvedMcpTool,
+                SkillEntity resolvedSkill,
+                SkillVersionEntity resolvedSkillVersion,
+                Map<String, Object> safeSkillProjection) {
             return new ValidatedCall(
                     normalizedName,
                     toolId,
@@ -566,6 +649,7 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
                     resolvedMcpTool,
                     resolvedSkill,
                     resolvedSkillVersion,
+                    safeSkillProjection,
                     null);
         }
 
@@ -586,11 +670,11 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
                     null,
                     null,
                     null,
+                    null,
                     error);
         }
     }
 
-    @SuppressWarnings("unchecked")
     private ValidatedCall prepareAndValidateCall(
             RunEntity runOverride, ToolExecutionContext context) {
         if (context == null || context.toolName() == null || context.toolName().isBlank()) {
@@ -648,83 +732,12 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
                         ToolExecutionResult.error(
                                 "tool_arguments_invalid", validation.errorMessage()));
             }
-            if ("skill_execute".equals(builtinSpec.modelName())) {
-                SkillEntity skill = resolveVisibleSkill(context.ownerId(), validation.arguments());
-                if (skill == null) {
-                    return ValidatedCall.failure(
-                            builtinId,
-                            "builtin",
-                            fallbackApprovalRequired(builtinSpec, context.ownerId()),
-                            currentRun,
-                            ToolExecutionResult.error("skill_not_found", "未找到可用的技能。"));
-                }
-                boolean skillApproval = Boolean.TRUE.equals(skill.getScriptRequiresApproval());
-                SkillVersionEntity version =
-                        skillService.getVersionEntity(skill.getCurrentVersionId());
-                if (version == null) {
-                    return ValidatedCall.failure(
-                            builtinId,
-                            "builtin",
-                            skillApproval,
-                            currentRun,
-                            ToolExecutionResult.error("skill_not_found", "未找到可用的技能。"));
-                }
-                String rawScriptPath =
-                        validation.arguments().get("script_path") instanceof String s ? s : "";
-                String scriptPath = rawScriptPath.trim();
-                SkillModels.SkillScriptResponse matchedScript =
-                        SkillModels.extractScripts(version.getManifest()).stream()
-                                .filter(s -> scriptPath.equals(s.path()))
-                                .findFirst()
-                                .orElse(null);
-                if (matchedScript == null) {
-                    if (!isValidSkillScriptPath(scriptPath)) {
-                        return ValidatedCall.failure(
-                                builtinId,
-                                "builtin",
-                                skillApproval,
-                                currentRun,
-                                ToolExecutionResult.error(
-                                        "skill_script_path_invalid", "技能脚本路径不合法。"));
-                    }
-                    return ValidatedCall.failure(
-                            builtinId,
-                            "builtin",
-                            skillApproval,
-                            currentRun,
-                            ToolExecutionResult.error(
-                                    "skill_script_not_found", "未找到已声明的技能脚本。"));
-                }
-                if (matchedScript.parameters() != null && !matchedScript.parameters().isEmpty()) {
-                    Map<String, Object> scriptParams =
-                            validation.arguments().get("parameters") instanceof Map<?, ?> m
-                                    ? (Map<String, Object>) m
-                                    : Map.of();
-                    ValidationResult scriptValidation =
-                            argumentsValidator.validateMap(
-                                    scriptParams, matchedScript.parameters(), "parameters");
-                    if (!scriptValidation.valid()) {
-                        return ValidatedCall.failure(
-                                builtinId,
-                                "builtin",
-                                skillApproval,
-                                currentRun,
-                                ToolExecutionResult.error(
-                                        "tool_arguments_invalid",
-                                        scriptValidation.errorMessage()));
-                    }
-                }
-                return ValidatedCall.ok(
-                        name,
-                        builtinId,
-                        "builtin",
-                        skillApproval,
-                        builtinSpec,
-                        validation.arguments(),
-                        currentRun,
-                        null,
-                        skill,
-                        version);
+            String modelName = builtinSpec.modelName();
+            if ("skill_load".equals(modelName)
+                    || "skill_read_resource".equals(modelName)
+                    || "skill_execute".equals(modelName)) {
+                return prepareSkillCall(
+                        name, builtinId, builtinSpec, validation.arguments(), currentRun, context);
             }
             return ValidatedCall.ok(
                     name,
@@ -796,6 +809,283 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
                 .anyMatch(s -> Boolean.TRUE.equals(s.getScriptRequiresApproval()));
     }
 
+    @SuppressWarnings("unchecked")
+    private ValidatedCall prepareSkillCall(
+            String name,
+            String builtinId,
+            BuiltinToolSpec builtinSpec,
+            Map<String, Object> args,
+            RunEntity currentRun,
+            ToolExecutionContext context) {
+        String modelName = builtinSpec.modelName();
+        SkillEntity skill = resolveVisibleSkill(context.ownerId(), args);
+        if (skill == null) {
+            return ValidatedCall.failure(
+                    builtinId,
+                    "builtin",
+                    fallbackApprovalRequired(builtinSpec, context.ownerId()),
+                    currentRun,
+                    ToolExecutionResult.error("skill_not_found", "未找到可用的技能。"));
+        }
+        boolean skillApproval =
+                "skill_execute".equals(modelName)
+                        && Boolean.TRUE.equals(skill.getScriptRequiresApproval());
+        SkillVersionEntity version = skillService.getVersionEntity(skill.getCurrentVersionId());
+        if (version == null) {
+            return ValidatedCall.failure(
+                    builtinId,
+                    "builtin",
+                    skillApproval,
+                    currentRun,
+                    ToolExecutionResult.error("skill_not_found", "未找到可用的技能。"));
+        }
+
+        if ("skill_load".equals(modelName)) {
+            List<Map<String, Object>> paramSummary =
+                    List.of(Map.of("name", "slug", "label", "技能标识", "value", skill.getSlug()));
+            Map<String, Object> projection =
+                    buildSafeSkillProjection(
+                            context.callId(),
+                            skill,
+                            version,
+                            "技能操作指南",
+                            "加载已启用技能的操作指南",
+                            List.of(),
+                            paramSummary,
+                            0);
+            return ValidatedCall.ok(
+                    name,
+                    builtinId,
+                    "builtin",
+                    false,
+                    builtinSpec,
+                    args,
+                    currentRun,
+                    null,
+                    skill,
+                    version,
+                    projection);
+        }
+
+        if ("skill_read_resource".equals(modelName)) {
+            String path = args.get("path") instanceof String s ? s.trim() : "";
+            List<Map<String, Object>> paramSummary =
+                    List.of(
+                            Map.of("name", "slug", "label", "技能标识", "value", skill.getSlug()),
+                            Map.of("name", "path", "label", "资源路径", "value", path));
+            Map<String, Object> projection =
+                    buildSafeSkillProjection(
+                            context.callId(),
+                            skill,
+                            version,
+                            path.isBlank() ? "技能资源" : path,
+                            "读取技能包参考资源文件",
+                            List.of(),
+                            paramSummary,
+                            0);
+            return ValidatedCall.ok(
+                    name,
+                    builtinId,
+                    "builtin",
+                    false,
+                    builtinSpec,
+                    args,
+                    currentRun,
+                    null,
+                    skill,
+                    version,
+                    projection);
+        }
+
+        String rawScriptPath = args.get("script_path") instanceof String s ? s : "";
+        String scriptPath = rawScriptPath.trim();
+        SkillModels.SkillScriptResponse matchedScript =
+                SkillModels.extractScripts(version.getManifest()).stream()
+                        .filter(s -> scriptPath.equals(s.path()))
+                        .findFirst()
+                        .orElse(null);
+        if (matchedScript == null) {
+            if (!isValidSkillScriptPath(scriptPath)) {
+                return ValidatedCall.failure(
+                        builtinId,
+                        "builtin",
+                        skillApproval,
+                        currentRun,
+                        ToolExecutionResult.error(
+                                "skill_script_path_invalid", "技能脚本路径不合法。"));
+            }
+            return ValidatedCall.failure(
+                    builtinId,
+                    "builtin",
+                    skillApproval,
+                    currentRun,
+                    ToolExecutionResult.error("skill_script_not_found", "未找到已声明的技能脚本。"));
+        }
+
+        Map<String, Object> scriptParams =
+                args.get("parameters") instanceof Map<?, ?> m
+                        ? (Map<String, Object>) m
+                        : Map.of();
+        if (matchedScript.parameters() != null && !matchedScript.parameters().isEmpty()) {
+            ValidationResult scriptValidation =
+                    argumentsValidator.validateMap(
+                            scriptParams, matchedScript.parameters(), "parameters");
+            if (!scriptValidation.valid()) {
+                return ValidatedCall.failure(
+                        builtinId,
+                        "builtin",
+                        skillApproval,
+                        currentRun,
+                        ToolExecutionResult.error(
+                                "tool_arguments_invalid", scriptValidation.errorMessage()));
+            }
+        }
+
+        SkillParamSummaryResult summaryResult =
+                summarizeSkillScriptParameters(scriptParams, matchedScript.parameters());
+        List<Map<String, Object>> inputFiles = resolveSafeInputFiles(currentRun);
+        Map<String, Object> projection =
+                buildSafeSkillProjection(
+                        context.callId(),
+                        skill,
+                        version,
+                        matchedScript.label(),
+                        matchedScript.purpose(),
+                        inputFiles,
+                        summaryResult.items(),
+                        summaryResult.hiddenCount());
+        return ValidatedCall.ok(
+                name,
+                builtinId,
+                "builtin",
+                skillApproval,
+                builtinSpec,
+                args,
+                currentRun,
+                null,
+                skill,
+                version,
+                projection);
+    }
+
+    private record SkillParamSummaryResult(
+            List<Map<String, Object>> items, int hiddenCount) {}
+
+    private SkillParamSummaryResult summarizeSkillScriptParameters(
+            Map<String, Object> scriptParams, Map<String, Object> schema) {
+        if (scriptParams == null || scriptParams.isEmpty()) {
+            return new SkillParamSummaryResult(List.of(), 0);
+        }
+        Map<?, ?> props =
+                schema != null && schema.get("properties") instanceof Map<?, ?> p ? p : Map.of();
+        List<Map<String, Object>> items = new ArrayList<>();
+        for (Map.Entry<?, ?> entry : props.entrySet()) {
+            if (!(entry.getKey() instanceof String key) || !scriptParams.containsKey(key)) {
+                continue;
+            }
+            String label = resolveSchemaFieldLabel(entry.getValue(), key);
+            String formattedValue = formatSafeSkillParameterValue(scriptParams.get(key));
+            items.add(Map.of("name", key, "label", label, "value", formattedValue));
+        }
+        int hiddenCount = 0;
+        for (String key : scriptParams.keySet()) {
+            if (!props.containsKey(key)) {
+                hiddenCount++;
+            }
+        }
+        return new SkillParamSummaryResult(List.copyOf(items), hiddenCount);
+    }
+
+    private String resolveSchemaFieldLabel(Object propSchemaObj, String fallbackKey) {
+        if (propSchemaObj instanceof Map<?, ?> propSchema) {
+            if (propSchema.get("title") instanceof String title && !title.isBlank()) {
+                return title.trim();
+            }
+            if (propSchema.get("description") instanceof String desc && !desc.isBlank()) {
+                return desc.trim().length() > 60 ? desc.trim().substring(0, 60) : desc.trim();
+            }
+        }
+        return fallbackKey;
+    }
+
+    private String formatSafeSkillParameterValue(Object value) {
+        if (value instanceof List<?> list) {
+            return "共 " + list.size() + " 项";
+        }
+        if (value instanceof Map<?, ?> map) {
+            return "共 " + map.size() + " 个字段";
+        }
+        return approvalFormatter.formatArgumentValue(value);
+    }
+
+    private List<Map<String, Object>> resolveSafeInputFiles(RunEntity currentRun) {
+        if (currentRun == null
+                || currentRun.getInputFileIds() == null
+                || currentRun.getInputFileIds().isEmpty()) {
+            return List.of();
+        }
+        List<Map<String, Object>> items = new ArrayList<>();
+        for (String fileId : currentRun.getInputFileIds()) {
+            if (fileId == null || fileId.isBlank()) {
+                continue;
+            }
+            SessionFileEntity file =
+                    sessionFileMapper != null ? sessionFileMapper.selectById(fileId) : null;
+            Map<String, Object> item = new LinkedHashMap<>();
+            if (file != null && Objects.equals(file.getSessionId(), currentRun.getSessionId())) {
+                item.put("file_id", file.getId());
+                item.put("filename", file.getFilename());
+                item.put("mime_type", file.getMimeType());
+                item.put("size_bytes", file.getSizeBytes());
+                item.put("available", true);
+            } else {
+                item.put("file_id", fileId);
+                item.put("filename", fileId);
+                item.put("mime_type", null);
+                item.put("size_bytes", null);
+                item.put("available", false);
+            }
+            items.add(Collections.unmodifiableMap(item));
+        }
+        return List.copyOf(items);
+    }
+
+    private Map<String, Object> buildSafeSkillProjection(
+            String callId,
+            SkillEntity skill,
+            SkillVersionEntity version,
+            String scriptLabel,
+            String purpose,
+            List<Map<String, Object>> inputFiles,
+            List<Map<String, Object>> parameterSummary,
+            int hiddenParameterCount) {
+        String skillName = skill.getSlug();
+        if (version.getManifest() != null
+                && version.getManifest().get("name") instanceof String manifestName
+                && !manifestName.isBlank()) {
+            skillName = manifestName.trim();
+        }
+        String versionLabel =
+                version.getLabel() != null && !version.getLabel().isBlank()
+                        ? version.getLabel()
+                        : "v" + (version.getOrdinal() != null ? version.getOrdinal() : 1);
+
+        Map<String, Object> projection = new LinkedHashMap<>();
+        projection.put("call_id", callId != null ? callId : "");
+        projection.put("skill_id", skill.getId());
+        projection.put("skill_name", skillName);
+        projection.put("skill_version_id", version.getId());
+        projection.put("skill_version_label", versionLabel);
+        projection.put("script_label", scriptLabel != null ? scriptLabel : "");
+        projection.put("purpose", purpose != null ? purpose : "");
+        projection.put("input_files", inputFiles != null ? inputFiles : List.of());
+        projection.put("parameter_summary", parameterSummary != null ? parameterSummary : List.of());
+        projection.put("hidden_parameter_count", Math.max(0, hiddenParameterCount));
+        projection.put("can_approve", true);
+        projection.put("unavailable_reason", null);
+        return Collections.unmodifiableMap(projection);
+    }
+
     // =========================================================================
     // 内部分发实现
     // =========================================================================
@@ -807,13 +1097,109 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
         }
         SkillVersionEntity version = skillService.getVersionEntity(skill.getCurrentVersionId());
         String guide = skillScriptExecutor.loadSkillGuide(skill, version);
+        String enrichedGuide = appendSkillPackageManifest(guide, version);
         Map<String, Object> outcome = new LinkedHashMap<>();
         outcome.put("status", "ok");
         outcome.put("skill_id", skill.getId());
         outcome.put("slug", skill.getSlug());
         outcome.put("summary", "已加载技能指南: " + skill.getSlug());
         outcome.put("truncated", false);
-        return ToolExecutionResult.ok(guide, outcome);
+        return ToolExecutionResult.ok(enrichedGuide, outcome);
+    }
+
+    /** 为技能正文附加包内参考资源清单及可执行脚本参数 Schema，无附加项时原样返回。 */
+    private String appendSkillPackageManifest(String guide, SkillVersionEntity version) {
+        if (version == null || version.getManifest() == null) {
+            return guide;
+        }
+        List<SkillModels.SkillPackageResourceResponse> resources = new ArrayList<>();
+        for (SkillModels.SkillPackageResourceResponse f :
+                SkillModels.extractFiles(version.getManifest())) {
+            if (f.path() != null && !"SKILL.md".equals(f.path())) {
+                resources.add(f);
+            }
+        }
+        List<SkillModels.SkillScriptResponse> scripts =
+                SkillModels.extractScripts(version.getManifest());
+        if (resources.isEmpty() && scripts.isEmpty()) {
+            return guide;
+        }
+        StringBuilder sb = new StringBuilder(guide != null ? guide : "");
+        if (!resources.isEmpty()) {
+            sb.append("\n\n## 技能包内参考资源\n");
+            for (SkillModels.SkillPackageResourceResponse r : resources) {
+                sb.append("- ").append(r.path());
+                if (!r.text()) {
+                    sb.append(" [非文本]");
+                }
+                sb.append('\n');
+            }
+        }
+        if (!scripts.isEmpty()) {
+            sb.append("\n\n## 技能包可执行脚本与参数 Schema\n");
+            sb.append("调用 `skill_execute` 时必须严格按各脚本的 `parameters` JSON Schema 传参（不得臆造或遗漏必填字段）：\n");
+            for (SkillModels.SkillScriptResponse s : scripts) {
+                sb.append("- `").append(s.path()).append("`");
+                if (s.label() != null && !s.label().isBlank()) {
+                    sb.append("（").append(s.label().trim()).append("）");
+                }
+                if (s.purpose() != null && !s.purpose().isBlank()) {
+                    sb.append("：").append(s.purpose().trim());
+                }
+                sb.append('\n');
+                Map<String, Object> schema = s.parameters();
+                if (schema != null && !schema.isEmpty()) {
+                    try {
+                        sb.append("  parameters Schema: ")
+                                .append(JSON_MAPPER.writeValueAsString(schema))
+                                .append('\n');
+                    } catch (Exception ignored) {
+                        sb.append("  parameters Schema: ").append(schema).append('\n');
+                    }
+                }
+            }
+        }
+        return sb.toString();
+    }
+
+    private static Set<String> extractSelectedSkillIds(RunEntity run) {
+        if (run == null || run.getSkillSnapshot() == null) {
+            return Set.of();
+        }
+        Object raw = run.getSkillSnapshot().get("selected_skill_ids");
+        if (!(raw instanceof List<?> list) || list.isEmpty()) {
+            return Set.of();
+        }
+        Set<String> ids = new LinkedHashSet<>();
+        for (Object item : list) {
+            if (item instanceof String s && !s.isBlank()) {
+                ids.add(s.trim());
+            }
+        }
+        return Set.copyOf(ids);
+    }
+
+    private static String manifestString(
+            Map<String, Object> manifest, String key, String fallback) {
+        if (manifest == null) {
+            return fallback;
+        }
+        Object raw = manifest.get(key);
+        if (raw instanceof String s && !s.isBlank()) {
+            return s.trim();
+        }
+        return fallback;
+    }
+
+    private static String truncateHint(String text, int maxLen) {
+        if (text == null) {
+            return "";
+        }
+        String normalized = text.replace('\n', ' ').replace('\r', ' ').trim();
+        if (normalized.length() <= maxLen) {
+            return normalized;
+        }
+        return normalized.substring(0, maxLen) + "...";
     }
 
     private ToolExecutionResult executeSkillReadResource(String userId, Map<String, Object> args) {
@@ -863,11 +1249,15 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
                         ? resolvedRun.getInputFileIds()
                         : List.of();
         try {
+            String toolCallRecordId =
+                    context.toolCallRecordId() != null && !context.toolCallRecordId().isBlank()
+                            ? context.toolCallRecordId()
+                            : context.callId();
             ScriptExecutionOutcome execOutcome =
                     skillScriptExecutor.executeScript(
                             context.runId(),
                             context.sessionId(),
-                            context.callId(),
+                            toolCallRecordId,
                             skill,
                             version,
                             scriptPath,
@@ -915,6 +1305,10 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
                             DEFAULT_MCP_TIMEOUT);
 
             String textOutput = extractMcpTextOutput(resultNode);
+            if (resultNode != null && resultNode.path("isError").asBoolean(false)) {
+                String errMsg = textOutput.isBlank() ? "MCP 工具返回业务错误。" : textOutput;
+                return ToolExecutionResult.error("mcp_tool_error", errMsg);
+            }
             Map<String, Object> outcomeData = new LinkedHashMap<>();
             outcomeData.put("status", "ok");
             outcomeData.put("text", textOutput);

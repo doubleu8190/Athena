@@ -1,5 +1,7 @@
 package com.athena.run.worker;
 
+import com.athena.auth.model.AuthModels.UserDepartmentItem;
+import com.athena.auth.model.AuthModels.UserOrgMembership;
 import com.athena.common.Ids;
 import com.athena.llm.client.OpenAiStreamingClient;
 import com.athena.llm.client.OpenAiStreamingClient.ChatCompletionRequest;
@@ -15,6 +17,9 @@ import com.athena.message.entity.ExecutionMessageEntity;
 import com.athena.message.mapper.ConversationMessageMapper;
 import com.athena.message.mapper.ExecutionMessageMapper;
 import com.athena.message.model.MessageModels;
+import com.athena.org.entity.UserEntity;
+import com.athena.org.mapper.UserMapper;
+import com.athena.org.service.OrgService;
 import com.athena.preference.service.PreferenceService;
 import com.athena.project.entity.ProjectEntity;
 import com.athena.project.mapper.ProjectMapper;
@@ -24,14 +29,20 @@ import com.athena.run.entity.SessionContextSummaryEntity;
 import com.athena.run.mapper.RunToolCallMapper;
 import com.athena.run.mapper.SessionContextSummaryMapper;
 import com.athena.session.entity.SessionEntity;
+import com.athena.skill.entity.SkillEntity;
+import com.athena.skill.entity.SkillVersionEntity;
+import com.athena.skill.service.SkillService;
 import com.athena.systemprompt.entity.SystemPromptVersionEntity;
 import com.athena.systemprompt.mapper.SystemPromptVersionMapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import java.time.Clock;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -57,6 +68,38 @@ public class RunContextAssembler {
     private final TokenCounter tokenCounter;
     private final OpenAiStreamingClient llmClient;
     private final Clock clock;
+    private final UserMapper userMapper;
+    private final OrgService orgService;
+    private final SkillService skillService;
+
+    public RunContextAssembler(
+            ProjectMapper projectMapper,
+            ConversationMessageMapper conversationMessageMapper,
+            ExecutionMessageMapper executionMessageMapper,
+            RunToolCallMapper runToolCallMapper,
+            SessionContextSummaryMapper summaryMapper,
+            SystemPromptVersionMapper systemPromptVersionMapper,
+            PreferenceService preferenceService,
+            ModelProfileService modelProfileService,
+            TokenCounter tokenCounter,
+            OpenAiStreamingClient llmClient,
+            Clock clock) {
+        this(
+                projectMapper,
+                conversationMessageMapper,
+                executionMessageMapper,
+                runToolCallMapper,
+                summaryMapper,
+                systemPromptVersionMapper,
+                preferenceService,
+                modelProfileService,
+                tokenCounter,
+                llmClient,
+                clock,
+                Optional.empty(),
+                Optional.empty(),
+                Optional.empty());
+    }
 
     @Autowired
     public RunContextAssembler(
@@ -70,7 +113,10 @@ public class RunContextAssembler {
             ModelProfileService modelProfileService,
             TokenCounter tokenCounter,
             OpenAiStreamingClient llmClient,
-            Clock clock) {
+            Clock clock,
+            Optional<UserMapper> userMapper,
+            Optional<OrgService> orgService,
+            Optional<SkillService> skillService) {
         this.projectMapper = projectMapper;
         this.conversationMessageMapper = conversationMessageMapper;
         this.executionMessageMapper = executionMessageMapper;
@@ -82,6 +128,9 @@ public class RunContextAssembler {
         this.tokenCounter = tokenCounter;
         this.llmClient = llmClient;
         this.clock = clock;
+        this.userMapper = userMapper != null ? userMapper.orElse(null) : null;
+        this.orgService = orgService != null ? orgService.orElse(null) : null;
+        this.skillService = skillService != null ? skillService.orElse(null) : null;
     }
 
     /**
@@ -107,7 +156,7 @@ public class RunContextAssembler {
     }
 
     /**
-     * 拼接主系统提示、项目指令与用户长期记忆偏好上下文。
+     * 拼接主系统提示、当前用户身份、项目指令、可用企业技能与用户长期记忆偏好上下文。
      */
     public String buildSystemPrompt(RunEntity run, SessionEntity session) {
         List<String> parts = new ArrayList<>();
@@ -117,8 +166,11 @@ public class RunContextAssembler {
             parts.add(mainPrompt.getContent().strip());
         }
 
+        appendCurrentUserContext(parts, run.getOwnerId());
+
+        ProjectEntity project = null;
         if (session != null && session.getProjectId() != null) {
-            ProjectEntity project = projectMapper.selectById(session.getProjectId());
+            project = projectMapper.selectById(session.getProjectId());
             if (project != null
                     && project.getDeletedTime() == null
                     && project.getInstructions() != null
@@ -127,11 +179,167 @@ public class RunContextAssembler {
             }
         }
 
+        appendSkillCatalogContext(parts, run, project);
+
         String prefPrompt = preferenceService.buildPreferencePromptContext(run.getOwnerId());
         if (prefPrompt != null && !prefPrompt.isBlank()) {
             parts.add(prefPrompt);
         }
         return String.join("\n\n", parts);
+    }
+
+    private void appendCurrentUserContext(List<String> parts, String ownerId) {
+        if (userMapper == null || ownerId == null || ownerId.isBlank()) {
+            return;
+        }
+        UserEntity user = userMapper.selectById(ownerId);
+        if (user == null || !"active".equals(user.getStatus()) || user.getDeletedTime() != null) {
+            return;
+        }
+        StringBuilder sb = new StringBuilder("【当前登录用户】\n");
+        String displayName =
+                user.getDisplayName() != null && !user.getDisplayName().isBlank()
+                        ? user.getDisplayName().trim()
+                        : ownerId;
+        sb.append("- 姓名：").append(displayName).append("\n");
+        if (user.getEmployeeNo() != null && !user.getEmployeeNo().isBlank()) {
+            sb.append("- 工号：").append(user.getEmployeeNo().trim()).append("\n");
+        }
+        if (user.getJobTitle() != null && !user.getJobTitle().isBlank()) {
+            sb.append("- 岗位：").append(user.getJobTitle().trim()).append("\n");
+        }
+        String deptName = resolvePrimaryDepartmentName(ownerId);
+        if (deptName != null && !deptName.isBlank()) {
+            sb.append("- 所属部门：").append(deptName).append("\n");
+        }
+        sb.append(
+                "说明：当业务工具需要操作人、申请人或稽核人工号（如 operator_no、auditor_no）且用户未指定他人时，"
+                        + "直接使用当前登录用户的工号，无需向用户反复询问。");
+        parts.add(sb.toString());
+    }
+
+    private String resolvePrimaryDepartmentName(String ownerId) {
+        if (orgService == null) {
+            return null;
+        }
+        UserOrgMembership membership = orgService.getUserOrgMembership(ownerId);
+        if (membership == null
+                || membership.departments() == null
+                || membership.departments().isEmpty()) {
+            return null;
+        }
+        for (UserDepartmentItem item : membership.departments()) {
+            if (item != null && item.isPrimary() && item.name() != null && !item.name().isBlank()) {
+                return item.name().trim();
+            }
+        }
+        UserDepartmentItem first = membership.departments().get(0);
+        return first != null && first.name() != null ? first.name().trim() : null;
+    }
+
+    @SuppressWarnings("unchecked")
+    private void appendSkillCatalogContext(
+            List<String> parts, RunEntity run, ProjectEntity project) {
+        Set<String> selectedIds = new LinkedHashSet<>();
+        List<Map<String, Object>> skills = new ArrayList<>();
+
+        Map<String, Object> snapshot = run.getSkillSnapshot();
+        if (snapshot != null && snapshot.get("skills") instanceof List<?> rawSkills) {
+            if (snapshot.get("selected_skill_ids") instanceof List<?> rawSelected) {
+                for (Object item : rawSelected) {
+                    if (item instanceof String id && !id.isBlank()) {
+                        selectedIds.add(id.trim());
+                    }
+                }
+            }
+            for (Object item : rawSkills) {
+                if (item instanceof Map<?, ?> rawMap) {
+                    skills.add((Map<String, Object>) rawMap);
+                }
+            }
+        } else if (skillService != null && run.getOwnerId() != null) {
+            if (project != null && project.getDefaultSkillIds() != null) {
+                for (String defaultId : project.getDefaultSkillIds()) {
+                    if (defaultId != null && !defaultId.isBlank()) {
+                        selectedIds.add(defaultId.trim());
+                    }
+                }
+            }
+            for (SkillEntity s : skillService.listEnabledSkillsForUser(run.getOwnerId())) {
+                SkillVersionEntity ver =
+                        s.getCurrentVersionId() != null
+                                ? skillService.getVersionEntity(s.getCurrentVersionId())
+                                : null;
+                Map<String, Object> manifest =
+                        ver != null && ver.getManifest() != null ? ver.getManifest() : Map.of();
+                String name =
+                        manifest.get("name") instanceof String n && !n.isBlank()
+                                ? n.trim()
+                                : s.getSlug();
+                String desc =
+                        manifest.get("description") instanceof String d ? d.trim() : "";
+                Map<String, Object> entry = new LinkedHashMap<>();
+                entry.put("skill_id", s.getId());
+                entry.put("slug", s.getSlug());
+                entry.put("name", name);
+                entry.put("description", desc);
+                skills.add(entry);
+            }
+        }
+
+        if (skills.isEmpty()) {
+            return;
+        }
+
+        List<Map<String, Object>> selectedList = new ArrayList<>();
+        List<Map<String, Object>> otherList = new ArrayList<>();
+        for (Map<String, Object> entry : skills) {
+            String skillId = entry.get("skill_id") instanceof String id ? id : "";
+            if (selectedIds.contains(skillId)) {
+                selectedList.add(entry);
+            } else {
+                otherList.add(entry);
+            }
+        }
+
+        StringBuilder sb = new StringBuilder("【可用企业技能】\n");
+        if (!selectedList.isEmpty()) {
+            sb.append("本次已选 / 项目默认技能：\n");
+            appendSkillEntryLines(sb, selectedList);
+        }
+        if (!otherList.isEmpty()) {
+            if (!selectedList.isEmpty()) {
+                sb.append("\n");
+            }
+            sb.append("其他可用技能：\n");
+            appendSkillEntryLines(sb, otherList);
+        }
+        sb.append(
+                "\n重要指引：用户使用自然业务语言提问，不会了解内部技能 slug 或脚本路径。"
+                        + "只要用户需求匹配上述技能（尤其是项目默认或本次已选技能）的适用场景，"
+                        + "请务必先调用 skill_load(slug=...) 加载完整操作规范，"
+                        + "并严格按规范读取所需参考文件、调用可执行脚本完成核算"
+                        + "（严禁跳过脚本手算，也不要只回复“收到/确认”文字而不发起工具调用）。");
+        parts.add(sb.toString());
+    }
+
+    private static void appendSkillEntryLines(
+            StringBuilder sb, List<Map<String, Object>> entries) {
+        for (Map<String, Object> entry : entries) {
+            String slug = entry.get("slug") instanceof String s ? s.trim() : "";
+            if (slug.isEmpty()) {
+                continue;
+            }
+            String name =
+                    entry.get("name") instanceof String n && !n.isBlank() ? n.trim() : slug;
+            String desc =
+                    entry.get("description") instanceof String d ? d.trim() : "";
+            sb.append("- ").append(name).append("（slug: ").append(slug).append("）");
+            if (!desc.isEmpty()) {
+                sb.append(" — ").append(desc);
+            }
+            sb.append("\n");
+        }
     }
 
     /**

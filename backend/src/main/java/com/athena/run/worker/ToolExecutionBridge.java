@@ -18,7 +18,19 @@ public interface ToolExecutionBridge {
             String ownerId,
             String callId,
             String toolName,
-            String argumentsJson) {}
+            String argumentsJson,
+            String toolCallRecordId) {
+
+        public ToolExecutionContext(
+                String runId,
+                String sessionId,
+                String ownerId,
+                String callId,
+                String toolName,
+                String argumentsJson) {
+            this(runId, sessionId, ownerId, callId, toolName, argumentsJson, null);
+        }
+    }
 
     /**
      * 工具执行结果。
@@ -43,17 +55,35 @@ public interface ToolExecutionBridge {
     }
 
     /**
-     * 工具调用单次预检结果：合并 toolId/toolKind、是否需要审批以及参数/权限校验失败结果。
+     * 工具调用单次预检结果：合并 toolId/toolKind、是否需要审批、参数/权限校验失败结果与技能安全投影。
      */
     record ToolCallInspection(
             String toolId,
             String toolKind,
             boolean requiresApproval,
-            ToolExecutionResult validationError) {
+            ToolExecutionResult validationError,
+            Map<String, Object> safeSkillProjection) {
+
+        public ToolCallInspection(
+                String toolId,
+                String toolKind,
+                boolean requiresApproval,
+                ToolExecutionResult validationError) {
+            this(toolId, toolKind, requiresApproval, validationError, null);
+        }
 
         public static ToolCallInspection ok(
                 String toolId, String toolKind, boolean requiresApproval) {
-            return new ToolCallInspection(toolId, toolKind, requiresApproval, null);
+            return new ToolCallInspection(toolId, toolKind, requiresApproval, null, null);
+        }
+
+        public static ToolCallInspection ok(
+                String toolId,
+                String toolKind,
+                boolean requiresApproval,
+                Map<String, Object> safeSkillProjection) {
+            return new ToolCallInspection(
+                    toolId, toolKind, requiresApproval, null, safeSkillProjection);
         }
 
         public static ToolCallInspection failed(
@@ -61,7 +91,8 @@ public interface ToolExecutionBridge {
                 String toolKind,
                 boolean requiresApproval,
                 ToolExecutionResult validationError) {
-            return new ToolCallInspection(toolId, toolKind, requiresApproval, validationError);
+            return new ToolCallInspection(
+                    toolId, toolKind, requiresApproval, validationError, null);
         }
 
         public boolean isValid() {

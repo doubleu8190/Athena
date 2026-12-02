@@ -431,6 +431,9 @@ public class RunExecutor {
             entity.setCallMessageId(callMsgId);
             entity.setRequiresApproval(needsApproval);
             entity.setRound((long) round);
+            if (inspection.safeSkillProjection() != null) {
+                entity.setSafeSkillProjection(inspection.safeSkillProjection());
+            }
 
             if (isDispatchSubagentsCall(tc.name(), inspection.toolId())) {
                 stageSubagentDispatch(
@@ -569,7 +572,16 @@ public class RunExecutor {
             runToolCallMapper.updateById(entity);
         }
 
-        ToolExecutionResult toolRes = toolBridge.executeToolCall(toolCtx);
+        ToolExecutionContext effectiveCtx =
+                new ToolExecutionContext(
+                        toolCtx.runId(),
+                        toolCtx.sessionId(),
+                        toolCtx.ownerId(),
+                        toolCtx.callId(),
+                        toolCtx.toolName(),
+                        toolCtx.argumentsJson(),
+                        entity.getId());
+        ToolExecutionResult toolRes = toolBridge.executeToolCall(effectiveCtx);
         Instant finishedAt = clock.instant();
         String resultMsgId =
                 executionMessageWriter.writeToolResult(

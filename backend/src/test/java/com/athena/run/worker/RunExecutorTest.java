@@ -13,6 +13,8 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.athena.auth.model.AuthModels.UserDepartmentItem;
+import com.athena.auth.model.AuthModels.UserOrgMembership;
 import com.athena.common.TestTransactionTemplates;
 import com.athena.config.AthenaProperties;
 import com.athena.llm.entity.LlmCompressionPolicyVersionEntity;
@@ -32,13 +34,18 @@ import com.athena.message.mapper.ConversationMessageMapper;
 import com.athena.message.entity.ExecutionMessageEntity;
 import com.athena.message.mapper.ExecutionMessageMapper;
 import com.athena.message.service.ExecutionMessageWriter;
+import com.athena.org.entity.UserEntity;
+import com.athena.org.mapper.UserMapper;
+import com.athena.org.service.OrgService;
 import com.athena.preference.service.PreferenceService;
+import com.athena.project.entity.ProjectEntity;
 import com.athena.project.mapper.ProjectMapper;
 import com.athena.run.worker.ToolExecutionBridge.ToolCallInspection;
 import com.athena.run.worker.ToolExecutionBridge.ToolExecutionContext;
 import com.athena.run.worker.ToolExecutionBridge.ToolExecutionResult;
 import com.athena.session.entity.SessionEntity;
 import com.athena.session.mapper.SessionMapper;
+import com.athena.skill.service.SkillService;
 import com.athena.systemprompt.entity.SystemPromptVersionEntity;
 import com.athena.systemprompt.mapper.SystemPromptVersionMapper;
 import java.time.Clock;
@@ -47,6 +54,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -281,6 +289,7 @@ class RunExecutorTest {
         verify(toolBridge).executeToolCall(toolCtxCaptor.capture());
         assertEquals("{\"query\":\"athena\"}", toolCtxCaptor.getValue().argumentsJson());
         assertEquals("call_abc", toolCtxCaptor.getValue().callId());
+        assertEquals("rtc_1", toolCtxCaptor.getValue().toolCallRecordId());
 
         // 验证 LLM 请求包含已落库的 assistant(tool_calls) 与 tool 消息
         ArgumentCaptor<ChatCompletionRequest> llmReqCaptor =
@@ -360,7 +369,9 @@ class RunExecutorTest {
                 .thenReturn(1);
 
         when(toolBridge.inspectToolCall(eq(run), any()))
-                .thenReturn(ToolCallInspection.ok("mcp_tool_99", "mcp", true));
+                .thenReturn(
+                        ToolCallInspection.ok(
+                                "mcp_tool_99", "mcp", true, Map.of("can_approve", true)));
         when(llmClient.stream(any(), any(), any(), any(), any()))
                 .thenReturn(
                         new StreamResult(
@@ -382,6 +393,7 @@ class RunExecutorTest {
         assertEquals("mcp_tool_99", saved.getToolId());
         assertEquals("mcp", saved.getToolKind());
         assertEquals("pending_approval", saved.getStatus());
+        assertEquals(Map.of("can_approve", true), saved.getSafeSkillProjection());
     }
 
     @Test
@@ -1905,5 +1917,91 @@ class RunExecutorTest {
         assertEquals(25L, finalUsage.get("output_tokens"));
         assertEquals(75L, finalUsage.get("total_tokens"));
         assertEquals(false, finalUsage.get("complete"));
+    }
+
+    @Test
+    void assemblerInjectsCurrentUserIdentityAndSkillCatalog() {
+        UserMapper userMapper = mock(UserMapper.class);
+        OrgService orgService = mock(OrgService.class);
+        SkillService skillService = mock(SkillService.class);
+
+        RunContextAssembler assembler =
+                new RunContextAssembler(
+                        projectMapper,
+                        conversationMessageMapper,
+                        executionMessageMapper,
+                        runToolCallMapper,
+                        summaryMapper,
+                        systemPromptVersionMapper,
+                        preferenceService,
+                        modelProfileService,
+                        new TokenCounter(),
+                        llmClient,
+                        Clock.fixed(now, ZoneOffset.UTC),
+                        Optional.of(userMapper),
+                        Optional.of(orgService),
+                        Optional.of(skillService));
+
+        UserEntity user = new UserEntity();
+        user.setId("usr_1");
+        user.setDisplayName("人事员工");
+        user.setEmployeeNo("MOCK006");
+        user.setJobTitle("人力资源专员");
+        user.setStatus("active");
+        when(userMapper.selectById("usr_1")).thenReturn(user);
+        when(orgService.getUserOrgMembership("usr_1"))
+                .thenReturn(
+                        new UserOrgMembership(
+                                List.of(
+                                        new UserDepartmentItem(
+                                                "dept_mock_hr",
+                                                "Mock人力资源部",
+                                                "/Mock人力资源部",
+                                                true)),
+                                List.of()));
+
+        ProjectEntity project = new ProjectEntity();
+        project.setId("proj_hr");
+        project.setName("星辰智联月度HRBP运营中心");
+        project.setInstructions("遵循公司月度人事与薪酬审计制度。");
+        project.setDefaultSkillIds(List.of("skill_pkg"));
+        when(projectMapper.selectById("proj_hr")).thenReturn(project);
+
+        SessionEntity session = new SessionEntity();
+        session.setId("ses_1");
+        session.setOwnerId("usr_1");
+        session.setProjectId("proj_hr");
+
+        RunEntity run = sampleRun();
+        run.setSkillSnapshot(
+                Map.of(
+                        "version",
+                        1,
+                        "selected_skill_ids",
+                        List.of("skill_pkg"),
+                        "skills",
+                        List.of(
+                                Map.of(
+                                        "skill_id",
+                                        "skill_pkg",
+                                        "slug",
+                                        "hr-monthly-compliance-audit",
+                                        "name",
+                                        "HR月度合规审计",
+                                        "description",
+                                        "全公司月度发薪合规审计与风控核验",
+                                        "format",
+                                        "package",
+                                        "script_requires_approval",
+                                        true))));
+
+        String prompt = assembler.buildSystemPrompt(run, session);
+        assertTrue(prompt.contains("【当前登录用户】"));
+        assertTrue(prompt.contains("MOCK006"));
+        assertTrue(prompt.contains("人事员工"));
+        assertTrue(prompt.contains("Mock人力资源部"));
+        assertTrue(prompt.contains("【可用企业技能】"));
+        assertTrue(prompt.contains("hr-monthly-compliance-audit"));
+        assertTrue(prompt.contains("HR月度合规审计"));
     }
 }

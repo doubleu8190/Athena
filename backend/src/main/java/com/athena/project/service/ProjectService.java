@@ -140,29 +140,22 @@ public class ProjectService {
         }
 
         Instant now = clock.instant();
-        LambdaUpdateWrapper<ProjectEntity> updateWrapper = new LambdaUpdateWrapper<ProjectEntity>()
-                .eq(ProjectEntity::getId, projectId)
-                .eq(ProjectEntity::getOwnerId, owner)
-                .isNull(ProjectEntity::getDeletedTime)
-                .set(ProjectEntity::getUpdatedAt, now);
         if (updateName) {
-            updateWrapper.set(ProjectEntity::getName, normalizedName);
             existing.setName(normalizedName);
         }
         if (updateDescription) {
-            updateWrapper.set(ProjectEntity::getDescription, normalizedDescription);
             existing.setDescription(normalizedDescription);
         }
         if (updateInstructions) {
-            updateWrapper.set(ProjectEntity::getInstructions, normalizedInstructions);
             existing.setInstructions(normalizedInstructions);
         }
         if (updateDefaultSkills) {
-            updateWrapper.set(ProjectEntity::getDefaultSkillIds, normalizedSkills);
             existing.setDefaultSkillIds(normalizedSkills);
+        } else if (existing.getDefaultSkillIds() == null) {
+            existing.setDefaultSkillIds(List.of());
         }
         existing.setUpdatedAt(now);
-        projectMapper.update(null, updateWrapper);
+        projectMapper.updateProjectFields(existing);
         return ProjectResponse.fromEntity(existing);
     }
 

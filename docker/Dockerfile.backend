@@ -39,10 +39,10 @@ RUN set -eux; \
 # 创建无登录权限的系统用户与组 athena，避免容器以 root 身份运行
 RUN groupadd -r athena && useradd -r -g athena -d /app -s /sbin/nologin athena
 
-# 拷贝编译产物 Fat JAR 与容器入口脚本，并授权给非 root 用户 athena
+# 拷贝编译产物 Fat JAR 与容器入口脚本，预建运行时可写目录并授权给非 root 用户 athena
 COPY --from=builder /build/app.jar /app/app.jar
 COPY docker/entrypoint.sh /app/entrypoint.sh
-RUN chmod +x /app/entrypoint.sh && chown -R athena:athena /app
+RUN mkdir -p /app/var /app/var/skill-executions && chmod +x /app/entrypoint.sh && chown -R athena:athena /app
 
 # 暴露 Spring Boot HTTP 服务端口
 EXPOSE 8000

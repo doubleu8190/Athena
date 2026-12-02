@@ -9,6 +9,8 @@ import com.athena.mcp.entity.McpToolEntity;
 import com.athena.message.entity.ConversationMessageEntity;
 import com.athena.message.mapper.ConversationMessageMapper;
 import com.athena.message.service.ExecutionMessageWriter;
+import com.athena.project.entity.ProjectEntity;
+import com.athena.project.mapper.ProjectMapper;
 import com.athena.run.model.RunModels.DecodedCursor;
 import com.athena.run.model.RunModels.RunAnswerRequest;
 import com.athena.run.model.RunModels.RunEventListResponse;
@@ -27,6 +29,9 @@ import com.athena.run.service.SubagentProjectionService.SubagentProjectionBundle
 import com.athena.run.worker.SubagentRunCoordinator;
 import com.athena.session.entity.SessionEntity;
 import com.athena.session.mapper.SessionMapper;
+import com.athena.skill.entity.SkillEntity;
+import com.athena.skill.entity.SkillVersionEntity;
+import com.athena.skill.service.SkillService;
 import com.athena.systemprompt.entity.SystemPromptSettingEntity;
 import com.athena.systemprompt.mapper.SystemPromptSettingMapper;
 import com.athena.tool.model.ToolModels;
@@ -35,9 +40,15 @@ import com.athena.web.DomainException;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -77,6 +88,44 @@ public class RunService {
     private final ToolCallProjectionHelper toolCallProjectionHelper;
     private final SubagentProjectionService subagentProjectionService;
     private final SubagentRunCoordinator subagentRunCoordinator;
+    private final SkillService skillService;
+    private final ProjectMapper projectMapper;
+
+    public RunService(
+            SessionMapper sessionMapper,
+            RunMapper runMapper,
+            RunRequestMapper runRequestMapper,
+            RunEventMapper runEventMapper,
+            RunInputRequestMapper runInputRequestMapper,
+            RunToolCallMapper runToolCallMapper,
+            ConversationMessageMapper conversationMessageMapper,
+            ExecutionMessageWriter executionMessageWriter,
+            SystemPromptSettingMapper systemPromptSettingMapper,
+            ModelProfileService modelProfileService,
+            RunEventPublisher eventPublisher,
+            Clock clock,
+            ToolCallProjectionHelper toolCallProjectionHelper,
+            SubagentProjectionService subagentProjectionService,
+            SubagentRunCoordinator subagentRunCoordinator) {
+        this(
+                sessionMapper,
+                runMapper,
+                runRequestMapper,
+                runEventMapper,
+                runInputRequestMapper,
+                runToolCallMapper,
+                conversationMessageMapper,
+                executionMessageWriter,
+                systemPromptSettingMapper,
+                modelProfileService,
+                eventPublisher,
+                clock,
+                toolCallProjectionHelper,
+                subagentProjectionService,
+                subagentRunCoordinator,
+                Optional.empty(),
+                Optional.empty());
+    }
 
     @Autowired
     public RunService(
@@ -94,7 +143,9 @@ public class RunService {
             Clock clock,
             ToolCallProjectionHelper toolCallProjectionHelper,
             SubagentProjectionService subagentProjectionService,
-            SubagentRunCoordinator subagentRunCoordinator) {
+            SubagentRunCoordinator subagentRunCoordinator,
+            Optional<SkillService> skillService,
+            Optional<ProjectMapper> projectMapper) {
         this.sessionMapper = sessionMapper;
         this.runMapper = runMapper;
         this.runRequestMapper = runRequestMapper;
@@ -110,10 +161,12 @@ public class RunService {
         this.toolCallProjectionHelper = toolCallProjectionHelper;
         this.subagentProjectionService = subagentProjectionService;
         this.subagentRunCoordinator = subagentRunCoordinator;
+        this.skillService = skillService != null ? skillService.orElse(null) : null;
+        this.projectMapper = projectMapper != null ? projectMapper.orElse(null) : null;
     }
 
     /**
-     * 提交新 Run：校验幂等键、检测会话活跃 Run 冲突、固化脱敏模型快照并落库消息与入队。
+     * 提交新 Run：校验幂等键、检测会话活跃 Run 冲突、固化脱敏模型与技能快照并落库消息与入队。
      */
     @Transactional(rollbackFor = Exception.class)
     public RunResponse createRun(
@@ -130,6 +183,7 @@ public class RunService {
                 || req.text().length() > RunModels.MAX_TEXT_LENGTH) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "run_input_invalid");
         }
+        List<String> requestedSkillIds = validateRequestedSkillIds(req.skillIds());
 
         // 锁定会话行，保证幂等检查、活跃 Run 检查与消息序号递增串行化
         SessionEntity session = sessionMapper.selectActiveByIdAndOwnerForUpdate(sessionId, ownerId);
@@ -137,14 +191,17 @@ public class RunService {
             throw new DomainException(HttpStatus.NOT_FOUND, "session_not_found");
         }
 
-        String fingerprint =
-                RunModels.sha256Hex(
-                        "submit|"
-                                + req.text()
-                                + "|"
-                                + (req.modelProfileId() != null ? req.modelProfileId() : "")
-                                + "|"
-                                + (req.inputFileIds() != null ? req.inputFileIds() : List.of()));
+        StringBuilder fpRaw =
+                new StringBuilder("submit|")
+                        .append(req.text())
+                        .append('|')
+                        .append(req.modelProfileId() != null ? req.modelProfileId() : "")
+                        .append('|')
+                        .append(req.inputFileIds() != null ? req.inputFileIds() : List.of());
+        if (!requestedSkillIds.isEmpty()) {
+            fpRaw.append("|skills=").append(requestedSkillIds);
+        }
+        String fingerprint = RunModels.sha256Hex(fpRaw.toString());
 
         RunResponse replay =
                 findIdempotentReplay(
@@ -157,6 +214,8 @@ public class RunService {
         if (sessionMapper.countActiveRuns(sessionId) > 0) {
             throw new DomainException(HttpStatus.CONFLICT, "session_has_active_run");
         }
+
+        Map<String, Object> skillSnapshot = buildSkillSnapshot(ownerId, session, requestedSkillIds);
 
         // 固化脱敏模型快照（绝不含 api_key）
         ModelSnapshot modelSnapshot = modelProfileService.buildModelSnapshot(req.modelProfileId());
@@ -191,6 +250,7 @@ public class RunService {
                         runId,
                         0,
                         now);
+        run.setSkillSnapshot(skillSnapshot);
         runMapper.insert(run);
 
         recordRunRequest(
@@ -787,6 +847,109 @@ public class RunService {
         } else {
             action.run();
         }
+    }
+
+    private static List<String> validateRequestedSkillIds(List<String> rawSkillIds) {
+        if (rawSkillIds == null || rawSkillIds.isEmpty()) {
+            return List.of();
+        }
+        Set<String> seen = new LinkedHashSet<>();
+        for (String raw : rawSkillIds) {
+            if (raw == null || raw.isBlank() || !seen.add(raw.trim())) {
+                throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "run_skill_ids_invalid");
+            }
+        }
+        return List.copyOf(seen);
+    }
+
+    private Map<String, Object> buildSkillSnapshot(
+            String ownerId, SessionEntity session, List<String> requestedSkillIds) {
+        if (skillService == null) {
+            return null;
+        }
+        List<SkillEntity> visibleSkills = skillService.listEnabledSkillsForUser(ownerId);
+        Map<String, SkillEntity> visibleById =
+                visibleSkills.stream()
+                        .collect(
+                                Collectors.toMap(
+                                        SkillEntity::getId,
+                                        s -> s,
+                                        (left, right) -> left,
+                                        LinkedHashMap::new));
+
+        List<String> selectedSkillIds;
+        if (requestedSkillIds != null && !requestedSkillIds.isEmpty()) {
+            for (String reqId : requestedSkillIds) {
+                if (!visibleById.containsKey(reqId)) {
+                    throw new DomainException(
+                            HttpStatus.UNPROCESSABLE_ENTITY, "run_skill_ids_invalid");
+                }
+            }
+            selectedSkillIds = requestedSkillIds;
+        } else if (session.getProjectId() != null && projectMapper != null) {
+            ProjectEntity project = projectMapper.selectById(session.getProjectId());
+            if (project != null
+                    && project.getDeletedTime() == null
+                    && project.getDefaultSkillIds() != null
+                    && !project.getDefaultSkillIds().isEmpty()) {
+                Set<String> inherited = new LinkedHashSet<>();
+                for (String defaultId : project.getDefaultSkillIds()) {
+                    if (defaultId != null) {
+                        String trimmed = defaultId.trim();
+                        if (!trimmed.isEmpty() && visibleById.containsKey(trimmed)) {
+                            inherited.add(trimmed);
+                        }
+                    }
+                }
+                selectedSkillIds = List.copyOf(inherited);
+            } else {
+                selectedSkillIds = List.of();
+            }
+        } else {
+            selectedSkillIds = List.of();
+        }
+
+        List<Map<String, Object>> skillEntries = new ArrayList<>(visibleSkills.size());
+        for (SkillEntity s : visibleSkills) {
+            SkillVersionEntity ver =
+                    s.getCurrentVersionId() != null
+                            ? skillService.getVersionEntity(s.getCurrentVersionId())
+                            : null;
+            Map<String, Object> manifest =
+                    ver != null && ver.getManifest() != null ? ver.getManifest() : Map.of();
+            String name =
+                    manifest.get("name") instanceof String n && !n.isBlank()
+                            ? n.trim()
+                            : s.getSlug();
+            String description =
+                    manifest.get("description") instanceof String d ? d.trim() : "";
+            String versionId =
+                    ver != null
+                            ? ver.getId()
+                            : (s.getCurrentVersionId() != null ? s.getCurrentVersionId() : "");
+            int ordinal = ver != null && ver.getOrdinal() != null ? ver.getOrdinal() : 1;
+            String versionLabel =
+                    ver != null && ver.getLabel() != null && !ver.getLabel().isBlank()
+                            ? ver.getLabel().trim()
+                            : "v" + ordinal;
+
+            Map<String, Object> entry = new LinkedHashMap<>();
+            entry.put("skill_id", s.getId());
+            entry.put("slug", s.getSlug());
+            entry.put("name", name);
+            entry.put("description", description);
+            entry.put("scope", s.getScope());
+            entry.put("version_id", versionId);
+            entry.put("version_label", versionLabel);
+            entry.put("requires_approval", Boolean.TRUE.equals(s.getScriptRequiresApproval()));
+            skillEntries.add(Collections.unmodifiableMap(entry));
+        }
+
+        Map<String, Object> snapshot = new LinkedHashMap<>();
+        snapshot.put("version", 1);
+        snapshot.put("selected_skill_ids", selectedSkillIds);
+        snapshot.put("skills", Collections.unmodifiableList(skillEntries));
+        return Collections.unmodifiableMap(snapshot);
     }
 
     private String resolvePromptVersionId(String kind) {

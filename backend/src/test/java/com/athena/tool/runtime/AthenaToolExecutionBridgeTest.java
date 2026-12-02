@@ -2,6 +2,8 @@ package com.athena.tool.runtime;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -15,6 +17,8 @@ import com.athena.access.model.AccessModels.ResourceAccessTarget;
 import com.athena.access.service.AccessPolicyService;
 import com.athena.access.model.ResourceType;
 import com.athena.access.model.VisibilityScope;
+import com.athena.file.entity.SessionFileEntity;
+import com.athena.file.mapper.SessionFileMapper;
 import com.athena.mcp.entity.McpServerEntity;
 import com.athena.mcp.mapper.McpServerMapper;
 import com.athena.mcp.service.McpService;
@@ -34,6 +38,7 @@ import com.athena.subagent.entity.SubagentEntity;
 import com.athena.subagent.service.SubagentService;
 import com.athena.tool.runtime.BuiltinToolExecutor.BuiltinToolOutcome;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -54,6 +59,7 @@ class AthenaToolExecutionBridgeTest {
     private AccessPolicyService accessPolicyService;
     private ToolApprovalFormatter approvalFormatter;
     private RunMapper runMapper;
+    private SessionFileMapper sessionFileMapper;
     private AthenaToolExecutionBridge bridge;
 
     @BeforeEach
@@ -69,6 +75,7 @@ class AthenaToolExecutionBridgeTest {
         accessPolicyService = mock(AccessPolicyService.class);
         approvalFormatter = new ToolApprovalFormatter();
         runMapper = mock(RunMapper.class);
+        sessionFileMapper = mock(SessionFileMapper.class);
 
         bridge =
                 new AthenaToolExecutionBridge(
@@ -84,6 +91,7 @@ class AthenaToolExecutionBridgeTest {
                         approvalFormatter,
                         runMapper,
                         Optional.empty(),
+                        Optional.of(sessionFileMapper),
                         new ToolArgumentsValidator());
     }
 
@@ -759,5 +767,315 @@ class AthenaToolExecutionBridgeTest {
                                 new ToolExecutionContext(
                                         "sub_run_1", "sess_1", "usr_1", "c_crm", "crm__search", "{}"))
                         .isValid());
+    }
+
+    @Test
+    void mapsMcpIsErrorTrueToFailedOutcomePreservingBusinessMessage() throws Exception {
+        McpServerEntity srv = new McpServerEntity();
+        srv.setId("srv_1");
+        srv.setTransport("streamable_http");
+        srv.setVisibilityScope("company");
+        srv.setEnabled(true);
+        srv.setConfigJson(Map.of("url", "https://mcp.corp.internal/rpc"));
+        when(mcpServerMapper.selectList(any())).thenReturn(List.of(srv));
+        when(mcpServerMapper.selectById("srv_1")).thenReturn(srv);
+        when(accessPolicyService.filterReadableTargets(
+                        eq("usr_1"), eq(ResourceType.MCP_SERVER), any()))
+                .thenReturn(
+                        List.of(
+                                new ResourceAccessTarget(
+                                        ResourceType.MCP_SERVER,
+                                        "srv_1",
+                                        VisibilityScope.COMPANY,
+                                        null,
+                                        null)));
+
+        McpToolEntity mcpTool = new McpToolEntity();
+        mcpTool.setId("tool_1");
+        mcpTool.setServerId("srv_1");
+        mcpTool.setRemoteName("submit_leave");
+        mcpTool.setModelName("hroa__submit_leave");
+        mcpTool.setInputSchemaJson(Map.of("type", "object", "properties", Map.of()));
+        when(mcpToolMapper.selectList(any())).thenReturn(List.of(mcpTool));
+        when(mcpService.decryptServerSecrets(srv)).thenReturn(Map.of());
+        when(mcpTransportClient.callTool(any(), any(), eq("submit_leave"), any(), any()))
+                .thenReturn(
+                        new ObjectMapper()
+                                .readTree(
+                                        "{\"content\":[{\"type\":\"text\",\"text\":\"leave_balance_insufficient: 余额不足\"}],\"isError\":true}"));
+
+        ToolExecutionResult res =
+                bridge.executeToolCall(
+                        new ToolExecutionContext(
+                                "run_1", "sess_1", "usr_1", "c_err", "hroa__submit_leave", "{}"));
+
+        assertFalse(res.success());
+        assertEquals("mcp_tool_error", res.errorCode());
+        assertEquals("leave_balance_insufficient: 余额不足", res.outputText());
+        assertEquals("error", res.outcome().get("status"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void buildsSafeSkillProjectionAndPassesToolCallRecordIdToScriptExecutor() {
+        RunEntity run = new RunEntity();
+        run.setId("run_1");
+        run.setSessionId("sess_1");
+        run.setOwnerId("usr_1");
+        run.setInputFileIds(List.of("file_1"));
+
+        SessionFileEntity file = new SessionFileEntity();
+        file.setId("file_1");
+        file.setSessionId("sess_1");
+        file.setFilename("notes.csv");
+        file.setMimeType("text/csv");
+        file.setSizeBytes(128L);
+        when(sessionFileMapper.selectById("file_1")).thenReturn(file);
+
+        SkillEntity skill = new SkillEntity();
+        skill.setId("skill_1");
+        skill.setSlug("hr-audit");
+        skill.setCurrentVersionId("ver_1");
+        skill.setScriptRequiresApproval(true);
+
+        SkillVersionEntity ver = new SkillVersionEntity();
+        ver.setId("ver_1");
+        ver.setLabel("v2");
+        ver.setOrdinal(2);
+        ver.setManifest(
+                Map.of(
+                        "name",
+                        "HR月度合规审计",
+                        "scripts",
+                        List.of(
+                                Map.of(
+                                        "path",
+                                        "scripts/audit.py",
+                                        "label",
+                                        "月度风控扫描",
+                                        "purpose",
+                                        "扫描年假结转与分段计薪风险",
+                                        "parameters",
+                                        Map.of(
+                                                "type",
+                                                "object",
+                                                "properties",
+                                                Map.of(
+                                                        "month",
+                                                        Map.of(
+                                                                "type",
+                                                                "string",
+                                                                "title",
+                                                                "核算月份")))))));
+        when(skillService.listEnabledSkillsForUser("usr_1")).thenReturn(List.of(skill));
+        when(skillService.getVersionEntity("ver_1")).thenReturn(ver);
+
+        ToolCallInspection loadIns =
+                bridge.inspectToolCall(
+                        run,
+                        new ToolExecutionContext(
+                                "run_1",
+                                "sess_1",
+                                "usr_1",
+                                "call_load",
+                                "skill_load",
+                                "{\"slug\":\"hr-audit\"}"));
+        assertTrue(loadIns.isValid());
+        assertFalse(loadIns.requiresApproval());
+        assertNotNull(loadIns.safeSkillProjection());
+        assertEquals("HR月度合规审计", loadIns.safeSkillProjection().get("skill_name"));
+        assertEquals("v2", loadIns.safeSkillProjection().get("skill_version_label"));
+        assertEquals(true, loadIns.safeSkillProjection().get("can_approve"));
+
+        ToolCallInspection execIns =
+                bridge.inspectToolCall(
+                        run,
+                        new ToolExecutionContext(
+                                "run_1",
+                                "sess_1",
+                                "usr_1",
+                                "call_exec",
+                                "skill_execute",
+                                "{\"slug\":\"hr-audit\",\"script_path\":\"scripts/audit.py\",\"parameters\":{\"month\":\"2026-12\",\"internal_token\":\"x\"}}"));
+        assertTrue(execIns.isValid());
+        assertTrue(execIns.requiresApproval());
+        Map<String, Object> proj = execIns.safeSkillProjection();
+        assertNotNull(proj);
+        assertEquals("call_exec", proj.get("call_id"));
+        assertEquals("HR月度合规审计", proj.get("skill_name"));
+        assertEquals("月度风控扫描", proj.get("script_label"));
+        assertEquals("扫描年假结转与分段计薪风险", proj.get("purpose"));
+        assertEquals(true, proj.get("can_approve"));
+        assertNull(proj.get("unavailable_reason"));
+        assertEquals(1, proj.get("hidden_parameter_count"));
+
+        List<Map<String, Object>> inputFiles = (List<Map<String, Object>>) proj.get("input_files");
+        assertEquals(1, inputFiles.size());
+        assertEquals("notes.csv", inputFiles.get(0).get("filename"));
+
+        List<Map<String, Object>> paramSummary =
+                (List<Map<String, Object>>) proj.get("parameter_summary");
+        assertEquals(1, paramSummary.size());
+        assertEquals("核算月份", paramSummary.get(0).get("label"));
+        assertEquals("2026-12", paramSummary.get(0).get("value"));
+
+        when(runMapper.selectById("run_1")).thenReturn(run);
+        when(skillScriptExecutor.executeScript(
+                        eq("run_1"),
+                        eq("sess_1"),
+                        eq("rtcall_db_123"),
+                        eq(skill),
+                        eq(ver),
+                        eq("scripts/audit.py"),
+                        any(),
+                        eq(List.of("file_1"))))
+                .thenReturn(
+                        new SkillScriptExecutor.ScriptExecutionOutcome(
+                                true, "skillexec_1", "{\"ok\":true}", null));
+
+        ToolExecutionResult execRes =
+                bridge.executeToolCall(
+                        new ToolExecutionContext(
+                                "run_1",
+                                "sess_1",
+                                "usr_1",
+                                "call_exec",
+                                "skill_execute",
+                                "{\"slug\":\"hr-audit\",\"script_path\":\"scripts/audit.py\",\"parameters\":{\"month\":\"2026-12\"}}",
+                                "rtcall_db_123"));
+        assertTrue(execRes.success());
+        verify(skillScriptExecutor)
+                .executeScript(
+                        eq("run_1"),
+                        eq("sess_1"),
+                        eq("rtcall_db_123"),
+                        eq(skill),
+                        eq(ver),
+                        eq("scripts/audit.py"),
+                        any(),
+                        eq(List.of("file_1")));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void listToolsEnrichesSkillAndSubagentDescriptionsAndSkillLoadAppendsSchema() {
+        SkillEntity skill = new SkillEntity();
+        skill.setId("skill_pkg");
+        skill.setSlug("hr-monthly-compliance-audit");
+        skill.setFormat("package");
+        skill.setEnabled(true);
+        skill.setScriptRequiresApproval(true);
+        skill.setCurrentVersionId("ver_pkg");
+
+        SkillVersionEntity ver = new SkillVersionEntity();
+        ver.setId("ver_pkg");
+        ver.setSkillId("skill_pkg");
+        ver.setOrdinal(1);
+        ver.setLabel("v1");
+        ver.setGuide("# 审计操作指南");
+        ver.setManifest(
+                Map.of(
+                        "name",
+                        "HR月度合规审计",
+                        "description",
+                        "执行发薪合规核验并提交发薪批次",
+                        "files",
+                        List.of(
+                                Map.of(
+                                        "path",
+                                        "SKILL.md",
+                                        "size_bytes",
+                                        100,
+                                        "sha256",
+                                        "a",
+                                        "text",
+                                        true),
+                                Map.of(
+                                        "path",
+                                        "references/policy.md",
+                                        "size_bytes",
+                                        50,
+                                        "sha256",
+                                        "b",
+                                        "text",
+                                        true)),
+                        "scripts",
+                        List.of(
+                                Map.of(
+                                        "path",
+                                        "scripts/audit_hr_payroll.py",
+                                        "label",
+                                        "月度薪酬审计",
+                                        "purpose",
+                                        "扫描考勤与休假异常",
+                                        "parameters",
+                                        Map.of(
+                                                "type",
+                                                "object",
+                                                "required",
+                                                List.of("month", "employees"),
+                                                "properties",
+                                                Map.of(
+                                                        "month",
+                                                        Map.of("type", "string"),
+                                                        "employees",
+                                                        Map.of("type", "array")))))));
+
+        when(skillService.listEnabledSkillsForUser("usr_1")).thenReturn(List.of(skill));
+        when(skillService.getVersionEntity("ver_pkg")).thenReturn(ver);
+        when(skillScriptExecutor.loadSkillGuide(skill, ver)).thenReturn("# 审计操作指南");
+
+        SubagentEntity sub = new SubagentEntity();
+        sub.setId("sub_1");
+        sub.setSlug("hr_offboarding_auditor");
+        sub.setName("离职风控审计专员");
+        sub.setDescription("核验离职审批与社保停保闭环");
+        when(subagentService.listEnabledSubagentsForUser("usr_1")).thenReturn(List.of(sub));
+
+        RunEntity run = new RunEntity();
+        run.setId("run_1");
+        run.setOwnerId("usr_1");
+        run.setDepth(0);
+        run.setSkillSnapshot(Map.of("selected_skill_ids", List.of("skill_pkg")));
+
+        List<Map<String, Object>> tools = bridge.listToolsForRun(run);
+        Map<String, Map<String, Object>> byName = new LinkedHashMap<>();
+        for (Map<String, Object> t : tools) {
+            Map<String, Object> fn = (Map<String, Object>) t.get("function");
+            byName.put((String) fn.get("name"), fn);
+        }
+
+        assertTrue(byName.containsKey("skill_load"));
+        assertTrue(byName.containsKey("skill_read_resource"));
+        assertTrue(byName.containsKey("skill_execute"));
+        assertTrue(byName.containsKey("dispatch_subagents"));
+
+        String skillLoadDesc = (String) byName.get("skill_load").get("description");
+        assertTrue(skillLoadDesc.contains("hr-monthly-compliance-audit"));
+        assertTrue(skillLoadDesc.contains("HR月度合规审计"));
+        assertTrue(skillLoadDesc.contains("执行发薪合规核验并提交发薪批次"));
+        assertTrue(skillLoadDesc.contains("[项目默认/已选]"));
+
+        String dispatchDesc = (String) byName.get("dispatch_subagents").get("description");
+        assertTrue(dispatchDesc.contains("hr_offboarding_auditor"));
+        assertTrue(dispatchDesc.contains("离职风控审计专员"));
+        assertTrue(dispatchDesc.contains("核验离职审批与社保停保闭环"));
+
+        ToolExecutionResult loadRes =
+                bridge.executeToolCall(
+                        new ToolExecutionContext(
+                                "run_1",
+                                "sess_1",
+                                "usr_1",
+                                "call_load",
+                                "skill_load",
+                                "{\"slug\":\"hr-monthly-compliance-audit\"}"));
+        assertTrue(loadRes.success());
+        assertTrue(loadRes.outputText().contains("# 审计操作指南"));
+        assertTrue(loadRes.outputText().contains("references/policy.md"));
+        assertTrue(loadRes.outputText().contains("scripts/audit_hr_payroll.py"));
+        assertTrue(loadRes.outputText().contains("月度薪酬审计"));
+        assertTrue(loadRes.outputText().contains("parameters Schema:"));
+        assertTrue(loadRes.outputText().contains("\"employees\""));
     }
 }

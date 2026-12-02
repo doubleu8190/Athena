@@ -10,6 +10,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -23,6 +24,8 @@ import com.athena.message.mapper.ConversationMessageMapper;
 import com.athena.message.entity.ExecutionMessageEntity;
 import com.athena.message.mapper.ExecutionMessageMapper;
 import com.athena.message.service.ExecutionMessageWriter;
+import com.athena.project.entity.ProjectEntity;
+import com.athena.project.mapper.ProjectMapper;
 import com.athena.run.entity.RunInputRequestEntity;
 import com.athena.run.model.RunModels.RunAnswerRequest;
 import com.athena.run.model.RunModels.RunPendingToolApprovalResponse;
@@ -33,6 +36,9 @@ import com.athena.run.model.RunModels.RunToolCallDetailResponse;
 import com.athena.run.worker.SubagentRunCoordinator;
 import com.athena.session.entity.SessionEntity;
 import com.athena.session.mapper.SessionMapper;
+import com.athena.skill.entity.SkillEntity;
+import com.athena.skill.entity.SkillVersionEntity;
+import com.athena.skill.service.SkillService;
 import com.athena.systemprompt.entity.SystemPromptSettingEntity;
 import com.athena.systemprompt.mapper.SystemPromptSettingMapper;
 import com.athena.tool.service.ToolApprovalFormatter;
@@ -43,8 +49,10 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.http.HttpStatus;
 import com.athena.run.entity.RunEntity;
 import com.athena.run.entity.RunRequestEntity;
@@ -678,5 +686,139 @@ class RunServiceTest {
         assertEquals(60, donePartialResp.usage().outputTokens());
         assertEquals(260, donePartialResp.usage().totalTokens());
         assertFalse(donePartialResp.usage().complete());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void createRunPersistsExplicitAndProjectInheritedSkillSnapshots() {
+        SkillService skillService = mock(SkillService.class);
+        ProjectMapper projectMapper = mock(ProjectMapper.class);
+        RunMapper localRunMapper = mock(RunMapper.class);
+        RunEventPublisher localPublisher = mock(RunEventPublisher.class);
+        RunService svc =
+                new RunService(
+                        sessionMapper,
+                        localRunMapper,
+                        runRequestMapper,
+                        runEventMapper,
+                        runInputRequestMapper,
+                        runToolCallMapper,
+                        conversationMessageMapper,
+                        executionMessageWriter,
+                        systemPromptSettingMapper,
+                        modelProfileService,
+                        localPublisher,
+                        Clock.fixed(now, ZoneOffset.UTC),
+                        projectionHelper,
+                        projectionService,
+                        coordinator,
+                        Optional.of(skillService),
+                        Optional.of(projectMapper));
+
+        SkillEntity visibleSkill = new SkillEntity();
+        visibleSkill.setId("skill_1");
+        visibleSkill.setSlug("hr-audit");
+        visibleSkill.setFormat("package");
+        visibleSkill.setEnabled(true);
+        visibleSkill.setScriptRequiresApproval(true);
+        visibleSkill.setCurrentVersionId("ver_1");
+
+        SkillVersionEntity ver = new SkillVersionEntity();
+        ver.setId("ver_1");
+        ver.setSkillId("skill_1");
+        ver.setOrdinal(1);
+        ver.setManifest(Map.of("name", "HR合规审计", "description", "发薪前异常扫描"));
+
+        when(skillService.listEnabledSkillsForUser("usr_1")).thenReturn(List.of(visibleSkill));
+        when(skillService.getVersionEntity("ver_1")).thenReturn(ver);
+
+        when(modelProfileService.buildModelSnapshot(null))
+                .thenReturn(
+                        new ModelSnapshot(
+                                "llmprof_1",
+                                "GPT-4o",
+                                "gpt-4o",
+                                "通用",
+                                true,
+                                1,
+                                128000,
+                                "o200k_base",
+                                true,
+                                true,
+                                false,
+                                4096,
+                                120,
+                                300,
+                                4,
+                                0.2));
+        SystemPromptSettingEntity mainSetting = new SystemPromptSettingEntity();
+        mainSetting.setCurrentVersionId("sysp_main_1");
+        SystemPromptSettingEntity compSetting = new SystemPromptSettingEntity();
+        compSetting.setCurrentVersionId("sysp_comp_1");
+        when(systemPromptSettingMapper.selectById("main")).thenReturn(mainSetting);
+        when(systemPromptSettingMapper.selectById("compression")).thenReturn(compSetting);
+        when(sessionMapper.countActiveRuns("ses_1")).thenReturn(0L);
+        when(localRunMapper.selectByIdSessionOwner(any(), any(), any()))
+                .thenAnswer(
+                        inv -> {
+                            RunEntity r = new RunEntity();
+                            r.setId(inv.getArgument(0));
+                            r.setSessionId("ses_1");
+                            r.setOwnerId("usr_1");
+                            r.setStatus(RunModels.STATUS_QUEUED);
+                            r.setTriggerMessageId("msg_1");
+                            r.setModelConfigVersionId("llmprof_1");
+                            r.setQueuedAt(now);
+                            r.setCreatedAt(now);
+                            r.setUpdatedAt(now);
+                            return r;
+                        });
+
+        // 1. 显式传入 skillIds
+        when(sessionMapper.selectActiveByIdAndOwnerForUpdate("ses_1", "usr_1"))
+                .thenReturn(activeSession());
+        RunSubmitRequest explicitReq =
+                new RunSubmitRequest("req_skill_1", "审计本月薪酬", List.of("skill_1"), null, null, null);
+        svc.createRun("ses_1", "usr_1", "auth_1", explicitReq);
+
+        // 2. 未传 skillIds 时自动继承项目 defaultSkillIds 中的可见子集
+        SessionEntity projectSession = activeSession();
+        projectSession.setProjectId("proj_1");
+        when(sessionMapper.selectActiveByIdAndOwnerForUpdate("ses_1", "usr_1"))
+                .thenReturn(projectSession);
+        ProjectEntity project = new ProjectEntity();
+        project.setId("proj_1");
+        project.setDefaultSkillIds(List.of("skill_1", "skill_disabled"));
+        when(projectMapper.selectById("proj_1")).thenReturn(project);
+
+        RunSubmitRequest inheritedReq =
+                new RunSubmitRequest("req_skill_2", "帮我完成发薪检查", null, null, null, null);
+        svc.createRun("ses_1", "usr_1", "auth_1", inheritedReq);
+
+        ArgumentCaptor<RunEntity> runCaptor = ArgumentCaptor.forClass(RunEntity.class);
+        verify(localRunMapper, times(2)).insert(runCaptor.capture());
+
+        for (RunEntity inserted : runCaptor.getAllValues()) {
+            assertNotNull(inserted.getSkillSnapshot());
+            assertEquals(1, inserted.getSkillSnapshot().get("version"));
+            assertEquals(List.of("skill_1"), inserted.getSkillSnapshot().get("selected_skill_ids"));
+            List<Map<String, Object>> skills =
+                    (List<Map<String, Object>>) inserted.getSkillSnapshot().get("skills");
+            assertEquals(1, skills.size());
+            assertEquals("hr-audit", skills.get(0).get("slug"));
+        }
+
+        // 3. 非法 skillIds 返回 422 run_skill_ids_invalid
+        when(sessionMapper.selectActiveByIdAndOwnerForUpdate("ses_1", "usr_1"))
+                .thenReturn(activeSession());
+        RunSubmitRequest badReq =
+                new RunSubmitRequest(
+                        "req_skill_bad", "审计", List.of("skill_missing"), null, null, null);
+        DomainException badEx =
+                assertThrows(
+                        DomainException.class,
+                        () -> svc.createRun("ses_1", "usr_1", "auth_1", badReq));
+        assertEquals(HttpStatus.UNPROCESSABLE_ENTITY, badEx.getStatus());
+        assertEquals("run_skill_ids_invalid", badEx.getCode());
     }
 }

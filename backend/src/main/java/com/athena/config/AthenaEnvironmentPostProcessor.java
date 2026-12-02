@@ -83,6 +83,13 @@ public class AthenaEnvironmentPostProcessor implements EnvironmentPostProcessor,
         putIfPresent(environment, mapped, "ATHENA_EMBEDDING_SEND_DIMENSIONS", "athena.embedding.send-dimensions");
         putIfPresent(environment, mapped, "ATHENA_EMBEDDING_TIMEOUT_SECONDS", "athena.embedding.timeout-seconds");
         putIfPresent(environment, mapped, "ATHENA_EMBEDDING_BATCH_SIZE", "athena.embedding.batch-size");
+        putIfPresent(environment, mapped, "ATHENA_RERANK_BASE_URL", "athena.rerank.base-url");
+        putIfPresent(environment, mapped, "ATHENA_RERANK_API_KEY", "athena.rerank.api-key");
+        putIfPresent(environment, mapped, "ATHENA_RERANK_MODEL", "athena.rerank.model");
+        putIfPresent(environment, mapped, "ATHENA_RERANK_CANDIDATE_LIMIT", "athena.rerank.candidate-limit");
+        putIfPresent(environment, mapped, "ATHENA_RERANK_MIN_SCORE", "athena.rerank.min-score");
+        putIfPresent(environment, mapped, "ATHENA_RERANK_TIMEOUT_SECONDS", "athena.rerank.timeout-seconds");
+        putIfPresent(environment, mapped, "ATHENA_RERANK_MAX_RETRIES", "athena.rerank.max-retries");
 
         // 7. 统一单桶对象存储配置映射
         putIfPresent(environment, mapped, "ATHENA_STORAGE_ENDPOINT", "athena.storage.endpoint");

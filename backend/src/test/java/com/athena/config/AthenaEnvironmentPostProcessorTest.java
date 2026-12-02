@@ -58,7 +58,14 @@ class AthenaEnvironmentPostProcessorTest {
                                         Map.entry("ATHENA_RUN_TOOL_CONCURRENCY", "6"),
                                         Map.entry("ATHENA_MCP_STDIO_BASE_ENV_NAMES", "PATH,HOME"),
                                         Map.entry("ATHENA_SKILL_PYTHON_EXECUTABLE", "/usr/bin/python3"),
-                                        Map.entry("ATHENA_SKILL_TEMP_ROOT", "/tmp/athena-skills"))));
+                                        Map.entry("ATHENA_SKILL_TEMP_ROOT", "/tmp/athena-skills"),
+                                        Map.entry("ATHENA_RERANK_BASE_URL", "https://rerank.internal/v1"),
+                                        Map.entry("ATHENA_RERANK_API_KEY", "sk-rerank"),
+                                        Map.entry("ATHENA_RERANK_MODEL", "BAAI/bge-reranker-v2-m3"),
+                                        Map.entry("ATHENA_RERANK_CANDIDATE_LIMIT", "40"),
+                                        Map.entry("ATHENA_RERANK_MIN_SCORE", "0.25"),
+                                        Map.entry("ATHENA_RERANK_TIMEOUT_SECONDS", "12.5"),
+                                        Map.entry("ATHENA_RERANK_MAX_RETRIES", "2"))));
 
         new AthenaEnvironmentPostProcessor().postProcessEnvironment(env, new SpringApplication());
 
@@ -72,5 +79,12 @@ class AthenaEnvironmentPostProcessorTest {
         assertEquals("PATH,HOME", env.getProperty("athena.mcp.stdio-base-env-names"));
         assertEquals("/usr/bin/python3", env.getProperty("athena.skill.python-executable"));
         assertEquals("/tmp/athena-skills", env.getProperty("athena.skill.temp-root"));
+        assertEquals("https://rerank.internal/v1", env.getProperty("athena.rerank.base-url"));
+        assertEquals("sk-rerank", env.getProperty("athena.rerank.api-key"));
+        assertEquals("BAAI/bge-reranker-v2-m3", env.getProperty("athena.rerank.model"));
+        assertEquals("40", env.getProperty("athena.rerank.candidate-limit"));
+        assertEquals("0.25", env.getProperty("athena.rerank.min-score"));
+        assertEquals("12.5", env.getProperty("athena.rerank.timeout-seconds"));
+        assertEquals("2", env.getProperty("athena.rerank.max-retries"));
     }
 }

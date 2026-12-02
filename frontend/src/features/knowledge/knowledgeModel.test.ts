@@ -6,6 +6,8 @@ import {
   knowledgeErrorMessage,
 } from "./errorMessages";
 import {
+  formatChannels,
+  formatDegradedReasons,
   formatKnowledgeWarnings,
 } from "./display";
 import {
@@ -68,6 +70,15 @@ describe("知识库输入边界", () => {
     expect(
       formatKnowledgeWarnings(["xlsx_formula_cache_missing"]),
     ).toBe("XLSX 部分公式缺少缓存值，已按空值处理");
+  });
+
+  it("格式化知识库检索通道与重排降级原因标签", () => {
+    expect(formatChannels(["keyword", "semantic", "rerank"])).toBe(
+      "关键词 + 语义 + 重排",
+    );
+    expect(formatDegradedReasons(["rerank_unavailable"])).toBe(
+      "重排暂不可用",
+    );
   });
 });
 

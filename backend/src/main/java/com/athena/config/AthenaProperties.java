@@ -19,6 +19,7 @@ public class AthenaProperties {
     private SkillProperties skill = new SkillProperties();
     private StorageProperties storage = new StorageProperties();
     private EmbeddingProperties embedding = new EmbeddingProperties();
+    private RerankProperties rerank = new RerankProperties();
     private WorkersProperties workers = new WorkersProperties();
     private GuardrailsProperties guardrails = new GuardrailsProperties();
 
@@ -104,6 +105,14 @@ public class AthenaProperties {
 
     public void setEmbedding(EmbeddingProperties embedding) {
         this.embedding = embedding;
+    }
+
+    public RerankProperties getRerank() {
+        return rerank;
+    }
+
+    public void setRerank(RerankProperties rerank) {
+        this.rerank = rerank;
     }
 
     public WorkersProperties getWorkers() {
@@ -335,6 +344,72 @@ public class AthenaProperties {
 
         public void setBatchSize(int batchSize) {
             this.batchSize = batchSize;
+        }
+    }
+
+    public static class RerankProperties {
+        private String baseUrl;
+        private String apiKey;
+        private String model = "BAAI/bge-reranker-v2-m3";
+        private int candidateLimit = 32;
+        private Double minScore = 0.2;
+        private double timeoutSeconds = 15.0;
+        private int maxRetries = 1;
+
+        public String getBaseUrl() {
+            return baseUrl;
+        }
+
+        public void setBaseUrl(String baseUrl) {
+            this.baseUrl = baseUrl;
+        }
+
+        public String getApiKey() {
+            return apiKey;
+        }
+
+        public void setApiKey(String apiKey) {
+            this.apiKey = apiKey;
+        }
+
+        public String getModel() {
+            return model;
+        }
+
+        public void setModel(String model) {
+            this.model = model;
+        }
+
+        public int getCandidateLimit() {
+            return candidateLimit;
+        }
+
+        public void setCandidateLimit(int candidateLimit) {
+            this.candidateLimit = candidateLimit;
+        }
+
+        public Double getMinScore() {
+            return minScore;
+        }
+
+        public void setMinScore(Double minScore) {
+            this.minScore = minScore;
+        }
+
+        public double getTimeoutSeconds() {
+            return timeoutSeconds;
+        }
+
+        public void setTimeoutSeconds(double timeoutSeconds) {
+            this.timeoutSeconds = timeoutSeconds;
+        }
+
+        public int getMaxRetries() {
+            return maxRetries;
+        }
+
+        public void setMaxRetries(int maxRetries) {
+            this.maxRetries = maxRetries;
         }
     }
 

@@ -43,6 +43,12 @@ athena:
       semantic-min-score: 0.35
       owner-concurrency: 2
       worker-concurrency: 2
+  rerank:
+    model: BAAI/bge-reranker-v2-m3
+    candidate-limit: 32
+    min-score: 0.2
+    timeout-seconds: 15.0
+    max-retries: 1
   guardrails:
     enabled: true
 

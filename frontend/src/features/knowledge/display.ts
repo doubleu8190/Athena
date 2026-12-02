@@ -3,6 +3,7 @@ import type { KnowledgeLocator } from "./model";
 const CHANNEL_LABELS: Record<string, string> = {
   keyword: "关键词",
   semantic: "语义",
+  rerank: "重排",
 };
 
 const DEGRADED_REASON_LABELS: Record<string, string> = {
@@ -11,6 +12,7 @@ const DEGRADED_REASON_LABELS: Record<string, string> = {
   semantic_search_unavailable: "语义检索暂不可用",
   semantic_profile_incompatible: "语义模型 Profile 不兼容",
   semantic_unavailable: "语义检索暂不可用",
+  rerank_unavailable: "重排暂不可用",
 };
 
 const WARNING_LABELS: Record<string, string> = {

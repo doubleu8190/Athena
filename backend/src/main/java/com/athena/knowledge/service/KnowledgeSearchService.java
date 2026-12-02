@@ -3,6 +3,9 @@ package com.athena.knowledge.service;
 import com.athena.access.model.VisibilityScope;
 import com.athena.config.AthenaProperties;
 import com.athena.knowledge.client.RemoteEmbeddingClient;
+import com.athena.knowledge.client.RemoteRerankClient;
+import com.athena.knowledge.client.RemoteRerankClient.RerankException;
+import com.athena.knowledge.client.RemoteRerankClient.RerankItem;
 import com.athena.knowledge.entity.KnowledgeBaseEntity;
 import com.athena.knowledge.mapper.KnowledgeBaseMapper;
 import com.athena.knowledge.mapper.KnowledgeChunkMapper;
@@ -14,6 +17,7 @@ import com.athena.knowledge.model.KnowledgeModels.KnowledgeSearchHit;
 import com.athena.knowledge.model.KnowledgeModels.SearchHit;
 import com.athena.knowledge.model.KnowledgeModels.SearchResult;
 import com.athena.knowledge.pipeline.ChineseTokenizer;
+import com.athena.knowledge.pipeline.TextChunker;
 import com.athena.llm.client.TokenCounter;
 import com.athena.web.DomainException;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -29,19 +33,24 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.TimeUnit;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * 知识库混合检索（全文 + pgvector HNSW 语义 + RRF 融合 + 邻接合并 + 上下文预算）与切片读取服务。
+ * 知识库混合检索（全文 + pgvector HNSW 语义 + RRF 融合 + 可选 Rerank 重排 + 邻接合并 + 上下文预算）与切片读取服务。
  */
 @Service
 public class KnowledgeSearchService {
 
     public static final int MAX_SEARCH_BASES = 20;
     public static final int CHANNEL_CANDIDATE_LIMIT = 40;
+
+    private static final Logger log = LoggerFactory.getLogger(KnowledgeSearchService.class);
 
     private final KnowledgeService knowledgeService;
     private final KnowledgeBaseMapper baseMapper;
@@ -50,6 +59,7 @@ public class KnowledgeSearchService {
     private final RemoteEmbeddingClient embeddingClient;
     private final TokenCounter tokenCounter;
     private final double semanticMinScore;
+    private final RemoteRerankClient rerankClient;
 
     @Autowired
     public KnowledgeSearchService(
@@ -59,7 +69,8 @@ public class KnowledgeSearchService {
             ChineseTokenizer tokenizer,
             RemoteEmbeddingClient embeddingClient,
             TokenCounter tokenCounter,
-            AthenaProperties properties) {
+            AthenaProperties properties,
+            RemoteRerankClient rerankClient) {
         this(
                 knowledgeService,
                 baseMapper,
@@ -69,7 +80,8 @@ public class KnowledgeSearchService {
                 tokenCounter,
                 properties != null && properties.getWorkers() != null
                         ? properties.getWorkers().getKnowledge().getSemanticMinScore()
-                        : KnowledgeModels.DEFAULT_SEMANTIC_MIN_SCORE);
+                        : KnowledgeModels.DEFAULT_SEMANTIC_MIN_SCORE,
+                rerankClient);
     }
 
     KnowledgeSearchService(
@@ -80,6 +92,26 @@ public class KnowledgeSearchService {
             RemoteEmbeddingClient embeddingClient,
             TokenCounter tokenCounter,
             double semanticMinScore) {
+        this(
+                knowledgeService,
+                baseMapper,
+                chunkMapper,
+                tokenizer,
+                embeddingClient,
+                tokenCounter,
+                semanticMinScore,
+                null);
+    }
+
+    KnowledgeSearchService(
+            KnowledgeService knowledgeService,
+            KnowledgeBaseMapper baseMapper,
+            KnowledgeChunkMapper chunkMapper,
+            ChineseTokenizer tokenizer,
+            RemoteEmbeddingClient embeddingClient,
+            TokenCounter tokenCounter,
+            double semanticMinScore,
+            RemoteRerankClient rerankClient) {
         this.knowledgeService = knowledgeService;
         this.baseMapper = baseMapper;
         this.chunkMapper = chunkMapper;
@@ -87,6 +119,7 @@ public class KnowledgeSearchService {
         this.embeddingClient = embeddingClient;
         this.tokenCounter = tokenCounter;
         this.semanticMinScore = semanticMinScore;
+        this.rerankClient = rerankClient;
     }
 
     /**
@@ -188,16 +221,66 @@ public class KnowledgeSearchService {
                         .thenComparing(SearchHit::documentId)
                         .thenComparingInt(SearchHit::chunkOrdinal));
 
-        List<SearchHit> merged = mergeAdjacentHits(ordered, rrfScores);
-        List<SearchHit> bounded = applyContextBudget(merged, contextBudget);
-
-        // 最终过滤仍处于有效版本且未删除文档的片段，防止并发替换/删除导致脏读
-        if (!bounded.isEmpty()) {
-            List<String> candidateIds = bounded.stream().map(SearchHit::chunkId).toList();
+        // 前置过滤仍处于有效版本且未删除文档的片段，防止并发替换/删除导致脏读与无效重排
+        if (!ordered.isEmpty()) {
+            List<String> candidateIds = ordered.stream().map(SearchHit::chunkId).toList();
             Set<String> activeIds =
                     Set.copyOf(chunkMapper.filterActiveChunkIds(owner, candidateIds));
-            bounded = bounded.stream().filter(h -> activeIds.contains(h.chunkId())).toList();
+            ordered = ordered.stream().filter(h -> activeIds.contains(h.chunkId())).toList();
         }
+
+        Map<String, Double> effectiveScores = rrfScores;
+        if (rerankClient != null && rerankClient.isConfigured() && !ordered.isEmpty()) {
+            int candidateCount =
+                    Math.min(ordered.size(), Math.max(limit, rerankClient.getCandidateLimit()));
+            List<SearchHit> rerankCandidates = ordered.subList(0, candidateCount);
+            List<String> documents =
+                    rerankCandidates.stream()
+                            .map(
+                                    hit ->
+                                            TextChunker.buildIndexText(
+                                                    hit.text(), primaryLocator(hit), hit.title()))
+                            .toList();
+            long startNanos = System.nanoTime();
+            try {
+                List<RerankItem> reranked =
+                        rerankClient.rerank(normalizedQuery, documents, rerankCandidates.size());
+                channels.add("rerank");
+                Double minScore = rerankClient.getMinScore();
+                List<SearchHit> rerankedHits = new ArrayList<>(reranked.size());
+                Map<String, Double> rerankScores = new HashMap<>();
+                for (RerankItem item : reranked) {
+                    if (item.index() < 0 || item.index() >= rerankCandidates.size()) {
+                        continue;
+                    }
+                    if (minScore != null
+                            && Double.isFinite(minScore)
+                            && item.relevanceScore() < minScore) {
+                        continue;
+                    }
+                    SearchHit hit = rerankCandidates.get(item.index());
+                    rerankedHits.add(hit);
+                    rerankScores.put(hit.chunkId(), item.relevanceScore());
+                }
+                ordered = rerankedHits;
+                effectiveScores = rerankScores;
+            } catch (Exception e) {
+                String errorCode =
+                        e instanceof RerankException re
+                                ? re.getCode()
+                                : e.getClass().getSimpleName();
+                long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
+                log.warn(
+                        "Knowledge rerank failed, falling back to RRF ordering: code={}, candidates={}, elapsedMs={}",
+                        errorCode,
+                        rerankCandidates.size(),
+                        elapsedMs);
+                degraded.add("rerank_unavailable");
+            }
+        }
+
+        List<SearchHit> merged = mergeAdjacentHits(ordered, effectiveScores);
+        List<SearchHit> bounded = applyContextBudget(merged, contextBudget);
 
         List<SearchHit> finalHits =
                 bounded.size() > limit ? bounded.subList(0, limit) : bounded;
@@ -514,6 +597,11 @@ public class KnowledgeSearchService {
             return 0;
         }
         return tokenCounter != null ? tokenCounter.countTokens(text) : text.length();
+    }
+
+    private static ChunkLocator primaryLocator(SearchHit hit) {
+        List<ChunkLocator> locators = hit.locators();
+        return locators != null && !locators.isEmpty() ? locators.get(0) : null;
     }
 
     private static SearchHit toSearchHit(ChunkProjection row, List<String> channels) {

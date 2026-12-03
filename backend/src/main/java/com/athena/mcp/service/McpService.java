@@ -1,6 +1,5 @@
 package com.athena.mcp.service;
 
-import com.athena.access.model.AccessModels.ResourceAccessTarget;
 import com.athena.access.model.AccessModels.ResolvedVisibilityConfig;
 import com.athena.access.model.AccessModels.VisibilityGrant;
 import com.athena.access.model.AccessModels.VisibilityGrantInput;
@@ -281,7 +280,7 @@ public class McpService {
                         request.ownerDepartmentId(),
                         grantInputs,
                         false,
-                        toAccessTarget(existing),
+                        existing.toAccessTarget(),
                         false);
 
         List<DiscoveredMcpTool> discovered = transportClient.discover(config, secrets);
@@ -342,11 +341,11 @@ public class McpService {
         Map<String, String> currentSecrets = decryptSecrets(existing);
 
         String finalName =
-                patch.nameSet()
+                patch.name() != null
                         ? McpModels.validateServerName(patch.name())
                         : existing.getName();
         McpServerConfig finalConfig =
-                patch.configSet()
+                patch.config() != null
                         ? McpModels.mergeServerConfig(currentConfig, patch.config())
                         : currentConfig;
         Map<String, String> mergedSecrets =
@@ -359,13 +358,13 @@ public class McpService {
                 McpModels.validateAndNormalizeSecrets(finalConfig, mergedSecrets);
 
         boolean hasVisibilityChange =
-                patch.visibilityScopeSet()
+                patch.visibilityScope() != null
                         || patch.ownerDepartmentIdSet()
                         || patch.visibilityGrantsSet();
         ResolvedVisibilityConfig visibility = null;
         if (hasVisibilityChange) {
             VisibilityScope targetScope =
-                    patch.visibilityScopeSet()
+                    patch.visibilityScope() != null
                             ? patch.visibilityScope()
                             : VisibilityScope.fromValue(existing.getVisibilityScope());
             String targetDept;
@@ -386,7 +385,7 @@ public class McpService {
                             targetDept,
                             targetGrants,
                             false,
-                            toAccessTarget(existing),
+                            existing.toAccessTarget(),
                             !patch.visibilityGrantsSet());
         }
 
@@ -400,7 +399,7 @@ public class McpService {
         final ResolvedVisibilityConfig finalVisibility = visibility;
         final List<PreparedTool> finalTools = preparedTools;
         final boolean finalEnabled =
-                patch.enabledSet() ? Boolean.TRUE.equals(patch.enabled()) : Boolean.TRUE.equals(existing.getEnabled());
+                patch.enabled() != null ? Boolean.TRUE.equals(patch.enabled()) : Boolean.TRUE.equals(existing.getEnabled());
 
         try {
             return transactionTemplate.execute(
@@ -781,15 +780,6 @@ public class McpService {
                 row.getCreatedAt(),
                 row.getUpdatedAt(),
                 row.getToolsDiscoveredAt());
-    }
-
-    private static ResourceAccessTarget toAccessTarget(McpServerEntity row) {
-        return new ResourceAccessTarget(
-                ResourceType.MCP_SERVER,
-                row.getId(),
-                VisibilityScope.fromValue(row.getVisibilityScope()),
-                null,
-                row.getOwnerDepartmentId());
     }
 
     private static List<VisibilityGrantInput> toDomainGrants(

@@ -1,6 +1,8 @@
 package com.athena.knowledge.entity;
 
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import java.time.Instant;
@@ -18,6 +20,8 @@ public class KnowledgeBaseEntity {
     private String name;
     private String description;
     private String visibilityScope;
+
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String ownerDepartmentId;
     private Instant createdAt;
     private Instant updatedAt;

@@ -16,7 +16,7 @@ public interface ToolExecutionBridge {
             String runId,
             String sessionId,
             String ownerId,
-            String callId,
+            String protocolToolCallId,
             String toolName,
             String argumentsJson,
             String toolCallRecordId) {
@@ -25,10 +25,10 @@ public interface ToolExecutionBridge {
                 String runId,
                 String sessionId,
                 String ownerId,
-                String callId,
+                String protocolToolCallId,
                 String toolName,
                 String argumentsJson) {
-            this(runId, sessionId, ownerId, callId, toolName, argumentsJson, null);
+            this(runId, sessionId, ownerId, protocolToolCallId, toolName, argumentsJson, null);
         }
     }
 

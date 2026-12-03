@@ -35,6 +35,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import com.athena.org.client.FeishuClient;
 import com.athena.org.entity.DepartmentEntity;
 import com.athena.org.entity.DeptAdminScopeEntity;
@@ -64,6 +65,7 @@ public class OrgService {
     private final DeptAdminScopeMapper deptAdminScopeMapper;
     private final AuthSessionMapper authSessionMapper;
     private final FeishuClient feishuClient;
+    private final TransactionTemplate transactionTemplate;
     private final Clock clock;
 
     @Autowired
@@ -74,6 +76,7 @@ public class OrgService {
             DeptAdminScopeMapper deptAdminScopeMapper,
             AuthSessionMapper authSessionMapper,
             FeishuClient feishuClient,
+            TransactionTemplate transactionTemplate,
             Clock clock) {
         this.userMapper = userMapper;
         this.departmentMapper = departmentMapper;
@@ -81,6 +84,7 @@ public class OrgService {
         this.deptAdminScopeMapper = deptAdminScopeMapper;
         this.authSessionMapper = authSessionMapper;
         this.feishuClient = feishuClient;
+        this.transactionTemplate = transactionTemplate;
         this.clock = clock;
     }
 
@@ -304,7 +308,6 @@ public class OrgService {
     /**
      * 手动触发飞书通讯录组织树与员工同步；未启用飞书时返回 409 feishu_not_enabled。
      */
-    @Transactional(rollbackFor = Exception.class)
     public FeishuSyncResponse syncFromFeishu(AuthContext actor) {
         requireActiveSuperAdmin(actor);
         return doSyncFromFeishu(actor);
@@ -313,7 +316,6 @@ public class OrgService {
     /**
      * 离线运维 CLI 专用：绕过 HTTP 会话校验，以系统级身份执行飞书通讯录组织树原子同步。
      */
-    @Transactional(rollbackFor = Exception.class)
     public FeishuSyncResponse syncFromFeishuSystem() {
         return doSyncFromFeishu(null);
     }
@@ -323,31 +325,27 @@ public class OrgService {
             throw new DomainException(HttpStatus.CONFLICT, "feishu_not_enabled");
         }
 
-        List<RemoteDepartment> remoteDepartments = feishuClient.listDepartments();
-        // 在任何数据库写入前于内存中完成环路检测与拓扑排序
-        List<RemoteDepartment> orderedDepartments =
-                validateAndOrderDepartments(remoteDepartments);
-
-        List<String> deptIdsToQuery = new ArrayList<>();
-        deptIdsToQuery.add("0");
-        for (RemoteDepartment dept : orderedDepartments) {
-            if (!deptIdsToQuery.contains(dept.externalId())) {
-                deptIdsToQuery.add(dept.externalId());
-            }
+        List<RemoteDepartment> departments = validateAndOrderDepartments(feishuClient.listDepartments());
+        Set<String> departmentIds = new LinkedHashSet<>();
+        departmentIds.add("0");
+        for (RemoteDepartment department : departments) {
+            departmentIds.add(department.externalId());
         }
-        List<RemoteEmployee> collectedEmployees = new ArrayList<>();
-        for (String deptExtId : deptIdsToQuery) {
-            collectedEmployees.addAll(feishuClient.listDepartmentUsers(deptExtId));
+        List<RemoteEmployee> employees = new ArrayList<>();
+        for (String departmentId : departmentIds) {
+            employees.addAll(feishuClient.listDepartmentUsers(departmentId));
         }
 
-        MergedEmployees merged = mergeRemoteEmployees(collectedEmployees);
-        Instant now = clock.instant();
+        MergedEmployees merged = mergeRemoteEmployees(employees);
+        return transactionTemplate.execute(status -> applyFeishuDirectory(actor, departments, merged));
+    }
 
-        // 若由 HTTP 会话触发，写事务内再次复核操作者超管会话，防止拉取期间被降权或撤销
+    private FeishuSyncResponse applyFeishuDirectory(
+            AuthContext actor, List<RemoteDepartment> orderedDepartments, MergedEmployees merged) {
         if (actor != null) {
             requireActiveSuperAdmin(actor);
         }
-
+        Instant now = clock.instant();
         List<DepartmentEntity> existingDepartments = departmentMapper.selectList(null);
         List<UserEntity> nonDeletedUsers = userMapper.selectList(
                 new LambdaQueryWrapper<UserEntity>().isNull(UserEntity::getDeletedTime));
@@ -367,229 +365,195 @@ public class OrgService {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "empty_remote_employees");
         }
 
-        Map<String, DepartmentEntity> existingByExt = new LinkedHashMap<>();
-        for (DepartmentEntity d : existingDepartments) {
-            existingByExt.put(d.getExternalId(), d);
-        }
+        Map<String, DepartmentEntity> syncedDepartments =
+                upsertFeishuDepartments(orderedDepartments, existingDepartments, now);
+        int archived = archiveMissingDepartments(existingDepartments, syncedDepartments.keySet(), now);
+        EmployeeSyncResult users = syncFeishuEmployees(merged, nonDeletedUsers, syncedDepartments, now);
+        return new FeishuSyncResponse(
+                syncedDepartments.size(), archived, users.upserted(), users.disabled(), users.sessionsRevoked(), now);
+    }
 
-        Map<String, String> extToLocalId = new HashMap<>();
-        Map<String, String> localIdToPath = new HashMap<>();
-        Set<String> remoteExtIds = new HashSet<>();
-        for (RemoteDepartment remote : orderedDepartments) {
-            DepartmentEntity existing = existingByExt.get(remote.externalId());
-            String localId = existing != null ? existing.getId() : Ids.newId("dept");
-            extToLocalId.put(remote.externalId(), localId);
-            remoteExtIds.add(remote.externalId());
+    private Map<String, DepartmentEntity> upsertFeishuDepartments(
+            List<RemoteDepartment> ordered, List<DepartmentEntity> existing, Instant now) {
+        Map<String, DepartmentEntity> existingById = new HashMap<>();
+        for (DepartmentEntity department : existing) {
+            existingById.put(department.getExternalId(), department);
         }
-
-        int departmentsUpserted = 0;
-        for (RemoteDepartment remote : orderedDepartments) {
-            String localId = extToLocalId.get(remote.externalId());
-            String parentLocalId = remote.parentExternalId() != null
-                    ? extToLocalId.get(remote.parentExternalId())
-                    : null;
-            String path = parentLocalId == null
-                    ? "/" + localId + "/"
-                    : localIdToPath.get(parentLocalId) + localId + "/";
+        Map<String, DepartmentEntity> synced = new HashMap<>();
+        for (RemoteDepartment remote : ordered) {
+            DepartmentEntity department = existingById.get(remote.externalId());
+            boolean isNew = department == null;
+            if (isNew) {
+                department = new DepartmentEntity();
+                department.setId(Ids.newId("dept"));
+                department.setExternalId(remote.externalId());
+                department.setCreatedAt(now);
+            }
+            // 部门按父先于子的顺序处理，父部门的本地路径已确定。
+            DepartmentEntity parent = synced.get(remote.parentExternalId());
+            String path = (parent == null ? "/" : parent.getPath()) + department.getId() + "/";
             if (path.length() > MAX_DEPARTMENT_PATH_LENGTH) {
                 throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "department_path_too_long");
             }
-            localIdToPath.put(localId, path);
-
-            DepartmentEntity existing = existingByExt.get(remote.externalId());
-            if (existing == null) {
-                DepartmentEntity created = new DepartmentEntity();
-                created.setId(localId);
-                created.setExternalId(remote.externalId());
-                created.setParentId(parentLocalId);
-                created.setName(remote.name());
-                created.setPath(path);
-                created.setOrderIndex(remote.orderIndex());
-                created.setStatus(STATUS_ACTIVE);
-                created.setSyncedAt(now);
-                created.setCreatedAt(now);
-                created.setUpdatedAt(now);
-                departmentMapper.insert(created);
-                existingByExt.put(remote.externalId(), created);
+            department.setParentId(parent == null ? null : parent.getId());
+            department.setPath(path);
+            department.setName(remote.name());
+            department.setOrderIndex(remote.orderIndex());
+            department.setStatus(STATUS_ACTIVE);
+            department.setSyncedAt(now);
+            department.setUpdatedAt(now);
+            if (isNew) {
+                departmentMapper.insert(department);
             } else {
-                existing.setParentId(parentLocalId);
-                existing.setName(remote.name());
-                existing.setPath(path);
-                existing.setOrderIndex(remote.orderIndex());
-                existing.setStatus(STATUS_ACTIVE);
-                existing.setSyncedAt(now);
-                existing.setUpdatedAt(now);
-                departmentMapper.updateById(existing);
+                departmentMapper.updateById(department);
             }
-            departmentsUpserted++;
+            synced.put(remote.externalId(), department);
         }
+        return synced;
+    }
 
-        int departmentsArchived = 0;
-        for (Map.Entry<String, DepartmentEntity> entry : existingByExt.entrySet()) {
-            String extId = entry.getKey();
-            DepartmentEntity dept = entry.getValue();
-            if (!remoteExtIds.contains(extId)
-                    && (extId == null || !extId.startsWith(MOCK_DEPT_EXTERNAL_PREFIX))
-                    && !STATUS_ARCHIVED.equals(dept.getStatus())) {
-                dept.setStatus(STATUS_ARCHIVED);
-                dept.setUpdatedAt(now);
-                departmentMapper.updateById(dept);
-                departmentsArchived++;
+    private int archiveMissingDepartments(
+            List<DepartmentEntity> existing, Set<String> syncedExternalIds, Instant now) {
+        int archived = 0;
+        for (DepartmentEntity department : existing) {
+            String externalId = department.getExternalId();
+            if (!syncedExternalIds.contains(externalId)
+                    && (externalId == null || !externalId.startsWith(MOCK_DEPT_EXTERNAL_PREFIX))
+                    && !STATUS_ARCHIVED.equals(department.getStatus())) {
+                department.setStatus(STATUS_ARCHIVED);
+                department.setUpdatedAt(now);
+                departmentMapper.updateById(department);
+                archived++;
             }
         }
+        return archived;
+    }
 
+    private record EmployeeSyncResult(int upserted, int disabled, int sessionsRevoked) {}
+
+    private EmployeeSyncResult syncFeishuEmployees(
+            MergedEmployees employees, List<UserEntity> existingUsers,
+            Map<String, DepartmentEntity> departments, Instant now) {
         Map<String, UserEntity> byUnionId = new HashMap<>();
         Map<String, UserEntity> byOpenId = new HashMap<>();
-        Map<String, String> emailOwnerId = new HashMap<>();
-        for (UserEntity u : nonDeletedUsers) {
-            if (u.getExternalUnionId() != null) {
-                byUnionId.put(u.getExternalUnionId(), u);
+        Map<String, String> emailOwners = new HashMap<>();
+        Map<String, UserEntity> departed = new LinkedHashMap<>();
+        for (UserEntity user : existingUsers) {
+            indexFeishuIds(user, byUnionId, byOpenId);
+            if (user.getEmail() != null) {
+                emailOwners.put(user.getEmail(), user.getId());
             }
-            if (u.getExternalOpenId() != null) {
-                byOpenId.put(u.getExternalOpenId(), u);
-            }
-            if (u.getEmail() != null) {
-                emailOwnerId.put(u.getEmail(), u.getId());
+            if ("feishu".equals(user.getAuthProvider()) && STATUS_ACTIVE.equals(user.getStatus())) {
+                departed.put(user.getId(), user);
             }
         }
 
-        Set<String> syncedActiveUserIds = new HashSet<>();
-        int usersUpserted = 0;
-        for (RemoteEmployee emp : merged.active()) {
-            UserEntity matched = matchEmployee(emp, byUnionId, byOpenId);
+        Set<String> activeIds = new HashSet<>();
+        int upserted = 0;
+        for (RemoteEmployee employee : employees.active()) {
+            UserEntity matched = matchEmployee(employee, byUnionId, byOpenId);
             if (matched != null && !"feishu".equals(matched.getAuthProvider())) {
                 continue;
             }
-            String normalizedEmail = normalizeOptionalEmail(emp.email());
-            UserEntity userRow;
-            if (matched != null) {
-                userRow = matched;
-                if (emp.unionId() != null) {
-                    userRow.setExternalUnionId(emp.unionId());
-                    byUnionId.put(emp.unionId(), userRow);
-                }
-                if (emp.openId() != null) {
-                    userRow.setExternalOpenId(emp.openId());
-                    byOpenId.put(emp.openId(), userRow);
-                }
-                if (emp.name() != null) {
-                    userRow.setDisplayName(emp.name());
-                }
-                if (normalizedEmail != null) {
-                    String owner = emailOwnerId.get(normalizedEmail);
-                    if (owner == null || owner.equals(userRow.getId())) {
-                        if (userRow.getEmail() != null && !userRow.getEmail().equals(normalizedEmail)) {
-                            emailOwnerId.remove(userRow.getEmail());
-                        }
-                        userRow.setEmail(normalizedEmail);
-                        emailOwnerId.put(normalizedEmail, userRow.getId());
-                    }
-                }
-                userRow.setEmployeeNo(emp.employeeNo());
-                userRow.setAvatarUrl(emp.avatarUrl());
-                userRow.setJobTitle(emp.jobTitle());
-                userRow.setStatus(STATUS_ACTIVE);
-                userRow.setLastSyncedAt(now);
-                userRow.setUpdatedAt(now);
-                userMapper.updateById(userRow);
-            } else {
-                String safeEmail = (normalizedEmail != null && !emailOwnerId.containsKey(normalizedEmail))
-                        ? normalizedEmail
-                        : null;
-                userRow = new UserEntity();
-                userRow.setId(Ids.newId("usr"));
-                userRow.setEmail(safeEmail);
-                userRow.setDisplayName(emp.name());
-                userRow.setStatus(STATUS_ACTIVE);
-                userRow.setRole(UserRole.MEMBER.value());
-                userRow.setAuthProvider("feishu");
-                userRow.setExternalUnionId(emp.unionId());
-                userRow.setExternalOpenId(emp.openId());
-                userRow.setEmployeeNo(emp.employeeNo());
-                userRow.setAvatarUrl(emp.avatarUrl());
-                userRow.setJobTitle(emp.jobTitle());
-                userRow.setLastSyncedAt(now);
-                userRow.setCreatedAt(now);
-                userRow.setUpdatedAt(now);
-                userMapper.insert(userRow);
-                if (emp.unionId() != null) {
-                    byUnionId.put(emp.unionId(), userRow);
-                }
-                if (emp.openId() != null) {
-                    byOpenId.put(emp.openId(), userRow);
-                }
-                if (safeEmail != null) {
-                    emailOwnerId.put(safeEmail, userRow.getId());
-                }
-            }
-
-            userDepartmentMapper.delete(
-                    new LambdaQueryWrapper<UserDepartmentEntity>()
-                            .eq(UserDepartmentEntity::getUserId, userRow.getId()));
-            List<String> resolvedDeptIds = new ArrayList<>();
-            if (emp.departmentExternalIds() != null) {
-                for (String extDeptId : emp.departmentExternalIds()) {
-                    String localDeptId = extToLocalId.get(extDeptId);
-                    if (localDeptId != null && !resolvedDeptIds.contains(localDeptId)) {
-                        resolvedDeptIds.add(localDeptId);
-                    }
-                }
-            }
-            for (int idx = 0; idx < resolvedDeptIds.size(); idx++) {
-                UserDepartmentEntity ud = new UserDepartmentEntity();
-                ud.setUserId(userRow.getId());
-                ud.setDepartmentId(resolvedDeptIds.get(idx));
-                ud.setIsPrimary(idx == 0);
-                userDepartmentMapper.insert(ud);
-            }
-            syncedActiveUserIds.add(userRow.getId());
-            usersUpserted++;
+            UserEntity user = upsertFeishuEmployee(employee, matched, emailOwners, now);
+            indexFeishuIds(user, byUnionId, byOpenId);
+            replaceEmployeeDepartments(user.getId(), employee.departmentExternalIds(), departments);
+            activeIds.add(user.getId());
+            departed.remove(user.getId());
+            upserted++;
         }
 
-        // 离职/停用飞书用户自动停用并同事务吊销全部活跃会话
-        int usersDisabled = 0;
-        Set<String> revokeUserIds = new LinkedHashSet<>();
-        for (UserEntity row : nonDeletedUsers) {
-            if (!"feishu".equals(row.getAuthProvider()) || syncedActiveUserIds.contains(row.getId())) {
-                continue;
-            }
-            if (STATUS_ACTIVE.equals(row.getStatus())) {
-                row.setStatus(STATUS_DISABLED);
-                row.setLastSyncedAt(now);
-                row.setUpdatedAt(now);
-                userMapper.updateById(row);
-                usersDisabled++;
-                revokeUserIds.add(row.getId());
+        for (RemoteEmployee employee : employees.inactive()) {
+            UserEntity user = matchEmployee(employee, byUnionId, byOpenId);
+            if (user != null && "feishu".equals(user.getAuthProvider()) && !activeIds.contains(user.getId())) {
+                departed.put(user.getId(), user);
             }
         }
-        for (RemoteEmployee inactiveEmp : merged.inactive()) {
-            UserEntity matched = matchEmployee(inactiveEmp, byUnionId, byOpenId);
-            if (matched != null
-                    && "feishu".equals(matched.getAuthProvider())
-                    && !syncedActiveUserIds.contains(matched.getId())) {
-                if (!STATUS_DISABLED.equals(matched.getStatus())) {
-                    matched.setStatus(STATUS_DISABLED);
-                    matched.setLastSyncedAt(now);
-                    matched.setUpdatedAt(now);
-                    userMapper.updateById(matched);
-                    usersDisabled++;
-                }
-                revokeUserIds.add(matched.getId());
-            }
-        }
-
+        int disabled = 0;
         int sessionsRevoked = 0;
-        for (String uid : revokeUserIds) {
-            sessionsRevoked += authSessionMapper.revokeAllByUserId(uid, now);
+        for (UserEntity user : departed.values()) {
+            if (!STATUS_DISABLED.equals(user.getStatus())) {
+                user.setStatus(STATUS_DISABLED);
+                user.setLastSyncedAt(now);
+                user.setUpdatedAt(now);
+                userMapper.updateById(user);
+                disabled++;
+            }
+            sessionsRevoked += authSessionMapper.revokeAllByUserId(user.getId(), now);
         }
+        return new EmployeeSyncResult(upserted, disabled, sessionsRevoked);
+    }
 
-        return new FeishuSyncResponse(
-                departmentsUpserted,
-                departmentsArchived,
-                usersUpserted,
-                usersDisabled,
-                sessionsRevoked,
-                now);
+    private static void indexFeishuIds(
+            UserEntity user, Map<String, UserEntity> byUnionId, Map<String, UserEntity> byOpenId) {
+        if (user.getExternalUnionId() != null) {
+            byUnionId.put(user.getExternalUnionId(), user);
+        }
+        if (user.getExternalOpenId() != null) {
+            byOpenId.put(user.getExternalOpenId(), user);
+        }
+    }
+
+    private UserEntity upsertFeishuEmployee(
+            RemoteEmployee employee, UserEntity matched, Map<String, String> emailOwners, Instant now) {
+        UserEntity user = matched;
+        if (user == null) {
+            user = new UserEntity();
+            user.setId(Ids.newId("usr"));
+            user.setRole(UserRole.MEMBER.value());
+            user.setAuthProvider("feishu");
+            user.setCreatedAt(now);
+        }
+        if (employee.unionId() != null) {
+            user.setExternalUnionId(employee.unionId());
+        }
+        if (employee.openId() != null) {
+            user.setExternalOpenId(employee.openId());
+        }
+        if (employee.name() != null) {
+            user.setDisplayName(employee.name());
+        }
+        String email = normalizeOptionalEmail(employee.email());
+        if (email != null) {
+            String owner = emailOwners.get(email);
+            if (owner == null || owner.equals(user.getId())) {
+                emailOwners.remove(user.getEmail());
+                user.setEmail(email);
+                emailOwners.put(email, user.getId());
+            }
+        }
+        user.setEmployeeNo(employee.employeeNo());
+        user.setAvatarUrl(employee.avatarUrl());
+        user.setJobTitle(employee.jobTitle());
+        user.setStatus(STATUS_ACTIVE);
+        user.setLastSyncedAt(now);
+        user.setUpdatedAt(now);
+        if (matched == null) {
+            userMapper.insert(user);
+        } else {
+            userMapper.updateById(user);
+        }
+        return user;
+    }
+
+    private void replaceEmployeeDepartments(
+            String userId, List<String> externalIds, Map<String, DepartmentEntity> departments) {
+        userDepartmentMapper.delete(new LambdaQueryWrapper<UserDepartmentEntity>()
+                .eq(UserDepartmentEntity::getUserId, userId));
+        if (externalIds == null) {
+            return;
+        }
+        Set<String> assigned = new LinkedHashSet<>();
+        for (String externalId : externalIds) {
+            DepartmentEntity department = departments.get(externalId);
+            if (department != null && assigned.add(department.getId())) {
+                UserDepartmentEntity membership = new UserDepartmentEntity();
+                membership.setUserId(userId);
+                membership.setDepartmentId(department.getId());
+                membership.setIsPrimary(assigned.size() == 1);
+                userDepartmentMapper.insert(membership);
+            }
+        }
     }
 
     /**

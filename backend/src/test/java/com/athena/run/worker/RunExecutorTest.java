@@ -288,7 +288,7 @@ class RunExecutorTest {
                 ArgumentCaptor.forClass(ToolExecutionContext.class);
         verify(toolBridge).executeToolCall(toolCtxCaptor.capture());
         assertEquals("{\"query\":\"athena\"}", toolCtxCaptor.getValue().argumentsJson());
-        assertEquals("call_abc", toolCtxCaptor.getValue().callId());
+        assertEquals("call_abc", toolCtxCaptor.getValue().protocolToolCallId());
         assertEquals("rtc_1", toolCtxCaptor.getValue().toolCallRecordId());
 
         // 验证 LLM 请求包含已落库的 assistant(tool_calls) 与 tool 消息
@@ -764,7 +764,7 @@ class RunExecutorTest {
         ArgumentCaptor<ToolExecutionContext> ctxCaptor =
                 ArgumentCaptor.forClass(ToolExecutionContext.class);
         verify(toolBridge, org.mockito.Mockito.times(1)).executeToolCall(ctxCaptor.capture());
-        assertEquals("tc_1", ctxCaptor.getValue().callId());
+        assertEquals("tc_1", ctxCaptor.getValue().protocolToolCallId());
         verify(llmClient, org.mockito.Mockito.times(1))
                 .stream(any(), any(), any(), any(), any());
         verify(runMapper).markCancelledIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any());
@@ -814,7 +814,7 @@ class RunExecutorTest {
         ArgumentCaptor<ToolExecutionContext> ctxCaptor =
                 ArgumentCaptor.forClass(ToolExecutionContext.class);
         verify(toolBridge, org.mockito.Mockito.times(1)).executeToolCall(ctxCaptor.capture());
-        assertEquals("call_1", ctxCaptor.getValue().callId());
+        assertEquals("call_1", ctxCaptor.getValue().protocolToolCallId());
         verify(llmClient, never()).stream(any(), any(), any(), any(), any());
         verify(runMapper).markCancelledIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any());
         verify(eventPublisher).publish(eq("run_1"), eq("ses_1"), eq("run_cancelled"), any());

@@ -158,7 +158,7 @@ public class SkillController {
     public ResponseEntity<SkillAdminDetailsResponse> importSkillPackage(
             HttpServletRequest request,
             @RequestHeader("Idempotency-Key") @Size(min = 1, max = 128) String idempotencyKey,
-            @RequestPart("file") MultipartFile file,
+            @RequestPart("package") MultipartFile packageFile,
             @RequestParam(name = "label", required = false) String label,
             @RequestParam(name = "scope", defaultValue = "company") String scope,
             @RequestParam(name = "owner_department_id", required = false) String ownerDepartmentId,
@@ -168,7 +168,7 @@ public class SkillController {
         SkillAdminDetailsResponse created =
                 skillService.importPackage(
                         auth,
-                        readUploadBytes(file),
+                        readUploadBytes(packageFile),
                         idempotencyKey,
                         label,
                         scope,
@@ -212,13 +212,13 @@ public class SkillController {
             HttpServletRequest request,
             @PathVariable("skill_id") String skillId,
             @RequestHeader("Idempotency-Key") @Size(min = 1, max = 128) String idempotencyKey,
-            @RequestPart("file") MultipartFile file,
+            @RequestPart("package") MultipartFile packageFile,
             @RequestParam(name = "label", required = false) String label,
             @RequestParam(name = "activate", defaultValue = "true") boolean activate) {
         AuthContext auth = AuthPrecheckFilter.requireAuth(request);
         SkillAdminDetailsResponse updated =
                 skillService.addAdminVersion(
-                        auth, skillId, readUploadBytes(file), idempotencyKey, label, activate);
+                        auth, skillId, readUploadBytes(packageFile), idempotencyKey, label, activate);
         return ResponseEntity.status(HttpStatus.CREATED).body(updated);
     }
 

@@ -425,6 +425,8 @@ class KnowledgeServiceTest {
         assertEquals(2, result.hits().size());
         assertEquals("chk_1", result.hits().get(0).chunkId());
         assertEquals("chk_2", result.hits().get(1).chunkId());
+        assertEquals(2.0 / 61, result.hits().get(0).rank(), 1e-9);
+        assertEquals(1.0 / 62, result.hits().get(1).rank(), 1e-9);
     }
 
     @Test

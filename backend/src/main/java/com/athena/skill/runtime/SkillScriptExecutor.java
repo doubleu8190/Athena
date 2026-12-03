@@ -193,6 +193,9 @@ public class SkillScriptExecutor {
             String scriptPath,
             Map<String, Object> parameters,
             List<String> inputFileIds) {
+        if (toolCallRecordId == null || toolCallRecordId.isBlank()) {
+            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "tool_context_invalid");
+        }
         String normalizedScript = SkillPackageService.validateMemberPath(scriptPath, false);
         if (!normalizedScript.startsWith("scripts/") || !normalizedScript.endsWith(".py")) {
             throw new DomainException(

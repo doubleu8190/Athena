@@ -8,6 +8,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.athena.config.AthenaProperties;
@@ -35,6 +36,21 @@ import com.athena.skill.mapper.SkillExecutionMapper;
 class SkillScriptExecutorTest {
 
     @TempDir Path tempDir;
+
+    @Test
+    void requiresPersistedToolCallIdBeforeStartingScript() {
+        SkillExecutionMapper mapper = mock(SkillExecutionMapper.class);
+        ObjectStorageService storage = mock(ObjectStorageService.class);
+        SkillScriptExecutor executor = new SkillScriptExecutor(new AthenaProperties(),
+                new SkillPackageService(storage), storage, mapper, Duration.ofSeconds(1));
+        for (String missingId : new String[] {null, " "}) {
+            DomainException error = assertThrows(DomainException.class, () -> executor.executeScript(
+                    "run_1", "sess_1", missingId, new SkillEntity(), new SkillVersionEntity(),
+                    "scripts/report.py", Map.of(), List.of()));
+            assertEquals("tool_context_invalid", error.getCode());
+        }
+        verifyNoInteractions(mapper, storage);
+    }
 
     @Test
     void hangingScriptTriggersTimeoutAndKillsProcessQuickly() throws Exception {

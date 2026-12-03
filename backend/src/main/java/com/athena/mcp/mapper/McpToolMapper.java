@@ -1,6 +1,7 @@
 package com.athena.mcp.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import java.util.List;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -12,6 +13,11 @@ import com.athena.mcp.entity.McpToolEntity;
  */
 @Mapper
 public interface McpToolMapper extends BaseMapper<McpToolEntity> {
+
+    default McpToolEntity selectByModelName(String modelName) {
+        return selectOne(Wrappers.<McpToolEntity>lambdaQuery()
+                .eq(McpToolEntity::getModelName, modelName));
+    }
 
     /**
      * 加行锁读取所属 Server 未软删除的单个工具。

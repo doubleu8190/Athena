@@ -1,6 +1,7 @@
 package com.athena.subagent.entity;
 
 import com.athena.config.typehandler.StringListJsonbTypeHandler;
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
@@ -27,6 +28,8 @@ public class SubagentEntity {
 
     private Boolean enabled;
     private String visibilityScope;
+
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String ownerDepartmentId;
     private Integer maxLlmRequests;
     private Integer timeoutSeconds;

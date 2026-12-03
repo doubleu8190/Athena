@@ -2,6 +2,7 @@ package com.athena.skill.controller;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -218,5 +219,76 @@ class SkillControllerTest {
                         get("/api/v1/admin/skills/skill_c1/versions")
                                 .requestAttr(AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR, adminAuth))
                 .andExpect(status().isOk());
+    }
+
+    @Test
+    void adminSkillPackageImportAndVersionUsePackageMultipartPart() throws Exception {
+        AuthContext adminAuth =
+                new AuthContext(
+                        new AuthUser(
+                                "usr_admin",
+                                "admin@athena.local",
+                                "管理员",
+                                "active",
+                                UserRole.SUPER_ADMIN,
+                                "local",
+                                null,
+                                null,
+                                now,
+                                now),
+                        "sess_admin");
+
+        SkillAdminDetailsResponse details =
+                new SkillAdminDetailsResponse(
+                        "skill_pkg_1",
+                        "e2e-calc-skill",
+                        "company",
+                        "计算技能",
+                        "描述",
+                        "ver_1",
+                        "v1",
+                        false,
+                        false,
+                        1,
+                        now,
+                        null,
+                        null,
+                        List.of(),
+                        "package",
+                        true,
+                        false,
+                        null,
+                        List.of());
+        when(skillService.importPackage(any(), any(), eq("idem-import"), isNull(), eq("company"), isNull(), isNull()))
+                .thenReturn(details);
+        when(skillService.addAdminVersion(any(), eq("skill_pkg_1"), any(), eq("idem-ver"), eq("v2"), eq(true)))
+                .thenReturn(details);
+
+        MockMultipartFile importZip =
+                new MockMultipartFile("package", "calc.zip", "application/zip", new byte[] {80, 75, 3, 4});
+        mvc.perform(
+                        MockMvcRequestBuilders.multipart("/api/v1/admin/skills/import")
+                                .file(importZip)
+                                .param("scope", "company")
+                                .header("Idempotency-Key", "idem-import")
+                                .requestAttr(AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR, adminAuth))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.id").value("skill_pkg_1"))
+                .andExpect(jsonPath("$.slug").value("e2e-calc-skill"));
+        verify(skillService)
+                .importPackage(any(), any(), eq("idem-import"), isNull(), eq("company"), isNull(), isNull());
+
+        MockMultipartFile versionZip =
+                new MockMultipartFile("package", "calc-v2.zip", "application/zip", new byte[] {80, 75, 3, 4});
+        mvc.perform(
+                        MockMvcRequestBuilders.multipart("/api/v1/admin/skills/skill_pkg_1/versions")
+                                .file(versionZip)
+                                .param("label", "v2")
+                                .header("Idempotency-Key", "idem-ver")
+                                .requestAttr(AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR, adminAuth))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.id").value("skill_pkg_1"));
+        verify(skillService)
+                .addAdminVersion(any(), eq("skill_pkg_1"), any(), eq("idem-ver"), eq("v2"), eq(true));
     }
 }

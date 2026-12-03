@@ -3,7 +3,6 @@ package com.athena.tool.runtime;
 import com.athena.access.model.AccessModels.ResourceAccessTarget;
 import com.athena.access.service.AccessPolicyService;
 import com.athena.access.model.ResourceType;
-import com.athena.access.model.VisibilityScope;
 import com.athena.config.JacksonConfig;
 import com.athena.file.entity.SessionFileEntity;
 import com.athena.file.mapper.SessionFileMapper;
@@ -845,7 +844,7 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
                     List.of(Map.of("name", "slug", "label", "技能标识", "value", skill.getSlug()));
             Map<String, Object> projection =
                     buildSafeSkillProjection(
-                            context.callId(),
+                            context.protocolToolCallId(),
                             skill,
                             version,
                             "技能操作指南",
@@ -875,7 +874,7 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
                             Map.of("name", "path", "label", "资源路径", "value", path));
             Map<String, Object> projection =
                     buildSafeSkillProjection(
-                            context.callId(),
+                            context.protocolToolCallId(),
                             skill,
                             version,
                             path.isBlank() ? "技能资源" : path,
@@ -946,7 +945,7 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
         List<Map<String, Object>> inputFiles = resolveSafeInputFiles(currentRun);
         Map<String, Object> projection =
                 buildSafeSkillProjection(
-                        context.callId(),
+                        context.protocolToolCallId(),
                         skill,
                         version,
                         matchedScript.label(),
@@ -1249,15 +1248,11 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
                         ? resolvedRun.getInputFileIds()
                         : List.of();
         try {
-            String toolCallRecordId =
-                    context.toolCallRecordId() != null && !context.toolCallRecordId().isBlank()
-                            ? context.toolCallRecordId()
-                            : context.callId();
             ScriptExecutionOutcome execOutcome =
                     skillScriptExecutor.executeScript(
                             context.runId(),
                             context.sessionId(),
-                            toolCallRecordId,
+                            context.toolCallRecordId(),
                             skill,
                             version,
                             scriptPath,
@@ -1403,16 +1398,7 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
             return List.of();
         }
         List<ResourceAccessTarget> candidates =
-                servers.stream()
-                        .map(
-                                s ->
-                                        new ResourceAccessTarget(
-                                                ResourceType.MCP_SERVER,
-                                                s.getId(),
-                                                VisibilityScope.fromValue(s.getVisibilityScope()),
-                                                null,
-                                                s.getOwnerDepartmentId()))
-                        .toList();
+                servers.stream().map(McpServerEntity::toAccessTarget).toList();
         List<ResourceAccessTarget> readable =
                 accessPolicyService.filterReadableTargets(
                         userId, ResourceType.MCP_SERVER, candidates);
@@ -1427,10 +1413,15 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
     }
 
     private McpToolEntity findReadableEnabledMcpToolByModelName(String userId, String modelName) {
-        return listReadableEnabledMcpTools(userId).stream()
-                .filter(t -> Objects.equals(t.getModelName(), modelName))
-                .findFirst()
-                .orElse(null);
+        McpToolEntity tool = mcpToolMapper.selectByModelName(modelName);
+        if (tool == null) {
+            return null;
+        }
+        McpServerEntity server = mcpServerMapper.selectById(tool.getServerId());
+        if (server == null || server.getDeletedAt() != null || !Boolean.TRUE.equals(server.getEnabled())) {
+            return null;
+        }
+        return accessPolicyService.canReadTarget(userId, server.toAccessTarget()) ? tool : null;
     }
 
     private SkillEntity resolveVisibleSkill(String userId, Map<String, Object> args) {

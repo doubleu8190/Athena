@@ -1,6 +1,10 @@
 package com.athena.mcp.entity;
 
+import com.athena.access.model.AccessModels.ResourceAccessTarget;
+import com.athena.access.model.ResourceType;
+import com.athena.access.model.VisibilityScope;
 import com.athena.config.typehandler.JsonbMapTypeHandler;
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
@@ -22,18 +26,31 @@ public class McpServerEntity {
     @TableField(typeHandler = JsonbMapTypeHandler.class)
     private Map<String, Object> configJson;
 
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private byte[] secretsCiphertext;
+
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private byte[] secretsNonce;
+
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private Integer keyVersion;
+
     private Integer configVersion;
     private Boolean enabled;
     private String visibilityScope;
+
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String ownerDepartmentId;
     private String createdBy;
     private Instant deletedAt;
     private Instant createdAt;
     private Instant updatedAt;
     private Instant toolsDiscoveredAt;
+
+    public ResourceAccessTarget toAccessTarget() {
+        return new ResourceAccessTarget(
+                ResourceType.MCP_SERVER, id, VisibilityScope.fromValue(visibilityScope), null, ownerDepartmentId);
+    }
 
     public String getId() {
         return id;

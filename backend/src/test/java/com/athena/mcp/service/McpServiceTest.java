@@ -50,11 +50,15 @@ import org.springframework.http.HttpStatus;
 import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.support.TransactionCallback;
 import org.springframework.transaction.support.TransactionTemplate;
+import com.athena.knowledge.entity.KnowledgeBaseEntity;
 import com.athena.mcp.client.McpTransportClient;
 import com.athena.mcp.entity.McpServerEntity;
 import com.athena.mcp.entity.McpToolEntity;
 import com.athena.mcp.mapper.McpServerMapper;
 import com.athena.mcp.mapper.McpToolMapper;
+import com.athena.subagent.entity.SubagentEntity;
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
+import com.baomidou.mybatisplus.annotation.TableField;
 
 class McpServiceTest {
 
@@ -147,6 +151,43 @@ class McpServiceTest {
                         now,
                         now),
                 "ses_sa");
+    }
+
+    @Test
+    void patchDistinguishesOmittedFieldsFromExplicitClears() {
+        var body = MAPPER.createObjectNode().put("expected_config_version", 4).put("rediscover", false);
+        var omitted = McpServerPatchRequest.fromJsonNode(body);
+        assertFalse(omitted.hasMutation());
+        assertFalse(omitted.ownerDepartmentIdSet());
+        assertFalse(omitted.visibilityGrantsSet());
+
+        body.putNull("owner_department_id").putNull("visibility_grants");
+        var clear = McpServerPatchRequest.fromJsonNode(body);
+        assertTrue(clear.hasMutation());
+        assertTrue(clear.ownerDepartmentIdSet());
+        assertTrue(clear.visibilityGrantsSet());
+        assertNull(clear.ownerDepartmentId());
+        assertNull(clear.visibilityGrants());
+
+        for (String key : List.of("secrets_upsert", "secrets_remove")) {
+            var secrets = MAPPER.createObjectNode().put("expected_config_version", 4).putNull(key);
+            assertTrue(McpServerPatchRequest.fromJsonNode(secrets).hasMutation());
+        }
+        var rediscover = MAPPER.createObjectNode().put("expected_config_version", 4).put("rediscover", true);
+        assertTrue(McpServerPatchRequest.fromJsonNode(rediscover).hasMutation());
+    }
+
+    @Test
+    void patchRejectsUnknownFieldsAndWrongJsonTypes() throws Exception {
+        for (String field : List.of(
+                "\"unknown\":true", "\"name\":null", "\"config\":null", "\"visibility_scope\":null",
+                "\"enabled\":null", "\"enabled\":\"true\"", "\"rediscover\":null", "\"owner_department_id\":3",
+                "\"secrets_upsert\":{\"TOKEN\":1}", "\"secrets_remove\":[1]", "\"visibility_grants\":[false]")) {
+            var body = MAPPER.readTree("{\"expected_config_version\":1," + field + "}");
+            DomainException error = assertThrows(DomainException.class,
+                    () -> McpServerPatchRequest.fromJsonNode(body), field);
+            assertEquals("mcp_request_invalid", error.getCode(), field);
+        }
     }
 
     @Test
@@ -398,5 +439,85 @@ class McpServiceTest {
                         () -> service.listMcpServers(memberCtx, 1, 20));
         assertEquals(HttpStatus.FORBIDDEN, ex.getStatus());
         assertEquals("mcp_admin_required", ex.getCode());
+    }
+
+    @Test
+    void nullableColumnsClearedViaUpdateByIdUseAlwaysStrategy() throws Exception {
+        for (String fieldName :
+                List.of("ownerDepartmentId", "secretsCiphertext", "secretsNonce", "keyVersion")) {
+            TableField annotation =
+                    McpServerEntity.class.getDeclaredField(fieldName).getAnnotation(TableField.class);
+            assertNotNull(annotation, fieldName);
+            assertEquals(FieldStrategy.ALWAYS, annotation.updateStrategy(), fieldName);
+        }
+        TableField kbDept =
+                KnowledgeBaseEntity.class
+                        .getDeclaredField("ownerDepartmentId")
+                        .getAnnotation(TableField.class);
+        assertNotNull(kbDept);
+        assertEquals(FieldStrategy.ALWAYS, kbDept.updateStrategy());
+
+        TableField subagentDept =
+                SubagentEntity.class
+                        .getDeclaredField("ownerDepartmentId")
+                        .getAnnotation(TableField.class);
+        assertNotNull(subagentDept);
+        assertEquals(FieldStrategy.ALWAYS, subagentDept.updateStrategy());
+    }
+
+    @Test
+    void patchVisibilityToCompanyAndRemovingLastSecretClearsNullableFields() throws Exception {
+        McpServerEntity stored = new McpServerEntity();
+        stored.setId("mcp_dept_1");
+        stored.setName("DeptOps");
+        stored.setTransport("stdio");
+        stored.setConfigJson(
+                Map.of("command", "/usr/bin/python3", "args", List.of("/app/mcp_servers/demo.py")));
+        SecretCipher.SealedSecrets sealed =
+                secretCipher.seal(
+                        stored.getId(), SecretPurpose.STDIO_ENVIRONMENT, Map.of("TOKEN", "abc"));
+        stored.setSecretsCiphertext(sealed.ciphertext());
+        stored.setSecretsNonce(sealed.nonce());
+        stored.setKeyVersion(sealed.keyVersion());
+        stored.setConfigVersion(1);
+        stored.setEnabled(true);
+        stored.setVisibilityScope("department");
+        stored.setOwnerDepartmentId("dept_hr");
+
+        when(serverMapper.selectOne(any())).thenReturn(stored);
+        when(serverMapper.selectActiveByIdForUpdate(stored.getId())).thenReturn(stored);
+        when(accessPolicyService.resolveAndValidateVisibility(
+                        anyString(),
+                        eq(ResourceType.MCP_SERVER),
+                        eq(VisibilityScope.COMPANY),
+                        eq(null),
+                        eq(null),
+                        eq(false),
+                        any(),
+                        eq(true)))
+                .thenReturn(new ResolvedVisibilityConfig(VisibilityScope.COMPANY, null, List.of()));
+        when(accessPolicyService.replaceResourceGrants(ResourceType.MCP_SERVER, stored.getId(), List.of()))
+                .thenReturn(List.of());
+
+        String patchJson =
+                """
+                {
+                  "expected_config_version": 1,
+                  "visibility_scope": "company",
+                  "secrets_remove": ["TOKEN"]
+                }
+                """;
+        McpServerPatchRequest patch =
+                McpServerPatchRequest.fromJsonNode(MAPPER.readTree(patchJson));
+        McpServerResponse patched = service.patchMcp(adminCtx(), stored.getId(), patch);
+
+        assertEquals(2, patched.configVersion());
+        assertEquals("company", patched.visibilityScope());
+        assertNull(patched.ownerDepartmentId());
+        assertTrue(patched.secrets().isEmpty());
+        assertNull(stored.getOwnerDepartmentId());
+        assertNull(stored.getSecretsCiphertext());
+        assertNull(stored.getSecretsNonce());
+        assertNull(stored.getKeyVersion());
     }
 }

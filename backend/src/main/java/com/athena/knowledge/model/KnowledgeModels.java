@@ -179,7 +179,13 @@ public final class KnowledgeModels {
             double rank,
             int chunkOrdinal,
             List<String> chunkIds,
-            String knowledgeBaseId) {}
+            String knowledgeBaseId) {
+
+        public SearchHit withRanking(double score, List<String> contributingChannels) {
+            return new SearchHit(chunkId, documentId, versionId, title, text, locators,
+                    contributingChannels, score, chunkOrdinal, chunkIds, knowledgeBaseId);
+        }
+    }
 
     /**
      * 混合检索结果（命中片段、生效检索通道与降级原因）。

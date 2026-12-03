@@ -95,6 +95,12 @@ class AthenaToolExecutionBridgeTest {
                         new ToolArgumentsValidator());
     }
 
+    private void allowMcpLookup(McpServerEntity server, McpToolEntity tool) {
+        when(mcpToolMapper.selectByModelName(tool.getModelName())).thenReturn(tool);
+        when(mcpServerMapper.selectById(server.getId())).thenReturn(server);
+        when(accessPolicyService.canReadTarget("usr_1", server.toAccessTarget())).thenReturn(true);
+    }
+
     @Test
     void listsBuiltinMcpSkillsAndSubagentsFilteredByPermissions() {
         RunEntity run = new RunEntity();
@@ -126,6 +132,7 @@ class AthenaToolExecutionBridgeTest {
         mcpTool.setRequiresApproval(true);
         mcpTool.setInputSchemaJson(Map.of("type", "object", "properties", Map.of()));
         when(mcpToolMapper.selectList(any())).thenReturn(List.of(mcpTool));
+        allowMcpLookup(srv, mcpTool);
 
         SkillEntity skill = new SkillEntity();
         skill.setId("skill_1");
@@ -205,26 +212,13 @@ class AthenaToolExecutionBridgeTest {
         srv.setVisibilityScope("company");
         srv.setEnabled(true);
         srv.setConfigJson(Map.of("url", "https://mcp.corp.internal/rpc"));
-        when(mcpServerMapper.selectList(any())).thenReturn(List.of(srv));
-        when(mcpServerMapper.selectById("srv_1")).thenReturn(srv);
-        when(accessPolicyService.filterReadableTargets(
-                        eq("usr_1"), eq(ResourceType.MCP_SERVER), any()))
-                .thenReturn(
-                        List.of(
-                                new ResourceAccessTarget(
-                                        ResourceType.MCP_SERVER,
-                                        "srv_1",
-                                        VisibilityScope.COMPANY,
-                                        null,
-                                        null)));
-
         McpToolEntity mcpTool = new McpToolEntity();
         mcpTool.setId("tool_1");
         mcpTool.setServerId("srv_1");
         mcpTool.setRemoteName("query_crm");
         mcpTool.setModelName("crm__query_crm");
         mcpTool.setResultLabelsJson(Map.of("customer_name", "客户名称"));
-        when(mcpToolMapper.selectList(any())).thenReturn(List.of(mcpTool));
+        allowMcpLookup(srv, mcpTool);
         when(mcpService.decryptServerSecrets(srv)).thenReturn(Map.of("Authorization", "Bearer t"));
         when(mcpTransportClient.callTool(any(), any(), eq("query_crm"), any(), any()))
                 .thenReturn(
@@ -244,6 +238,39 @@ class AthenaToolExecutionBridgeTest {
         assertTrue(mcpRes.success());
         assertEquals("{\"customer_name\":\"字节\"}", mcpRes.outputText());
         assertEquals("ok", mcpRes.outcome().get("status"));
+    }
+
+    @Test
+    void singleMcpLookupRechecksVisibilityAndServerStatusWithoutLoadingTheCatalog() {
+        McpServerEntity server = new McpServerEntity();
+        server.setId("srv_hr");
+        server.setEnabled(true);
+        server.setVisibilityScope("department");
+        server.setOwnerDepartmentId("dept_hr");
+        McpToolEntity tool = new McpToolEntity();
+        tool.setId("tool_lookup");
+        tool.setServerId(server.getId());
+        tool.setModelName("hr__lookup");
+        when(mcpToolMapper.selectByModelName("hr__lookup")).thenReturn(tool);
+        when(mcpServerMapper.selectById("srv_hr")).thenReturn(server);
+        ResourceAccessTarget target = new ResourceAccessTarget(
+                ResourceType.MCP_SERVER, "srv_hr", VisibilityScope.DEPARTMENT, null, "dept_hr");
+        when(accessPolicyService.canReadTarget("usr_1", target)).thenReturn(true, false);
+
+        ToolExecutionContext context =
+                new ToolExecutionContext("run_1", "sess_1", "usr_1", "call_1", "hr__lookup", "{}");
+        assertTrue(bridge.inspectToolCall(null, context).isValid());
+        assertEquals("tool_unavailable", bridge.executeToolCall(context).errorCode());
+
+        when(accessPolicyService.canReadTarget("usr_1", target)).thenReturn(true);
+        server.setEnabled(false);
+        assertEquals("tool_unavailable", bridge.executeToolCall(context).errorCode());
+        server.setEnabled(true);
+        server.setDeletedAt(java.time.Instant.EPOCH);
+        assertEquals("tool_unavailable", bridge.executeToolCall(context).errorCode());
+        verify(mcpToolMapper, never()).selectList(any());
+        verify(mcpServerMapper, never()).selectList(any());
+        verifyNoInteractions(mcpTransportClient);
     }
 
     @Test
@@ -342,19 +369,6 @@ class AthenaToolExecutionBridgeTest {
         srv.setVisibilityScope("company");
         srv.setEnabled(true);
         srv.setConfigJson(Map.of("url", "https://mcp.corp.internal/rpc"));
-        when(mcpServerMapper.selectList(any())).thenReturn(List.of(srv));
-        when(mcpServerMapper.selectById("srv_1")).thenReturn(srv);
-        when(accessPolicyService.filterReadableTargets(
-                        eq("usr_1"), eq(ResourceType.MCP_SERVER), any()))
-                .thenReturn(
-                        List.of(
-                                new ResourceAccessTarget(
-                                        ResourceType.MCP_SERVER,
-                                        "srv_1",
-                                        VisibilityScope.COMPANY,
-                                        null,
-                                        null)));
-
         McpToolEntity mcpTool = new McpToolEntity();
         mcpTool.setId("tool_1");
         mcpTool.setServerId("srv_1");
@@ -379,7 +393,7 @@ class AthenaToolExecutionBridgeTest {
                         List.of("leave_type", "days"),
                         "additionalProperties",
                         false));
-        when(mcpToolMapper.selectList(any())).thenReturn(List.of(mcpTool));
+        allowMcpLookup(srv, mcpTool);
 
         // 审批前置校验拦截缺少必填参数
         ToolCallInspection missingIns =
@@ -701,6 +715,8 @@ class AthenaToolExecutionBridgeTest {
         forbiddenMcp.setInputSchemaJson(Map.of("type", "object", "properties", Map.of()));
 
         when(mcpToolMapper.selectList(any())).thenReturn(List.of(allowedMcp, forbiddenMcp));
+        allowMcpLookup(srv, allowedMcp);
+        allowMcpLookup(srv, forbiddenMcp);
         when(skillService.listEnabledSkillsForUser("usr_1")).thenReturn(List.of());
         when(runMapper.selectById("sub_run_1")).thenReturn(subRun);
 
@@ -777,26 +793,13 @@ class AthenaToolExecutionBridgeTest {
         srv.setVisibilityScope("company");
         srv.setEnabled(true);
         srv.setConfigJson(Map.of("url", "https://mcp.corp.internal/rpc"));
-        when(mcpServerMapper.selectList(any())).thenReturn(List.of(srv));
-        when(mcpServerMapper.selectById("srv_1")).thenReturn(srv);
-        when(accessPolicyService.filterReadableTargets(
-                        eq("usr_1"), eq(ResourceType.MCP_SERVER), any()))
-                .thenReturn(
-                        List.of(
-                                new ResourceAccessTarget(
-                                        ResourceType.MCP_SERVER,
-                                        "srv_1",
-                                        VisibilityScope.COMPANY,
-                                        null,
-                                        null)));
-
         McpToolEntity mcpTool = new McpToolEntity();
         mcpTool.setId("tool_1");
         mcpTool.setServerId("srv_1");
         mcpTool.setRemoteName("submit_leave");
         mcpTool.setModelName("hroa__submit_leave");
         mcpTool.setInputSchemaJson(Map.of("type", "object", "properties", Map.of()));
-        when(mcpToolMapper.selectList(any())).thenReturn(List.of(mcpTool));
+        allowMcpLookup(srv, mcpTool);
         when(mcpService.decryptServerSecrets(srv)).thenReturn(Map.of());
         when(mcpTransportClient.callTool(any(), any(), eq("submit_leave"), any(), any()))
                 .thenReturn(

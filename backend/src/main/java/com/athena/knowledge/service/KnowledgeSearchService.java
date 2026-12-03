@@ -24,7 +24,6 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -49,6 +48,11 @@ public class KnowledgeSearchService {
 
     public static final int MAX_SEARCH_BASES = 20;
     public static final int CHANNEL_CANDIDATE_LIMIT = 40;
+
+    private static final Comparator<SearchHit> RANK_ORDER =
+            Comparator.comparingDouble(SearchHit::rank).reversed()
+                    .thenComparing(SearchHit::documentId)
+                    .thenComparingInt(SearchHit::chunkOrdinal);
 
     private static final Logger log = LoggerFactory.getLogger(KnowledgeSearchService.class);
 
@@ -191,20 +195,19 @@ public class KnowledgeSearchService {
         List<String> channels = new ArrayList<>();
         List<String> degraded = new ArrayList<>();
         Map<String, SearchHit> ranked = new LinkedHashMap<>();
-        Map<String, Double> rrfScores = new HashMap<>();
 
         if (keywordOutcome.errorReason() != null) {
             degraded.add(keywordOutcome.errorReason());
         } else {
             channels.add("keyword");
-            accumulateRrf(keywordOutcome.hits(), "keyword", ranked, rrfScores);
+            accumulateRrf(keywordOutcome.hits(), ranked);
         }
 
         if (semanticOutcome.errorReason() != null) {
             degraded.add(semanticOutcome.errorReason());
         } else {
             channels.add("semantic");
-            accumulateRrf(semanticOutcome.hits(), "semantic", ranked, rrfScores);
+            accumulateRrf(semanticOutcome.hits(), ranked);
         }
         if (semanticOutcome.profileDegraded()) {
             degraded.add("semantic_profile_incompatible");
@@ -216,10 +219,7 @@ public class KnowledgeSearchService {
         }
 
         List<SearchHit> ordered = new ArrayList<>(ranked.values());
-        ordered.sort(
-                Comparator.comparingDouble((SearchHit h) -> -rrfScores.getOrDefault(h.chunkId(), 0.0))
-                        .thenComparing(SearchHit::documentId)
-                        .thenComparingInt(SearchHit::chunkOrdinal));
+        ordered.sort(RANK_ORDER);
 
         // 前置过滤仍处于有效版本且未删除文档的片段，防止并发替换/删除导致脏读与无效重排
         if (!ordered.isEmpty()) {
@@ -229,57 +229,8 @@ public class KnowledgeSearchService {
             ordered = ordered.stream().filter(h -> activeIds.contains(h.chunkId())).toList();
         }
 
-        Map<String, Double> effectiveScores = rrfScores;
-        if (rerankClient != null && rerankClient.isConfigured() && !ordered.isEmpty()) {
-            int candidateCount =
-                    Math.min(ordered.size(), Math.max(limit, rerankClient.getCandidateLimit()));
-            List<SearchHit> rerankCandidates = ordered.subList(0, candidateCount);
-            List<String> documents =
-                    rerankCandidates.stream()
-                            .map(
-                                    hit ->
-                                            TextChunker.buildIndexText(
-                                                    hit.text(), primaryLocator(hit), hit.title()))
-                            .toList();
-            long startNanos = System.nanoTime();
-            try {
-                List<RerankItem> reranked =
-                        rerankClient.rerank(normalizedQuery, documents, rerankCandidates.size());
-                channels.add("rerank");
-                Double minScore = rerankClient.getMinScore();
-                List<SearchHit> rerankedHits = new ArrayList<>(reranked.size());
-                Map<String, Double> rerankScores = new HashMap<>();
-                for (RerankItem item : reranked) {
-                    if (item.index() < 0 || item.index() >= rerankCandidates.size()) {
-                        continue;
-                    }
-                    if (minScore != null
-                            && Double.isFinite(minScore)
-                            && item.relevanceScore() < minScore) {
-                        continue;
-                    }
-                    SearchHit hit = rerankCandidates.get(item.index());
-                    rerankedHits.add(hit);
-                    rerankScores.put(hit.chunkId(), item.relevanceScore());
-                }
-                ordered = rerankedHits;
-                effectiveScores = rerankScores;
-            } catch (Exception e) {
-                String errorCode =
-                        e instanceof RerankException re
-                                ? re.getCode()
-                                : e.getClass().getSimpleName();
-                long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
-                log.warn(
-                        "Knowledge rerank failed, falling back to RRF ordering: code={}, candidates={}, elapsedMs={}",
-                        errorCode,
-                        rerankCandidates.size(),
-                        elapsedMs);
-                degraded.add("rerank_unavailable");
-            }
-        }
-
-        List<SearchHit> merged = mergeAdjacentHits(ordered, effectiveScores);
+        List<SearchHit> reranked = rerankOrFallback(normalizedQuery, ordered, limit, channels, degraded);
+        List<SearchHit> merged = mergeAdjacentHits(reranked);
         List<SearchHit> bounded = applyContextBudget(merged, contextBudget);
 
         List<SearchHit> finalHits =
@@ -439,41 +390,51 @@ public class KnowledgeSearchService {
                 owner, baseIds, vectorLiteral, limit, profileId, maxDistance);
     }
 
-    private static void accumulateRrf(
-            List<SearchHit> hits,
-            String channel,
-            Map<String, SearchHit> ranked,
-            Map<String, Double> scores) {
+    private static void accumulateRrf(List<SearchHit> hits, Map<String, SearchHit> ranked) {
         for (int i = 0; i < hits.size(); i++) {
             SearchHit hit = hits.get(i);
-            int position = i + 1;
-            SearchHit previous = ranked.get(hit.chunkId());
-            if (previous != null) {
-                Set<String> mergedChannels = new LinkedHashSet<>(previous.channels());
-                mergedChannels.add(channel);
-                ranked.put(
-                        hit.chunkId(),
-                        new SearchHit(
-                                previous.chunkId(),
-                                previous.documentId(),
-                                previous.versionId(),
-                                previous.title(),
-                                previous.text(),
-                                previous.locators(),
-                                List.copyOf(mergedChannels),
-                                previous.rank(),
-                                previous.chunkOrdinal(),
-                                previous.chunkIds(),
-                                previous.knowledgeBaseId()));
-            } else {
-                ranked.put(hit.chunkId(), hit);
-            }
-            scores.merge(hit.chunkId(), 1.0 / (60 + position), Double::sum);
+            SearchHit current = ranked.getOrDefault(hit.chunkId(), hit);
+            Set<String> channels = new LinkedHashSet<>(current.channels());
+            channels.addAll(hit.channels());
+            double score = current.rank() + 1.0 / (60 + i + 1);
+            ranked.put(hit.chunkId(), current.withRanking(score, List.copyOf(channels)));
         }
     }
 
-    private static List<SearchHit> mergeAdjacentHits(
-            List<SearchHit> hits, Map<String, Double> scores) {
+    private List<SearchHit> rerankOrFallback(
+            String query, List<SearchHit> hits, int limit, List<String> channels, List<String> degraded) {
+        if (rerankClient == null || !rerankClient.isConfigured() || hits.isEmpty()) {
+            return hits;
+        }
+        int count = Math.min(hits.size(), Math.max(limit, rerankClient.getCandidateLimit()));
+        List<SearchHit> candidates = hits.subList(0, count);
+        List<String> documents = candidates.stream()
+                .map(hit -> TextChunker.buildIndexText(hit.text(), primaryLocator(hit), hit.title()))
+                .toList();
+        long startNanos = System.nanoTime();
+        try {
+            List<RerankItem> results = rerankClient.rerank(query, documents, count);
+            Double minScore = rerankClient.getMinScore();
+            List<SearchHit> reranked = new ArrayList<>(results.size());
+            for (RerankItem item : results) {
+                if (minScore != null && Double.isFinite(minScore) && item.relevanceScore() < minScore) {
+                    continue;
+                }
+                SearchHit hit = candidates.get(item.index());
+                reranked.add(hit.withRanking(item.relevanceScore(), hit.channels()));
+            }
+            channels.add("rerank");
+            return reranked;
+        } catch (Exception e) {
+            String code = e instanceof RerankException re ? re.getCode() : e.getClass().getSimpleName();
+            log.warn("Knowledge rerank failed, falling back to RRF ordering: code={}, candidates={}, elapsedMs={}",
+                    code, count, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos));
+            degraded.add("rerank_unavailable");
+            return hits;
+        }
+    }
+
+    private static List<SearchHit> mergeAdjacentHits(List<SearchHit> hits) {
         Map<String, List<SearchHit>> byDocVer = new LinkedHashMap<>();
         for (SearchHit hit : hits) {
             byDocVer.computeIfAbsent(hit.documentId() + ":" + hit.versionId(), k -> new ArrayList<>())
@@ -483,9 +444,7 @@ public class KnowledgeSearchService {
         for (List<SearchHit> group : byDocVer.values()) {
             group.sort(Comparator.comparingInt(SearchHit::chunkOrdinal));
             SearchHit current = null;
-            double currentScore = 0.0;
             for (SearchHit hit : group) {
-                double score = scores.getOrDefault(hit.chunkId(), 0.0);
                 if (current != null && hit.chunkOrdinal() == current.chunkOrdinal() + 1) {
                     List<ChunkLocator> locs = new ArrayList<>(current.locators());
                     locs.addAll(hit.locators());
@@ -493,7 +452,6 @@ public class KnowledgeSearchService {
                     chans.addAll(hit.channels());
                     List<String> cids = new ArrayList<>(current.chunkIds());
                     cids.addAll(hit.chunkIds());
-                    currentScore = Math.max(currentScore, score);
                     current =
                             new SearchHit(
                                     current.chunkId(),
@@ -503,7 +461,7 @@ public class KnowledgeSearchService {
                                     current.text() + "\n" + hit.text(),
                                     List.copyOf(locs),
                                     List.copyOf(chans),
-                                    currentScore,
+                                    Math.max(current.rank(), hit.rank()),
                                     hit.chunkOrdinal(),
                                     List.copyOf(cids),
                                     current.knowledgeBaseId());
@@ -511,34 +469,14 @@ public class KnowledgeSearchService {
                     if (current != null) {
                         merged.add(current);
                     }
-                    List<String> cids =
-                            hit.chunkIds() != null && !hit.chunkIds().isEmpty()
-                                    ? hit.chunkIds()
-                                    : List.of(hit.chunkId());
-                    currentScore = score;
-                    current =
-                            new SearchHit(
-                                    hit.chunkId(),
-                                    hit.documentId(),
-                                    hit.versionId(),
-                                    hit.title(),
-                                    hit.text(),
-                                    hit.locators(),
-                                    hit.channels(),
-                                    currentScore,
-                                    hit.chunkOrdinal(),
-                                    cids,
-                                    hit.knowledgeBaseId());
+                    current = hit;
                 }
             }
             if (current != null) {
                 merged.add(current);
             }
         }
-        merged.sort(
-                Comparator.comparingDouble((SearchHit h) -> -h.rank())
-                        .thenComparing(SearchHit::documentId)
-                        .thenComparingInt(SearchHit::chunkOrdinal));
+        merged.sort(RANK_ORDER);
         return merged;
     }
 

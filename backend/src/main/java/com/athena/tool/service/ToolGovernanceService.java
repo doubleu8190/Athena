@@ -3,7 +3,6 @@ package com.athena.tool.service;
 import com.athena.access.model.AccessModels.ResourceAccessTarget;
 import com.athena.access.service.AccessPolicyService;
 import com.athena.access.model.ResourceType;
-import com.athena.access.model.VisibilityScope;
 import com.athena.auth.entity.AuthSessionEntity;
 import com.athena.auth.mapper.AuthSessionMapper;
 import com.athena.mcp.entity.McpServerEntity;
@@ -85,7 +84,7 @@ public class ToolGovernanceService {
         }
 
         List<ResourceAccessTarget> candidates =
-                enabledServers.stream().map(ToolGovernanceService::toAccessTarget).toList();
+                enabledServers.stream().map(McpServerEntity::toAccessTarget).toList();
         List<ResourceAccessTarget> readable =
                 accessPolicyService.filterReadableTargets(
                         actor.user().id(), ResourceType.MCP_SERVER, candidates);
@@ -137,7 +136,7 @@ public class ToolGovernanceService {
                                 .isNull(McpServerEntity::getDeletedAt));
         if (server == null
                 || !accessPolicyService.canReadTarget(
-                        actor.user().id(), toAccessTarget(server))) {
+                        actor.user().id(), server.toAccessTarget())) {
             throw new DomainException(HttpStatus.NOT_FOUND, "mcp_tool_not_found");
         }
         return ToolModels.toPublicResponse(tool);
@@ -361,15 +360,6 @@ public class ToolGovernanceService {
         if (requireSuperAdmin && !UserRole.SUPER_ADMIN.value().equals(user.getRole())) {
             throw new DomainException(forbiddenStatus, forbiddenCode);
         }
-    }
-
-    private static ResourceAccessTarget toAccessTarget(McpServerEntity row) {
-        return new ResourceAccessTarget(
-                ResourceType.MCP_SERVER,
-                row.getId(),
-                VisibilityScope.fromValue(row.getVisibilityScope()),
-                null,
-                row.getOwnerDepartmentId());
     }
 
     private static void validatePage(int page, int pageSize) {

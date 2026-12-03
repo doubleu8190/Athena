@@ -463,7 +463,7 @@ public class RunExecutor {
                 continue;
             }
 
-            ToolExecutionResult toolRes = executeAndRecordToolCall(entity, toolCtx, true);
+            ToolExecutionResult toolRes = executeAndRecordToolCall(run, entity, tc.arguments(), true);
             messages.add(
                     ChatMessage.ofToolResult(
                             tc.id(), toolRes.outputText() != null ? toolRes.outputText() : ""));
@@ -518,7 +518,6 @@ public class RunExecutor {
     }
 
     private ToolRoundOutcome executeApprovedTools(RunEntity run, List<RunToolCallEntity> approved) {
-        String runId = run.getId();
         long epoch = run.getExecutionEpoch() != null ? run.getExecutionEpoch() : 1L;
         List<PendingSubagentDispatch> pendingSubagentDispatches = new ArrayList<>();
         for (RunToolCallEntity entity : approved) {
@@ -539,16 +538,7 @@ public class RunExecutor {
                 continue;
             }
 
-            executeAndRecordToolCall(
-                    entity,
-                    new ToolExecutionContext(
-                            runId,
-                            run.getSessionId(),
-                            run.getOwnerId(),
-                            entity.getToolCallId(),
-                            entity.getModelName(),
-                            argumentsJson),
-                    false);
+            executeAndRecordToolCall(run, entity, argumentsJson, false);
         }
         if (isRunOrParentCancelled(run)) {
             subagentRunCoordinator.cancelPendingDispatches(pendingSubagentDispatches);
@@ -563,7 +553,7 @@ public class RunExecutor {
     }
 
     private ToolExecutionResult executeAndRecordToolCall(
-            RunToolCallEntity entity, ToolExecutionContext toolCtx, boolean insertBeforeExecute) {
+            RunEntity run, RunToolCallEntity entity, String argumentsJson, boolean insertBeforeExecute) {
         entity.setStatus("executing");
         entity.setStartedAt(clock.instant());
         if (insertBeforeExecute) {
@@ -572,22 +562,22 @@ public class RunExecutor {
             runToolCallMapper.updateById(entity);
         }
 
-        ToolExecutionContext effectiveCtx =
+        ToolExecutionContext context =
                 new ToolExecutionContext(
-                        toolCtx.runId(),
-                        toolCtx.sessionId(),
-                        toolCtx.ownerId(),
-                        toolCtx.callId(),
-                        toolCtx.toolName(),
-                        toolCtx.argumentsJson(),
+                        run.getId(),
+                        run.getSessionId(),
+                        run.getOwnerId(),
+                        entity.getToolCallId(),
+                        entity.getModelName(),
+                        argumentsJson,
                         entity.getId());
-        ToolExecutionResult toolRes = toolBridge.executeToolCall(effectiveCtx);
+        ToolExecutionResult toolRes = toolBridge.executeToolCall(context);
         Instant finishedAt = clock.instant();
         String resultMsgId =
                 executionMessageWriter.writeToolResult(
                         null,
-                        toolCtx.sessionId(),
-                        toolCtx.runId(),
+                        run.getSessionId(),
+                        run.getId(),
                         entity.getToolCallId(),
                         toolRes.outputText(),
                         finishedAt);

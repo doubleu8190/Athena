@@ -219,229 +219,125 @@ public final class McpModels {
      */
     public record McpServerPatchRequest(
             Integer expectedConfigVersion,
-            boolean nameSet,
             String name,
-            boolean configSet,
             Map<String, Object> config,
-            boolean secretsUpsertSet,
             Map<String, String> secretsUpsert,
-            boolean secretsRemoveSet,
             List<String> secretsRemove,
-            boolean visibilityScopeSet,
             VisibilityScope visibilityScope,
-            boolean ownerDepartmentIdSet,
             String ownerDepartmentId,
-            boolean visibilityGrantsSet,
             List<VisibilityGrantInput> visibilityGrants,
-            boolean enabledSet,
             Boolean enabled,
-            boolean rediscover) {
+            boolean rediscover,
+            Set<String> changedFields) {
+
+        private static final Set<String> MUTABLE_FIELDS = Set.of(
+                "name", "config", "secrets_upsert", "secrets_remove", "visibility_scope",
+                "owner_department_id", "visibility_grants", "enabled");
+
+        public McpServerPatchRequest {
+            changedFields = Set.copyOf(changedFields);
+        }
 
         public static McpServerPatchRequest fromJsonNode(JsonNode body) {
             if (body == null || !body.isObject()) {
-                throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_request_invalid");
+                throw invalidPatch();
             }
-            Set<String> allowedKeys =
-                    Set.of(
-                            "expected_config_version",
-                            "name",
-                            "config",
-                            "secrets_upsert",
-                            "secrets_remove",
-                            "visibility_scope",
-                            "owner_department_id",
-                            "visibility_grants",
-                            "enabled",
-                            "rediscover");
-            var fieldNames = body.fieldNames();
-            while (fieldNames.hasNext()) {
-                if (!allowedKeys.contains(fieldNames.next())) {
-                    throw new DomainException(
-                            HttpStatus.UNPROCESSABLE_ENTITY, "mcp_request_invalid");
-                }
+            Set<String> changedFields = new HashSet<>();
+            body.fieldNames().forEachRemaining(changedFields::add);
+            changedFields.remove("expected_config_version");
+            changedFields.remove("rediscover");
+            if (!MUTABLE_FIELDS.containsAll(changedFields)) {
+                throw invalidPatch();
+            }
+            JsonNode version = body.path("expected_config_version");
+            if (!version.isIntegralNumber() || version.asInt() < 1) {
+                throw invalidPatch();
             }
 
-            JsonNode versionNode = body.get("expected_config_version");
-            if (versionNode == null || !versionNode.isIntegralNumber() || versionNode.asInt() < 1) {
-                throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_request_invalid");
-            }
-            int expectedVersion = versionNode.asInt();
-
-            boolean nameSet = body.has("name");
-            String name = null;
-            if (nameSet) {
-                JsonNode n = body.get("name");
-                if (n.isNull() || !n.isTextual()) {
-                    throw new DomainException(
-                            HttpStatus.UNPROCESSABLE_ENTITY, "mcp_request_invalid");
-                }
-                name = n.asText();
-            }
-
-            boolean configSet = body.has("config");
-            Map<String, Object> config = null;
-            if (configSet) {
-                JsonNode c = body.get("config");
-                if (c.isNull() || !c.isObject()) {
-                    throw new DomainException(
-                            HttpStatus.UNPROCESSABLE_ENTITY, "mcp_request_invalid");
-                }
-                config = jsonObjectToMap(c);
-            }
-
-            boolean secretsUpsertSet = body.has("secrets_upsert");
-            Map<String, String> secretsUpsert = null;
-            if (secretsUpsertSet) {
-                JsonNode su = body.get("secrets_upsert");
-                if (!su.isNull()) {
-                    if (!su.isObject()) {
-                        throw new DomainException(
-                                HttpStatus.UNPROCESSABLE_ENTITY, "mcp_request_invalid");
-                    }
-                    secretsUpsert = new LinkedHashMap<>();
-                    var fields = su.fields();
-                    while (fields.hasNext()) {
-                        var entry = fields.next();
-                        if (!entry.getValue().isTextual()) {
-                            throw new DomainException(
-                                    HttpStatus.UNPROCESSABLE_ENTITY, "mcp_request_invalid");
-                        }
-                        secretsUpsert.put(entry.getKey(), entry.getValue().asText());
-                    }
-                }
-            }
-
-            boolean secretsRemoveSet = body.has("secrets_remove");
-            List<String> secretsRemove = null;
-            if (secretsRemoveSet) {
-                JsonNode sr = body.get("secrets_remove");
-                if (!sr.isNull()) {
-                    if (!sr.isArray()) {
-                        throw new DomainException(
-                                HttpStatus.UNPROCESSABLE_ENTITY, "mcp_request_invalid");
-                    }
-                    secretsRemove = new ArrayList<>();
-                    for (JsonNode item : sr) {
-                        if (!item.isTextual()) {
-                            throw new DomainException(
-                                    HttpStatus.UNPROCESSABLE_ENTITY, "mcp_request_invalid");
-                        }
-                        secretsRemove.add(item.asText());
-                    }
-                }
-            }
-
-            boolean visibilityScopeSet = body.has("visibility_scope");
-            VisibilityScope visibilityScope = null;
-            if (visibilityScopeSet) {
-                JsonNode vs = body.get("visibility_scope");
-                if (vs.isNull() || !vs.isTextual()) {
-                    throw new DomainException(
-                            HttpStatus.UNPROCESSABLE_ENTITY, "mcp_request_invalid");
-                }
-                visibilityScope = parseVisibilityScope(vs.asText());
-            }
-
-            boolean ownerDepartmentIdSet = body.has("owner_department_id");
-            String ownerDepartmentId = null;
-            if (ownerDepartmentIdSet) {
-                JsonNode od = body.get("owner_department_id");
-                if (!od.isNull()) {
-                    if (!od.isTextual()) {
-                        throw new DomainException(
-                                HttpStatus.UNPROCESSABLE_ENTITY, "mcp_request_invalid");
-                    }
-                    ownerDepartmentId = od.asText();
-                }
-            }
-
-            boolean visibilityGrantsSet = body.has("visibility_grants");
-            List<VisibilityGrantInput> visibilityGrants = null;
-            if (visibilityGrantsSet) {
-                JsonNode vg = body.get("visibility_grants");
-                if (!vg.isNull()) {
-                    if (!vg.isArray()) {
-                        throw new DomainException(
-                                HttpStatus.UNPROCESSABLE_ENTITY, "mcp_request_invalid");
-                    }
-                    visibilityGrants = new ArrayList<>();
-                    for (JsonNode item : vg) {
-                        if (!item.isObject()) {
-                            throw new DomainException(
-                                    HttpStatus.UNPROCESSABLE_ENTITY, "mcp_request_invalid");
-                        }
-                        String targetType =
-                                item.has("target_type") && item.get("target_type").isTextual()
-                                        ? item.get("target_type").asText()
-                                        : null;
-                        String targetId =
-                                item.has("target_id") && item.get("target_id").isTextual()
-                                        ? item.get("target_id").asText()
-                                        : null;
-                        Boolean includeSub =
-                                item.has("include_subdepartments")
-                                                && item.get("include_subdepartments").isBoolean()
-                                        ? item.get("include_subdepartments").asBoolean()
-                                        : Boolean.FALSE;
-                        visibilityGrants.add(
-                                new VisibilityGrantRequest(targetType, targetId, includeSub)
-                                        .toDomain());
-                    }
-                }
-            }
-
-            boolean enabledSet = body.has("enabled");
-            Boolean enabled = null;
-            if (enabledSet) {
-                JsonNode en = body.get("enabled");
-                if (en.isNull() || !en.isBoolean()) {
-                    throw new DomainException(
-                            HttpStatus.UNPROCESSABLE_ENTITY, "mcp_request_invalid");
-                }
-                enabled = en.asBoolean();
-            }
-
-            boolean rediscover = false;
-            if (body.has("rediscover")) {
-                JsonNode rd = body.get("rediscover");
-                if (!rd.isBoolean()) {
-                    throw new DomainException(
-                            HttpStatus.UNPROCESSABLE_ENTITY, "mcp_request_invalid");
-                }
-                rediscover = rd.asBoolean();
-            }
-
+            String scope = body.has("visibility_scope") ? readText(body.get("visibility_scope")) : null;
             return new McpServerPatchRequest(
-                    expectedVersion,
-                    nameSet,
-                    name,
-                    configSet,
-                    config,
-                    secretsUpsertSet,
-                    secretsUpsert,
-                    secretsRemoveSet,
-                    secretsRemove,
-                    visibilityScopeSet,
-                    visibilityScope,
-                    ownerDepartmentIdSet,
-                    ownerDepartmentId,
-                    visibilityGrantsSet,
-                    visibilityGrants,
-                    enabledSet,
-                    enabled,
-                    rediscover);
+                    version.asInt(),
+                    body.has("name") ? readText(body.get("name")) : null,
+                    body.has("config") ? jsonObjectToMap(requireObject(body.get("config"))) : null,
+                    body.hasNonNull("secrets_upsert") ? readSecrets(body.get("secrets_upsert")) : null,
+                    body.hasNonNull("secrets_remove") ? readNames(body.get("secrets_remove")) : null,
+                    scope == null ? null : parseVisibilityScope(scope),
+                    body.hasNonNull("owner_department_id") ? readText(body.get("owner_department_id")) : null,
+                    body.hasNonNull("visibility_grants") ? readGrants(body.get("visibility_grants")) : null,
+                    body.has("enabled") ? readBoolean(body.get("enabled")) : null,
+                    body.has("rediscover") && readBoolean(body.get("rediscover")),
+                    changedFields);
         }
 
         public boolean hasMutation() {
-            return nameSet
-                    || configSet
-                    || secretsUpsertSet
-                    || secretsRemoveSet
-                    || visibilityScopeSet
-                    || ownerDepartmentIdSet
-                    || visibilityGrantsSet
-                    || enabledSet
-                    || rediscover;
+            return rediscover || !changedFields.isEmpty();
+        }
+
+        public boolean ownerDepartmentIdSet() {
+            return changedFields.contains("owner_department_id");
+        }
+
+        public boolean visibilityGrantsSet() {
+            return changedFields.contains("visibility_grants");
+        }
+
+        private static Map<String, String> readSecrets(JsonNode node) {
+            Map<String, String> secrets = new LinkedHashMap<>();
+            requireObject(node).properties().forEach(entry ->
+                    secrets.put(entry.getKey(), readText(entry.getValue())));
+            return secrets;
+        }
+
+        private static List<String> readNames(JsonNode node) {
+            List<String> names = new ArrayList<>();
+            for (JsonNode item : requireArray(node)) {
+                names.add(readText(item));
+            }
+            return names;
+        }
+
+        private static List<VisibilityGrantInput> readGrants(JsonNode node) {
+            List<VisibilityGrantInput> grants = new ArrayList<>();
+            for (JsonNode item : requireArray(node)) {
+                requireObject(item);
+                grants.add(new VisibilityGrantRequest(
+                        item.path("target_type").textValue(),
+                        item.path("target_id").textValue(),
+                        item.path("include_subdepartments").booleanValue()).toDomain());
+            }
+            return grants;
+        }
+
+        private static String readText(JsonNode node) {
+            if (!node.isTextual()) {
+                throw invalidPatch();
+            }
+            return node.textValue();
+        }
+
+        private static boolean readBoolean(JsonNode node) {
+            if (!node.isBoolean()) {
+                throw invalidPatch();
+            }
+            return node.booleanValue();
+        }
+
+        private static JsonNode requireObject(JsonNode node) {
+            if (!node.isObject()) {
+                throw invalidPatch();
+            }
+            return node;
+        }
+
+        private static JsonNode requireArray(JsonNode node) {
+            if (!node.isArray()) {
+                throw invalidPatch();
+            }
+            return node;
+        }
+
+        private static DomainException invalidPatch() {
+            return new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_request_invalid");
         }
     }
 

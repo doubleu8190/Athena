@@ -29,11 +29,25 @@ export function listMessages(
 export function listRuns(
   sessionId: string,
   limit = 1,
+  cursor?: string,
 ): Promise<RunListResponse> {
   return apiGet("/api/v1/sessions/{session_id}/runs", {
     params: {
       path: { session_id: sessionId },
-      query: { limit },
+      query: { cursor, limit },
+    },
+  });
+}
+
+export function listRunReasoning(
+  sessionId: string,
+  runId: string,
+  afterRound: number,
+) {
+  return apiGet("/api/v1/sessions/{session_id}/runs/{run_id}/reasoning", {
+    params: {
+      path: { run_id: runId, session_id: sessionId },
+      query: { after_round: afterRound },
     },
   });
 }

@@ -21,6 +21,7 @@ import {
 } from "../../shared/ui";
 import type { FilePreviewTarget, SessionFile } from "../files/model";
 import { ChatMessageRow, TransientMessageRow } from "./ChatMessageRow";
+import type { ReasoningDisclosure } from "./ReasoningAccordion";
 import {
   isSkillTool,
   messageText,
@@ -110,6 +111,8 @@ export interface ChatMessageListProps {
   autoScrollRequest: ChatAutoScrollRequest | null;
   /** 置于最新一轮助手回复上方的消息内折叠进度条插槽。 */
   beforeLatestAssistantSlot?: ReactNode;
+  currentReasoningDisclosure?: ReasoningDisclosure;
+  suppressReasoningRunId?: string | null;
   currentRunId?: string | null;
   currentRunModelLabel?: string | null;
   currentRunStatus?: RunStatus | null;
@@ -142,6 +145,8 @@ export interface ChatMessageListProps {
 export const ChatMessageList = memo(function ChatMessageList({
   autoScrollRequest,
   beforeLatestAssistantSlot = null,
+  currentReasoningDisclosure,
+  suppressReasoningRunId = null,
   currentRunId = null,
   currentRunModelLabel = null,
   currentRunStatus = null,
@@ -542,6 +547,11 @@ export const ChatMessageList = memo(function ChatMessageList({
                         ? currentRunModelLabel
                         : null
                     }
+                    reasoningDisclosure={
+                      message.has_reasoning && message.run_id === currentRunId
+                        ? currentReasoningDisclosure
+                        : undefined
+                    }
                     onCopyText={handleCopyText}
                     onEditResend={onEditResend}
                     onNodeChange={handleRowNodeChange}
@@ -550,6 +560,10 @@ export const ChatMessageList = memo(function ChatMessageList({
                     sessionFilesById={sessionFilesById}
                     sessionId={sessionId}
                     skillToolCallIds={skillToolCallIds}
+                    suppressReasoning={Boolean(
+                      suppressReasoningRunId &&
+                        message.run_id === suppressReasoningRunId,
+                    )}
                   />
                 </Fragment>
               ))}

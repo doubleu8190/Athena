@@ -176,6 +176,7 @@ function parseRunStreamMessage(value: unknown): RunStreamMessage | null {
   return {
     ...fields,
     completed_at: str(value, "completed_at"),
+    has_reasoning: typeof value.has_reasoning === "boolean" ? value.has_reasoning : undefined,
     parts,
     reply_to_message_id: str(value, "reply_to_message_id"),
     role,
@@ -348,6 +349,7 @@ export function parseSnapshotPayload(value: unknown): RunSnapshotPayload | null 
     parsePartitionedArray(value.messages, parseRunStreamMessage);
   return {
     assistant_message_id: nonEmptyStr(value, "assistant_message_id"),
+    has_reasoning: typeof value.has_reasoning === "boolean" ? value.has_reasoning : undefined,
     events: parseFilteredArray(value.events, parseRunEvent),
     events_after_sequence: num(value, "events_after_sequence"),
     events_complete: Boolean(value.events_complete),

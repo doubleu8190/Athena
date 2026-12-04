@@ -15,6 +15,17 @@ import java.util.Map;
 @TableName(value = "conversation_messages", autoResultMap = true)
 public class ConversationMessageEntity {
 
+    @TableField(exist = false)
+    private boolean hasReasoning;
+
+    public boolean getHasReasoning() {
+        return hasReasoning;
+    }
+
+    public void setHasReasoning(boolean hasReasoning) {
+        this.hasReasoning = hasReasoning;
+    }
+
     @TableId
     private String id;
 

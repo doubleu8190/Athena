@@ -29,7 +29,8 @@ public final class MessageModels {
             String replyToMessageId,
             String runId,
             Instant createdAt,
-            Instant completedAt) {
+            Instant completedAt,
+            boolean hasReasoning) {
 
         public static ConversationMessageResponse fromEntity(ConversationMessageEntity entity) {
             return new ConversationMessageResponse(
@@ -42,7 +43,8 @@ public final class MessageModels {
                     entity.getReplyToMessageId(),
                     entity.getRunId(),
                     entity.getCreatedAt(),
-                    entity.getCompletedAt());
+                    entity.getCompletedAt(),
+                    entity.getHasReasoning());
         }
     }
 

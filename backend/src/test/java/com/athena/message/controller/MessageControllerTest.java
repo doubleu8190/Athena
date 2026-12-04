@@ -87,7 +87,8 @@ class MessageControllerTest {
                 null,
                 "run_1",
                 now,
-                now);
+                now,
+                false);
 
         when(messageService.listConversation("sess_1", "usr_m1", 5L, 20))
                 .thenReturn(new ConversationMessageListResponse(List.of(msg), 1L));

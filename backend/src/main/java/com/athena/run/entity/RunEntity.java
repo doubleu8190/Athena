@@ -15,6 +15,17 @@ import java.util.Map;
 @TableName(value = "runs", autoResultMap = true)
 public class RunEntity {
 
+    @TableField(exist = false)
+    private boolean hasReasoning;
+
+    public boolean getHasReasoning() {
+        return hasReasoning;
+    }
+
+    public void setHasReasoning(boolean hasReasoning) {
+        this.hasReasoning = hasReasoning;
+    }
+
     @TableId
     private String id;
 

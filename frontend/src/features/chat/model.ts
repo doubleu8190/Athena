@@ -139,7 +139,10 @@ export interface RunFailedEventPayload {
   context_stop_reason?: RunContextStopReason | null;
 }
 
+export type ReasoningRound = ApiSchemas["ReasoningRound"];
+
 export interface RunStreamMessage {
+  has_reasoning?: boolean;
   id: string;
   session_id: string;
   role: MessageRole;
@@ -154,6 +157,7 @@ export interface RunStreamMessage {
 }
 
 export interface RunSnapshotPayload {
+  has_reasoning?: boolean;
   status: RunStatus;
   event_sequence: number;
   report_message_id: string | null;
@@ -349,6 +353,7 @@ export function mergeConversationMessages(
       completed_at: message.completed_at,
       created_at: message.created_at,
       id: message.id,
+      has_reasoning: message.has_reasoning ?? existing?.has_reasoning,
       parts: message.parts,
       reply_to_message_id: message.reply_to_message_id,
       role: message.role,

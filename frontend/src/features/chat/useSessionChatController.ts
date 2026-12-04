@@ -74,6 +74,7 @@ const PROGRESS_ONLY_RUN_EVENT_TYPES: ReadonlySet<string> = new Set([
   "approval_resumed",
   "cancel_requested",
   "compression_started",
+  "run_reasoning_round_saved",
   "compression_completed",
   "compression_failed",
   "waiting_for_subagents",
@@ -394,6 +395,7 @@ export function useSessionChatController({
               ...existing,
               assistant_message_id: snapshot.assistant_message_id,
               event_sequence: snapshot.event_sequence,
+              has_reasoning: snapshot.has_reasoning ?? existing.has_reasoning,
               pending_subagent_approvals:
                 snapshot.pending_subagent_approvals ?? [],
               pending_subagent_inputs: snapshot.pending_subagent_inputs ?? [],
@@ -548,7 +550,12 @@ export function useSessionChatController({
     ],
   );
 
+  const refreshReasoning = useCallback((runId: string) => {
+    void queryClient.invalidateQueries({ queryKey: chatKeys.reasoning(sessionId, runId) });
+  }, [queryClient, sessionId]);
+
   const stream = useRunStream({
+    onReasoningChanged: refreshReasoning,
     onReconcile: scheduleReconcile,
     onSnapshot: handleStreamSnapshot,
     runId: currentRunId,
@@ -1084,6 +1091,7 @@ export function useSessionChatController({
     streamNotice,
     subagentTasks,
     terminalMessageFailure,
+    liveReasoning: stream.reasoning,
     transientText,
     transientUnfinished,
   };

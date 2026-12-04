@@ -49,6 +49,7 @@ interface M25FetchOptions {
     runId: string,
     body: { confirm_unknown: boolean; request_id: string },
   ) => Response;
+  reasoning?: (runId: string) => { round_no: number; text: string }[];
   runEvents?: () => { items: unknown[]; next_after_sequence: number | null };
   runs?: () => Run[];
   session?: () => Session | null;
@@ -170,7 +171,8 @@ function installM25Fetch(options: M25FetchOptions = {}) {
         method === "GET"
       ) {
         const items = options.runs?.() ?? [];
-        return jsonResponse({ items: items.slice(0, 1), next_cursor: null });
+        const limit = Number(url.searchParams.get("limit") ?? "1");
+        return jsonResponse({ items: items.slice(0, limit), next_cursor: null });
       }
       const runDetailMatch = new RegExp(
         `^/api/v1/sessions/${targetSessionId}/runs/([^/]+)$`,
@@ -183,6 +185,15 @@ function installM25Fetch(options: M25FetchOptions = {}) {
         return matched
           ? jsonResponse(matched)
           : jsonResponse({ detail: "run_not_found" }, 404);
+      }
+      const reasoningMatch = new RegExp(
+        `^/api/v1/sessions/${targetSessionId}/runs/([^/]+)/reasoning$`,
+      ).exec(url.pathname);
+      if (reasoningMatch && method === "GET") {
+        return jsonResponse({
+          items: options.reasoning?.(decodeURIComponent(reasoningMatch[1])) ?? [],
+          next_after_round: null,
+        });
       }
       const runEventsMatch = new RegExp(
         `^/api/v1/sessions/${targetSessionId}/runs/([^/]+)/events$`,
@@ -1652,4 +1663,165 @@ describe("M2.5 吸底沉浸式对话工作台（下）", () => {
       }),
     ).toBe("沙盒执行脚本");
   });
+});
+
+it("重新打开会话后，在回复和执行历史中分别查看本次成功与旧取消任务的思考轮次", async () => {
+  const user = userEvent.setup();
+  const completed = makeRun({
+    has_reasoning: true,
+    id: "run-current",
+    session_id: "session-m25",
+    status: "completed",
+  });
+  const cancelled = makeRun({
+    has_reasoning: true,
+    id: "run-cancelled-old",
+    session_id: "session-m25",
+    status: "cancelled",
+  });
+  installM25Fetch({
+    messages: [makeMessage({
+      has_reasoning: true,
+      id: "msg-reasoning-answer",
+      parts: [{ type: "text", text: "已完成的回答" }],
+      role: "assistant",
+      run_id: completed.id,
+      sequence: 2,
+      session_id: "session-m25",
+    })],
+    reasoning: (runId) => runId === completed.id
+      ? [{ round_no: 1, text: "首轮查找资料" }, { round_no: 2, text: "末轮组织回答" }]
+      : [{ round_no: 1, text: "取消前保存的思考" }],
+    runs: () => [completed, cancelled],
+  });
+
+  renderApp("/chat/session-m25");
+  const message = (await screen.findByText("已完成的回答")).closest("article")!;
+  const currentToggle = within(message).getByRole("button", { name: "思考过程" });
+  expect(currentToggle).toHaveAttribute("aria-expanded", "false");
+  await user.click(currentToggle);
+  expect(await within(message).findByText("首轮查找资料")).toBeVisible();
+  expect(await within(message).findByText("末轮组织回答")).toBeVisible();
+
+  await user.click(screen.getByRole("button", { name: "更多对话操作" }));
+  await user.click(await screen.findByRole("menuitem", { name: "执行历史" }));
+  const dialog = await screen.findByRole("dialog", { name: "执行历史" });
+  const cancelledTask = (await within(dialog).findByText("已取消")).closest("section")!;
+  await user.click(within(cancelledTask).getByRole("button", { name: "思考过程" }));
+  expect(await within(cancelledTask).findByText("取消前保存的思考")).toBeVisible();
+  expect(within(cancelledTask).queryByText("首轮查找资料")).not.toBeInTheDocument();
+});
+
+it("思考正文前自动展开，答案开始时折叠，随后尊重用户手动展开", async () => {
+  const user = userEvent.setup();
+  const run = makeRun({
+    id: "run-live-reasoning",
+    session_id: "session-m25",
+    status: "running",
+  });
+  installM25Fetch({
+    messages: [makeMessage({
+      id: "msg-reasoning-question",
+      role: "user",
+      run_id: run.id,
+      sequence: 1,
+      session_id: "session-m25",
+    })],
+    runs: () => [run],
+  });
+
+  renderApp("/chat/session-m25");
+  await waitFor(() => expect(FakeSseStream.instances.length).toBeGreaterThan(0));
+  const source = FakeSseStream.instances.at(-1)!;
+  const frame = { execution_epoch: 1, run_id: run.id };
+  act(() => {
+    source.emit("reasoning_delta", { ...frame, payload: { round_no: 1, text: "先核对原始记录" } });
+  });
+  const toggle = await screen.findByRole("button", { name: /思考过程/ });
+  expect(toggle).toHaveAttribute("aria-expanded", "true");
+  expect(screen.getByText("先核对原始记录")).toBeVisible();
+
+  act(() => {
+    source.emit("text_delta", { ...frame, payload: { text: "按记录汇总" } });
+  });
+  expect(await screen.findByText("按记录汇总")).toBeVisible();
+  expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await user.click(toggle);
+  act(() => {
+    source.emit("text_delta", { ...frame, payload: { text: "如下。" } });
+  });
+  expect(await screen.findByText("按记录汇总如下。")).toBeVisible();
+  expect(toggle).toHaveAttribute("aria-expanded", "true");
+});
+
+it("多轮工具调用仅渲染一个统一折叠条，展开后按轮次严格交错展示思考与工具", async () => {
+  const user = userEvent.setup();
+  const run = makeRun({
+    has_reasoning: true,
+    id: "run-interleaved",
+    session_id: "session-m25",
+    status: "completed",
+  });
+  installM25Fetch({
+    messages: [
+      makeMessage({
+        has_reasoning: true,
+        id: "msg-interleaved-answer",
+        parts: [{ type: "text", text: "最终汇总结论" }],
+        role: "assistant",
+        run_id: run.id,
+        sequence: 2,
+        session_id: "session-m25",
+      }),
+    ],
+    reasoning: () => [
+      { round_no: 1, text: "第一轮思考内容" },
+      { round_no: 2, text: "第二轮思考内容" },
+    ],
+    runs: () => [run],
+    toolCalls: () => [
+      makeToolCall({
+        display_name: "查询员工档案",
+        id: "tc-1",
+        model_name: "hroa_get_employee_profile",
+        ordinal: 1,
+        round_no: 1,
+        tool_call_id: "call-1",
+      }),
+      makeToolCall({
+        display_name: "查询年假余额",
+        id: "tc-2",
+        model_name: "hroa_get_leave_balance",
+        ordinal: 2,
+        round_no: 2,
+        tool_call_id: "call-2",
+      }),
+    ],
+  });
+
+  renderApp("/chat/session-m25");
+  expect(await screen.findByText("最终汇总结论")).toBeVisible();
+
+  // 不应重复渲染独立的「思考过程」折叠条
+  expect(screen.queryByRole("button", { name: "思考过程" })).not.toBeInTheDocument();
+
+  const progressRegion = screen.getByRole("region", { name: "执行进度" });
+  const toggle = within(progressRegion).getByRole("button", { name: /已完成 2 个步骤/ });
+  await user.click(toggle);
+
+  const r1Text = await within(progressRegion).findByText("第一轮思考内容");
+  const t1Text = await within(progressRegion).findByText("查询员工档案");
+  const r2Text = await within(progressRegion).findByText("第二轮思考内容");
+  const t2Text = await within(progressRegion).findByText("查询年假余额");
+
+  // 验证 DOM 顺序严格为：第 1 轮思考 → 工具 1 → 第 2 轮思考 → 工具 2
+  expect(
+    r1Text.compareDocumentPosition(t1Text) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(
+    t1Text.compareDocumentPosition(r2Text) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(
+    r2Text.compareDocumentPosition(t2Text) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
 });

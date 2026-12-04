@@ -67,6 +67,7 @@ import com.athena.run.mapper.SessionContextSummaryMapper;
 import com.athena.run.model.RunModels;
 import com.athena.run.service.AutoTitleService;
 import com.athena.run.service.RunEventPublisher;
+import com.athena.run.service.RunReasoningService;
 import com.athena.run.worker.SubagentRunCoordinator.DispatchOutcome;
 import com.athena.run.worker.SubagentRunCoordinator.PendingSubagentDispatch;
 import com.athena.run.worker.SubagentRunCoordinator.PreparedSubagentDispatch;
@@ -89,6 +90,7 @@ class RunExecutorTest {
     private OpenAiStreamingClient llmClient;
     private ToolExecutionBridge toolBridge;
     private RunEventPublisher eventPublisher;
+    private RunReasoningService reasoningService;
     private AutoTitleService autoTitleService;
     private SubagentRunCoordinator coordinator;
     private RunExecutor executor;
@@ -109,6 +111,7 @@ class RunExecutorTest {
         llmClient = mock(OpenAiStreamingClient.class);
         toolBridge = mock(ToolExecutionBridge.class);
         eventPublisher = mock(RunEventPublisher.class);
+        reasoningService = mock(RunReasoningService.class);
         autoTitleService = mock(AutoTitleService.class);
         coordinator = mock(SubagentRunCoordinator.class);
 
@@ -145,7 +148,8 @@ class RunExecutorTest {
                         Clock.fixed(now, ZoneOffset.UTC),
                         props,
                         coordinator,
-                        contextAssembler);
+                        contextAssembler,
+                        reasoningService);
 
         when(modelProfileService.resolveRuntimeCredentials("llmprof_1"))
                 .thenReturn(
@@ -1661,11 +1665,12 @@ class RunExecutorTest {
                                 "builtin_dispatch_subagents", "builtin", false));
         when(coordinator.prepareSubagentDispatch(eq(stage1), any()))
                 .thenReturn(validPreparedSubagent("analyst", "后续分析"));
+        when(reasoningService.saveRound("run_1", "wrk_1", 2L, 1, "首轮思考")).thenReturn(true);
         when(llmClient.stream(any(), any(), any(), any(), any()))
                 .thenReturn(
                         new StreamResult(
                                 "",
-                                "",
+                                "首轮思考",
                                 List.of(
                                         new OpenAiStreamingClient.MergedToolCall(
                                                 "c_mcp",
@@ -1679,6 +1684,11 @@ class RunExecutorTest {
                                 new UsageInfo(100, 50, 150)));
 
         executor.execute(stage1);
+
+        var executionOrder = org.mockito.Mockito.inOrder(reasoningService, runMapper);
+        executionOrder.verify(reasoningService).saveRound("run_1", "wrk_1", 2L, 1, "首轮思考");
+        executionOrder.verify(runMapper)
+                .markWaitingForApprovalIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any());
 
         @SuppressWarnings("unchecked")
         ArgumentCaptor<Map<String, Object>> stage1Captor = ArgumentCaptor.forClass(Map.class);
@@ -1774,12 +1784,17 @@ class RunExecutorTest {
         when(runMapper.markCompletedIfOwner(
                         eq("run_1"), eq("wrk_1"), eq(4L), any(), any(), any()))
                 .thenReturn(1);
+        when(reasoningService.saveRound("run_1", "wrk_1", 4L, 2, "末轮思考")).thenReturn(true);
         when(llmClient.stream(any(), any(), any(), any(), any()))
                 .thenReturn(
                         new StreamResult(
-                                "全部完成", "", List.of(), "stop", new UsageInfo(80, 20, 100)));
+                                "全部完成", "末轮思考", List.of(), "stop", new UsageInfo(80, 20, 100)));
 
         executor.execute(stage3);
+
+        executionOrder.verify(reasoningService).saveRound("run_1", "wrk_1", 4L, 2, "末轮思考");
+        executionOrder.verify(runMapper)
+                .markCompletedIfOwner(eq("run_1"), eq("wrk_1"), eq(4L), any(), any(), any());
 
         @SuppressWarnings("unchecked")
         ArgumentCaptor<Map<String, Object>> finalCaptor = ArgumentCaptor.forClass(Map.class);

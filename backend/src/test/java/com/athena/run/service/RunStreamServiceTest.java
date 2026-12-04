@@ -237,7 +237,7 @@ class RunStreamServiceTest {
                 "{\"ephemeral\":true,\"type\":\"text_delta\",\"payload\":{\"text\":\"你好\"}}");
         sseService.handlePubSubMessage(
                 session,
-                "{\"ephemeral\":true,\"type\":\"reasoning_delta\",\"payload\":{\"text\":\"思考中\"}}");
+                "{\"ephemeral\":true,\"type\":\"reasoning_delta\",\"payload\":{\"text\":\"思考中\",\"round_no\":2,\"execution_epoch\":2}}");
         sseService.handlePubSubMessage(
                 session,
                 "{\"ephemeral\":true,\"type\":\"unknown_ephemeral\",\"payload\":{\"text\":\"ignore\"}}");
@@ -251,6 +251,7 @@ class RunStreamServiceTest {
         assertTrue(frames.get(0).contains("event:text_delta"));
         assertTrue(frames.get(0).contains("\"text\":\"你好\""));
         assertTrue(frames.get(1).contains("event:reasoning_delta"));
+        assertTrue(frames.get(1).contains("\"round_no\":2"));
         assertTrue(frames.get(1).contains("\"text\":\"思考中\""));
         assertTrue(frames.get(2).contains("event:run_event"));
         assertTrue(frames.get(2).contains("\"sequence\":4"));

@@ -1,0 +1,43 @@
+package com.athena.run.mapper;
+
+import java.util.List;
+import org.apache.ibatis.annotations.Insert;
+import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
+
+@Mapper
+public interface RunReasoningMapper {
+
+    @Insert("""
+            INSERT INTO run_reasoning_rounds (run_id, round_no, text, created_at)
+            VALUES (#{runId}, #{roundNo}, #{text}, CURRENT_TIMESTAMP)
+            ON CONFLICT (run_id, round_no) DO NOTHING
+            """)
+    int insert(@Param("runId") String runId, @Param("roundNo") int roundNo,
+            @Param("text") String text);
+
+    record RoundRow(int roundNo, String text, boolean hasMore) {}
+
+    @Select("""
+            WITH page AS (
+                SELECT round_no, text
+                FROM run_reasoning_rounds
+                WHERE run_id = #{runId} AND round_no > #{afterRound}
+                ORDER BY round_no
+                LIMIT #{limit} + 1
+            ), sized AS (
+                SELECT round_no, text,
+                       LEAD(round_no) OVER (ORDER BY round_no) IS NOT NULL AS has_more,
+                       ROW_NUMBER() OVER (ORDER BY round_no) AS position,
+                       SUM(6::bigint * octet_length(text) + 64) OVER (ORDER BY round_no) AS estimated_size
+                FROM page
+            )
+            SELECT round_no, text, has_more
+            FROM sized
+            WHERE position = 1 OR (position <= #{limit} AND estimated_size <= 524288)
+            ORDER BY round_no
+            """)
+    List<RoundRow> listPage(@Param("runId") String runId,
+            @Param("afterRound") int afterRound, @Param("limit") int limit);
+}

@@ -280,7 +280,14 @@ public class RunStreamService {
                     && envelope.get("payload") instanceof Map<?, ?> p
                     && p.get("text") instanceof String text
                     && !text.isEmpty()) {
-                sendSseFrame(session, type, Map.of("text", text), null);
+                if ("text_delta".equals(type)) {
+                    sendSseFrame(session, type, Map.of("text", text), null);
+                } else if (p.get("round_no") instanceof Number round && round.intValue() > 0
+                        && p.get("execution_epoch") instanceof Number epoch
+                        && epoch.longValue() >= session.executionEpoch) {
+                    sendSseFrame(session, type, Map.of("text", text, "round_no", round.intValue()),
+                            null, epoch.longValue());
+                }
             }
             return;
         }
@@ -303,9 +310,15 @@ public class RunStreamService {
     private void sendSseFrame(
             SseSession session, String eventName, Object payload, String eventId)
             throws IOException {
+        sendSseFrame(session, eventName, payload, eventId, session.executionEpoch);
+    }
+
+    private void sendSseFrame(
+            SseSession session, String eventName, Object payload, String eventId, long executionEpoch)
+            throws IOException {
         Map<String, Object> frame = new LinkedHashMap<>();
         frame.put("run_id", session.runId);
-        frame.put("execution_epoch", session.executionEpoch);
+        frame.put("execution_epoch", executionEpoch);
         frame.put("stream_sequence", session.streamSequence++);
         frame.put("payload", payload != null ? payload : Map.of());
         String json = objectMapper.writeValueAsString(frame);
@@ -349,6 +362,7 @@ public class RunStreamService {
             dto.put("sequence", msg.getSequence() != null ? msg.getSequence() : 0L);
             dto.put("text", MessageModels.extractText(msg.getParts()));
             dto.put("parts", projectedParts);
+            dto.put("has_reasoning", msg.getHasReasoning());
             dto.put("reply_to_message_id", msg.getReplyToMessageId());
             dto.put("run_id", msg.getRunId());
             dto.put("created_at", msg.getCreatedAt() != null ? msg.getCreatedAt().toString() : null);
@@ -373,6 +387,7 @@ public class RunStreamService {
         payload.put("report_message_id", null);
         payload.put("assistant_message_id", assistantMessageId);
         payload.put("messages", messageDtos);
+        payload.put("has_reasoning", run.getHasReasoning());
         payload.put("events", eventDtos);
         payload.put("messages_complete", true);
         payload.put("events_complete", true);

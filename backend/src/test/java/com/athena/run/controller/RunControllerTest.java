@@ -38,12 +38,16 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import com.athena.run.service.RunService;
+import com.athena.run.service.RunReasoningService;
+import com.athena.run.service.RunReasoningService.ReasoningPage;
+import com.athena.run.service.RunReasoningService.ReasoningRound;
 import com.athena.run.service.RunStreamService;
 
 class RunControllerTest {
 
     private RunService runService;
     private RunStreamService runStreamService;
+    private RunReasoningService reasoningService;
     private MockMvc mvc;
     private final Instant now = Instant.parse("2026-01-01T00:00:00Z");
 
@@ -51,13 +55,14 @@ class RunControllerTest {
     void setUp() {
         runService = mock(RunService.class);
         runStreamService = mock(RunStreamService.class);
+        reasoningService = mock(RunReasoningService.class);
 
         ObjectMapper mapper = new ObjectMapper();
         mapper.findAndRegisterModules();
         mapper.setPropertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE);
         mapper.disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
 
-        RunController controller = new RunController(runService, runStreamService);
+        RunController controller = new RunController(runService, runStreamService, reasoningService);
         mvc =
                 MockMvcBuilders.standaloneSetup(controller)
                         .setControllerAdvice(new GlobalExceptionHandler())
@@ -120,7 +125,23 @@ class RunControllerTest {
                 List.of(),
                 List.of(),
                 false,
-                null);
+                null,
+                false);
+    }
+
+    @Test
+    void listReasoningUsesAuthenticatedOwnerAndRoundCursor() throws Exception {
+        when(reasoningService.listRounds("ses_1", "usr_1", "run_1", 1, 2))
+                .thenReturn(new ReasoningPage(List.of(new ReasoningRound(3, "检查工具结果")), 3));
+
+        mvc.perform(get("/api/v1/sessions/ses_1/runs/run_1/reasoning")
+                        .param("after_round", "1")
+                        .param("limit", "2")
+                        .requestAttr(AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR, userCtx()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].round_no").value(3))
+                .andExpect(jsonPath("$.items[0].text").value("检查工具结果"))
+                .andExpect(jsonPath("$.next_after_round").value(3));
     }
 
     @Test
@@ -218,6 +239,7 @@ class RunControllerTest {
                                                 "rtc_1",
                                                 "call_1",
                                                 1L,
+                                                1,
                                                 null,
                                                 "builtin",
                                                 "search",
@@ -233,7 +255,8 @@ class RunControllerTest {
                         get("/api/v1/sessions/ses_1/runs/run_1/tool-calls")
                                 .requestAttr(AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR, ctx))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.items[0].tool_call_id").value("call_1"));
+                .andExpect(jsonPath("$.items[0].tool_call_id").value("call_1"))
+                .andExpect(jsonPath("$.items[0].round_no").value(1));
 
         // 9. GET /api/v1/sessions/{session_id}/runs/{run_id}/tool-calls/{call_id}
         when(runService.getToolCall("ses_1", "usr_1", "run_1", "call_1"))
@@ -242,6 +265,7 @@ class RunControllerTest {
                                 "rtc_1",
                                 "call_1",
                                 1L,
+                                1,
                                 null,
                                 "builtin",
                                 "search",
@@ -263,7 +287,8 @@ class RunControllerTest {
                         get("/api/v1/sessions/ses_1/runs/run_1/tool-calls/call_1")
                                 .requestAttr(AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR, ctx))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.tool_call_id").value("call_1"));
+                .andExpect(jsonPath("$.tool_call_id").value("call_1"))
+                .andExpect(jsonPath("$.round_no").value(1));
 
         // 10. POST /api/v1/sessions/{session_id}/runs/{run_id}/tool-calls/{call_id}/approval
         when(runService.approveOrRejectToolCall(

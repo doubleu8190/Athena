@@ -31,8 +31,8 @@ public interface RunMapper extends BaseMapper<RunEntity> {
      * 无锁查询指定用户的 Run 记录。
      */
     @Select(
-            "SELECT * FROM runs "
-                    + "WHERE id = #{runId} AND session_id = #{sessionId} AND owner_id = #{ownerId}")
+            "SELECT r.*, EXISTS (SELECT 1 FROM run_reasoning_rounds rr WHERE rr.run_id = r.id) AS has_reasoning "
+                    + "FROM runs r WHERE id = #{runId} AND session_id = #{sessionId} AND owner_id = #{ownerId}")
     @ResultMap("mybatis-plus_RunEntity")
     RunEntity selectByIdSessionOwner(
             @Param("runId") String runId,
@@ -44,7 +44,8 @@ public interface RunMapper extends BaseMapper<RunEntity> {
      */
     @Select(
             "<script>"
-                    + "SELECT * FROM runs "
+                    + "SELECT r.*, EXISTS (SELECT 1 FROM run_reasoning_rounds rr WHERE rr.run_id = r.id) AS has_reasoning "
+                    + "FROM runs r "
                     + "WHERE session_id = #{sessionId} AND owner_id = #{ownerId} AND depth = 0 "
                     + "<if test='cursorCreatedAt != null and cursorId != null'>"
                     + "AND (created_at &lt; #{cursorCreatedAt} "

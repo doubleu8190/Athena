@@ -350,6 +350,7 @@ export function toConversationMessageFromSnapshot(
     created_at: message.created_at,
     id: message.id,
     parts: message.parts,
+    has_reasoning: message.has_reasoning,
     reply_to_message_id: message.reply_to_message_id,
     role: message.role,
     run_id: message.run_id ?? fallbackRunId,

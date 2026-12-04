@@ -28,10 +28,12 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import com.athena.run.service.RunService;
+import com.athena.run.service.RunReasoningService;
+import com.athena.run.service.RunReasoningService.ReasoningPage;
 import com.athena.run.service.RunStreamService;
 
 /**
- * 异步 Run 生命周期、工具审批与 SSE 流式订阅 HTTP 控制器（共 11 个端点）。
+ * 异步 Run 生命周期、工具审批与 SSE 流式订阅 HTTP 控制器。
  */
 @RestController
 @RequestMapping("/api/v1/sessions/{session_id}/runs")
@@ -40,9 +42,13 @@ public class RunController {
     private final RunService runService;
     private final RunStreamService runStreamService;
 
-    public RunController(RunService runService, RunStreamService runStreamService) {
+    private final RunReasoningService reasoningService;
+
+    public RunController(RunService runService, RunStreamService runStreamService,
+            RunReasoningService reasoningService) {
         this.runService = runService;
         this.runStreamService = runStreamService;
+        this.reasoningService = reasoningService;
     }
 
     @PostMapping("")
@@ -75,6 +81,17 @@ public class RunController {
             @PathVariable("run_id") String runId) {
         AuthContext ctx = requireAuth(request);
         return runService.getRun(sessionId, ctx.user().id(), runId);
+    }
+
+    @GetMapping("/{run_id}/reasoning")
+    public ReasoningPage listReasoning(
+            HttpServletRequest request,
+            @PathVariable("session_id") String sessionId,
+            @PathVariable("run_id") String runId,
+            @RequestParam(value = "after_round", defaultValue = "0") int afterRound,
+            @RequestParam(value = "limit", defaultValue = "8") int limit) {
+        AuthContext ctx = requireAuth(request);
+        return reasoningService.listRounds(sessionId, ctx.user().id(), runId, afterRound, limit);
     }
 
     @PostMapping("/{run_id}/cancel")

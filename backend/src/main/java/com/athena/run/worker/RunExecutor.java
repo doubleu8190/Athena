@@ -39,6 +39,7 @@ import com.athena.run.mapper.RunToolCallMapper;
 import com.athena.run.model.RunModels;
 import com.athena.run.service.AutoTitleService;
 import com.athena.run.service.RunEventPublisher;
+import com.athena.run.service.RunReasoningService;
 import com.athena.run.worker.SubagentRunCoordinator.DispatchOutcome;
 import com.athena.run.worker.SubagentRunCoordinator.DispatchStatus;
 import com.athena.run.worker.SubagentRunCoordinator.PendingSubagentDispatch;
@@ -69,6 +70,7 @@ public class RunExecutor {
     private final Duration cancelPollInterval;
     private final SubagentRunCoordinator subagentRunCoordinator;
     private final RunContextAssembler contextAssembler;
+    private final RunReasoningService reasoningService;
 
     @Autowired
     public RunExecutor(
@@ -85,7 +87,8 @@ public class RunExecutor {
             Clock clock,
             AthenaProperties properties,
             SubagentRunCoordinator subagentRunCoordinator,
-            RunContextAssembler contextAssembler) {
+            RunContextAssembler contextAssembler,
+            RunReasoningService reasoningService) {
         this.runMapper = runMapper;
         this.runToolCallMapper = runToolCallMapper;
         this.sessionMapper = sessionMapper;
@@ -100,6 +103,7 @@ public class RunExecutor {
         this.cancelPollInterval = resolveCancelPollInterval(properties);
         this.subagentRunCoordinator = subagentRunCoordinator;
         this.contextAssembler = contextAssembler;
+        this.reasoningService = reasoningService;
     }
 
     private static Duration resolveCancelPollInterval(AthenaProperties properties) {
@@ -233,7 +237,7 @@ public class RunExecutor {
                                         eventPublisher.publishEphemeral(
                                                 runId,
                                                 "reasoning_delta",
-                                                Map.of("text", delta != null ? delta : ""));
+                                                Map.of("round_no", round + 1, "execution_epoch", epoch, "text", delta));
                                     }
                                 };
 
@@ -249,6 +253,17 @@ public class RunExecutor {
 
                 usage.record(result.usage());
                 run.setUsage(usage.toMap());
+
+                // 在任何工具调用、挂起或终态之前保存已结束的主 Run 思考轮次。
+                if (!subagentRun && result.reasoningContent() != null
+                        && !result.reasoningContent().isBlank()
+                        && !reasoningService.saveRound(runId, workerId, epoch, round + 1, result.reasoningContent())) {
+                    if (isRunOrParentCancelled(run)) {
+                        flushUsageIfDirtySafely(run, workerId, epoch, usage);
+                        markCancelled(run);
+                    }
+                    return;
+                }
 
                 if (result.toolCalls() == null || result.toolCalls().isEmpty()) {
                     finalAnswerText = result.content() != null ? result.content() : "";

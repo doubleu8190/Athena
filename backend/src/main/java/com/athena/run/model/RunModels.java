@@ -281,7 +281,8 @@ public final class RunModels {
             List<PendingSubagentApprovalResponse> pendingSubagentApprovals,
             List<RunInputInteractionResponse> inputInteractions,
             boolean replayed,
-            String retryWarning) {
+            String retryWarning,
+            boolean hasReasoning) {
 
         public static RunResponse fromEntityProjected(
                 RunEntity row,
@@ -332,7 +333,8 @@ public final class RunModels {
                     pendingSubagentApprovals != null ? pendingSubagentApprovals : List.of(),
                     inputInteractions != null ? inputInteractions : List.of(),
                     replayed,
-                    null);
+                    null,
+                    row.getHasReasoning());
         }
     }
 
@@ -358,6 +360,7 @@ public final class RunModels {
             String id,
             String toolCallId,
             long ordinal,
+            int roundNo,
             String toolId,
             String toolKind,
             String modelName,
@@ -376,10 +379,12 @@ public final class RunModels {
             }
             boolean truncated =
                     row.getOutcome() != null && Boolean.TRUE.equals(row.getOutcome().get("truncated"));
+            int roundNo = (row.getRound() != null && row.getRound() >= 0 ? row.getRound().intValue() : 0) + 1;
             return new RunToolCallSummaryResponse(
                     row.getId(),
                     row.getToolCallId(),
                     row.getOrdinal() != null ? row.getOrdinal() : 0L,
+                    roundNo,
                     row.getToolId(),
                     row.getToolKind(),
                     row.getModelName(),
@@ -397,6 +402,7 @@ public final class RunModels {
             String id,
             String toolCallId,
             long ordinal,
+            int roundNo,
             String toolId,
             String toolKind,
             String modelName,
@@ -429,6 +435,7 @@ public final class RunModels {
                     base.id(),
                     base.toolCallId(),
                     base.ordinal(),
+                    base.roundNo(),
                     base.toolId(),
                     base.toolKind(),
                     base.modelName(),

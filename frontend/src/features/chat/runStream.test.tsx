@@ -968,6 +968,58 @@ describe("单次有界终态兜底与报告身份校验", () => {
 });
 
 describe("fetch + eventsource-parser Run SSE hook", () => {
+  it("按轮次批量接收思考增量，在执行代次切换后丢弃过期片段", async () => {
+    const sseFetch = createFakeSseFetch();
+    const onReasoningChanged = vi.fn();
+    const { result } = renderHook(() =>
+      useRunStream({
+        fetch: sseFetch,
+        onReasoningChanged,
+        runId: "run-1",
+        sessionId: "session-1",
+        status: "running",
+      }),
+    );
+    await waitFor(() => expect(result.current.state.connection).toBe("open"));
+    const source = FakeSseStream.instances.at(-1)!;
+    const emit = (execution_epoch: number, round_no: number, text: string) =>
+      source.emit("reasoning_delta", {
+        execution_epoch,
+        payload: { round_no, text },
+        run_id: "run-1",
+      });
+
+    act(() => {
+      emit(1, 1, "先");
+      emit(1, 1, "分析");
+      emit(1, 2, "后查证");
+    });
+    await waitFor(() => expect(result.current.reasoning).toEqual([
+      { round_no: 1, text: "先分析" },
+      { round_no: 2, text: "后查证" },
+    ]));
+    expect(result.current.state.transientText).toBe("");
+
+    act(() => {
+      emit(2, 3, "恢复后的轮次");
+      emit(1, 2, "迟到的增量");
+      source.emit("run_event", {
+        payload: { event: {
+          created_at: "2026-01-01T00:00:00Z",
+          id: "event-1",
+          payload: { round_no: 3 },
+          run_id: "run-1",
+          sequence: 1,
+          type: "run_reasoning_round_saved",
+        } },
+      });
+    });
+    await waitFor(() => {
+      expect(onReasoningChanged).toHaveBeenCalledWith("run-1");
+      expect(result.current.reasoning).toEqual([{ round_no: 3, text: "恢复后的轮次" }]);
+    });
+  });
+
   it("终态 run_event 先到达时保持连接等待下一帧终态 snapshot；若随后直接 EOF 则安静关流不报错不重连", async () => {
     // 场景 1：分包先收 run_event(completed)，保持连接直到收到终态 snapshot 才关闭。
     const sseFetch = createFakeSseFetch();

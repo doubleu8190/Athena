@@ -4,6 +4,9 @@ export const chatKeys = {
     ["chat", "runs", sessionId, "latest"] as const,
   messages: (sessionId: string) =>
     ["chat", "messages", sessionId] as const,
+  reasoning: (sessionId: string, runId: string) =>
+    ["chat", "reasoning", sessionId, runId] as const,
+  runHistory: (sessionId: string) => ["chat", "runs", sessionId, "history"] as const,
   run: (sessionId: string, runId: string) =>
     ["chat", "runs", sessionId, "detail", runId] as const,
   runs: (sessionId: string) => ["chat", "runs", sessionId] as const,

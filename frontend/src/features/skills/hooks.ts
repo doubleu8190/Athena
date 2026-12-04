@@ -6,7 +6,9 @@ import {
 
 import { adminKeys } from "../admin/queryKeys";
 import {
+  createAdminMarkdownSkill,
   createPersonalSkill,
+  deleteAdminSkill,
   deletePersonalSkill,
   getAdminSkill,
   getAdminSkillVersion,
@@ -16,13 +18,18 @@ import {
   listAdminSkillVersions,
   listPersonalSkills,
   listPublicSkills,
+  parseAdminSkillMarkdown,
   parsePersonalSkillFile,
+  publishAdminMarkdownVersion,
   savePersonalSkillVersion,
   setPersonalSkillEnabled,
   updateSkillConfiguration,
   uploadSkillVersion,
 } from "./api";
 import type {
+  AdminSkillMarkdownCreateInput,
+  AdminSkillMarkdownVersionInput,
+  ImportSkillPackageOptions,
   PersonalSkillInput,
   SkillConfigurationInput,
 } from "./model";
@@ -37,16 +44,19 @@ async function refreshSkillCatalogs(
       queryKey: adminKeys.skillsAll(),
     }),
     queryClient.invalidateQueries({
+      queryKey: skillKeys.adminList(),
+    }),
+    queryClient.invalidateQueries({
       queryKey: skillKeys.catalog(),
     }),
     skillId
       ? queryClient.invalidateQueries({
-          queryKey: adminKeys.skill(skillId),
+          queryKey: skillKeys.adminDetail(skillId),
         })
       : Promise.resolve(),
     skillId
       ? queryClient.invalidateQueries({
-          queryKey: adminKeys.skillVersionsAll(skillId),
+          queryKey: skillKeys.adminVersions(skillId),
         })
       : Promise.resolve(),
   ]);
@@ -116,11 +126,19 @@ export function useImportSkillMutation() {
   return useMutation({
     mutationFn: ({
       file,
+      ownerDepartmentId,
       requestId,
-    }: {
+      scope,
+      visibilityGrants,
+    }: ImportSkillPackageOptions & {
       file: File;
       requestId: string;
-    }) => importSkillPackage(file, requestId),
+    }) =>
+      importSkillPackage(file, requestId, {
+        ownerDepartmentId,
+        scope,
+        visibilityGrants,
+      }),
     onSuccess: async (details) => {
       queryClient.setQueryData(
         adminKeys.skill(details.id),
@@ -158,6 +176,66 @@ export function useUpdateSkillConfigurationMutation(skillId: string) {
       // PATCH 返回同一修订下的完整详情，先写入缓存可避免保存成功到后台刷新间短暂显示旧草稿。
       queryClient.setQueryData(adminKeys.skill(skillId), details);
       await refreshSkillCatalogs(queryClient, skillId);
+    },
+  });
+}
+
+export function useParseAdminSkillMarkdownMutation() {
+  return useMutation({
+    mutationFn: parseAdminSkillMarkdown,
+  });
+}
+
+export function useCreateAdminMarkdownSkillMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      input,
+      requestId,
+    }: {
+      input: AdminSkillMarkdownCreateInput;
+      requestId: string;
+    }) => createAdminMarkdownSkill(input, requestId),
+    onSuccess: async (details) => {
+      queryClient.setQueryData(skillKeys.adminDetail(details.id), details);
+      await refreshSkillCatalogs(queryClient, details.id);
+    },
+  });
+}
+
+export function usePublishAdminMarkdownVersionMutation(skillId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      input,
+      requestId,
+    }: {
+      input: AdminSkillMarkdownVersionInput;
+      requestId: string;
+    }) => publishAdminMarkdownVersion(skillId, input, requestId),
+    onSuccess: async (details) => {
+      queryClient.setQueryData(skillKeys.adminDetail(details.id), details);
+      await refreshSkillCatalogs(queryClient, details.id);
+    },
+  });
+}
+
+/** 软删除部门级技能并清理缓存与目录。 */
+export function useDeleteAdminSkillMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      expectedRevision,
+      skillId,
+    }: {
+      expectedRevision: number;
+      skillId: string;
+    }) => deleteAdminSkill(skillId, expectedRevision),
+    onSuccess: async (_result, variables) => {
+      queryClient.removeQueries({
+        queryKey: adminKeys.skill(variables.skillId),
+      });
+      await refreshSkillCatalogs(queryClient);
     },
   });
 }

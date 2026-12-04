@@ -24,3 +24,9 @@ data/
 secrets/
 .agents/
 AGENTS.md
+datasets/enterprise_hroa/generated/
+
+# Go
+backend/target/
+*.out
+coverage.txt

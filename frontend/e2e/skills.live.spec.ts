@@ -58,7 +58,12 @@ interface ToolCallDetail {
     filename: string;
     label: string | null;
   }>;
-  arguments: { file_id?: string } | null;
+  formatted_arguments: Array<{
+    key: string;
+    label: string;
+    value: string;
+  }>;
+  hidden_argument_count: number;
   safe_skill_projection: {
     input_files: Array<{ filename: string }>;
     skill_name: string;
@@ -66,8 +71,13 @@ interface ToolCallDetail {
   } | null;
   status: string;
   outcome: {
-    data: unknown;
+    formatted_results: Array<{
+      key: string;
+      label: string;
+      value: string;
+    }>;
     status: string;
+    summary: string;
   } | null;
 }
 
@@ -179,7 +189,7 @@ async function waitForRunStatus(
 
 async function openImportedSkill(page: Page, state: SkillsLiveState) {
   const card = page
-    .locator(".admin-skill-card")
+    .getByRole("listitem")
     .filter({ hasText: state.skillName })
     .first();
   await expect(card).toBeVisible();
@@ -206,7 +216,7 @@ async function uploadVersionTwo(
     dialog.getByText(/已保存。它尚未自动成为当前版本/),
   ).toBeVisible({ timeout: 60_000 });
   const versionTab = dialog
-    .locator(".admin-skill-version-tab")
+    .locator("ol li button")
     .filter({ hasText: label })
     .first();
   await expect(versionTab).toBeVisible();
@@ -663,12 +673,10 @@ test.describe.serial("Skills 真实浏览器闭环", () => {
       await importDialog
         .getByRole("button", { name: "导入并查看检查结果" })
         .click();
-      const detailDialog = adminPage.locator(
-        ".admin-skill-detail-modal",
-      );
+      const detailDialog = adminPage.getByRole("dialog", { name: /^技能：/ });
       await expect(detailDialog).toBeVisible({ timeout: 60_000 });
       const initialVersion = detailDialog
-        .locator(".admin-skill-version-tab")
+        .locator("ol li button")
         .filter({ hasText: "v1" })
         .first();
       await expect(initialVersion).toBeVisible();
@@ -893,14 +901,10 @@ test.describe.serial("Skills 真实浏览器闭环", () => {
           encodeURIComponent(fileReadCall?.id as string),
       );
       expect(fileReadDetail.status).toBe(200);
-      expect(fileReadDetail.body.arguments?.file_id).toBe(artifact?.id);
+      expect(fileReadDetail.body).not.toHaveProperty("arguments");
       expect(fileReadDetail.body.outcome?.status).toBe("ok");
-      expect(JSON.stringify(fileReadDetail.body.outcome?.data)).toContain(
-        "2026-10",
-      );
-      expect(JSON.stringify(fileReadDetail.body.outcome?.data)).toContain(
-        "42",
-      );
+      expect(fileReadDetail.body.outcome).not.toHaveProperty("data");
+      expect(fileReadDetail.body.outcome?.summary).toBeTruthy();
       const followUpMessages = await apiJSON<ConversationMessagePage>(
         userPage,
         "/api/v1/sessions/" +

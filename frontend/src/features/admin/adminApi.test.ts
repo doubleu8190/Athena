@@ -103,7 +103,6 @@ describe("管理 API 契约", () => {
       compression_model_profile_id: null,
       created_at: null,
       id: null,
-      prompt_template_version: null,
       recent_ratio: null,
       recent_token_cap: null,
       summary_ratio: null,
@@ -305,6 +304,9 @@ describe("管理 API 契约", () => {
     expect(
       adminErrorMessage(new ApiError(403, "admin_required")),
     ).toContain("权限");
+    expect(
+      adminErrorMessage(new ApiError(403, "unknown_forbidden")),
+    ).toBe("管理员权限已失效，正在重新核验账号。");
     expect(
       adminErrorMessage(new ApiError(409, "mcp_conflict")),
     ).toContain("刷新");

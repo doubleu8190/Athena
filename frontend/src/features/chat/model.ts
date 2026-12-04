@@ -1,252 +1,125 @@
-import type { ArtifactFileRef } from "../files/model";
-import type { SkillScope } from "../skills/model";
+import type { ApiSchemas } from "../../shared/api/client";
 
-export type MessageRole = "user" | "assistant";
+// 直连 OpenAPI 对话消息、Run 状态机、工具调用与子智能体契约。
+export type MessageRole = ApiSchemas["ConversationRole"];
+export type MessageStatus = ApiSchemas["MessageStatus"];
+export type RunStatus = ApiSchemas["RunStatus"];
+export type ToolKind = ApiSchemas["ToolKind"];
+export type ToolOutcomeStatus = ApiSchemas["ToolOutcomeStatus"];
+export type ToolResultStatus = ApiSchemas["ToolResultStatus"];
 
-export type RunStatus =
-  | "queued"
-  | "running"
-  | "waiting_for_input"
-  | "waiting_for_approval"
-  | "waiting_for_subagents"
-  | "cancelling"
-  | "completed"
-  | "failed"
-  | "cancelled";
+export type TextMessagePart = ApiSchemas["TextPartResponse"];
+export type FileRefMessagePart = ApiSchemas["FileRefPartResponse"];
+export type ToolCallMessagePart = ApiSchemas["ToolCallPartResponse"];
+export type ToolResultMessagePart = ApiSchemas["ToolResultPartResponse"];
+export type ConversationMessagePart = ApiSchemas["MessagePartResponse"];
+export type ConversationMessage = ApiSchemas["ConversationMessageResponse"];
+export type ConversationMessagePage =
+  ApiSchemas["ConversationMessageListResponse"];
 
-export interface TextMessagePart {
-  type: "text";
-  text: string;
+export type RunUsageAttempt = ApiSchemas["RunAttemptUsageResponse"];
+export type RunUsage = ApiSchemas["RunUsageResponse"];
+export type RunPendingInput = ApiSchemas["RunInputRequestResponse"];
+export type RunInputInteraction = ApiSchemas["RunInputInteractionResponse"];
+export type FormattedToolArgument = ApiSchemas["FormattedToolArgumentResponse"];
+export type RunPendingApproval = ApiSchemas["RunPendingToolApprovalResponse"];
+export type SafeSkillInputFile = ApiSchemas["SafeSkillInputFileResponse"];
+export type SkillParameterSummaryItem =
+  ApiSchemas["SkillParameterSummaryItemResponse"];
+export type SafeSkillApprovalProjection =
+  ApiSchemas["SafeSkillApprovalProjectionResponse"];
+export type SafeSandboxApprovalProjection =
+  ApiSchemas["SafeSandboxApprovalProjectionResponse"];
+export type RunSkillEntry = ApiSchemas["RunSkillEntryResponse"];
+export type RunModelSnapshot = ApiSchemas["RunModelSnapshotResponse"];
+export type RunSkillSnapshot = ApiSchemas["RunSkillSnapshotResponse"];
+export type SubagentTaskSummary = ApiSchemas["SubagentTaskResponse"];
+export type PendingSubagentInput = ApiSchemas["PendingSubagentInputResponse"];
+export type PendingSubagentApproval =
+  ApiSchemas["PendingSubagentApprovalResponse"];
+export type Run = ApiSchemas["RunResponse"];
+export type RunListResponse = ApiSchemas["RunListResponse"];
+export type RunEvent = ApiSchemas["RunEventResponse"];
+export type RunEventListResponse = ApiSchemas["RunEventListResponse"];
+export type RunToolOutcome = ApiSchemas["RunToolOutcomeResponse"];
+export type RunToolCallSummary = ApiSchemas["RunToolCallSummaryResponse"];
+export type RunToolCallDetail = ApiSchemas["RunToolCallDetailResponse"];
+export type RunToolCallListResponse = ApiSchemas["RunToolCallListResponse"];
+
+export const BUILTIN_TOOL_DISPLAY_NAMES: Record<string, string> = {
+  builtin_dispatch_subagents: "协调协作助手",
+  builtin_knowledge_search: "查阅企业知识库",
+  builtin_request_user_input: "请求补充信息",
+  builtin_sandbox_execute: "沙盒执行脚本",
+  builtin_save_user_memory: "记录个人工作偏好",
+  builtin_session_file_list: "查看会话文件",
+  builtin_session_file_read: "读取会话文件",
+  builtin_skill_execute: "执行技能脚本",
+  builtin_skill_load: "加载技能指南",
+  builtin_skill_read_resource: "读取技能资源",
+  dispatch_subagents: "协调协作助手",
+  knowledge_search: "查阅企业知识库",
+  list_session_files: "查看会话文件",
+  read_session_file: "读取会话文件",
+  request_user_input: "请求补充信息",
+  sandbox_execute: "沙盒执行脚本",
+  save_user_memory: "记录个人工作偏好",
+  skill_execute: "执行技能脚本",
+  skill_load: "加载技能指南",
+  skill_read_resource: "读取技能资源",
+};
+
+function pickSafeExplicitDisplayName(
+  candidate: string | null | undefined,
+  modelName: string,
+): string | null {
+  const trimmed = candidate?.trim();
+  if (!trimmed) {
+    return null;
+  }
+  const normalized = trimmed.toLowerCase();
+  // 纵深防御：若服务端/历史载荷中的 display_name 等同底层 model_name 或以 mcp__ 开头，视为无效别名并走安全兜底。
+  if (
+    normalized === modelName.trim().toLowerCase() ||
+    normalized.startsWith("mcp__")
+  ) {
+    return null;
+  }
+  return trimmed;
 }
 
-export interface FileRefMessagePart {
-  type: "file_ref";
-  file_id: string;
-  filename: string;
-  mime_type: string | null;
-  size_bytes: number | null;
-}
-
-export interface ToolCallMessagePart {
-  type: "tool_call";
-  tool_call_id: string;
-  name: string;
-  arguments: Record<string, unknown>;
-}
-
-export interface ToolResultMessagePart {
-  type: "tool_result";
-  tool_call_id: string;
-  status: string;
-  output: string | null;
-  artifact_id: string | null;
-  artifacts: ArtifactFileRef[];
-}
-
-export type ConversationMessagePart =
-  | TextMessagePart
-  | FileRefMessagePart
-  | ToolCallMessagePart
-  | ToolResultMessagePart;
-
-export interface ConversationMessage {
-  id: string;
-  session_id: string;
-  role: string;
-  status: string;
-  sequence: number;
-  parts: ConversationMessagePart[];
-  reply_to_message_id: string | null;
-  run_id: string | null;
-  created_at: string;
-  completed_at: string | null;
-}
-
-export interface ConversationMessagePage {
-  items: ConversationMessage[];
-  next_before_sequence: number | null;
-}
-
-export interface RunUsageAttempt {
-  execution_epoch: number;
-  attempt: number;
-  input_tokens: number | null;
-  output_tokens: number | null;
-  total_tokens: number | null;
-  complete: boolean;
-  purpose: string;
-  operation_id: string | null;
-  batch_index: number;
-  model_profile_id: string | null;
-  duration_ms: number | null;
-}
-
-export interface RunUsage {
-  input_tokens: number | null;
-  output_tokens: number | null;
-  total_tokens: number | null;
-  complete: boolean;
-  attempts: RunUsageAttempt[];
-  answer_tokens: number | null;
-  compression_tokens: number | null;
-}
-
-export interface RunPendingInput {
-  id: string;
-  question_message_id: string;
-  status: string;
-  created_at: string;
-}
-
-export interface RunInputInteraction {
-  input_request_id: string;
-  status: string;
-  question_text: string;
-  answer_text: string | null;
-  created_at: string;
-  answered_at: string | null;
-}
-
-export interface RunPendingApproval {
-  call_id: string;
-  batch_message_id: string;
-  ordinal: number;
-  model_name: string;
-  tool_kind: string | null;
-  requested_at: string;
-  safe_skill_projection: SafeSkillApprovalProjection | null;
-}
-
-export interface SafeSkillInputFile {
-  file_id: string;
-  filename: string;
-  mime_type: string | null;
-  size_bytes: number | null;
-  available: boolean;
-}
-
-export interface SkillParameterSummaryItem {
-  name: string;
-  label: string;
-  value: string;
-}
-
-export interface SafeSkillApprovalProjection {
-  call_id: string;
-  skill_id: string;
-  skill_name: string;
-  skill_version_id: string;
-  skill_version_label: string;
-  script_label: string;
-  purpose: string;
-  input_files: SafeSkillInputFile[];
-  parameter_summary: SkillParameterSummaryItem[];
-  hidden_parameter_count: number;
-  can_approve: boolean;
-  unavailable_reason: string | null;
-}
-
-export interface RunSkillEntry {
-  skill_id: string;
-  slug: string;
-  name: string;
-  description: string;
-  version_id: string;
-  version_label: string;
-  requires_approval: boolean;
-  scope?: SkillScope;
-}
-
-export interface RunSkillSnapshot {
-  version: number;
-  skills: RunSkillEntry[];
-  selected_skill_ids: string[];
-}
-
-export interface SubagentTaskSummary {
-  sub_run_id: string;
-  parent_tool_call_id: string;
-  subagent_profile_id: string | null;
-  subagent_slug: string;
-  subagent_name: string;
-  task_index: number;
-  task_summary: string;
-  status: RunStatus;
-  safe_error_code: string | null;
-  created_at: string;
-  first_started_at: string | null;
-  finished_at: string | null;
-}
-
-export interface PendingSubagentInput {
-  sub_run_id: string;
-  subagent_slug: string;
-  subagent_name: string;
-  task_index: number;
-  task_summary: string;
-  input_request_id: string;
-  question_message_id: string;
-  question_text: string;
-  created_at: string;
-}
-
-export interface PendingSubagentApproval {
-  sub_run_id: string;
-  subagent_slug: string;
-  subagent_name: string;
-  task_index: number;
-  task_summary: string;
-  call_id: string;
-  batch_message_id: string;
-  ordinal: number;
-  model_name: string;
-  tool_kind: string | null;
-  requested_at: string;
-  safe_skill_projection: SafeSkillApprovalProjection | null;
-}
-
-export interface Run {
-  id: string;
-  session_id: string;
-  status: RunStatus;
-  trigger_message_id: string;
-  context_cutoff_sequence: number;
-  retry_of_run_id: string | null;
-  model_config_version_id: string;
-  prompt_template_version: string;
-  event_sequence: number;
-  execution_epoch: number;
-  queued_at: string;
-  first_started_at: string | null;
-  finished_at: string | null;
-  created_at: string;
-  updated_at: string;
-  cancel_requested_at: string | null;
-  safe_error_code: string | null;
-  report_message_id: string | null;
-  usage: RunUsage;
-  pending_input: RunPendingInput | null;
-  pending_approvals: RunPendingApproval[];
-  skill_snapshot: RunSkillSnapshot | null;
-  input_file_ids: string[];
-  parent_run_id?: string | null;
-  root_run_id?: string | null;
-  parent_tool_call_id?: string | null;
-  depth?: number;
-  subagent_profile_id?: string | null;
-  subagent_slug?: string | null;
-  subagent_name?: string | null;
-  subagent_tasks?: SubagentTaskSummary[];
-  pending_subagent_inputs?: PendingSubagentInput[];
-  pending_subagent_approvals?: PendingSubagentApproval[];
-  input_interactions?: RunInputInteraction[];
-  replayed: boolean;
-  retry_warning: string | null;
-}
-
-export interface RunListResponse {
-  items: Run[];
-  next_cursor: string | null;
+/**
+ * 解析普通用户可见的工具展示名称：
+ * 优先采用管理员/服务端下发的有效业务展示名，其次匹配内置工具中文映射；
+ * 若仍无名称且属于 MCP 工具（tool_kind === "mcp" 或 model_name 以 mcp__ 开头），
+ * 兜底显示「业务工具操作」，防止向普通用户暴露底层 mcp__xxxx 标识。
+ */
+export function resolveToolDisplayName(
+  tool: {
+    display_name?: string | null;
+    model_name: string;
+    tool_id?: string | null;
+    tool_kind?: ToolKind | null;
+  },
+  fallbackDisplayName?: string | null,
+): string {
+  const explicit =
+    pickSafeExplicitDisplayName(tool.display_name, tool.model_name) ??
+    pickSafeExplicitDisplayName(fallbackDisplayName, tool.model_name);
+  if (explicit) {
+    return explicit;
+  }
+  if (tool.tool_id && Object.hasOwn(BUILTIN_TOOL_DISPLAY_NAMES, tool.tool_id)) {
+    return BUILTIN_TOOL_DISPLAY_NAMES[tool.tool_id];
+  }
+  const normalized = tool.model_name.toLowerCase();
+  if (Object.hasOwn(BUILTIN_TOOL_DISPLAY_NAMES, normalized)) {
+    return BUILTIN_TOOL_DISPLAY_NAMES[normalized];
+  }
+  if (tool.tool_kind === "mcp" || normalized.startsWith("mcp__")) {
+    return "业务工具操作";
+  }
+  return tool.model_name;
 }
 
 export type RunContextStopReason =
@@ -266,78 +139,40 @@ export interface RunFailedEventPayload {
   context_stop_reason?: RunContextStopReason | null;
 }
 
-export interface RunEvent {
-  id: string;
-  run_id: string;
-  sequence: number;
-  type: string;
-  created_at: string;
-  payload: Record<string, unknown>;
-}
-
-export interface RunEventListResponse {
-  items: RunEvent[];
-  next_after_sequence: number | null;
-}
+export type ReasoningRound = ApiSchemas["ReasoningRound"];
 
 export interface RunStreamMessage {
+  has_reasoning?: boolean;
   id: string;
+  session_id: string;
   role: MessageRole;
-  status: string;
+  status: MessageStatus;
   text: string;
   sequence: number;
   created_at: string;
+  parts: ConversationMessagePart[];
+  run_id: string | null;
+  reply_to_message_id: string | null;
+  completed_at: string | null;
 }
 
 export interface RunSnapshotPayload {
+  has_reasoning?: boolean;
   status: RunStatus;
   event_sequence: number;
   report_message_id: string | null;
+  assistant_message_id: string | null;
   messages: RunStreamMessage[];
   events: RunEvent[];
   messages_complete: boolean;
   messages_before_sequence: number | null;
   events_complete: boolean;
   events_after_sequence: number | null;
+  /** 快照内是否存在无法解析的消息（如未知 part 类型或契约缺键）；为 true 时必须触发权威 HTTP 补拉，禁止静默丢消息。 */
+  has_unparseable_messages?: boolean;
   subagent_tasks?: SubagentTaskSummary[];
   pending_subagent_inputs?: PendingSubagentInput[];
   pending_subagent_approvals?: PendingSubagentApproval[];
-}
-
-export interface RunToolOutcome {
-  status: string;
-  code: string;
-  message: string;
-  data: Record<string, unknown>;
-  truncated: boolean;
-  cleanup_error_code: string | null;
-}
-
-export interface RunToolCallSummary {
-  id: string;
-  tool_call_id: string;
-  ordinal: number;
-  tool_id: string | null;
-  tool_kind: string | null;
-  model_name: string;
-  status: string;
-  started_at: string | null;
-  finished_at: string | null;
-  duration_ms: number | null;
-  safe_error_code: string | null;
-  truncated: boolean;
-}
-
-export interface RunToolCallDetail extends RunToolCallSummary {
-  arguments: Record<string, unknown> | null;
-  outcome: RunToolOutcome | null;
-  artifacts: ArtifactFileRef[];
-  safe_skill_projection: SafeSkillApprovalProjection | null;
-}
-
-export interface RunToolCallListResponse {
-  items: RunToolCallSummary[];
-  next_after_ordinal: number | null;
 }
 
 export const ACTIVE_RUN_STATUSES: ReadonlySet<RunStatus> = new Set([
@@ -365,7 +200,9 @@ export function isActiveRunStatus(status: RunStatus | null | undefined): boolean
   return status ? ACTIVE_RUN_STATUSES.has(status) : false;
 }
 
-export function isTerminalRunStatus(status: RunStatus | null | undefined): boolean {
+export function isTerminalRunStatus(
+  status: RunStatus | null | undefined,
+): status is "completed" | "failed" | "cancelled" {
   return status === "completed" || status === "failed" || status === "cancelled";
 }
 
@@ -384,6 +221,18 @@ export function isSkillTool(
     normalized.endsWith("_skill_execute") ||
     normalized.endsWith("_skill_load") ||
     normalized.endsWith("_skill_read_resource")
+  );
+}
+
+export function isSandboxTool(
+  modelName: string,
+  toolId: string | null = null,
+): boolean {
+  const normalized = modelName.toLowerCase();
+  return (
+    toolId === "builtin_sandbox_execute" ||
+    normalized === "sandbox_execute" ||
+    normalized === "builtin_sandbox_execute"
   );
 }
 
@@ -485,33 +334,6 @@ export function messageText(message: ConversationMessage): string {
     .join("");
 }
 
-function mergeSnapshotTextParts(
-  existing: ConversationMessage | null,
-  text: string,
-): ConversationMessagePart[] {
-  if (!existing) {
-    return text ? [{ text, type: "text" }] : [];
-  }
-
-  const parts: ConversationMessagePart[] = [];
-  let textWritten = false;
-  for (const part of existing.parts) {
-    if (part.type === "text") {
-      // 快照只提供文本投影；同一条历史消息仍保留其余类型化内容块。
-      if (!textWritten && text) {
-        parts.push({ text, type: "text" });
-        textWritten = true;
-      }
-      continue;
-    }
-    parts.push(part);
-  }
-  if (text && !textWritten) {
-    parts.unshift({ text, type: "text" });
-  }
-  return parts;
-}
-
 export function mergeConversationMessages(
   pages: ConversationMessagePage[],
   runId: string | null,
@@ -524,23 +346,20 @@ export function mergeConversationMessages(
       bySequence.set(message.sequence, message);
     }
   }
-  // SSE 快照权威更新文本，但同一消息的文件引用、工具调用和关联字段
-  // 来自历史接口，不能在仅有文本投影的快照里被覆盖丢失。
   for (const message of snapshotMessages) {
     const previous = bySequence.get(message.sequence) ?? null;
     const existing = previous?.id === message.id ? previous : null;
     bySequence.set(message.sequence, {
-      ...(existing ?? {
-        completed_at: null,
-        reply_to_message_id: null,
-        run_id: runId,
-        session_id: "",
-      }),
+      completed_at: message.completed_at,
       created_at: message.created_at,
       id: message.id,
-      parts: mergeSnapshotTextParts(existing, message.text),
+      has_reasoning: message.has_reasoning ?? existing?.has_reasoning,
+      parts: message.parts,
+      reply_to_message_id: message.reply_to_message_id,
       role: message.role,
+      run_id: message.run_id ?? existing?.run_id ?? runId ?? "",
       sequence: message.sequence,
+      session_id: message.session_id,
       status: message.status,
     });
   }

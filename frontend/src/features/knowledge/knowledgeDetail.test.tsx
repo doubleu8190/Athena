@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
@@ -9,6 +9,7 @@ import {
   makeKnowledgeDocument,
   makeKnowledgeHit,
   makeKnowledgeVersion,
+  makeSuperAdmin,
   TEST_USER,
 } from "../../test/fixtures";
 import { jsonResponse, renderApp } from "../../test/testUtils";
@@ -56,15 +57,28 @@ function createFetchMock(
 }
 
 describe("知识库文档状态", () => {
-  it("从版本接口展示真实状态、片段数与处理中限制", async () => {
+  it("从文档列表内联 latest_version 展示真实状态、片段数与处理中限制且不发 /versions N+1 请求", async () => {
     const readyDocument = makeKnowledgeDocument({
       active_version_id: "version-ready",
       id: "document-ready",
+      latest_version: makeKnowledgeVersion({
+        chunk_count: 12,
+        document_id: "document-ready",
+        id: "version-ready",
+        state: "ready",
+      }),
       title: "已就绪文档",
     });
     const pendingDocument = makeKnowledgeDocument({
       active_version_id: "version-old",
       id: "document-pending",
+      latest_version: makeKnowledgeVersion({
+        chunk_count: 0,
+        completed_at: null,
+        document_id: "document-pending",
+        id: "version-queued",
+        state: "queued",
+      }),
       pending_version_id: "version-queued",
       title: "处理中文档",
     });
@@ -83,34 +97,6 @@ describe("知识库文档状态", () => {
             10,
           ),
         );
-      }
-      if (
-        url.pathname.endsWith(
-          "/documents/document-ready/versions",
-        )
-      ) {
-        return jsonResponse([
-          makeKnowledgeVersion({
-            chunk_count: 12,
-            document_id: readyDocument.id,
-            id: "version-ready",
-          }),
-        ]);
-      }
-      if (
-        url.pathname.endsWith(
-          "/documents/document-pending/versions",
-        )
-      ) {
-        return jsonResponse([
-          makeKnowledgeVersion({
-            chunk_count: 0,
-            completed_at: null,
-            document_id: pendingDocument.id,
-            id: "version-queued",
-            state: "queued",
-          }),
-        ]);
       }
       throw new Error(
         `Unexpected request: ${init?.method ?? "GET"} ${url}`,
@@ -143,10 +129,10 @@ describe("知识库文档状态", () => {
   });
 
   it(
-    "排队中的版本会在轮询后更新为真实就绪状态",
+    "排队中的版本会在列表轮询后更新为真实就绪状态",
     async () => {
-      let versionCalls = 0;
-      const document = makeKnowledgeDocument({
+      let listCalls = 0;
+      const baseDocument = makeKnowledgeDocument({
         active_version_id: "version-old",
         id: "document-polling",
         pending_version_id: "version-new",
@@ -163,27 +149,31 @@ describe("知识库文档状态", () => {
           url.pathname ===
           `/api/v1/knowledge-bases/${KNOWLEDGE_BASE_A.id}/documents`
         ) {
-          return jsonResponse(
-            knowledgeListResponse([document], 1, 10),
-          );
-        }
-        if (url.pathname.endsWith("/versions")) {
-          versionCalls += 1;
-          return jsonResponse([
-            versionCalls === 1
-              ? makeKnowledgeVersion({
-                  chunk_count: 0,
-                  completed_at: null,
-                  document_id: document.id,
-                  id: "version-new",
-                  state: "queued",
-                })
-              : makeKnowledgeVersion({
-                  chunk_count: 6,
-                  document_id: document.id,
-                  id: "version-new",
-                }),
-          ]);
+          listCalls += 1;
+          const current =
+            listCalls === 1
+              ? {
+                  ...baseDocument,
+                  latest_version: makeKnowledgeVersion({
+                    chunk_count: 0,
+                    completed_at: null,
+                    document_id: baseDocument.id,
+                    id: "version-new",
+                    state: "queued",
+                  }),
+                }
+              : {
+                  ...baseDocument,
+                  active_version_id: "version-new",
+                  latest_version: makeKnowledgeVersion({
+                    chunk_count: 6,
+                    document_id: baseDocument.id,
+                    id: "version-new",
+                    state: "ready",
+                  }),
+                  pending_version_id: null,
+                };
+          return jsonResponse(knowledgeListResponse([current], 1, 10));
         }
         throw new Error(
           `Unexpected request: ${init?.method ?? "GET"} ${url}`,
@@ -201,26 +191,27 @@ describe("知识库文档状态", () => {
         },
         { timeout: 5_000 },
       );
-      expect(versionCalls).toBeGreaterThanOrEqual(2);
+      expect(listCalls).toBeGreaterThanOrEqual(2);
     },
     8_000,
   );
 
   it("失败的最新版本可重试并回到排队状态", async () => {
     let retried = false;
-    const document = makeKnowledgeDocument({
-      active_version_id: null,
-      id: "document-failed",
-      pending_version_id: null,
-      title: "失败文档",
-    });
     const failedVersion = makeKnowledgeVersion({
       chunk_count: 0,
       completed_at: "2026-11-10T04:32:00Z",
-      document_id: document.id,
+      document_id: "document-failed",
       error_code: "knowledge_document_text_empty",
       id: "version-failed",
       state: "failed",
+    });
+    const document = makeKnowledgeDocument({
+      active_version_id: null,
+      id: "document-failed",
+      latest_version: failedVersion,
+      pending_version_id: null,
+      title: "失败文档",
     });
     const fetchMock = createFetchMock((url, init) => {
       if (
@@ -234,7 +225,19 @@ describe("知识库文档状态", () => {
         `/api/v1/knowledge-bases/${KNOWLEDGE_BASE_A.id}/documents`
       ) {
         return jsonResponse(
-          knowledgeListResponse([document], 1, 10),
+          knowledgeListResponse(
+            [
+              {
+                ...document,
+                latest_version: retried
+                  ? { ...failedVersion, state: "queued" }
+                  : failedVersion,
+                pending_version_id: retried ? failedVersion.id : null,
+              },
+            ],
+            1,
+            10,
+          ),
         );
       }
       if (
@@ -248,11 +251,6 @@ describe("知识库文档状态", () => {
           { ...failedVersion, state: "queued" },
           202,
         );
-      }
-      if (url.pathname.endsWith("/documents/document-failed/versions")) {
-        return jsonResponse([
-          retried ? { ...failedVersion, state: "queued" } : failedVersion,
-        ]);
       }
       throw new Error(
         `Unexpected request: ${init?.method ?? "GET"} ${url}`,
@@ -478,12 +476,10 @@ describe("知识库文档状态", () => {
 
 describe("知识库版本替换", () => {
   it(
-    "文本替换成功会刷新版本缓存并轮询新状态",
+    "文本替换成功会刷新文档列表并轮询新状态",
     async () => {
       let replaced = false;
-      let replacementVersionCalls = 0;
-      let latestState: "queued" | "processing" | "ready" =
-        "queued";
+      let replacementListCalls = 0;
       const document = makeKnowledgeDocument({
         active_version_id: "version-old",
         id: "document-text-replace",
@@ -507,68 +503,79 @@ describe("知识库版本替换", () => {
           url.pathname ===
           `/api/v1/knowledge-bases/${KNOWLEDGE_BASE_A.id}/documents`
         ) {
+          if (!replaced) {
+            return jsonResponse(
+              knowledgeListResponse(
+                [{ ...document, latest_version: oldVersion }],
+                1,
+                10,
+              ),
+            );
+          }
+          replacementListCalls += 1;
+          if (replacementListCalls === 1) {
+            return jsonResponse(
+              knowledgeListResponse(
+                [
+                  {
+                    ...document,
+                    active_version_id: "version-old",
+                    latest_version: makeKnowledgeVersion({
+                      chunk_count: 0,
+                      completed_at: null,
+                      document_id: document.id,
+                      id: "version-new",
+                      state: "queued",
+                    }),
+                    pending_version_id: "version-new",
+                  },
+                ],
+                1,
+                10,
+              ),
+            );
+          }
+          if (replacementListCalls === 2) {
+            return jsonResponse(
+              knowledgeListResponse(
+                [
+                  {
+                    ...document,
+                    active_version_id: "version-old",
+                    latest_version: makeKnowledgeVersion({
+                      chunk_count: 0,
+                      completed_at: null,
+                      document_id: document.id,
+                      id: "version-new",
+                      state: "processing",
+                    }),
+                    pending_version_id: "version-new",
+                  },
+                ],
+                1,
+                10,
+              ),
+            );
+          }
           return jsonResponse(
             knowledgeListResponse(
               [
                 {
                   ...document,
-                  active_version_id:
-                    latestState === "ready"
-                      ? "version-new"
-                      : "version-old",
-                  pending_version_id:
-                    replaced && latestState !== "ready"
-                      ? "version-new"
-                      : null,
+                  active_version_id: "version-new",
+                  latest_version: makeKnowledgeVersion({
+                    chunk_count: 8,
+                    document_id: document.id,
+                    id: "version-new",
+                    state: "ready",
+                  }),
+                  pending_version_id: null,
                 },
               ],
               1,
               10,
             ),
           );
-        }
-        if (
-          url.pathname.endsWith(
-            `/documents/${document.id}/versions`,
-          )
-        ) {
-          if (!replaced) {
-            return jsonResponse([oldVersion]);
-          }
-          replacementVersionCalls += 1;
-          if (replacementVersionCalls === 1) {
-            latestState = "queued";
-            return jsonResponse([
-              makeKnowledgeVersion({
-                chunk_count: 0,
-                completed_at: null,
-                document_id: document.id,
-                id: "version-new",
-                state: "queued",
-              }),
-            ]);
-          }
-          if (replacementVersionCalls === 2) {
-            latestState = "processing";
-            return jsonResponse([
-              makeKnowledgeVersion({
-                chunk_count: 0,
-                completed_at: null,
-                document_id: document.id,
-                id: "version-new",
-                state: "processing",
-              }),
-            ]);
-          }
-          latestState = "ready";
-          return jsonResponse([
-            makeKnowledgeVersion({
-              chunk_count: 8,
-              document_id: document.id,
-              id: "version-new",
-              state: "ready",
-            }),
-          ]);
         }
         if (
           url.pathname.endsWith(
@@ -638,7 +645,7 @@ describe("知识库版本替换", () => {
         text: "这是新的版本正文。",
         title: "待替换文档",
       });
-      expect(replacementVersionCalls).toBeGreaterThanOrEqual(3);
+      expect(replacementListCalls).toBeGreaterThanOrEqual(3);
     },
     15_000,
   );
@@ -647,8 +654,7 @@ describe("知识库版本替换", () => {
     "文件替换失败后会刷新为新版本失败状态并保留旧活动版本说明",
     async () => {
       let replaced = false;
-      let replacementVersionCalls = 0;
-      let latestState: "processing" | "failed" = "processing";
+      let replacementListCalls = 0;
       const document = makeKnowledgeDocument({
         active_version_id: "version-old",
         id: "document-file-replace",
@@ -674,54 +680,57 @@ describe("知识库版本替换", () => {
           url.pathname ===
           `/api/v1/knowledge-bases/${KNOWLEDGE_BASE_A.id}/documents`
         ) {
+          if (!replaced) {
+            return jsonResponse(
+              knowledgeListResponse(
+                [{ ...document, latest_version: oldVersion }],
+                1,
+                10,
+              ),
+            );
+          }
+          replacementListCalls += 1;
+          if (replacementListCalls === 1) {
+            return jsonResponse(
+              knowledgeListResponse(
+                [
+                  {
+                    ...document,
+                    latest_version: makeKnowledgeVersion({
+                      chunk_count: 0,
+                      completed_at: null,
+                      document_id: document.id,
+                      id: "version-new",
+                      state: "processing",
+                    }),
+                    pending_version_id: "version-new",
+                  },
+                ],
+                1,
+                10,
+              ),
+            );
+          }
           return jsonResponse(
             knowledgeListResponse(
               [
                 {
                   ...document,
-                  pending_version_id:
-                    replaced && latestState === "processing"
-                      ? "version-new"
-                      : null,
+                  latest_version: makeKnowledgeVersion({
+                    chunk_count: 0,
+                    completed_at: "2026-11-10T04:35:00Z",
+                    document_id: document.id,
+                    error_code: "knowledge_document_text_empty",
+                    id: "version-new",
+                    state: "failed",
+                  }),
+                  pending_version_id: null,
                 },
               ],
               1,
               10,
             ),
           );
-        }
-        if (
-          url.pathname.endsWith(
-            `/documents/${document.id}/versions`,
-          )
-        ) {
-          if (!replaced) {
-            return jsonResponse([oldVersion]);
-          }
-          replacementVersionCalls += 1;
-          if (replacementVersionCalls === 1) {
-            latestState = "processing";
-            return jsonResponse([
-              makeKnowledgeVersion({
-                chunk_count: 0,
-                completed_at: null,
-                document_id: document.id,
-                id: "version-new",
-                state: "processing",
-              }),
-            ]);
-          }
-          latestState = "failed";
-          return jsonResponse([
-            makeKnowledgeVersion({
-              chunk_count: 0,
-              completed_at: "2026-11-10T04:35:00Z",
-              document_id: document.id,
-              error_code: "knowledge_document_text_empty",
-              id: "version-new",
-              state: "failed",
-            }),
-          ]);
         }
         if (
           url.pathname.endsWith(
@@ -783,7 +792,7 @@ describe("知识库版本替换", () => {
       expect(
         screen.getByText(/当前检索仍使用上一已就绪版本/),
       ).toBeInTheDocument();
-      expect(replacementVersionCalls).toBeGreaterThanOrEqual(2);
+      expect(replacementListCalls).toBeGreaterThanOrEqual(2);
     },
     10_000,
   );
@@ -1189,5 +1198,288 @@ describe("知识库检索", () => {
         "检索服务暂时不可用，请稍后重试。",
       ),
     ).toBeInTheDocument();
+  });
+
+  it("普通员工访问只读全公司知识库详情时隐藏全部写按钮，保留检索测试与版本历史查看；404 显示新无权文案", async () => {
+    const companyBase = {
+      ...KNOWLEDGE_BASE_A,
+      id: "kb-company-readonly",
+      name: "全公司规章库",
+      owner_department_id: null,
+      visibility_scope: "company" as const,
+    };
+    const failedDoc = makeKnowledgeDocument({
+      active_version_id: null,
+      id: "doc-readonly-failed",
+      knowledge_base_id: companyBase.id,
+      latest_version: makeKnowledgeVersion({
+        chunk_count: 0,
+        document_id: "doc-readonly-failed",
+        error_code: "knowledge_document_text_empty",
+        id: "ver-failed-1",
+        state: "failed",
+      }),
+      pending_version_id: null,
+      title: "只读失败文档",
+    });
+
+    const fetchMock = createFetchMock((url, init) => {
+      if (url.pathname === `/api/v1/knowledge-bases/${companyBase.id}`) {
+        return jsonResponse(companyBase);
+      }
+      if (
+        url.pathname === `/api/v1/knowledge-bases/${companyBase.id}/documents`
+      ) {
+        return jsonResponse(knowledgeListResponse([failedDoc], 1, 10));
+      }
+      if (
+        url.pathname ===
+        `/api/v1/knowledge-bases/${companyBase.id}/documents/${failedDoc.id}/versions`
+      ) {
+        return jsonResponse([failedDoc.latest_version!]);
+      }
+      if (url.pathname === "/api/v1/knowledge-bases/no-access") {
+        return jsonResponse({ detail: "knowledge_base_not_found" }, 404);
+      }
+      throw new Error(`Unexpected request: ${init?.method ?? "GET"} ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const user = userEvent.setup();
+
+    const view = renderApp(`/knowledge/${companyBase.id}`);
+
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "全公司规章库" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("全公司")).toBeInTheDocument();
+    expect(screen.getByText("只读")).toBeInTheDocument();
+    // 保留检索测试与版本历史。
+    expect(screen.getByRole("button", { name: "检索测试" })).toBeInTheDocument();
+    const versionHistoryButton = await screen.findByRole("button", {
+      name: "版本历史：只读失败文档",
+    });
+    expect(versionHistoryButton).toBeInTheDocument();
+    // 隐藏所有写操作按钮。
+    expect(screen.queryByRole("button", { name: "编辑" })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "添加资料" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "删除知识库" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /重命名文档/ }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /添加新版本/ }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /删除文档/ }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "重试失败版本" }),
+    ).not.toBeInTheDocument();
+
+    // 打开只读知识库的「版本历史」弹窗：可查看失败版本记录与来源下载，但绝不渲染「重试此版本」写操作按钮。
+    await user.click(versionHistoryButton);
+    const historyDialog = await screen.findByRole("dialog", {
+      name: "版本历史",
+    });
+    expect(
+      await within(historyDialog).findByText(/没有提取到可检索文本/),
+    ).toBeInTheDocument();
+    expect(
+      within(historyDialog).queryByRole("button", { name: "重试此版本" }),
+    ).not.toBeInTheDocument();
+    await user.click(
+      within(historyDialog).getByRole("button", { name: "关闭" }),
+    );
+
+    // 404 / 跨部门无权访问展示新文案。
+    view.navigateTo("/knowledge/no-access");
+    expect(
+      await screen.findByText("该知识库不存在、已删除，或你当前无权访问。"),
+    ).toBeInTheDocument();
+  });
+
+  it("知识库文本导入支持双栏 Markdown 实时预览与一键导入 .md 自动回填标题和正文", async () => {
+    const fetchMock = createFetchMock((url, init) => {
+      if (url.pathname === `/api/v1/knowledge-bases/${KNOWLEDGE_BASE_A.id}`) {
+        return jsonResponse(KNOWLEDGE_BASE_A);
+      }
+      if (
+        url.pathname ===
+        `/api/v1/knowledge-bases/${KNOWLEDGE_BASE_A.id}/documents`
+      ) {
+        return jsonResponse(knowledgeListResponse([], 1, 10));
+      }
+      throw new Error(
+        `Unexpected request: ${init?.method ?? "GET"} ${url}`,
+      );
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const user = userEvent.setup();
+
+    renderApp(`/knowledge/${KNOWLEDGE_BASE_A.id}`);
+    await screen.findByRole("heading", {
+      level: 1,
+      name: KNOWLEDGE_BASE_A.name,
+    });
+    const addButtons = await within(screen.getByRole("main")).findAllByRole(
+      "button",
+      { name: "添加资料" },
+    );
+    await user.click(addButtons[0]);
+    const dialog = screen.getByRole("dialog", { name: "添加资料" });
+    await user.click(within(dialog).getByRole("button", { name: "粘贴文本" }));
+
+    const mdFile = new File(["# 差旅报销规范\n\n- 保留电子发票"], "差旅规范.md", {
+      type: "text/markdown",
+    });
+    fireEvent.change(within(dialog).getByLabelText("导入 .md"), {
+      target: { files: [mdFile] },
+    });
+
+    await waitFor(() =>
+      expect(within(dialog).getByLabelText("文档标题")).toHaveValue("差旅规范"),
+    );
+    expect(within(dialog).getByLabelText("文本内容")).toHaveValue(
+      "# 差旅报销规范\n\n- 保留电子发票",
+    );
+    // 在 jsdom 默认 matchMedia(false) 下验证窄屏「预览」Tab 切换并实时安全渲染 Markdown。
+    await user.click(within(dialog).getByRole("tab", { name: "预览" }));
+    const preview = within(dialog).getByTestId("markdown-split-preview");
+    expect(
+      within(preview).getByRole("heading", { name: "差旅报销规范" }),
+    ).toBeInTheDocument();
+  });
+
+  it("部门共享知识库详情页展示额外共享徽章，并支持在详情页直接编辑附加授权后同步刷新", async () => {
+    const superAdmin = makeSuperAdmin();
+    let currentBase = {
+      ...KNOWLEDGE_BASE_A,
+      id: "kb-detail-shared",
+      name: "研发与财务共享知识库",
+      owner_department_id: "dept-fin",
+      visibility_grants: [
+        {
+          created_at: "2026-11-24T09:00:00Z",
+          id: "g-owner",
+          include_subdepartments: true,
+          target_id: "dept-fin",
+          target_type: "department" as const,
+        },
+        {
+          created_at: "2026-11-24T09:00:00Z",
+          id: "g-rd",
+          include_subdepartments: true,
+          target_id: "dept-rd",
+          target_type: "department" as const,
+        },
+        {
+          created_at: "2026-11-24T09:00:00Z",
+          id: "g-role",
+          include_subdepartments: false,
+          target_id: "dept_admin",
+          target_type: "role" as const,
+        },
+      ],
+      visibility_scope: "department" as const,
+    };
+
+    const fetchMock = vi.fn(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = requestUrl(input);
+        if (url.pathname.endsWith("/auth/me")) {
+          return jsonResponse(superAdmin);
+        }
+        if (url.pathname === "/api/v1/admin/org/departments") {
+          return jsonResponse({
+            items: [
+              {
+                created_at: "2026-10-01T00:00:00Z",
+                external_id: "ext-fin",
+                id: "dept-fin",
+                name: "财务部",
+                order_index: 1,
+                parent_id: "dept-root",
+                path: "/dept-root/dept-fin/",
+                status: "active",
+                synced_at: "2026-11-24T00:00:00Z",
+                updated_at: "2026-11-24T00:00:00Z",
+              },
+              {
+                created_at: "2026-10-01T00:00:00Z",
+                external_id: "ext-rd",
+                id: "dept-rd",
+                name: "研发部",
+                order_index: 2,
+                parent_id: "dept-root",
+                path: "/dept-root/dept-rd/",
+                status: "active",
+                synced_at: "2026-11-24T00:00:00Z",
+                updated_at: "2026-11-24T00:00:00Z",
+              },
+            ],
+          });
+        }
+        if (url.pathname === `/api/v1/knowledge-bases/${currentBase.id}`) {
+          if (init?.method === "PATCH") {
+            const body = JSON.parse(String(init.body)) as {
+              visibility_grants?: Array<{
+                include_subdepartments: boolean;
+                target_id: string;
+                target_type: "department" | "role";
+              }>;
+            };
+            currentBase = {
+              ...currentBase,
+              visibility_grants: (body.visibility_grants ?? []).map(
+                (grant, index) => ({
+                  ...grant,
+                  created_at: "2026-11-24T09:05:00Z",
+                  id: `g-next-${index}`,
+                }),
+              ),
+            };
+            return jsonResponse(currentBase);
+          }
+          return jsonResponse(currentBase);
+        }
+        if (
+          url.pathname === `/api/v1/knowledge-bases/${currentBase.id}/documents`
+        ) {
+          return jsonResponse(knowledgeListResponse([], 1, 10));
+        }
+        if (url.pathname === "/api/v1/knowledge-bases") {
+          return jsonResponse(knowledgeListResponse([currentBase], 1, 12));
+        }
+        throw new Error(`Unexpected request: ${init?.method ?? "GET"} ${url}`);
+      },
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const user = userEvent.setup();
+
+    renderApp(`/knowledge/${currentBase.id}`);
+    expect(
+      await screen.findByRole("heading", {
+        level: 1,
+        name: "研发与财务共享知识库",
+      }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("额外共享 2 项")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "编辑" }));
+    const editDialog = screen.getByRole("dialog", { name: "编辑知识库" });
+    await user.click(
+      within(editDialog).getByRole("button", {
+        name: "移除附加授权：部门管理员",
+      }),
+    );
+    await user.click(
+      within(editDialog).getByRole("button", { name: "保存知识库" }),
+    );
+
+    expect(await screen.findByText("额外共享 1 项")).toBeInTheDocument();
   });
 });

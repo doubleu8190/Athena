@@ -1,125 +1,52 @@
+import type { ApiSchemas } from "../../shared/api/client";
+import { countCodePoints } from "../../shared/lib/text";
+import type { VisibilityGrantInput } from "../knowledge/model";
+
 export const SKILL_ZIP_MAX_BYTES = 25 * 1024 * 1024;
 export const PERSONAL_SKILL_FILE_MAX_BYTES = 1024 * 1024;
 export const PERSONAL_SKILL_NAME_MAX_LENGTH = 120;
 export const PERSONAL_SKILL_DESCRIPTION_MAX_LENGTH = 1000;
 export const PERSONAL_SKILL_GUIDE_MAX_LENGTH = 100_000;
+export const SKILL_STARTER_PROMPT_MAX_LENGTH = 500;
+export const SKILL_SLUG_MAX_LENGTH = 64;
+export const SKILL_VERSION_LABEL_MAX_LENGTH = 64;
+export const SKILL_SLUG_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/;
 
-export type SkillScope = "public" | "personal";
+// 直连 OpenAPI 技能管理与个人技能契约。
+export type Skill = ApiSchemas["SkillSummaryResponse"];
+export type SkillFormat = Skill["format"];
+export type SkillScope = Skill["scope"];
+export type DependencyCheckStatus = ApiSchemas["DependencyCheckStatus"];
+export type DependencyCheckItem = ApiSchemas["SkillDependencyItemResponse"];
+export type DependencyCheck = ApiSchemas["SkillDependencyCheckResponse"];
+export type SkillScriptDefinition = ApiSchemas["SkillScriptResponse"];
+export type SkillPackageResource = ApiSchemas["SkillPackageResourceResponse"];
+export type SkillVersion = ApiSchemas["SkillVersionResponse"];
+export type SkillVersionPage = ApiSchemas["SkillVersionListResponse"];
+export type SkillListResponse = ApiSchemas["SkillDirectoryResponse"];
+export type SkillAdminDetails = ApiSchemas["SkillAdminDetailsResponse"];
+export type SkillConfigurationInput = ApiSchemas["SkillConfigurationRequest"];
+export type AdminSkillMarkdownCreateInput =
+  ApiSchemas["AdminSkillMarkdownCreateRequest"];
+export type AdminSkillMarkdownVersionInput =
+  ApiSchemas["AdminSkillMarkdownVersionRequest"];
+export type PersonalSkillInput = ApiSchemas["SkillPersonalCreateRequest"];
+export type PersonalSkillDraft = ApiSchemas["SkillMarkdownParseResponse"];
 
-export type DependencyCheckStatus =
-  | "satisfied"
-  | "dependency_unsatisfied"
-  | "dependency_invalid";
-
-export interface DependencyCheckItem {
-  requirement: string;
-  package: string;
-  satisfied: boolean;
-  installed_version: string | null;
-  detail_code: string | null;
-  marker_applies: boolean;
-}
-
-export interface DependencyCheck {
-  status: DependencyCheckStatus;
-  python_version: string;
-  python_implementation: string;
-  items: DependencyCheckItem[];
-  checked_at: string;
-}
-
-export interface SkillScriptDefinition {
-  path: string;
-  label: string;
-  purpose: string;
-  parameters: Record<string, unknown>;
-}
-
-export interface SkillPackageResource {
-  path: string;
-  size_bytes: number;
-  sha256: string;
-  text: boolean;
-}
-
-export interface SkillPackageManifest {
-  version: number;
-  slug: string;
-  name: string;
-  description: string;
-  dependencies: string[];
-  guide: string;
-  scripts: SkillScriptDefinition[];
-  files: SkillPackageResource[];
-}
-
-export interface Skill {
-  id: string;
-  slug: string;
-  name: string;
-  description: string;
-  current_version_id: string | null;
-  current_version_label: string | null;
-  enabled: boolean;
-  script_requires_approval: boolean;
-  revision: number;
-  scope?: SkillScope;
-  updated_at: string;
-  dependency_check: DependencyCheck | null;
-}
-
-export interface SkillVersion {
-  id: string;
-  skill_id: string;
-  ordinal: number;
-  label: string;
-  slug: string;
-  name: string;
-  description: string;
-  guide: string;
-  dependencies: string[];
-  dependency_check: DependencyCheck;
-  scripts: SkillScriptDefinition[];
-  files: SkillPackageResource[];
-  package_sha256: string;
-  created_at: string;
-}
-
-export interface SkillVersionPage {
-  items: SkillVersion[];
-  total: number;
-  page: number;
-  page_size: number;
-}
-
-export interface SkillListResponse {
-  items: Skill[];
-}
-
-export interface SkillAdminDetails extends Skill {
-  versions: SkillVersion[];
-}
-
-export interface SkillConfigurationInput {
-  current_version_id: string;
-  enabled: boolean;
-  expected_revision: number;
-  script_requires_approval: boolean;
+export interface ImportSkillPackageOptions {
+  ownerDepartmentId?: string;
+  scope?: "company" | "department";
+  visibilityGrants?: VisibilityGrantInput[];
 }
 
 export interface SkillFormState {
   currentVersionId: string;
   enabled: boolean;
+  featured: boolean;
   scriptRequiresApproval: boolean;
+  starterPrompt: string;
+  visibilityGrants: VisibilityGrantInput[];
 }
-
-export interface PersonalSkillInput {
-  name: string;
-  description: string;
-  guide: string;
-}
-
-export type PersonalSkillDraft = PersonalSkillInput;
 
 export interface PersonalSkillFieldErrors {
   name?: string;
@@ -135,7 +62,7 @@ const INVALID_MULTILINE_CONTROL =
   /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u;
 
 function codePointLength(value: string): number {
-  return Array.from(value).length;
+  return countCodePoints(value);
 }
 
 export function validateSkillZip(file: File | null): string | null {
@@ -164,20 +91,74 @@ export function versionLabel(version: SkillVersion): string {
   return version.label?.trim() || `v${version.ordinal}`;
 }
 
-export function skillScope(skill: Pick<Skill, "scope">): SkillScope {
-  // 旧目录 fixture 和旧快照没有 scope 时继续按公共技能解释，保持向后兼容。
-  return skill.scope === "personal" ? "personal" : "public";
+export function skillScope(
+  skill: Pick<Skill, "scope">,
+): SkillScope {
+  return skill.scope;
+}
+
+export function skillFormat(
+  skill: Pick<Skill, "format">,
+): SkillFormat {
+  return skill.format;
 }
 
 export function skillExecutionLabel(
-  skill: Pick<Skill, "scope" | "script_requires_approval">,
+  skill: Pick<Skill, "scope" | "script_requires_approval" | "format">,
 ): string {
-  if (skillScope(skill) === "personal") {
+  if (skill.scope === "personal" || skill.format === "markdown") {
     return "纯文档";
   }
   return skill.script_requires_approval
     ? "脚本执行需审批"
     : "脚本执行无需审批";
+}
+
+export function normalizeStarterPrompt(value: string): string | null {
+  const trimmed = value.trim();
+  return trimmed ? trimmed : null;
+}
+
+export function validateStarterPrompt(value: string): string | null {
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return null;
+  }
+  if (codePointLength(trimmed) > SKILL_STARTER_PROMPT_MAX_LENGTH) {
+    return `首页默认引导语不能超过 ${SKILL_STARTER_PROMPT_MAX_LENGTH} 个字符。`;
+  }
+  if (INVALID_MULTILINE_CONTROL.test(trimmed)) {
+    return "首页默认引导语不能包含不支持的控制字符。";
+  }
+  return null;
+}
+
+export function validateOptionalAdminSlug(value: string): string | null {
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return null;
+  }
+  if (
+    codePointLength(trimmed) > SKILL_SLUG_MAX_LENGTH ||
+    !SKILL_SLUG_PATTERN.test(trimmed)
+  ) {
+    return `技能标识仅允许 1–${SKILL_SLUG_MAX_LENGTH} 位小写字母、数字和连字符，且首尾须为字母或数字。`;
+  }
+  return null;
+}
+
+export function validateVersionLabel(value: string): string | null {
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return null;
+  }
+  if (codePointLength(trimmed) > SKILL_VERSION_LABEL_MAX_LENGTH) {
+    return `版本标签不能超过 ${SKILL_VERSION_LABEL_MAX_LENGTH} 个字符。`;
+  }
+  if (INVALID_SINGLE_LINE_CONTROL.test(trimmed)) {
+    return "版本标签不能包含控制字符。";
+  }
+  return null;
 }
 
 export function validatePersonalSkillFile(file: File | null): string | null {

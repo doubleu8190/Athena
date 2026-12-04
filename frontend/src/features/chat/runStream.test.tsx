@@ -1,34 +1,58 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AUTH_UNAUTHORIZED_EVENT } from "../../shared/api/client";
 import {
-  FakeEventSource,
-  fakeEventSourceFactory,
-} from "../../test/fakeEventSource";
+  FakeSseStream,
+  createSseStreamResponse,
+} from "../../test/fakeSseStream";
 import {
-  TEST_USER,
   getRequestUrl,
   makeMessage,
 } from "../../test/fixtures";
 import { jsonResponse } from "../../test/testUtils";
 import type {
+  ConversationMessage,
   RunEvent,
   RunSnapshotPayload,
   RunStatus,
 } from "./model";
 import {
   INITIAL_RUN_STREAM_STATE,
+  fetchTerminalMessagesFallback,
+  hasTerminalTargetMessage,
   projectRunStatus,
-  reconcileFailedRun,
+  resolveSelfContainedTerminalSnapshot,
   runStreamReducer,
   type RunStreamAction,
 } from "./runStream";
-import { AUTH_PROBE_COOLDOWN_MS, useRunStream } from "./useRunStream";
+import { parseSnapshotPayload } from "./sseParsers";
+import { useRunStream } from "./useRunStream";
 
 beforeEach(() => {
-  FakeEventSource.instances = [];
+  FakeSseStream.instances = [];
 });
+
+afterEach(() => {
+  FakeSseStream.instances = [];
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+async function flushStreamTasks(turns = 6): Promise<void> {
+  await act(async () => {
+    for (let index = 0; index < turns; index += 1) {
+      await Promise.resolve();
+    }
+  });
+}
+
+function createFakeSseFetch() {
+  return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+    createSseStreamResponse(getRequestUrl(input), init),
+  );
+}
 
 function event(
   type: string,
@@ -51,6 +75,7 @@ function snapshot(
   reportMessageId: string | null = null,
 ): RunSnapshotPayload {
   return {
+    assistant_message_id: null,
     events: [],
     event_sequence: 4,
     events_after_sequence: null,
@@ -58,10 +83,15 @@ function snapshot(
     messages: text
       ? [
           {
+            completed_at: null,
             created_at: "2026-11-10T03:00:00Z",
             id: "msg-assistant",
+            parts: [{ text, type: "text" }],
+            reply_to_message_id: null,
             role: "assistant",
+            run_id: null,
             sequence: 2,
+            session_id: "session-1",
             status: "completed",
             text,
           },
@@ -255,103 +285,661 @@ describe("Run 状态投影", () => {
     expect(switched.messages).toEqual([]);
     expect(switched.events).toEqual([]);
   });
-});
 
-describe("失败报告精确对账", () => {
-  it("跨事件页找到报告 ID，再跨消息页校验 Run、触发关联和序号", async () => {
-    const trigger = makeMessage({
-      id: "msg-trigger",
-      role: "user",
-      run_id: null,
-      sequence: 5,
-      session_id: "session-1",
-    });
-    const report = makeMessage({
-      id: "msg-report",
-      reply_to_message_id: trigger.id,
-      role: "assistant",
-      run_id: "run-1",
-      sequence: 6,
-      session_id: "session-1",
-      status: "completed",
-    });
-    const unrelatedDelivery = makeMessage({
-      id: "msg-delivery",
-      reply_to_message_id: null,
-      role: "assistant",
-      run_id: "run-1",
-      sequence: 9,
-      session_id: "session-1",
-    });
-    const fetchMock = vi.fn(
-      async (input: RequestInfo | URL) => {
-        const url = new URL(getRequestUrl(input), "http://localhost");
-        if (url.pathname.endsWith("/events")) {
-          const after = Number(url.searchParams.get("after_sequence"));
-          return after === 0
-            ? jsonResponse({
-                items: [event("started", 1)],
-                next_after_sequence: 1,
-              })
-            : jsonResponse({
-                items: [
-                  event("failed", 2, {
-                    report_message_id: report.id,
-                    safe_error_code: "run_context_safety_stop",
-                  }),
-                ],
-                next_after_sequence: null,
-              });
-        }
-        const before = url.searchParams.get("before_sequence");
-        if (before === null) {
-          return jsonResponse({
-            items: [unrelatedDelivery],
-            next_before_sequence: 9,
-          });
-        }
-        if (before === "9") {
-          return jsonResponse({
-            items: [report],
-            next_before_sequence: 6,
-          });
-        }
-        return jsonResponse({
-          items: [trigger],
-          next_before_sequence: null,
-        });
+  it("runStreamReducer 保留 heartbeat action 的纯函数更新契约", () => {
+    const updated = runStreamReducer(
+      { ...INITIAL_RUN_STREAM_STATE, runId: "run-1", status: "running" },
+      { at: "2026-11-10T03:01:00Z", type: "heartbeat" },
+    );
+    expect(updated.lastHeartbeatAt).toBe("2026-11-10T03:01:00Z");
+    expect(updated.status).toBe("running");
+  });
+  it("completed snapshot 和 completed 事件都对称保留 assistantMessageId，且仅终态 snapshot 置位 terminalSnapshotReceived", () => {
+    const eventState = runStreamReducer(
+      { ...INITIAL_RUN_STREAM_STATE, runId: "run-1" },
+      {
+        event: event("completed", 6, {
+          assistant_message_id: "msg-assistant-event",
+        }),
+        type: "run_event",
       },
     );
-    vi.stubGlobal("fetch", fetchMock);
+    expect(eventState.assistantMessageId).toBe("msg-assistant-event");
+    expect(eventState.terminalSnapshotReceived).toBe(false);
 
-    const result = await reconcileFailedRun(
-      "session-1",
-      "run-1",
-      trigger.id,
-      null,
-    );
+    const snapshotState = runStreamReducer(eventState, {
+      payload: {
+        ...snapshot("completed", "最终答案"),
+        assistant_message_id: "msg-assistant",
+        messages_complete: false,
+      },
+      type: "snapshot",
+    });
+    expect(snapshotState.assistantMessageId).toBe("msg-assistant");
+    expect(snapshotState.messagesComplete).toBe(false);
+    expect(snapshotState.terminalSnapshotReceived).toBe(true);
 
-    expect(result.kind).toBe("settled");
-    if (result.kind === "settled") {
-      expect(result.messages.map((item) => item.page)).toEqual([
-        expect.objectContaining({ items: [unrelatedDelivery] }),
-        expect.objectContaining({ items: [report] }),
-        expect.objectContaining({ items: [trigger] }),
-      ]);
-    }
+    // 切换 Run 时 terminalSnapshotReceived 必须复位。
+    const switched = runStreamReducer(snapshotState, {
+      runId: "run-2",
+      status: "running",
+      type: "start",
+    });
+    expect(switched.terminalSnapshotReceived).toBe(false);
+  });
+});
+
+describe("自包含终态快照解析与内联收敛", () => {
+  it("parseSnapshotPayload 完整解析 assistant_message_id 与 4 类 parts，规范化可空字段并丢弃非法消息", () => {
+    const parsed = parseSnapshotPayload({
+      assistant_message_id: "msg-final-1",
+      event_sequence: 9,
+      events: [],
+      events_complete: true,
+      messages: [
+        {
+          completed_at: "2026-11-10T03:00:05Z",
+          created_at: "2026-11-10T03:00:01Z",
+          id: "msg-final-1",
+          parts: [
+            { text: "请查收报告附件。", type: "text" },
+            {
+              file_id: "file-1",
+              filename: "summary.xlsx",
+              mime_type:
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+              size_bytes: 2048,
+              type: "file_ref",
+            },
+            {
+              arguments: { quarter: "Q4" },
+              name: "export_report",
+              tool_call_id: "tc-1",
+              type: "tool_call",
+            },
+            {
+              artifacts: [
+                {
+                  file_id: "file-1",
+                  filename: "summary.xlsx",
+                  label: "Q4 汇总表",
+                  mime_type:
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                  size_bytes: 2048,
+                },
+              ],
+              output: "导出完成",
+              status: "success",
+              tool_call_id: "tc-1",
+              type: "tool_result",
+            },
+          ],
+          reply_to_message_id: "msg-user-1",
+          role: "assistant",
+          run_id: "run-1",
+          sequence: 2,
+          session_id: "session-1",
+          status: "completed",
+          text: "请查收报告附件。",
+        },
+        {
+          created_at: "2026-11-10T03:00:00Z",
+          id: "msg-nullable",
+          parts: [{ text: "生成 Q4 汇总", type: "text" }],
+          role: "user",
+          sequence: 1,
+          session_id: "session-1",
+          status: "completed",
+          text: "生成 Q4 汇总",
+        },
+        // 缺失必填 session_id 或 parts、或包含未知 part 类型时保守丢弃该条异常消息
+        {
+          created_at: "2026-11-10T03:00:06Z",
+          id: "msg-missing-parts",
+          role: "assistant",
+          sequence: 3,
+          session_id: "session-1",
+          status: "completed",
+          text: "缺 parts",
+        },
+        {
+          created_at: "2026-11-10T03:00:07Z",
+          id: "msg-unknown-part",
+          parts: [{ type: "future_widget", value: 1 }],
+          role: "assistant",
+          sequence: 4,
+          session_id: "session-1",
+          status: "completed",
+          text: "未知块",
+        },
+      ],
+      messages_complete: true,
+      status: "completed",
+    });
+
+    expect(parsed).not.toBeNull();
+    expect(parsed?.assistant_message_id).toBe("msg-final-1");
+    expect(parsed?.report_message_id).toBeNull();
+    expect(parsed?.messages_before_sequence).toBeNull();
+    expect(parsed?.events_after_sequence).toBeNull();
+    expect(parsed?.has_unparseable_messages).toBe(true);
+    expect(parsed?.messages_complete).toBe(false);
+    expect(parsed?.messages).toHaveLength(2);
+    expect(parsed?.messages[0]).toMatchObject({
+      completed_at: "2026-11-10T03:00:05Z",
+      id: "msg-final-1",
+      reply_to_message_id: "msg-user-1",
+      run_id: "run-1",
+      session_id: "session-1",
+    });
+    expect(parsed?.messages[0]?.parts).toHaveLength(4);
+    expect(parsed?.messages[1]).toMatchObject({
+      completed_at: null,
+      id: "msg-nullable",
+      reply_to_message_id: null,
+      run_id: null,
+      session_id: "session-1",
+    });
+
+    // 全部消息合法时 has_unparseable_messages 为 false 且保留原始 messages_complete。
+    const allValid = parseSnapshotPayload({
+      event_sequence: 10,
+      events: [],
+      events_complete: true,
+      messages: [
+        {
+          created_at: "2026-11-10T03:00:00Z",
+          id: "msg-valid-only",
+          parts: [{ text: "正常消息", type: "text" }],
+          role: "assistant",
+          run_id: "run-1",
+          sequence: 1,
+          session_id: "session-1",
+          status: "completed",
+          text: "正常消息",
+        },
+      ],
+      messages_complete: true,
+      status: "running",
+    });
+    expect(allValid?.has_unparseable_messages).toBe(false);
+    expect(allValid?.messages_complete).toBe(true);
   });
 
-  it.each([
+  it("parseSnapshotPayload 规范化子任务、待审批与安全技能投影可空字段且无 undefined", () => {
+    const parsed = parseSnapshotPayload({
+      event_sequence: 12,
+      events: [],
+      events_complete: true,
+      messages: [],
+      messages_complete: true,
+      pending_subagent_approvals: [
+        {
+          batch_message_id: "msg-batch-1",
+          call_id: "call-skill-1",
+          model_name: "skill__run_script",
+          ordinal: 1,
+          requested_at: "2026-11-10T03:00:03Z",
+          safe_skill_projection: {
+            call_id: "call-skill-1",
+            can_approve: true,
+            hidden_parameter_count: 1,
+            input_files: [
+              {
+                available: true,
+                file_id: "file-in-1",
+                filename: "raw-data.bin",
+              },
+            ],
+            // 模拟省略 parameter_summary 与 unavailable_reason
+            purpose: "汇总原始数据并生成图表",
+            script_label: "analyze.py",
+            skill_id: "skill-1",
+            skill_name: "数据分析",
+            skill_version_id: "sv-1",
+            skill_version_label: "v1",
+          },
+          sub_run_id: "sub-run-1",
+          subagent_name: "财务分析助手",
+          subagent_slug: "finance-analyst",
+          task_index: 1,
+          task_summary: "核对费用表",
+        },
+        {
+          batch_message_id: "msg-batch-2",
+          call_id: "call-mcp-1",
+          formatted_arguments: [
+            { key: "query", label: "查询词", value: "差旅标准" },
+          ],
+          model_name: "mcp__kb_search",
+          ordinal: 2,
+          requested_at: "2026-11-10T03:00:04Z",
+          sub_run_id: "sub-run-2",
+          subagent_name: "制度顾问",
+          subagent_slug: "policy-advisor",
+          task_index: 2,
+          task_summary: "检索差旅制度",
+        },
+      ],
+      pending_subagent_inputs: [
+        {
+          created_at: "2026-11-10T03:00:05Z",
+          input_request_id: "req-sub-1",
+          question_message_id: "msg-q-1",
+          question_text: "请确认币种",
+          sub_run_id: "sub-run-3",
+          subagent_name: "财务分析助手",
+          subagent_slug: "finance-analyst",
+          task_index: 3,
+          task_summary: "核对汇率",
+        },
+      ],
+      status: "waiting_for_subagents",
+      subagent_tasks: [
+        {
+          created_at: "2026-11-10T03:00:01Z",
+          parent_tool_call_id: "call-parent-1",
+          status: "queued",
+          sub_run_id: "sub-run-1",
+          subagent_name: "财务分析助手",
+          subagent_slug: "finance-analyst",
+          task_index: 1,
+          task_summary: "核对费用表",
+        },
+      ],
+    });
+
+    expect(parsed).not.toBeNull();
+    expect(parsed?.subagent_tasks).toEqual([
+      {
+        created_at: "2026-11-10T03:00:01Z",
+        finished_at: null,
+        first_started_at: null,
+        parent_tool_call_id: "call-parent-1",
+        safe_error_code: null,
+        status: "queued",
+        sub_run_id: "sub-run-1",
+        subagent_name: "财务分析助手",
+        subagent_profile_id: null,
+        subagent_slug: "finance-analyst",
+        task_index: 1,
+        task_summary: "核对费用表",
+      },
+    ]);
+    expect(
+      Object.values(parsed!.subagent_tasks![0]).every(
+        (field) => field !== undefined,
+      ),
+    ).toBe(true);
+
+    expect(parsed?.pending_subagent_inputs).toHaveLength(1);
+    expect(parsed?.pending_subagent_approvals).toHaveLength(2);
+
+    const skillApproval = parsed!.pending_subagent_approvals![0];
+    expect(skillApproval).toEqual({
+      approval_summary: null,
+      batch_message_id: "msg-batch-1",
+      call_id: "call-skill-1",
+      display_name: null,
+      formatted_arguments: [],
+      hidden_argument_count: 0,
+      model_name: "skill__run_script",
+      ordinal: 1,
+      requested_at: "2026-11-10T03:00:03Z",
+      safe_sandbox_projection: null,
+      safe_skill_projection: {
+        call_id: "call-skill-1",
+        can_approve: true,
+        hidden_parameter_count: 1,
+        input_files: [
+          {
+            available: true,
+            file_id: "file-in-1",
+            filename: "raw-data.bin",
+            mime_type: null,
+            size_bytes: null,
+          },
+        ],
+        parameter_summary: [],
+        purpose: "汇总原始数据并生成图表",
+        script_label: "analyze.py",
+        skill_id: "skill-1",
+        skill_name: "数据分析",
+        skill_version_id: "sv-1",
+        skill_version_label: "v1",
+        unavailable_reason: null,
+      },
+      sub_run_id: "sub-run-1",
+      subagent_name: "财务分析助手",
+      subagent_slug: "finance-analyst",
+      task_index: 1,
+      task_summary: "核对费用表",
+      tool_kind: null,
+    });
+    expect(
+      Object.values(skillApproval).every((field) => field !== undefined),
+    ).toBe(true);
+    expect(
+      Object.values(skillApproval.safe_skill_projection!).every(
+        (field) => field !== undefined,
+      ),
+    ).toBe(true);
+    expect(
+      Object.values(skillApproval.safe_skill_projection!.input_files[0]).every(
+        (field) => field !== undefined,
+      ),
+    ).toBe(true);
+
+    const mcpApproval = parsed!.pending_subagent_approvals![1];
+    expect(mcpApproval).toEqual({
+      approval_summary: null,
+      batch_message_id: "msg-batch-2",
+      call_id: "call-mcp-1",
+      display_name: null,
+      formatted_arguments: [
+        { key: "query", label: "查询词", value: "差旅标准" },
+      ],
+      hidden_argument_count: 0,
+      model_name: "mcp__kb_search",
+      ordinal: 2,
+      requested_at: "2026-11-10T03:00:04Z",
+      safe_sandbox_projection: null,
+      safe_skill_projection: null,
+      sub_run_id: "sub-run-2",
+      subagent_name: "制度顾问",
+      subagent_slug: "policy-advisor",
+      task_index: 2,
+      task_summary: "检索差旅制度",
+      tool_kind: null,
+    });
+    expect(
+      Object.values(mcpApproval).every((field) => field !== undefined),
+    ).toBe(true);
+
+    // 显式携带 hidden_argument_count 时精确保留数值
+    const withHiddenCount = parseSnapshotPayload({
+      event_sequence: 5,
+      events: [],
+      messages: [],
+      pending_subagent_approvals: [
+        {
+          batch_message_id: "msg-batch-3",
+          call_id: "call-mcp-2",
+          hidden_argument_count: 4,
+          model_name: "mcp__erp_create",
+          ordinal: 1,
+          requested_at: "2026-11-10T03:00:05Z",
+          sub_run_id: "sub-run-3",
+          subagent_name: "ERP 助手",
+          subagent_slug: "erp-helper",
+        },
+      ],
+      status: "waiting_for_subagents",
+    });
+    expect(
+      withHiddenCount?.pending_subagent_approvals?.[0]?.hidden_argument_count,
+    ).toBe(4);
+  });
+
+  it("completed 自包含快照支持按 assistant_message_id 或同 Run 完成助手消息直接收敛（含 file_ref）", () => {
+    const byId = resolveSelfContainedTerminalSnapshot(
+      {
+        ...snapshot("completed"),
+        assistant_message_id: "msg-final",
+        messages: [
+          {
+            completed_at: "2026-11-10T03:00:05Z",
+            created_at: "2026-11-10T03:00:02Z",
+            id: "msg-final",
+            parts: [
+              { text: "完整最终回答", type: "text" },
+              {
+                file_id: "file-9",
+                filename: "report.pdf",
+                mime_type: "application/pdf",
+                size_bytes: 1024,
+                type: "file_ref",
+              },
+            ],
+            reply_to_message_id: "msg-trigger",
+            role: "assistant",
+            run_id: "run-1",
+            sequence: 2,
+            session_id: "session-1",
+            status: "completed",
+            text: "完整最终回答",
+          },
+        ],
+      },
+      "run-1",
+      "msg-trigger",
+    );
+    expect(byId?.targetMessage.id).toBe("msg-final");
+    expect(byId?.targetMessage.parts).toHaveLength(2);
+    expect(byId?.targetMessage.parts[1]).toMatchObject({
+      file_id: "file-9",
+      type: "file_ref",
+    });
+
+    // 未携带 assistant_message_id 时，同 Run 的已完成助手消息仍可直接收敛。
+    const byRoleAndRun = resolveSelfContainedTerminalSnapshot(
+      {
+        ...snapshot("completed"),
+        assistant_message_id: null,
+        messages: [
+          {
+            completed_at: null,
+            created_at: "2026-11-10T03:00:02Z",
+            id: "msg-final-no-id",
+            parts: [{ text: "按角色与 run_id 命中", type: "text" }],
+            reply_to_message_id: null,
+            role: "assistant",
+            run_id: "run-1",
+            sequence: 2,
+            session_id: "session-1",
+            status: "completed",
+            text: "按角色与 run_id 命中",
+          },
+        ],
+      },
+      "run-1",
+    );
+    expect(byRoleAndRun?.targetMessage.id).toBe("msg-final-no-id");
+
+    // 显式指定目标 ID 但快照仅包含旧交付消息（目标被 >512KB 裁剪）或未携带本 Run 终态消息时，返回 null 走单次兜底。
+    expect(
+      resolveSelfContainedTerminalSnapshot(
+        {
+          ...snapshot("completed"),
+          assistant_message_id: "msg-trimmed-out",
+          messages: [
+            {
+              completed_at: null,
+              created_at: "2026-11-10T03:00:01Z",
+              id: "msg-earlier-delivery",
+              parts: [{ text: "旧交付", type: "text" }],
+              reply_to_message_id: null,
+              role: "assistant",
+              run_id: "run-1",
+              sequence: 1,
+              session_id: "session-1",
+              status: "completed",
+              text: "旧交付",
+            },
+          ],
+          messages_complete: false,
+        },
+        "run-1",
+      ),
+    ).toBeNull();
+    expect(
+      resolveSelfContainedTerminalSnapshot(
+        snapshot("completed", "未带 run_id 与 assistant_message_id 的旧消息"),
+        "run-1",
+      ),
+    ).toBeNull();
+
+    // 终态快照含无法解析的消息（has_unparseable_messages=true）时必须返回 null，
+    // 即使快照内存在早先澄清助手消息或已匹配的 assistant_message_id，也不得内联收敛以免漏消息。
+    expect(
+      resolveSelfContainedTerminalSnapshot(
+        {
+          ...snapshot("completed"),
+          assistant_message_id: "msg-final",
+          has_unparseable_messages: true,
+          messages: [
+            {
+              completed_at: null,
+              created_at: "2026-11-10T03:00:02Z",
+              id: "msg-final",
+              parts: [{ text: "完整最终回答", type: "text" }],
+              reply_to_message_id: null,
+              role: "assistant",
+              run_id: "run-1",
+              sequence: 2,
+              session_id: "session-1",
+              status: "completed",
+              text: "完整最终回答",
+            },
+          ],
+          messages_complete: false,
+        },
+        "run-1",
+      ),
+    ).toBeNull();
+  });
+
+  it("failed 自包含快照仅在安全停止报告身份匹配时直接收敛", () => {
+    const resolved = resolveSelfContainedTerminalSnapshot(
+      {
+        ...snapshot("failed", "", "msg-report"),
+        messages: [
+          {
+            completed_at: "2026-11-10T03:00:05Z",
+            created_at: "2026-11-10T03:00:04Z",
+            id: "msg-report",
+            parts: [{ text: "安全停止说明报告", type: "text" }],
+            reply_to_message_id: "msg-trigger",
+            role: "assistant",
+            run_id: "run-1",
+            sequence: 4,
+            session_id: "session-1",
+            status: "completed",
+            text: "安全停止说明报告",
+          },
+        ],
+      },
+      "run-1",
+      "msg-trigger",
+    );
+    expect(resolved?.targetMessage.id).toBe("msg-report");
+
+    // 无 report_message_id 的普通失败不得收敛清理未完成文本。
+    expect(
+      resolveSelfContainedTerminalSnapshot(
+        {
+          ...snapshot("failed", "", null),
+          messages: [
+            {
+              completed_at: null,
+              created_at: "2026-11-10T03:00:04Z",
+              id: "msg-delivery",
+              parts: [{ text: "中途交付", type: "text" }],
+              reply_to_message_id: null,
+              role: "assistant",
+              run_id: "run-1",
+              sequence: 4,
+              session_id: "session-1",
+              status: "completed",
+              text: "中途交付",
+            },
+          ],
+        },
+        "run-1",
+      ),
+    ).toBeNull();
+
+    // 报告归属错误 Run 或触发消息不匹配时拒绝内联收敛。
+    expect(
+      resolveSelfContainedTerminalSnapshot(
+        {
+          ...snapshot("failed", "", "msg-report"),
+          messages: [
+            {
+              completed_at: null,
+              created_at: "2026-11-10T03:00:04Z",
+              id: "msg-report",
+              parts: [{ text: "冒充报告", type: "text" }],
+              reply_to_message_id: "msg-other-trigger",
+              role: "assistant",
+              run_id: "run-1",
+              sequence: 4,
+              session_id: "session-1",
+              status: "completed",
+              text: "冒充报告",
+            },
+          ],
+        },
+        "run-1",
+        "msg-trigger",
+      ),
+    ).toBeNull();
+  });
+});
+
+describe("单次有界终态兜底与报告身份校验", () => {
+  it("fetchTerminalMessagesFallback 仅发起 1 次 GET /messages?limit=20，即使存在 next_before_sequence 也不再翻页", async () => {
+    const unrelated = makeMessage({
+      id: "msg-other",
+      role: "assistant",
+      run_id: "run-other",
+      sequence: 20,
+      session_id: "session-1",
+    });
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(getRequestUrl(input), "http://localhost");
+      if (url.pathname.endsWith("/events")) {
+        throw new Error("终态兜底严禁请求 /events");
+      }
+      if (url.searchParams.has("before_sequence")) {
+        throw new Error("终态兜底严禁多页 while(true) 翻页");
+      }
+      return jsonResponse({
+        items: [unrelated],
+        next_before_sequence: 19,
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await fetchTerminalMessagesFallback("session-1", {
+      assistantMessageId: "msg-missing-far-back",
+      runId: "run-1",
+      status: "completed",
+    });
+
+    expect(result.targetFound).toBe(false);
+    expect(result.page.items).toEqual([unrelated]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const requestUrl = new URL(
+      getRequestUrl(fetchMock.mock.calls[0][0]),
+      "http://localhost",
+    );
+    expect(requestUrl.pathname).toBe("/api/v1/sessions/session-1/messages");
+    expect(requestUrl.searchParams.get("limit")).toBe("20");
+    expect(requestUrl.searchParams.get("before_sequence")).toBeNull();
+  });
+
+  it.each<[string, Partial<ConversationMessage>]>([
     ["非 assistant", { role: "user" }],
     ["错误 Run", { run_id: "run-other" }],
     ["未完成", { status: "streaming" }],
     ["触发关联错误", { reply_to_message_id: "msg-other-trigger" }],
     ["早于触发消息", { sequence: 4 }],
-  ])("拒绝%s的报告身份", async (_label, reportOverride) => {
+  ])("hasTerminalTargetMessage 拒绝%s的失败报告身份", (_label, reportOverride) => {
     const trigger = makeMessage({
       id: "msg-trigger",
       role: "user",
-      run_id: null,
+      run_id: "run-1",
       sequence: 5,
       session_id: "session-1",
     });
@@ -367,66 +955,168 @@ describe("失败报告精确对账", () => {
       }),
       ...reportOverride,
     };
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () =>
-        jsonResponse({
-          items: [report, trigger],
-          next_before_sequence: null,
-        }),
-      ),
-    );
 
-    await expect(
-      reconcileFailedRun(
-        "session-1",
-        "run-1",
-        trigger.id,
-        report.id,
-      ),
-    ).resolves.toEqual({
-      kind: "not_found",
-      reason: "report_message",
-    });
-  });
-
-  it("普通 failed 没有报告事件时不猜测 latest assistant", async () => {
-    const fetchMock = vi.fn(
-      async (_input: RequestInfo | URL) =>
-        jsonResponse({
-          items: [event("failed", 2, { safe_error_code: "ordinary_failure" })],
-          next_after_sequence: null,
-        }),
-    );
-    vi.stubGlobal("fetch", fetchMock);
-
-    await expect(
-      reconcileFailedRun("session-1", "run-1", "msg-trigger", null),
-    ).resolves.toEqual({
-      kind: "not_found",
-      reason: "failed_event",
-    });
     expect(
-      fetchMock.mock.calls.every(([input]) =>
-        new URL(getRequestUrl(input), "http://localhost").pathname.endsWith(
-          "/events",
-        ),
-      ),
-    ).toBe(true);
+      hasTerminalTargetMessage([report, trigger], {
+        reportMessageId: report.id,
+        runId: "run-1",
+        status: "failed",
+        triggerMessageId: trigger.id,
+      }),
+    ).toBe(false);
   });
 });
 
-describe("原生 EventSource Run hook", () => {
-  it("失败快照解析并保留权威报告 ID", () => {
+describe("fetch + eventsource-parser Run SSE hook", () => {
+  it("按轮次批量接收思考增量，在执行代次切换后丢弃过期片段", async () => {
+    const sseFetch = createFakeSseFetch();
+    const onReasoningChanged = vi.fn();
     const { result } = renderHook(() =>
       useRunStream({
-        eventSourceFactory: fakeEventSourceFactory,
+        fetch: sseFetch,
+        onReasoningChanged,
         runId: "run-1",
         sessionId: "session-1",
         status: "running",
       }),
     );
-    const source = FakeEventSource.instances.at(-1);
+    await waitFor(() => expect(result.current.state.connection).toBe("open"));
+    const source = FakeSseStream.instances.at(-1)!;
+    const emit = (execution_epoch: number, round_no: number, text: string) =>
+      source.emit("reasoning_delta", {
+        execution_epoch,
+        payload: { round_no, text },
+        run_id: "run-1",
+      });
+
+    act(() => {
+      emit(1, 1, "先");
+      emit(1, 1, "分析");
+      emit(1, 2, "后查证");
+    });
+    await waitFor(() => expect(result.current.reasoning).toEqual([
+      { round_no: 1, text: "先分析" },
+      { round_no: 2, text: "后查证" },
+    ]));
+    expect(result.current.state.transientText).toBe("");
+
+    act(() => {
+      emit(2, 3, "恢复后的轮次");
+      emit(1, 2, "迟到的增量");
+      source.emit("run_event", {
+        payload: { event: {
+          created_at: "2026-01-01T00:00:00Z",
+          id: "event-1",
+          payload: { round_no: 3 },
+          run_id: "run-1",
+          sequence: 1,
+          type: "run_reasoning_round_saved",
+        } },
+      });
+    });
+    await waitFor(() => {
+      expect(onReasoningChanged).toHaveBeenCalledWith("run-1");
+      expect(result.current.reasoning).toEqual([{ round_no: 3, text: "恢复后的轮次" }]);
+    });
+  });
+
+  it("终态 run_event 先到达时保持连接等待下一帧终态 snapshot；若随后直接 EOF 则安静关流不报错不重连", async () => {
+    // 场景 1：分包先收 run_event(completed)，保持连接直到收到终态 snapshot 才关闭。
+    const sseFetch = createFakeSseFetch();
+    const { result, unmount } = renderHook(() =>
+      useRunStream({
+        fetch: sseFetch,
+        runId: "run-1",
+        sessionId: "session-1",
+        status: "running",
+      }),
+    );
+    await waitFor(() => {
+      expect(result.current.state.connection).toBe("open");
+    });
+    const source1 = FakeSseStream.instances.at(-1)!;
+
+    act(() => {
+      source1.emit("run_event", {
+        payload: {
+          event: event("completed", 3, { assistant_message_id: "msg-final" }),
+        },
+      });
+    });
+    await flushStreamTasks();
+    expect(result.current.state.status).toBe("completed");
+    expect(result.current.state.terminalSnapshotReceived).toBe(false);
+    expect(result.current.state.connection).toBe("open");
+    expect(source1.closed).toBe(false);
+
+    act(() => {
+      source1.emit("snapshot", {
+        payload: {
+          ...snapshot("completed", "最终答案"),
+          assistant_message_id: "msg-final",
+        },
+      });
+    });
+    await waitFor(() => {
+      expect(result.current.state.terminalSnapshotReceived).toBe(true);
+    });
+    expect(result.current.state.connection).toBe("closed");
+    expect(source1.closed).toBe(true);
+    expect(FakeSseStream.instances).toHaveLength(1);
+    unmount();
+
+    // 场景 2：分包收到 run_event(completed) 后服务端直接 EOF（无 snapshot），安静关流且不报错不重连。
+    FakeSseStream.instances = [];
+    const eofFetch = createFakeSseFetch();
+    const hook2 = renderHook(() =>
+      useRunStream({
+        fetch: eofFetch,
+        runId: "run-2",
+        sessionId: "session-1",
+        status: "running",
+      }),
+    );
+    await waitFor(() => {
+      expect(hook2.result.current.state.connection).toBe("open");
+    });
+    const source2 = FakeSseStream.instances.at(-1)!;
+
+    act(() => {
+      source2.emit("run_event", {
+        payload: {
+          event: {
+            ...event("completed", 4, { assistant_message_id: "msg-eof" }),
+            run_id: "run-2",
+          },
+        },
+      });
+    });
+    await flushStreamTasks();
+    expect(source2.closed).toBe(false);
+
+    act(() => {
+      source2.end();
+    });
+    await waitFor(() => {
+      expect(hook2.result.current.state.connection).toBe("closed");
+    });
+    expect(hook2.result.current.state.notice).toBeNull();
+    expect(FakeSseStream.instances).toHaveLength(1);
+    hook2.unmount();
+  });
+
+  it("失败快照解析并保留权威报告 ID 且立即关闭流", async () => {
+    const sseFetch = createFakeSseFetch();
+    const { result } = renderHook(() =>
+      useRunStream({
+        fetch: sseFetch,
+        runId: "run-1",
+        sessionId: "session-1",
+        status: "running",
+      }),
+    );
+    await flushStreamTasks();
+    const source = FakeSseStream.instances.at(-1);
 
     act(() => {
       source?.emit("snapshot", {
@@ -434,52 +1124,59 @@ describe("原生 EventSource Run hook", () => {
       });
     });
 
-    expect(result.current.state.status).toBe("failed");
-    expect(result.current.state.reportMessageId).toBe(
-      "msg-report-snapshot",
-    );
+    await waitFor(() => {
+      expect(result.current.state.status).toBe("failed");
+    });
+    expect(result.current.state.reportMessageId).toBe("msg-report-snapshot");
     expect(source?.closed).toBe(true);
   });
 
-  it("running 时收到中断会主动换新连接，由新快照校正文本并阻止终态重连", async () => {
+  it("running 时收到中断会主动换新连接（无旧 Last-Event-ID），由新快照校正文本并阻止终态重连", async () => {
+    const sseFetch = createFakeSseFetch();
     const { result } = renderHook(() =>
       useRunStream({
-        eventSourceFactory: fakeEventSourceFactory,
+        fetch: sseFetch,
         runId: "run-1",
         sessionId: "session-1",
         status: "running",
       }),
     );
-    const firstSource = FakeEventSource.instances.at(-1);
+    await flushStreamTasks();
+    const firstSource = FakeSseStream.instances.at(-1);
     expect(firstSource?.url).toBe(
       "/api/v1/sessions/session-1/runs/run-1/stream",
     );
 
     act(() => {
-      firstSource?.emitOpen();
-      firstSource?.emit("snapshot", {
-        payload: snapshot("running", "初始权威回答"),
-      });
-      firstSource?.emit("text_delta", {
-        payload: { round: 0, text: "临时" },
-      });
+      firstSource?.emit(
+        "snapshot",
+        { payload: snapshot("running", "初始权威回答") },
+        "10",
+      );
+      firstSource?.emit("text_delta", { payload: { round: 0, text: "临时" } }, "11");
     });
-    expect(result.current.state.transientText).toBe("临时");
+    await waitFor(() => {
+      expect(result.current.state.transientText).toBe("临时");
+    });
 
     act(() => {
       firstSource?.emit("stream_interrupted", {
         payload: { reason: "stream_gap" },
       });
     });
+    await waitFor(() => {
+      expect(FakeSseStream.instances).toHaveLength(2);
+    });
     expect(result.current.state.transientText).toBe("临时");
     expect(result.current.state.notice).toContain("重新同步");
-    await waitFor(() => {
-      expect(FakeEventSource.instances).toHaveLength(2);
-    });
     expect(firstSource?.closed).toBe(true);
-    const replacement = FakeEventSource.instances.at(-1);
+    const replacement = FakeSseStream.instances.at(-1);
     expect(replacement).not.toBe(firstSource);
     expect(replacement?.url).toBe(firstSource?.url);
+    // 换线重连必须是全新连接，不携带旧 Last-Event-ID 以请求服务端重新推送权威 snapshot。
+    expect(
+      new Headers(replacement?.init?.headers).get("Last-Event-ID"),
+    ).toBeNull();
 
     act(() => {
       // 中断后的旧连接事件必须忽略，不能污染新连接等待快照的文本。
@@ -490,8 +1187,10 @@ describe("原生 EventSource Run hook", () => {
         payload: snapshot("running", "权威回答"),
       });
     });
+    await waitFor(() => {
+      expect(result.current.state.messages[0]?.text).toBe("权威回答");
+    });
     expect(result.current.state.transientText).toBe("");
-    expect(result.current.state.messages[0].text).toBe("权威回答");
     expect(result.current.state.notice).toBeNull();
     expect(result.current.state.connection).toBe("open");
     expect(replacement?.closed).toBe(false);
@@ -504,22 +1203,26 @@ describe("原生 EventSource Run hook", () => {
         payload: { reason: "stream_gap" },
       });
     });
+    await waitFor(() => {
+      expect(result.current.state.connection).toBe("closed");
+    });
     expect(replacement?.closed).toBe(true);
-    expect(FakeEventSource.instances).toHaveLength(2);
-    expect(result.current.state.connection).toBe("closed");
+    expect(FakeSseStream.instances).toHaveLength(2);
     expect(result.current.state.notice).toBeNull();
   });
 
-  it("新连接首个快照前收到中断不会再次换线，避免重连风暴", () => {
+  it("新连接首个快照前收到中断不会再次换线，避免重连风暴", async () => {
+    const sseFetch = createFakeSseFetch();
     const { result } = renderHook(() =>
       useRunStream({
-        eventSourceFactory: fakeEventSourceFactory,
+        fetch: sseFetch,
         runId: "run-1",
         sessionId: "session-1",
         status: "running",
       }),
     );
-    const source = FakeEventSource.instances.at(-1);
+    await flushStreamTasks();
+    const source = FakeSseStream.instances.at(-1);
 
     act(() => {
       source?.emit("stream_interrupted", {
@@ -530,24 +1233,29 @@ describe("原生 EventSource Run hook", () => {
       });
     });
 
-    expect(FakeEventSource.instances).toHaveLength(1);
+    await waitFor(() => {
+      expect(result.current.state.notice).toContain("重新同步");
+    });
+    expect(FakeSseStream.instances).toHaveLength(1);
     expect(source?.closed).toBe(false);
-    expect(result.current.state.notice).toContain("重新同步");
 
     act(() => {
       source?.emit("snapshot", {
         payload: snapshot("running", "重连后的权威回答"),
       });
     });
+    await waitFor(() => {
+      expect(result.current.state.messages[0]?.text).toBe("重连后的权威回答");
+    });
     expect(result.current.state.notice).toBeNull();
-    expect(result.current.state.messages[0].text).toBe("重连后的权威回答");
   });
 
-  it("快照等待态关闭后不重连，重新 queued 会重连；终态和卸载不再重连", () => {
+  it("快照等待态关闭后不重连，重新 queued 会重连；终态和卸载不再重连", async () => {
+    const sseFetch = createFakeSseFetch();
     const { rerender, unmount } = renderHook(
       ({ status }) =>
         useRunStream({
-          eventSourceFactory: fakeEventSourceFactory,
+          fetch: sseFetch,
           runId: "run-1",
           sessionId: "session-1",
           status,
@@ -558,51 +1266,71 @@ describe("原生 EventSource Run hook", () => {
         },
       },
     );
-    const first = FakeEventSource.instances.at(-1);
+    await flushStreamTasks();
+    const first = FakeSseStream.instances.at(-1);
     act(() => {
       first?.emit("snapshot", {
         payload: snapshot("waiting_for_input"),
       });
     });
-    expect(first?.closed).toBe(true);
+    await waitFor(() => {
+      expect(first?.closed).toBe(true);
+    });
 
     rerender({ status: "waiting_for_input" });
-    expect(FakeEventSource.instances).toHaveLength(1);
+    await flushStreamTasks();
+    expect(FakeSseStream.instances).toHaveLength(1);
 
     rerender({ status: "queued" });
-    expect(FakeEventSource.instances).toHaveLength(2);
-    const second = FakeEventSource.instances.at(-1);
+    await waitFor(() => {
+      expect(FakeSseStream.instances).toHaveLength(2);
+    });
+    const second = FakeSseStream.instances.at(-1);
 
     rerender({ status: "completed" });
-    expect(second?.closed).toBe(true);
-    expect(FakeEventSource.instances).toHaveLength(2);
+    await waitFor(() => {
+      expect(second?.closed).toBe(true);
+    });
+    expect(FakeSseStream.instances).toHaveLength(2);
 
     unmount();
     expect(second?.closed).toBe(true);
   });
 
-  it("heartbeat 只保活，run_event 触发对账", () => {
+  it("heartbeat 写入 ref 保活且不触发重渲染，run_event 携带事件类型触发对账", async () => {
+    const sseFetch = createFakeSseFetch();
     const onReconcile = vi.fn();
-    const { result } = renderHook(() =>
-      useRunStream({
-        eventSourceFactory: fakeEventSourceFactory,
+    let renderCount = 0;
+    const { result } = renderHook(() => {
+      renderCount += 1;
+      return useRunStream({
+        fetch: sseFetch,
         onReconcile,
         runId: "run-1",
         sessionId: "session-1",
         status: "queued",
-      }),
-    );
-    const source = FakeEventSource.instances.at(-1);
+      });
+    });
+    await waitFor(() => {
+      expect(result.current.state.connection).toBe("open");
+    });
+    const source = FakeSseStream.instances.at(-1);
+    const rendersBeforeHeartbeat = renderCount;
 
     act(() => {
       source?.emit("heartbeat", {
         payload: { at: "2026-11-10T03:01:00Z" },
       });
+      source?.emit("heartbeat", {
+        payload: { at: "2026-11-10T03:01:15Z" },
+      });
     });
+    await flushStreamTasks();
     expect(result.current.state.status).toBe("queued");
-    expect(result.current.state.lastHeartbeatAt).toBe(
-      "2026-11-10T03:01:00Z",
+    expect(result.current.lastHeartbeatAtRef.current).toBe(
+      "2026-11-10T03:01:15Z",
     );
+    expect(renderCount).toBe(rendersBeforeHeartbeat);
     expect(onReconcile).not.toHaveBeenCalled();
 
     act(() => {
@@ -610,37 +1338,252 @@ describe("原生 EventSource Run hook", () => {
         payload: { event: event("started", 1) },
       });
     });
-    expect(result.current.state.status).toBe("running");
+    await waitFor(() => {
+      expect(result.current.state.status).toBe("running");
+    });
     expect(onReconcile).toHaveBeenCalledTimes(1);
+    expect(onReconcile).toHaveBeenLastCalledWith({ eventType: "started" });
   });
 
-  it("EventSource error 显示断线提示但保留当前文本", () => {
-    const { result } = renderHook(() =>
-      useRunStream({
-        eventSourceFactory: fakeEventSourceFactory,
-        runId: "run-1",
-        sessionId: "session-1",
-        status: "running",
-      }),
-    );
-    const source = FakeEventSource.instances.at(-1);
-
-    act(() => {
-      source?.emit("text_delta", {
-        payload: { text: "断线前文本" },
+  it("同一帧内连续多个 text_delta 合并为 1 次 state 更新，切 Run 与卸载时取消挂起帧", async () => {
+    const queuedFrames = new Map<number, FrameRequestCallback>();
+    let nextFrameId = 1;
+    const rafSpy = vi
+      .spyOn(window, "requestAnimationFrame")
+      .mockImplementation((callback: FrameRequestCallback) => {
+        const id = nextFrameId;
+        nextFrameId += 1;
+        queuedFrames.set(id, callback);
+        return id;
       });
-      source?.emitError();
+    const cancelRafSpy = vi
+      .spyOn(window, "cancelAnimationFrame")
+      .mockImplementation((id: number) => {
+        queuedFrames.delete(id);
+      });
+
+    try {
+      const sseFetch = createFakeSseFetch();
+      let renderCount = 0;
+      const { rerender, result, unmount } = renderHook(
+        ({ runId }) => {
+          renderCount += 1;
+          return useRunStream({
+            fetch: sseFetch,
+            runId,
+            sessionId: "session-1",
+            status: "running",
+          });
+        },
+        { initialProps: { runId: "run-1" } },
+      );
+      await waitFor(() => {
+        expect(result.current.state.connection).toBe("open");
+      });
+      const firstSource = FakeSseStream.instances.at(-1);
+      const rendersBeforeBurst = renderCount;
+
+      // 同一帧内收到 4 段增量：仅预约 1 个 rAF，且尚未触发重渲染。
+      act(() => {
+        firstSource?.emit("text_delta", { payload: { text: "第" } });
+        firstSource?.emit("text_delta", { payload: { text: "一" } });
+        firstSource?.emit("text_delta", { payload: { text: "帧" } });
+        firstSource?.emit("text_delta", { payload: { text: "合并" } });
+      });
+      await flushStreamTasks();
+      expect(rafSpy).toHaveBeenCalledTimes(1);
+      expect(renderCount).toBe(rendersBeforeBurst);
+      expect(result.current.state.transientText).toBe("");
+
+      // 帧回调触发后，一次性合并为 1 次 React 更新并完整拼接文本。
+      act(() => {
+        const entries = Array.from(queuedFrames.entries());
+        queuedFrames.clear();
+        entries.forEach(([, cb]) => cb(16));
+      });
+      expect(renderCount).toBe(rendersBeforeBurst + 1);
+      expect(result.current.state.transientText).toBe("第一帧合并");
+
+      // 切 Run 前有未刷新的缓冲：必须丢弃并取消挂起帧，不能串染到 run-2。
+      act(() => {
+        firstSource?.emit("text_delta", { payload: { text: "旧Run未刷片段" } });
+      });
+      await flushStreamTasks();
+      expect(queuedFrames.size).toBe(1);
+      rerender({ runId: "run-2" });
+      await flushStreamTasks();
+      expect(cancelRafSpy).toHaveBeenCalled();
+      expect(queuedFrames.size).toBe(0);
+      expect(result.current.state.runId).toBe("run-2");
+      expect(result.current.state.transientText).toBe("");
+      expect(firstSource?.closed).toBe(true);
+
+      // 卸载前有挂起帧：卸载必须取消挂起帧，不遗留泄漏回调。
+      const secondSource = FakeSseStream.instances.at(-1);
+      act(() => {
+        secondSource?.emit("text_delta", { payload: { text: "卸载前未刷片段" } });
+      });
+      await flushStreamTasks();
+      expect(queuedFrames.size).toBe(1);
+      unmount();
+      expect(queuedFrames.size).toBe(0);
+      expect(secondSource?.closed).toBe(true);
+    } finally {
+      rafSpy.mockRestore();
+      cancelRafSpy.mockRestore();
+    }
+  });
+
+  it("text_delta 紧跟 snapshot 或 run_event 时先同步 flush 缓冲并取消挂起帧", async () => {
+    const queuedFrames = new Map<number, FrameRequestCallback>();
+    let nextFrameId = 1;
+    const rafSpy = vi
+      .spyOn(window, "requestAnimationFrame")
+      .mockImplementation((callback: FrameRequestCallback) => {
+        const id = nextFrameId;
+        nextFrameId += 1;
+        queuedFrames.set(id, callback);
+        return id;
+      });
+    const cancelRafSpy = vi
+      .spyOn(window, "cancelAnimationFrame")
+      .mockImplementation((id: number) => {
+        queuedFrames.delete(id);
+      });
+
+    try {
+      const sseFetch = createFakeSseFetch();
+      const { result } = renderHook(() =>
+        useRunStream({
+          fetch: sseFetch,
+          runId: "run-1",
+          sessionId: "session-1",
+          status: "running",
+        }),
+      );
+      await waitFor(() => {
+        expect(result.current.state.connection).toBe("open");
+      });
+      const source = FakeSseStream.instances.at(-1);
+
+      // 1. text_delta 后紧跟非终态权威 snapshot：取消挂起帧并被 snapshot 清空，不能迟到回写。
+      act(() => {
+        source?.emit("text_delta", { payload: { text: "将被快照覆盖的临时文本" } });
+        source?.emit("snapshot", {
+          payload: snapshot("running", "权威快照正文"),
+        });
+      });
+      await waitFor(() => {
+        expect(result.current.state.messages[0]?.text).toBe("权威快照正文");
+      });
+      expect(cancelRafSpy).toHaveBeenCalled();
+      expect(queuedFrames.size).toBe(0);
+      expect(result.current.state.transientText).toBe("");
+
+      // 2. text_delta 后紧跟 run_event：先同步刷入缓冲文本，再处理事件。
+      act(() => {
+        source?.emit("text_delta", { payload: { text: "事件前缓冲A" } });
+        source?.emit("text_delta", { payload: { text: "+B" } });
+        source?.emit("run_event", {
+          payload: { event: event("tool_call_started", 2) },
+        });
+      });
+      await waitFor(() => {
+        expect(result.current.state.events.map((item) => item.type)).toEqual([
+          "tool_call_started",
+        ]);
+      });
+      expect(queuedFrames.size).toBe(0);
+      expect(result.current.state.transientText).toBe("事件前缓冲A+B");
+
+      // 3. text_delta 后紧跟终态 snapshot：先同步 flush 最后一帧文本，由终态 snapshot 完整保留。
+      act(() => {
+        source?.emit("text_delta", { payload: { text: "+终态前尾帧" } });
+        source?.emit("snapshot", {
+          payload: snapshot("completed", "旧交付消息"),
+        });
+      });
+      await waitFor(() => {
+        expect(result.current.state.status).toBe("completed");
+      });
+      expect(queuedFrames.size).toBe(0);
+      expect(result.current.state.connection).toBe("closed");
+      expect(result.current.state.transientText).toBe("事件前缓冲A+B+终态前尾帧");
+    } finally {
+      rafSpy.mockRestore();
+      cancelRafSpy.mockRestore();
+    }
+  });
+
+  it("无 requestAnimationFrame 环境兜底通过定时合批 flush text_delta", async () => {
+    vi.useFakeTimers();
+    const originalRaf = window.requestAnimationFrame;
+    const originalCancelRaf = window.cancelAnimationFrame;
+    Object.defineProperty(window, "requestAnimationFrame", {
+      configurable: true,
+      value: undefined,
+      writable: true,
+    });
+    Object.defineProperty(window, "cancelAnimationFrame", {
+      configurable: true,
+      value: undefined,
+      writable: true,
     });
 
-    expect(result.current.state.transientText).toBe("断线前文本");
-    expect(result.current.state.connection).toBe("error");
-    expect(result.current.state.notice).toContain("实时连接中断");
+    try {
+      const sseFetch = createFakeSseFetch();
+      const { result } = renderHook(() =>
+        useRunStream({
+          fetch: sseFetch,
+          runId: "run-1",
+          sessionId: "session-1",
+          status: "running",
+        }),
+      );
+      await flushStreamTasks();
+      const source = FakeSseStream.instances.at(-1);
+
+      act(() => {
+        source?.emit("text_delta", { payload: { text: "兜底" } });
+        source?.emit("text_delta", { payload: { text: "定时合批" } });
+      });
+      await flushStreamTasks();
+      expect(result.current.state.transientText).toBe("");
+
+      act(() => {
+        vi.advanceTimersByTime(16);
+      });
+      expect(result.current.state.transientText).toBe("兜底定时合批");
+    } finally {
+      Object.defineProperty(window, "requestAnimationFrame", {
+        configurable: true,
+        value: originalRaf,
+        writable: true,
+      });
+      Object.defineProperty(window, "cancelAnimationFrame", {
+        configurable: true,
+        value: originalCancelRaf,
+        writable: true,
+      });
+      vi.useRealTimers();
+    }
   });
 
-  it("EventSource error 后探测 /auth/me 返回 401 时派发未认证事件并立刻关闭连接", async () => {
+  it("SSE 握手或重连直接返回 401 时立即发布未认证事件、保留当前文本、永久停流且不轮询 /auth/me", async () => {
+    vi.useFakeTimers();
+    let attempt = 0;
     const fetchMock = vi.fn(
-      async (_input: RequestInfo | URL, _init?: RequestInit) =>
-        jsonResponse({ detail: "authentication_required" }, 401),
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = getRequestUrl(input);
+        if (url.includes("/auth/me")) {
+          throw new Error("升级 fetch SSE 后禁止再轮询 /auth/me");
+        }
+        attempt += 1;
+        if (attempt === 1) {
+          return createSseStreamResponse(url, init);
+        }
+        return jsonResponse({ detail: "not_authenticated" }, 401);
+      },
     );
     vi.stubGlobal("fetch", fetchMock);
     const unauthorizedListener = vi.fn();
@@ -649,323 +1592,130 @@ describe("原生 EventSource Run hook", () => {
     try {
       const { result } = renderHook(() =>
         useRunStream({
-          eventSourceFactory: fakeEventSourceFactory,
           runId: "run-1",
           sessionId: "session-1",
           status: "running",
         }),
       );
-      const source = FakeEventSource.instances.at(-1);
+      await flushStreamTasks();
+      const firstStream = FakeSseStream.instances[0];
+      expect(firstStream).toBeDefined();
 
+      // 先接收流式文本，随后服务端断流并在退避重连时直接返回 HTTP 401。
       act(() => {
-        source?.emit("text_delta", {
-          payload: { text: "会话过期前文本" },
-        });
-        source?.emitError();
+        firstStream.emit("text_delta", { payload: { text: "会话过期前文本" } });
+        firstStream.end();
       });
+      await flushStreamTasks();
+      expect(result.current.state.transientText).toBe("会话过期前文本");
+      expect(result.current.state.connection).toBe("error");
+      expect(unauthorizedListener).not.toHaveBeenCalled();
 
-      await waitFor(() => {
-        expect(source?.closed).toBe(true);
+      // 触发 1000ms 退避重连，直接命中 401。
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1_000);
       });
+      await flushStreamTasks();
+
       expect(unauthorizedListener).toHaveBeenCalledTimes(1);
-      expect(fetchMock).toHaveBeenCalledTimes(1);
-      const [requestInput, requestInit] = fetchMock.mock.calls[0];
-      expect(getRequestUrl(requestInput)).toBe("/api/v1/auth/me");
-      expect(requestInit?.method).toBe("GET");
-      expect(requestInit?.cache).toBe("no-store");
-      expect(requestInit?.signal).toBeInstanceOf(AbortSignal);
       expect(result.current.state.connection).toBe("error");
       expect(result.current.state.transientText).toBe("会话过期前文本");
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(
+        fetchMock.mock.calls.every(
+          ([input]) =>
+            getRequestUrl(input) ===
+            "/api/v1/sessions/session-1/runs/run-1/stream",
+        ),
+      ).toBe(true);
 
-      // 关闭连接后继续收到迟到 error 或数据片段，不应重复探测或污染文本。
-      act(() => {
-        source?.emitError();
-        source?.emit("text_delta", {
-          payload: { text: "迟到片段" },
-        });
+      // 401 永久停流：即使继续推进 60 秒也绝不再重连。
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(60_000);
       });
-      expect(fetchMock).toHaveBeenCalledTimes(1);
-      expect(result.current.state.transientText).toBe("会话过期前文本");
+      expect(fetchMock).toHaveBeenCalledTimes(2);
     } finally {
       window.removeEventListener(AUTH_UNAUTHORIZED_EVENT, unauthorizedListener);
     }
   });
 
-  it.each([
-    [
-      "200 身份仍有效",
-      async () => jsonResponse(TEST_USER, 200),
-    ],
-    [
-      "网络错误",
-      async () => {
-        throw new TypeError("Failed to fetch");
-      },
-    ],
-    [
-      "503 服务端临时不可用",
-      async () => jsonResponse({ detail: "service_unavailable" }, 503),
-    ],
-  ])(
-    "EventSource error 后探测 /auth/me 返回%s时不误登出并保留文本与断线提示",
-    async (_label, respond) => {
-      let resolveProbeRequest: (() => void) | null = null;
-      const probeDone = new Promise<void>((resolve) => {
-        resolveProbeRequest = resolve;
-      });
-      const fetchMock = vi.fn(async () => {
-        try {
-          return await respond();
-        } finally {
-          resolveProbeRequest?.();
-        }
-      });
-      vi.stubGlobal("fetch", fetchMock);
-      const unauthorizedListener = vi.fn();
-      window.addEventListener(AUTH_UNAUTHORIZED_EVENT, unauthorizedListener);
-
-      try {
-        const { result } = renderHook(() =>
-          useRunStream({
-            eventSourceFactory: fakeEventSourceFactory,
-            runId: "run-1",
-            sessionId: "session-1",
-            status: "running",
-          }),
-        );
-        const source = FakeEventSource.instances.at(-1);
-
-        act(() => {
-          source?.emit("text_delta", {
-            payload: { text: "瞬态断网保留文本" },
-          });
-          source?.emitError();
-        });
-
-        await probeDone;
-        // 等待探测 catch/finally 微任务结算完毕后再断言副作用。
-        await act(async () => {
-          await Promise.resolve();
-          await Promise.resolve();
-        });
-
-        expect(fetchMock).toHaveBeenCalledTimes(1);
-        expect(unauthorizedListener).not.toHaveBeenCalled();
-        expect(source?.closed).toBe(false);
-        expect(result.current.state.transientText).toBe("瞬态断网保留文本");
-        expect(result.current.state.connection).toBe("error");
-        expect(result.current.state.notice).toContain("实时连接中断");
-      } finally {
-        window.removeEventListener(
-          AUTH_UNAUTHORIZED_EVENT,
-          unauthorizedListener,
-        );
-      }
-    },
-  );
-
-  it("连续高频触发 error 时在途去重与冷却窗口生效，onopen 恢复后可重新探测", async () => {
+  it("403 / 404 非瞬态错误永久停流不重连；503 / 断流保留文本并指数退避重连恢复", async () => {
     vi.useFakeTimers();
-    try {
-      vi.setSystemTime(new Date("2026-11-23T00:00:00Z"));
-      const resolvers: (() => void)[] = [];
-      const probeAuth = vi.fn(
-        () =>
-          new Promise<void>((resolve) => {
-            resolvers.push(resolve);
-          }),
-      );
+    const unauthorizedListener = vi.fn();
+    window.addEventListener(AUTH_UNAUTHORIZED_EVENT, unauthorizedListener);
 
-      renderHook(() =>
+    try {
+      // 场景 1：404 永久停流，不触发未认证也不重连。
+      const fetch404 = vi.fn(async () =>
+        jsonResponse({ detail: "run_not_found" }, 404),
+      );
+      const hook404 = renderHook(() =>
         useRunStream({
-          eventSourceFactory: fakeEventSourceFactory,
-          probeAuth,
-          runId: "run-1",
+          fetch: fetch404,
+          runId: "run-404",
           sessionId: "session-1",
           status: "running",
         }),
       );
-      const source = FakeEventSource.instances.at(-1);
-
-      // 首次探测在途期间，重复触发 error 必须被去重。
-      act(() => {
-        source?.emitError();
-        source?.emitError();
-        source?.emitError();
-      });
-      expect(probeAuth).toHaveBeenCalledTimes(1);
-
-      // 首次探测完成后进入冷却窗口，冷却期内不会重复刷 /auth/me。
+      await flushStreamTasks();
+      expect(hook404.result.current.state.connection).toBe("error");
       await act(async () => {
-        resolvers.shift()?.();
-        await Promise.resolve();
+        await vi.advanceTimersByTimeAsync(30_000);
       });
-      act(() => {
-        source?.emitError();
-      });
-      expect(probeAuth).toHaveBeenCalledTimes(1);
+      expect(fetch404).toHaveBeenCalledTimes(1);
+      expect(unauthorizedListener).not.toHaveBeenCalled();
+      hook404.unmount();
 
+      // 场景 2：断流 + 503 退避重连后恢复，保留文本并由新快照同步。
+      let attempt = 0;
+      const fetchRecover = vi.fn(
+        async (input: RequestInfo | URL, init?: RequestInit) => {
+          attempt += 1;
+          if (attempt === 1) {
+            return createSseStreamResponse(getRequestUrl(input), init);
+          }
+          if (attempt === 2) {
+            return jsonResponse({ detail: "service_unavailable" }, 503);
+          }
+          return createSseStreamResponse(getRequestUrl(input), init);
+        },
+      );
+      const hookRecover = renderHook(() =>
+        useRunStream({
+          fetch: fetchRecover,
+          runId: "run-recover",
+          sessionId: "session-1",
+          status: "running",
+        }),
+      );
+      await flushStreamTasks();
+      const s1 = FakeSseStream.instances.at(-1)!;
       act(() => {
-        vi.advanceTimersByTime(AUTH_PROBE_COOLDOWN_MS - 1);
-        source?.emitError();
+        s1.emit("text_delta", { payload: { text: "断线保留草稿" } });
+        s1.error(new TypeError("network reset"));
       });
-      expect(probeAuth).toHaveBeenCalledTimes(1);
+      await flushStreamTasks();
+      expect(hookRecover.result.current.state.transientText).toBe("断线保留草稿");
+      expect(hookRecover.result.current.state.connection).toBe("error");
+      expect(hookRecover.result.current.state.notice).toContain("实时连接中断");
 
-      // 超过冷却窗口后再次出错，允许发起下一轮探测。
-      act(() => {
-        vi.advanceTimersByTime(1);
-        source?.emitError();
-      });
-      expect(probeAuth).toHaveBeenCalledTimes(2);
+      // 1s 后重连命中 503 -> 再 2s 后恢复 200。
       await act(async () => {
-        resolvers.shift()?.();
-        await Promise.resolve();
+        await vi.advanceTimersByTimeAsync(1_000);
       });
+      await flushStreamTasks();
+      expect(fetchRecover).toHaveBeenCalledTimes(2);
 
-      // 冷却期内连接重新 onopen 恢复，会清空冷却并在后续出错时立即探测。
-      act(() => {
-        source?.emitOpen();
-        source?.emitError();
-      });
-      expect(probeAuth).toHaveBeenCalledTimes(3);
-
-      // 在途探测期间如果连接先恢复 onopen，探测结束后不得重新套用旧冷却锁死后续探测。
-      act(() => {
-        source?.emitOpen();
-      });
       await act(async () => {
-        resolvers.shift()?.();
-        await Promise.resolve();
+        await vi.advanceTimersByTimeAsync(2_000);
       });
-      act(() => {
-        source?.emitError();
-      });
-      expect(probeAuth).toHaveBeenCalledTimes(4);
-      await act(async () => {
-        resolvers.shift()?.();
-        await Promise.resolve();
-      });
+      await flushStreamTasks();
+      expect(fetchRecover).toHaveBeenCalledTimes(3);
+      expect(hookRecover.result.current.state.connection).toBe("open");
+      expect(unauthorizedListener).not.toHaveBeenCalled();
+      hookRecover.unmount();
     } finally {
-      vi.useRealTimers();
+      window.removeEventListener(AUTH_UNAUTHORIZED_EVENT, unauthorizedListener);
     }
   });
-
-  it("组件卸载时通过 AbortSignal 取消在途 /auth/me 探测", () => {
-    const signals: AbortSignal[] = [];
-    const fetchMock = vi.fn(
-      (_input: RequestInfo | URL, init?: RequestInit) =>
-        new Promise<Response>((_resolve, reject) => {
-          const signal = init?.signal;
-          if (signal) {
-            signals.push(signal);
-            signal.addEventListener("abort", () => {
-              reject(new DOMException("Aborted", "AbortError"));
-            });
-          }
-        }),
-    );
-    vi.stubGlobal("fetch", fetchMock);
-
-    const { unmount } = renderHook(() =>
-      useRunStream({
-        eventSourceFactory: fakeEventSourceFactory,
-        runId: "run-1",
-        sessionId: "session-1",
-        status: "running",
-      }),
-    );
-    const source = FakeEventSource.instances.at(-1);
-
-    act(() => {
-      source?.emitError();
-    });
-
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(signals).toHaveLength(1);
-    expect(signals[0].aborted).toBe(false);
-
-    unmount();
-
-    expect(signals[0].aborted).toBe(true);
-    expect(source?.closed).toBe(true);
-  });
-
-  it("切换 Run、换线重连或收到终态快照时取消旧连接的在途 /auth/me 探测", async () => {
-    const signals: AbortSignal[] = [];
-    const probeAuth = vi.fn(
-      (signal: AbortSignal) =>
-        new Promise<void>((_resolve, reject) => {
-          signals.push(signal);
-          signal.addEventListener("abort", () => {
-            reject(new DOMException("Aborted", "AbortError"));
-          });
-        }),
-    );
-
-    const { rerender } = renderHook(
-      ({ runId }) =>
-        useRunStream({
-          eventSourceFactory: fakeEventSourceFactory,
-          probeAuth,
-          runId,
-          sessionId: "session-1",
-          status: "running",
-        }),
-      {
-        initialProps: { runId: "run-1" },
-      },
-    );
-    const firstSource = FakeEventSource.instances.at(-1);
-
-    act(() => {
-      firstSource?.emitError();
-    });
-    expect(signals).toHaveLength(1);
-    expect(signals[0].aborted).toBe(false);
-
-    // 切换 Run 时必须关闭旧连接并中止旧探测。
-    rerender({ runId: "run-2" });
-    expect(signals[0].aborted).toBe(true);
-    expect(firstSource?.closed).toBe(true);
-    expect(FakeEventSource.instances).toHaveLength(2);
-
-    const secondSource = FakeEventSource.instances.at(-1);
-    act(() => {
-      secondSource?.emit("snapshot", {
-        payload: snapshot("running", "进行中"),
-      });
-      secondSource?.emitError();
-    });
-    expect(signals).toHaveLength(2);
-    expect(signals[1].aborted).toBe(false);
-
-    // 收到 stream_interrupted 主动换线时，旧连接的在途探测必须立刻中止。
-    act(() => {
-      secondSource?.emit("stream_interrupted", {
-        payload: { reason: "stream_gap" },
-      });
-    });
-    expect(signals[1].aborted).toBe(true);
-    expect(secondSource?.closed).toBe(true);
-    await waitFor(() => {
-      expect(FakeEventSource.instances).toHaveLength(3);
-    });
-
-    const thirdSource = FakeEventSource.instances.at(-1);
-    act(() => {
-      thirdSource?.emitError();
-    });
-    expect(signals).toHaveLength(3);
-    expect(signals[2].aborted).toBe(false);
-
-    // 收到终态快照主动关流时，也必须中止在途身份探测。
-    act(() => {
-      thirdSource?.emit("snapshot", {
-        payload: snapshot("completed", "最终回答"),
-      });
-    });
-    expect(signals[2].aborted).toBe(true);
-    expect(thirdSource?.closed).toBe(true);
-  });
 });
-

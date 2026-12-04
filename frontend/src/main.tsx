@@ -2,14 +2,9 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 
 import { App } from "./app/App";
+// 按 Cascade 层级顺序引入 Design Tokens 与全局基础排版样式；全站业务模块均已统一使用 Tailwind v4。
+import "./shared/styles/tokens.css";
 import "./shared/styles/global.css";
-import "./features/auth/auth.css";
-import "./app/app.css";
-import "./app/workspace.css";
-import "./features/chat/chat.css";
-import "./features/knowledge/knowledge.css";
-import "./features/admin/admin.css";
-import "./features/skills/personalSkills.css";
 
 const root = document.getElementById("root");
 

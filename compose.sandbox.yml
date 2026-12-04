@@ -1,0 +1,56 @@
+# ==============================================================================
+# Athena 独立沙盒节点 Docker Compose 部署文件（供线上与业务节点分离部署）
+# ------------------------------------------------------------------------------
+# 启动方式:
+#   docker compose -f compose.sandbox.yml --profile sandbox-image build sandbox-runtime
+#   ATHENA_SANDBOX_AUTH_TOKEN=<shared-token> docker compose -f compose.sandbox.yml up -d --build
+# 业务端配置:
+#   ATHENA_SANDBOX_TOOL_ENABLED=true
+#   ATHENA_SANDBOX_MODE=remote
+#   ATHENA_SANDBOX_ENDPOINT=http://<sandbox-node-host>:8090
+#   ATHENA_SANDBOX_AUTH_TOKEN=<shared-token>
+# ==============================================================================
+name: athena-golang-sandbox
+
+services:
+  sandbox-gateway:
+    build:
+      context: ./sandbox/gateway
+    image: athena-golang-sandbox-gateway:latest
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "${ATHENA_SANDBOX_BIND_ADDR:-127.0.0.1}:${ATHENA_SANDBOX_PORT:-8090}:8090"
+    environment:
+      LISTEN_ADDR: ":8090"
+      DOCKER_HOST: ${ATHENA_SANDBOX_DOCKER_HOST:-unix:///var/run/docker.sock}
+      SANDBOX_AUTH_TOKEN: ${ATHENA_SANDBOX_AUTH_TOKEN:?ATHENA_SANDBOX_AUTH_TOKEN is required}
+      SANDBOX_RUNTIME_IMAGE: ${ATHENA_SANDBOX_IMAGE:-athena-golang-sandbox-runtime:latest}
+      SANDBOX_OCI_RUNTIME: ${ATHENA_SANDBOX_OCI_RUNTIME:-}
+      SANDBOX_MEMORY_MB: ${ATHENA_SANDBOX_MEMORY_MB:-768}
+      SANDBOX_WORKSPACE_MB: ${ATHENA_SANDBOX_WORKSPACE_MB:-256}
+      SANDBOX_CPUS: ${ATHENA_SANDBOX_CPUS:-1.0}
+      SANDBOX_PIDS_LIMIT: ${ATHENA_SANDBOX_PIDS_LIMIT:-64}
+      SANDBOX_DEFAULT_TIMEOUT_SECONDS: ${ATHENA_SANDBOX_TIMEOUT_SECONDS:-60}
+      SANDBOX_MAX_TIMEOUT_SECONDS: ${ATHENA_SANDBOX_MAX_TIMEOUT_SECONDS:-180}
+      SANDBOX_MAX_ARTIFACTS_TOTAL_BYTES: ${ATHENA_SANDBOX_MAX_ARTIFACTS_TOTAL_BYTES:-52428800}
+      SANDBOX_MAX_CONCURRENCY: ${ATHENA_SANDBOX_MAX_CONCURRENCY:-4}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/sandbox-gateway", "-healthcheck"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+    restart: unless-stopped
+
+  sandbox-runtime:
+    build:
+      context: ./sandbox/runtime
+    image: athena-golang-sandbox-runtime:latest
+    profiles:
+      - sandbox-image

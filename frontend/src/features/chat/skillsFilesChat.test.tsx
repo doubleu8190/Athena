@@ -3,7 +3,10 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { makeSkill } from "../../test/adminFixtures";
-import { FakeEventSource } from "../../test/fakeEventSource";
+import {
+  FakeSseStream,
+  createSseStreamResponse,
+} from "../../test/fakeSseStream";
 import {
   getRequestUrl,
   listResponse,
@@ -20,6 +23,7 @@ import {
 import { jsonResponse, renderApp } from "../../test/testUtils";
 import type {
   Run,
+  RunPendingApproval,
   RunToolCallDetail,
   RunToolCallSummary,
   SafeSkillApprovalProjection,
@@ -92,7 +96,7 @@ async function selectSkill(
 
 interface SessionFetchOptions {
   onCreateSession?: () => Response;
-  onUpload?: (file: File) => Response;
+  onUpload?: (file: File) => Response | Promise<Response>;
   onSubmit?: (
     body: Record<string, unknown>,
   ) => Response;
@@ -260,6 +264,9 @@ function installFetch(options: SessionFetchOptions) {
           ? jsonResponse(detail)
           : jsonResponse({ detail: "run_not_found" }, 404);
       }
+      if (url.pathname.endsWith("/stream") && method === "GET") {
+        return createSseStreamResponse(url.pathname, init);
+      }
       throw new Error(`Unexpected request: ${method} ${url}`);
     },
   );
@@ -268,14 +275,13 @@ function installFetch(options: SessionFetchOptions) {
 }
 
 afterEach(() => {
-  FakeEventSource.instances = [];
+  FakeSseStream.instances = [];
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
 describe("聊天技能选择与会话文件", () => {
   it("新会话先上传文件，再提交技能 ID 与文件 ID", async () => {
-    vi.stubGlobal("EventSource", FakeEventSource);
     let submitBody: Record<string, unknown> | null = null;
     let uploadedFile: File | null = null;
     const fetchMock = installFetch({
@@ -343,8 +349,13 @@ describe("聊天技能选择与会话文件", () => {
     });
   });
 
-  it("会话有待上传文件时明确禁用发送且不会创建 Run", async () => {
+  it("会话附件上传进行中时明确禁用发送且不会创建 Run，上传完成后自动选中可发送", async () => {
+    let resolveUpload: ((response: Response) => void) | undefined;
     const fetchMock = installFetch({
+      onUpload: () =>
+        new Promise<Response>((resolve) => {
+          resolveUpload = resolve;
+        }),
       runs: () => [],
     });
     const user = userEvent.setup();
@@ -361,7 +372,7 @@ describe("聊天技能选择与会话文件", () => {
     );
 
     expect(
-      screen.getByText(/请先在会话文件中上传或移除待上传文件/),
+      await screen.findByText(/正在上传附件，完成后即可发送/),
     ).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "发送消息" }),
@@ -374,9 +385,23 @@ describe("聊天技能选择与会话文件", () => {
           init?.method === "POST",
       ),
     ).toBe(false);
+
+    resolveUpload?.(
+      jsonResponse(
+        makeSessionFile({
+          filename: "pending.txt",
+          id: "file-pending-done",
+          session_id: SESSION.id,
+        }),
+        201,
+      ),
+    );
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "发送消息" })).toBeEnabled(),
+    );
   });
 
-  it("补充回答前存在待上传文件时禁用回答且不会提交 Run 输入", async () => {
+  it("补充回答前附件上传未完成或失败时禁用回答且不会提交 Run 输入", async () => {
     const waiting = makeRun({
       id: "run-waiting-pending-upload",
       pending_input: {
@@ -402,6 +427,8 @@ describe("聊天技能选择与会话文件", () => {
           session_id: SESSION.id,
         }),
       ],
+      onUpload: () =>
+        jsonResponse({ detail: "file_storage_unavailable" }, 503),
       runs: () => [waiting],
     });
     const user = userEvent.setup();
@@ -420,7 +447,7 @@ describe("聊天技能选择与会话文件", () => {
     );
 
     expect(
-      screen.getByText(/请先在会话文件中上传或移除待上传文件/),
+      await screen.findByText(/有附件上传失败，请先重试或移除后再发送/),
     ).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "提交回答" }),
@@ -509,7 +536,6 @@ describe("聊天技能选择与会话文件", () => {
   });
 
   it("补充回答只携带新文件 ID，不重新绑定技能", async () => {
-    vi.stubGlobal("EventSource", FakeEventSource);
     const waiting = makeRun({
       id: "run-waiting-input",
       pending_input: {
@@ -561,9 +587,11 @@ describe("聊天技能选择与会话文件", () => {
 
     renderApp(`/chat/${SESSION.id}`);
 
+    await user.click(await screen.findByRole("button", { name: "添加附件" }));
     await user.click(
       await screen.findByRole("checkbox", { name: /sales.csv/ }),
     );
+    await user.keyboard("{Escape}");
     await user.type(
       screen.getByLabelText("补充信息"),
       "使用这份文件",
@@ -584,7 +612,6 @@ describe("聊天技能选择与会话文件", () => {
   });
 
   it("刷新后从服务端恢复多文件列表，并可把已发布产物引用到后续 Run", async () => {
-    vi.stubGlobal("EventSource", FakeEventSource);
     const completed = makeRun({
       id: "run-artifact-source",
       session_id: SESSION.id,
@@ -614,7 +641,11 @@ describe("聊天技能选择与会话文件", () => {
       runs: () => [completed],
     });
 
+    const firstUser = userEvent.setup();
     const firstView = renderApp(`/chat/${SESSION.id}`);
+    await firstUser.click(
+      await screen.findByRole("button", { name: "添加附件" }),
+    );
     expect(
       await screen.findByRole("checkbox", { name: /月度销售报表/ }),
     ).toBeInTheDocument();
@@ -639,9 +670,11 @@ describe("聊天技能选择与会话文件", () => {
     const user = userEvent.setup();
     renderApp(`/chat/${SESSION.id}`);
 
+    await user.click(await screen.findByRole("button", { name: "添加附件" }));
     await user.click(
       await screen.findByRole("checkbox", { name: /月度销售报表/ }),
     );
+    await user.keyboard("{Escape}");
     await user.type(
       screen.getByLabelText("对话草稿"),
       "基于上次产物继续分析",
@@ -661,9 +694,13 @@ describe("聊天技能选择与会话文件", () => {
 
 describe("安全技能审批与多文件交付", () => {
   it("审批和执行详情只展示服务端安全投影，并可下载多文件产物", async () => {
-    const pending = {
+    const pending: RunPendingApproval = {
+      approval_summary: null,
       batch_message_id: "batch-skill",
       call_id: "call-skill",
+      display_name: null,
+      formatted_arguments: [],
+      hidden_argument_count: 0,
       model_name: "skill_execute",
       ordinal: 1,
       requested_at: "2026-11-12T03:00:00Z",
@@ -681,6 +718,7 @@ describe("安全技能审批与多文件交付", () => {
             description: SKILL.description,
             name: SKILL.name,
             requires_approval: true,
+            scope: "company",
             skill_id: SKILL.id,
             slug: SKILL.slug,
             version_id: "skill-version-1",
@@ -710,11 +748,9 @@ describe("安全技能审批与多文件交付", () => {
     });
     const detail = {
       ...makeToolCallDetail(call),
-      arguments: {
-        internal_path: "/host/private",
-        password: "secret",
-      },
       artifacts,
+      formatted_arguments: [],
+      hidden_argument_count: 2,
       safe_skill_projection: PROJECTION,
     };
     installFetch({
@@ -753,7 +789,6 @@ describe("安全技能审批与多文件交付", () => {
           id: "tool-result-message",
           parts: [
             {
-              artifact_id: null,
               artifacts,
               output: "private skill execution log",
               status: "success",
@@ -809,25 +844,31 @@ describe("安全技能审批与多文件交付", () => {
     const messageList = screen.getByRole("region", {
       name: "消息历史",
     });
-    await user.click(
-      within(messageList).getByText(/工具结果/),
-    );
     expect(
       within(messageList).getByText("月度销售报表"),
     ).toBeInTheDocument();
     expect(within(messageList).getByText("趋势图")).toBeInTheDocument();
+    expect(
+      within(messageList).queryByText(/private skill execution log/),
+    ).not.toBeInTheDocument();
 
-    const trace = await screen.findByRole("complementary", {
-      name: "执行轨迹",
+    const progress = await screen.findByRole("region", {
+      name: "执行进度",
     });
     await user.click(
-      within(trace).getByRole("button", {
-        name: /#1 skill_execute/,
+      within(progress).getByRole("button", { name: /展开/ }),
+    );
+    const stepList = within(progress).getByRole("list", {
+      name: "工具调用步骤",
+    });
+    await user.click(
+      within(stepList).getByRole("button", {
+        name: /执行技能脚本/,
       }),
     );
-    await within(trace).findByText("交付文件");
+    await within(progress).findByText("交付文件");
     expect(
-      within(trace).queryByText(/private|secret/),
+      within(progress).queryByText(/private|secret/),
     ).not.toBeInTheDocument();
 
     await user.click(
@@ -850,8 +891,12 @@ describe("安全技能审批与多文件交付", () => {
       id: "run-skill-without-projection",
       pending_approvals: [
         {
+          approval_summary: null,
           batch_message_id: "batch-missing-projection",
           call_id: "call-missing-projection",
+          display_name: null,
+          formatted_arguments: [],
+          hidden_argument_count: 0,
           model_name: "skill_execute",
           ordinal: 1,
           requested_at: "2026-11-12T03:00:00Z",
@@ -872,24 +917,16 @@ describe("安全技能审批与多文件交付", () => {
           tool_call_id: "protocol-missing-projection",
           tool_id: "builtin_skill_execute",
         }),
-        arguments: {
-          internal_path: "/host/private",
-          password: "secret",
-        },
+        formatted_arguments: [],
+        hidden_argument_count: 2,
       }),
     });
-    const user = userEvent.setup();
 
     renderApp(`/chat/${SESSION.id}`);
 
     const approval = await screen.findByRole("region", {
       name: "等待工具审批",
     });
-    await user.click(
-      within(approval).getByRole("button", {
-        name: "查看安全详情",
-      }),
-    );
     expect(
       within(approval).getByText(/没有返回可审批的安全投影/),
     ).toBeInTheDocument();
@@ -910,7 +947,7 @@ describe("安全技能审批与多文件交付", () => {
     ).toBe(false);
   });
 
-  it("执行轨迹按三个技能身份隐藏 load/read/execute 的裸参数和结果", async () => {
+  it("执行进度按三个技能身份隐藏 load/read/execute 的裸参数和结果", async () => {
     const run = makeRun({
       id: "run-skill-trace-projections",
       session_id: SESSION.id,
@@ -948,16 +985,12 @@ describe("安全技能审批与多文件交付", () => {
           ordinal: calls.findIndex((call) => call.id === callId) + 1,
           tool_call_id: `protocol-${callId}`,
         }),
-        arguments: {
-          internal_path: "/host/private",
-          password: "secret",
-        },
+        formatted_arguments: [],
+        hidden_argument_count: 2,
         outcome: {
-          cleanup_error_code: null,
-          code: "skill_executed",
-          data: { internal_log: "private skill output" },
-          message: "ok",
+          formatted_results: [],
           status: "ok",
+          summary: "ok",
           truncated: false,
         },
       }),
@@ -967,24 +1000,30 @@ describe("安全技能审批与多文件交付", () => {
 
     renderApp(`/chat/${SESSION.id}`);
 
-    const trace = await screen.findByRole("complementary", {
-      name: "执行轨迹",
+    const progress = await screen.findByRole("region", {
+      name: "执行进度",
     });
-    for (const call of calls) {
+    await user.click(
+      within(progress).getByRole("button", { name: /已完成 3 个步骤/ }),
+    );
+    const stepList = within(progress).getByRole("list", {
+      name: "工具调用步骤",
+    });
+    for (const label of ["加载技能指南", "读取技能资源", "执行技能脚本"]) {
       await user.click(
-        await within(trace).findByRole("button", {
-          name: new RegExp(`#${call.ordinal} ${call.model_name}`),
+        await within(stepList).findByRole("button", {
+          name: new RegExp(label),
         }),
       );
     }
 
     expect(
-      await within(trace).findAllByText(
+      await within(progress).findAllByText(
         /普通用户详情不会回退展示原始参数、输出或日志/,
       ),
     ).toHaveLength(3);
     expect(
-      within(trace).queryByText(/private|secret/),
+      within(progress).queryByText(/private|secret/),
     ).not.toBeInTheDocument();
   });
 });

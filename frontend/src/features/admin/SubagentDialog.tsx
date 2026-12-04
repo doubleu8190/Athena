@@ -1,10 +1,38 @@
+import { ShieldCheck } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 
 import { getAuthIdentityEpoch } from "../../shared/api/client";
-import { ErrorBanner } from "../../shared/ui/ErrorBanner";
+import {
+  ADMIN_MUTED_CLASS,
+  Badge,
+  Button,
+  CHECKBOX_INPUT_CLASS,
+  CHECKBOX_LABEL_CLASS,
+  FIELD_CLASS,
+  FIELD_INPUT_CLASS,
+  FIELD_TEXTAREA_CLASS,
+  FORM_GRID_2_CLASS,
+  FORM_STACK_CLASS,
+  InlineAlert,
+  MODAL_WIDTH_XL,
+  PAGE_LOADING_CLASS,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  TEXT_BUTTON_CLASS,
+  cn,
+} from "../../shared/ui";
 import { FieldError } from "../../shared/ui/FieldError";
-import { Icon } from "../../shared/ui/Icons";
 import { Modal } from "../../shared/ui/Modal";
+import {
+  defaultOwnerGrant,
+  normalizeVisibilityGrants,
+} from "../access/visibilityGrants";
+import { useAuth } from "../auth/AuthProvider";
+import { isSuperAdmin } from "../auth/model";
+import { AdminVisibilityFields } from "./AdminVisibilityFields";
 import {
   adminErrorMessage,
   isSubagentSlugConflict,
@@ -29,6 +57,9 @@ import {
   type SubagentFormValues,
 } from "./model";
 
+// Radix SelectItem 不允许空字符串 value，使用哨兵值映射“跟随系统默认”对应的空字符串状态。
+const SYSTEM_DEFAULT_MODEL_VALUE = "__system_default__";
+
 interface SubagentDialogProps {
   onClose: () => void;
   open: boolean;
@@ -40,6 +71,8 @@ export function SubagentDialog({
   open,
   subagentId,
 }: SubagentDialogProps) {
+  const { user } = useAuth();
+  const superAdmin = isSuperAdmin(user);
   const formId = useId();
   const editing = Boolean(subagentId);
   const detail = useSubagent(open && editing ? (subagentId ?? null) : null);
@@ -58,6 +91,7 @@ export function SubagentDialog({
   const [requestError, setRequestError] = useState<string | null>(null);
   const [versionConflict, setVersionConflict] = useState(false);
   const [loadedVersionKey, setLoadedVersionKey] = useState<string | null>(null);
+  const [grantsEditorResetKey, setGrantsEditorResetKey] = useState(0);
   const submitLock = useRef(false);
 
   const pending = createMutation.isPending || updateMutation.isPending;
@@ -76,6 +110,7 @@ export function SubagentDialog({
     submitLock.current = false;
     if (!editing) {
       setValues(subagentForm());
+      setGrantsEditorResetKey((prev) => prev + 1);
     }
   }, [editing, open, resetCreateMutation, resetUpdateMutation]);
 
@@ -88,10 +123,75 @@ export function SubagentDialog({
     if (loadedVersionKey !== nextKey) {
       setValues(subagentForm(detail.data));
       setLoadedVersionKey(nextKey);
+      setGrantsEditorResetKey((prev) => prev + 1);
       setVersionConflict(false);
       setRequestError(null);
     }
   }, [detail.data, editing, loadedVersionKey, open]);
+
+  const handleScopeChange = (nextScope: "company" | "department") => {
+    setValues((current) => {
+      if (nextScope === "company") {
+        return {
+          ...current,
+          visibility_scope: "company",
+          visibility_grants: [],
+        };
+      }
+      const trimmedDept = current.owner_department_id.trim();
+      const baseProfile = detail.data;
+      const grants =
+        editing &&
+        baseProfile?.visibility_scope === "department" &&
+        trimmedDept &&
+        trimmedDept === (baseProfile.owner_department_id ?? "")
+          ? normalizeVisibilityGrants(
+              trimmedDept,
+              baseProfile.visibility_grants,
+              superAdmin,
+            )
+          : trimmedDept
+            ? [defaultOwnerGrant(trimmedDept, superAdmin)]
+            : [];
+      return {
+        ...current,
+        visibility_scope: "department",
+        visibility_grants: grants,
+      };
+    });
+    setErrors((prev) => ({ ...prev, owner_department_id: undefined }));
+    setRequestError(null);
+  };
+
+  const handleDepartmentChange = (nextDeptId: string) => {
+    const trimmed = nextDeptId.trim();
+    const baseProfile = detail.data;
+    setValues((current) => {
+      const restoredOriginal =
+        editing &&
+        baseProfile?.visibility_scope === "department" &&
+        trimmed === (baseProfile.owner_department_id ?? "");
+      if (restoredOriginal) {
+        setGrantsEditorResetKey((prev) => prev + 1);
+      }
+      return {
+        ...current,
+        owner_department_id: nextDeptId,
+        visibility_grants:
+          restoredOriginal && baseProfile
+            ? normalizeVisibilityGrants(
+                trimmed,
+                baseProfile.visibility_grants,
+                superAdmin,
+              )
+            : trimmed
+              ? [defaultOwnerGrant(trimmed, superAdmin)]
+              : [],
+      };
+    });
+    setErrors((prev) => ({ ...prev, owner_department_id: undefined }));
+    setRequestError(null);
+  };
 
   const toggleTool = (toolId: string) => {
     setValues((current) => {
@@ -145,6 +245,9 @@ export function SubagentDialog({
             allowed_tool_ids: createInput.allowed_tool_ids,
             max_llm_requests: createInput.max_llm_requests,
             timeout_seconds: createInput.timeout_seconds,
+            visibility_scope: createInput.visibility_scope,
+            owner_department_id: createInput.owner_department_id,
+            visibility_grants: createInput.visibility_grants,
           },
         });
       } else {
@@ -184,26 +287,26 @@ export function SubagentDialog({
       }
       footer={
         <>
-          <button
-            className="button-quiet"
+          <Button
             disabled={pending}
             onClick={onClose}
             type="button"
+            variant="outline"
           >
             取消
-          </button>
-          <button
-            className="button-primary"
+          </Button>
+          <Button
             disabled={pending || (editing && detail.isPending)}
             form={formId}
             type="submit"
+            variant="primary"
           >
             {pending
               ? "正在保存…"
               : editing
                 ? "保存修改"
                 : "创建子智能体"}
-          </button>
+          </Button>
         </>
       }
       onClose={() => {
@@ -212,48 +315,68 @@ export function SubagentDialog({
         }
       }}
       open={open}
-      panelClassName="admin-modal admin-dialog admin-subagent-dialog"
+      panelClassName={MODAL_WIDTH_XL}
       title={editing ? "编辑子智能体" : "新建子智能体"}
     >
       {editing && detail.isPending ? (
-        <div className="page-loading" role="status">
+        <div className={PAGE_LOADING_CLASS} role="status">
           正在读取子智能体配置…
         </div>
       ) : editing && detail.isError ? (
-        <ErrorBanner
-          message={adminErrorMessage(detail.error)}
-          onRetry={() => void detail.refetch()}
-        />
+        <InlineAlert
+          action={
+            <button
+              className={TEXT_BUTTON_CLASS}
+              onClick={() => void detail.refetch()}
+              type="button"
+            >
+              重试
+            </button>
+          }
+          size="compact"
+          variant="danger"
+        >
+          {adminErrorMessage(detail.error)}
+        </InlineAlert>
       ) : (
         <form
-          className="admin-form"
+          className={FORM_STACK_CLASS}
           id={formId}
           noValidate
           onSubmit={(event) => void handleSubmit(event)}
         >
           {requestError ? (
-            <ErrorBanner
-              message={requestError}
-              onRetry={
-                versionConflict
-                  ? () => {
+            <InlineAlert
+              action={
+                versionConflict ? (
+                  <button
+                    className={TEXT_BUTTON_CLASS}
+                    onClick={() => {
                       setRequestError(null);
                       setVersionConflict(false);
                       setLoadedVersionKey(null);
                       void detail.refetch();
-                    }
-                  : undefined
+                    }}
+                    type="button"
+                  >
+                    重新加载最新配置
+                  </button>
+                ) : undefined
               }
-              retryLabel={versionConflict ? "重新加载最新配置" : undefined}
-            />
+              size="compact"
+              variant="danger"
+            >
+              {requestError}
+            </InlineAlert>
           ) : null}
 
-          <div className="admin-form-grid">
-            <div className="workspace-field">
+          <div className={FORM_GRID_2_CLASS}>
+            <div className={FIELD_CLASS}>
               <label htmlFor={`${formId}-slug`}>Slug 标识</label>
               <input
                 aria-describedby={`${formId}-slug-hint ${formId}-slug-error`}
                 aria-invalid={Boolean(errors.slug)}
+                className={FIELD_INPUT_CLASS}
                 disabled={pending}
                 id={`${formId}-slug`}
                 onChange={(event) =>
@@ -273,11 +396,12 @@ export function SubagentDialog({
               <FieldError error={errors.slug} id={`${formId}-slug-error`} />
             </div>
 
-            <div className="workspace-field">
+            <div className={FIELD_CLASS}>
               <label htmlFor={`${formId}-name`}>显示名称</label>
               <input
                 aria-describedby={`${formId}-name-hint ${formId}-name-error`}
                 aria-invalid={Boolean(errors.name)}
+                className={FIELD_INPUT_CLASS}
                 disabled={pending}
                 id={`${formId}-name`}
                 onChange={(event) =>
@@ -298,11 +422,12 @@ export function SubagentDialog({
             </div>
           </div>
 
-          <div className="workspace-field">
+          <div className={FIELD_CLASS}>
             <label htmlFor={`${formId}-description`}>能力描述</label>
             <textarea
               aria-describedby={`${formId}-description-hint ${formId}-description-error`}
               aria-invalid={Boolean(errors.description)}
+              className={FIELD_TEXTAREA_CLASS}
               disabled={pending}
               id={`${formId}-description`}
               onChange={(event) =>
@@ -326,39 +451,48 @@ export function SubagentDialog({
             />
           </div>
 
-          <div className="workspace-field">
+          <div className={FIELD_CLASS}>
             <label htmlFor={`${formId}-model`}>绑定模型</label>
-            <select
+            <Select
               disabled={pending || models.isPending}
-              id={`${formId}-model`}
-              onChange={(event) =>
+              onValueChange={(nextValue) =>
                 setValues((current) => ({
                   ...current,
-                  model_profile_id: event.target.value,
+                  // 将哨兵值还原为空字符串，提交时由模型校验层转为 model_profile_id: null。
+                  model_profile_id:
+                    nextValue === SYSTEM_DEFAULT_MODEL_VALUE ? "" : nextValue,
                 }))
               }
-              value={values.model_profile_id}
+              value={values.model_profile_id || SYSTEM_DEFAULT_MODEL_VALUE}
             >
-              <option value="">跟随系统默认</option>
-              {modelOptions.map((model) => (
-                <option
-                  disabled={!model.enabled}
-                  key={model.id}
-                  value={model.id}
-                >
-                  {model.name} · {model.model}
-                  {model.id === defaultModelId ? "（系统默认）" : ""}
-                  {!model.enabled ? "（已停用）" : ""}
-                </option>
-              ))}
-            </select>
+              <SelectTrigger aria-label="绑定模型" id={`${formId}-model`}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={SYSTEM_DEFAULT_MODEL_VALUE}>
+                  跟随系统默认
+                </SelectItem>
+                {modelOptions.map((model) => (
+                  <SelectItem
+                    disabled={!model.enabled}
+                    key={model.id}
+                    value={model.id}
+                  >
+                    {model.name} · {model.model}
+                    {model.id === defaultModelId ? "（系统默认）" : ""}
+                    {!model.enabled ? "（已停用）" : ""}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </div>
 
-          <div className="workspace-field">
+          <div className={FIELD_CLASS}>
             <label htmlFor={`${formId}-prompt`}>System Prompt</label>
             <textarea
               aria-describedby={`${formId}-prompt-hint ${formId}-prompt-error`}
               aria-invalid={Boolean(errors.system_prompt)}
+              className={FIELD_TEXTAREA_CLASS}
               disabled={pending}
               id={`${formId}-prompt`}
               onChange={(event) =>
@@ -382,23 +516,56 @@ export function SubagentDialog({
             />
           </div>
 
+          <AdminVisibilityFields
+            disabled={pending}
+            formId={formId}
+            grantsEditorResetKey={grantsEditorResetKey}
+            onDepartmentChange={handleDepartmentChange}
+            onGrantsChange={(nextGrants) =>
+              setValues((current) => ({
+                ...current,
+                visibility_grants: nextGrants,
+              }))
+            }
+            onScopeChange={handleScopeChange}
+            open={open}
+            ownerDepartmentError={errors.owner_department_id}
+            ownerDepartmentId={values.owner_department_id}
+            resourceLabel="子智能体"
+            visibilityGrants={values.visibility_grants}
+            visibilityScope={values.visibility_scope}
+          />
+
           <fieldset
             aria-describedby={`${formId}-tools-hint ${formId}-tools-count ${formId}-tools-error`}
             aria-invalid={Boolean(errors.allowed_tool_ids)}
-            className="admin-subagent-tools-fieldset"
+            className="m-0 flex min-w-0 flex-col gap-2.5 rounded-[10px] border border-border-default bg-subtle p-[13px]"
           >
-            <legend>工具权限白名单</legend>
-            <p className="admin-form-help" id={`${formId}-tools-hint`}>
-              <Icon name="shield" size={13} />{" "}
+            <legend className="px-1.5 text-[13px] font-semibold text-text-primary">
+              工具权限白名单
+            </legend>
+            <p
+              className="text-xs leading-[1.65] text-text-tertiary [overflow-wrap:anywhere] [&>svg]:mr-1 [&>svg]:inline-block [&>svg]:align-[-2px]"
+              id={`${formId}-tools-hint`}
+            >
+              <ShieldCheck
+                aria-hidden="true"
+                focusable="false"
+                size={13}
+                strokeWidth={1.7}
+              />{" "}
               最多可选择 {MAX_SUBAGENT_ALLOWED_TOOLS} 项。
               系统已自动禁止子智能体嵌套调度（<code>dispatch_subagents</code>{" "}
               不会出现在可选目录中）。
             </p>
             <p
               aria-live="polite"
-              className={`admin-form-help${
-                toolLimitReached ? " is-limit" : ""
-              }`}
+              className={cn(
+                "text-xs leading-[1.65] [overflow-wrap:anywhere]",
+                toolLimitReached
+                  ? "font-semibold text-brand-hover"
+                  : "text-text-tertiary",
+              )}
               id={`${formId}-tools-count`}
               role="status"
             >
@@ -408,37 +575,54 @@ export function SubagentDialog({
                 : "。"}
             </p>
             {availableTools.isPending ? (
-              <p className="admin-muted" role="status">
+              <p className={ADMIN_MUTED_CLASS} role="status">
                 正在读取可选工具目录…
               </p>
             ) : availableTools.isError ? (
-              <ErrorBanner
-                message={adminErrorMessage(availableTools.error)}
-                onRetry={() => void availableTools.refetch()}
-              />
+              <InlineAlert
+                action={
+                  <button
+                    className={TEXT_BUTTON_CLASS}
+                    onClick={() => void availableTools.refetch()}
+                    type="button"
+                  >
+                    重试
+                  </button>
+                }
+                size="compact"
+                variant="danger"
+              >
+                {adminErrorMessage(availableTools.error)}
+              </InlineAlert>
             ) : availableTools.data.groups.length === 0 ? (
-              <p className="admin-muted">当前没有可授予的工具。</p>
+              <p className={ADMIN_MUTED_CLASS}>当前没有可授予的工具。</p>
             ) : (
-              <div className="admin-subagent-tool-groups">
+              <div className="flex max-h-[min(42svh,320px)] min-w-0 flex-col gap-3 overflow-x-hidden overflow-y-auto pr-0.5 min-[721px]:max-h-[280px]">
                 {availableTools.data.groups.map((group) => (
                   <div
-                    className="admin-subagent-tool-group"
+                    className="flex min-w-0 flex-col gap-1.5"
                     key={group.group_key}
                   >
-                    <div className="admin-subagent-tool-group-header">
+                    <div className="flex min-w-0 items-center justify-between gap-2.5 border-b border-border-subtle pb-[5px] text-xs text-text-secondary">
                       <strong>{group.label}</strong>
                       <span>{group.items.length} 项</span>
                     </div>
-                    <ul className="admin-subagent-tool-list">
+                    <ul className="m-0 flex min-w-0 list-none flex-col gap-1.5 p-0">
                       {group.items.map((tool) => {
                         const checked = values.allowed_tool_ids.includes(
                           tool.tool_id,
                         );
                         return (
                           <li key={tool.tool_id}>
-                            <label className="workspace-checkbox admin-subagent-tool-item">
+                            <label
+                              className={cn(
+                                CHECKBOX_LABEL_CLASS,
+                                "min-h-9 w-full min-w-0 items-start gap-2 rounded-lg px-2 py-1.5 transition-colors hover:bg-brand-subtle",
+                              )}
+                            >
                               <input
                                 checked={checked}
+                                className={cn(CHECKBOX_INPUT_CLASS, "mt-0.5")}
                                 disabled={
                                   pending ||
                                   (!checked && toolLimitReached)
@@ -446,21 +630,26 @@ export function SubagentDialog({
                                 onChange={() => toggleTool(tool.tool_id)}
                                 type="checkbox"
                               />
-                              <span className="admin-subagent-tool-copy">
-                                <span className="admin-subagent-tool-title">
+                              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                                <span className="flex min-w-0 flex-wrap items-center gap-2">
                                   <strong>{tool.name}</strong>
-                                  <span
-                                    className={`admin-status-badge${
-                                      tool.requires_approval ? " is-accent" : ""
-                                    }`}
+                                  <Badge
+                                    className="rounded-full"
+                                    variant={
+                                      tool.requires_approval
+                                        ? "brand"
+                                        : "neutral"
+                                    }
                                   >
                                     {tool.requires_approval
                                       ? "需人工审批"
                                       : "免审批"}
-                                  </span>
+                                  </Badge>
                                 </span>
                                 {tool.description ? (
-                                  <small>{tool.description}</small>
+                                  <small className="text-xs leading-[1.4] text-text-secondary [overflow-wrap:anywhere]">
+                                    {tool.description}
+                                  </small>
                                 ) : null}
                               </span>
                             </label>
@@ -478,14 +667,15 @@ export function SubagentDialog({
             />
           </fieldset>
 
-          <div className="admin-form-grid">
-            <div className="workspace-field">
+          <div className={FORM_GRID_2_CLASS}>
+            <div className={FIELD_CLASS}>
               <label htmlFor={`${formId}-max-requests`}>
                 最大 LLM 请求次数（可选，1–50）
               </label>
               <input
                 aria-describedby={`${formId}-max-requests-error`}
                 aria-invalid={Boolean(errors.max_llm_requests)}
+                className={FIELD_INPUT_CLASS}
                 disabled={pending}
                 id={`${formId}-max-requests`}
                 inputMode="numeric"
@@ -505,13 +695,14 @@ export function SubagentDialog({
               />
             </div>
 
-            <div className="workspace-field">
+            <div className={FIELD_CLASS}>
               <label htmlFor={`${formId}-timeout`}>
                 单次执行超时秒数（可选，10–1800）
               </label>
               <input
                 aria-describedby={`${formId}-timeout-error`}
                 aria-invalid={Boolean(errors.timeout_seconds)}
+                className={FIELD_INPUT_CLASS}
                 disabled={pending}
                 id={`${formId}-timeout`}
                 inputMode="numeric"
@@ -533,9 +724,10 @@ export function SubagentDialog({
           </div>
 
           {!editing ? (
-            <label className="workspace-checkbox admin-checkbox-line">
+            <label className={cn(CHECKBOX_LABEL_CLASS, "shrink-0")}>
               <input
                 checked={values.enabled}
+                className={CHECKBOX_INPUT_CLASS}
                 disabled={pending}
                 onChange={(event) =>
                   setValues((current) => ({

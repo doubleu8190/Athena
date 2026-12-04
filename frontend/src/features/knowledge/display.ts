@@ -3,14 +3,16 @@ import type { KnowledgeLocator } from "./model";
 const CHANNEL_LABELS: Record<string, string> = {
   keyword: "关键词",
   semantic: "语义",
+  rerank: "重排",
 };
 
 const DEGRADED_REASON_LABELS: Record<string, string> = {
   keyword_tokenizer_unavailable: "关键词分词暂不可用",
   keyword_search_unavailable: "关键词检索暂不可用",
   semantic_search_unavailable: "语义检索暂不可用",
-  semantic_profile_incompatible: "语义模型档案不兼容",
+  semantic_profile_incompatible: "语义模型 Profile 不兼容",
   semantic_unavailable: "语义检索暂不可用",
+  rerank_unavailable: "重排暂不可用",
 };
 
 const WARNING_LABELS: Record<string, string> = {
@@ -40,7 +42,7 @@ function lineRange(locator: KnowledgeLocator): string | null {
   return null;
 }
 
-export function formatKnowledgeLocator(
+function formatKnowledgeLocator(
   locator: KnowledgeLocator,
 ): string {
   const kind = textValue(locator.kind);
@@ -89,7 +91,7 @@ export function formatKnowledgeLocator(
   if (kind === "markdown") {
     return ["Markdown", lines].filter(Boolean).join(" · ");
   }
-  if (kind === "text" || kind === "txt") {
+  if (kind === "text") {
     return ["文本", lines].filter(Boolean).join(" · ");
   }
   if (lines || page || heading || sheet || cells || slide || mediaId) {

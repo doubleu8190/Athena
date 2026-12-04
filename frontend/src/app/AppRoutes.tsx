@@ -1,18 +1,27 @@
+import { Loader2 } from "lucide-react";
 import { lazy, Suspense } from "react";
 import { Navigate, Outlet, Route, Routes } from "react-router-dom";
 
+import { useAuth } from "../features/auth/AuthProvider";
 import { LoginPage } from "../features/auth/LoginPage";
-import { RegisterPage } from "../features/auth/RegisterPage";
 import {
-  AdminRoute,
+  AccessDeniedPage,
   ProtectedRoute,
   PublicOnlyRoute,
+  SkillAdminRoute,
+  SuperAdminRoute,
 } from "../features/auth/guards";
+import { canManageSkills, isSuperAdmin } from "../features/auth/model";
 import { DraftChatPage } from "../features/chat/DraftChatPage";
 import { SessionChatPage } from "../features/chat/SessionChatPage";
 import { AppShell } from "./AppShell";
 
 // 非首屏路由页面按路由级代码分割懒加载，减小首屏主包体积同时保留认证与聊天主链路即开即用。
+const PreferencesPage = lazy(() =>
+  import("../features/preferences/PreferencesPage").then((m) => ({
+    default: m.PreferencesPage,
+  })),
+);
 const ProfilePage = lazy(() =>
   import("../features/auth/ProfilePage").then((m) => ({
     default: m.ProfilePage,
@@ -21,11 +30,6 @@ const ProfilePage = lazy(() =>
 const ProjectsPage = lazy(() =>
   import("../features/projects/ProjectsPage").then((m) => ({
     default: m.ProjectsPage,
-  })),
-);
-const ProjectIndexRedirect = lazy(() =>
-  import("../features/projects/ProjectWorkspacePage").then((m) => ({
-    default: m.ProjectIndexRedirect,
   })),
 );
 const ProjectWorkspacePage = lazy(() =>
@@ -81,9 +85,16 @@ const AdminSubagentsPage = lazy(() =>
 
 function RouteLoadingFallback() {
   return (
-    <div className="page-shell">
-      <div className="page-loading" role="status">
-        正在加载页面…
+    <div className="mx-auto flex min-h-[260px] w-full max-w-4xl items-center justify-center px-6 py-12">
+      <div
+        className="inline-flex items-center gap-2.5 rounded-xl border border-border-subtle bg-canvas px-4 py-2.5 text-sm text-text-secondary shadow-xs"
+        role="status"
+      >
+        <Loader2
+          aria-hidden="true"
+          className="h-4 w-4 animate-spin text-brand motion-reduce:animate-none"
+        />
+        <span>正在加载页面…</span>
       </div>
     </div>
   );
@@ -98,6 +109,18 @@ function LazyRouteBoundary() {
   );
 }
 
+/** 管理后台索引定向：超级管理员进入模型配置，部门管理员进入技能管理，普通员工进入无权限提示。 */
+function AdminIndexRedirect() {
+  const { skillAdminAccessDenied, superAdminAccessDenied, user } = useAuth();
+  if (isSuperAdmin(user) && !superAdminAccessDenied) {
+    return <Navigate replace to="/admin/models" />;
+  }
+  if (canManageSkills(user) && !skillAdminAccessDenied) {
+    return <Navigate replace to="/admin/skills" />;
+  }
+  return <AccessDeniedPage />;
+}
+
 export function AppRoutes() {
   return (
     <Suspense fallback={<RouteLoadingFallback />}>
@@ -106,7 +129,6 @@ export function AppRoutes() {
 
         <Route element={<PublicOnlyRoute />}>
           <Route element={<LoginPage />} path="/login" />
-          <Route element={<RegisterPage />} path="/register" />
         </Route>
 
         <Route element={<ProtectedRoute />}>
@@ -116,15 +138,12 @@ export function AppRoutes() {
             <Route element={<SessionChatPage />} path="/chat/:sessionId" />
 
             <Route element={<LazyRouteBoundary />}>
+              <Route element={<PreferencesPage />} path="/preferences" />
               <Route element={<ProfilePage />} path="/profile" />
               <Route element={<ProjectsPage />} path="/projects" />
               <Route
-                element={<ProjectIndexRedirect />}
-                path="/projects/:projectId"
-              />
-              <Route
                 element={<ProjectWorkspacePage />}
-                path="/projects/:projectId/:tab"
+                path="/projects/:projectId"
               />
               <Route element={<KnowledgePage />} path="/knowledge" />
               <Route element={<PersonalSkillsPage />} path="/skills" />
@@ -133,20 +152,21 @@ export function AppRoutes() {
                 path="/knowledge/:baseId"
               />
 
-              <Route element={<AdminRoute />} path="/admin">
-                <Route
-                  element={<Navigate replace to="/admin/models" />}
-                  index
-                />
-                <Route element={<AdminModelsPage />} path="models" />
-                <Route element={<AdminMcpPage />} path="mcp" />
-                <Route
-                  element={<AdminSystemPromptsPage />}
-                  path="system-prompts"
-                />
-                <Route element={<AdminToolsPage />} path="tools" />
-                <Route element={<AdminSkillsPage />} path="skills" />
-                <Route element={<AdminSubagentsPage />} path="subagents" />
+              <Route path="/admin">
+                <Route element={<AdminIndexRedirect />} index />
+                <Route element={<SkillAdminRoute />}>
+                  <Route element={<AdminSkillsPage />} path="skills" />
+                </Route>
+                <Route element={<SuperAdminRoute />}>
+                  <Route element={<AdminModelsPage />} path="models" />
+                  <Route element={<AdminMcpPage />} path="mcp" />
+                  <Route
+                    element={<AdminSystemPromptsPage />}
+                    path="system-prompts"
+                  />
+                  <Route element={<AdminToolsPage />} path="tools" />
+                  <Route element={<AdminSubagentsPage />} path="subagents" />
+                </Route>
               </Route>
             </Route>
           </Route>

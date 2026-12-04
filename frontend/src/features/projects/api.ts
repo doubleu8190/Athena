@@ -1,30 +1,35 @@
-import { apiRequest } from "../../shared/api/client";
+import {
+  apiDelete,
+  apiGet,
+  apiPatch,
+  apiPost,
+} from "../../shared/api/client";
 import type {
   Project,
+  ProjectCreateInput,
   ProjectListQuery,
   ProjectListResponse,
-  ProjectNameInput,
+  ProjectUpdateInput,
 } from "./model";
 
-function toProjectListQuery(query: ProjectListQuery): string {
-  const params = new URLSearchParams();
-  if (query.page !== undefined) {
-    params.set("page", String(query.page));
-  }
-  if (query.pageSize !== undefined) {
-    params.set("page_size", String(query.pageSize));
-  }
-  const serialized = params.toString();
-  return serialized ? `?${serialized}` : "";
+export interface DeleteProjectOptions {
+  /** 为 true 时在同事务内将项目内闲置会话解绑为无项目会话后再软删项目。 */
+  detachSessions?: boolean;
 }
 
 export function listProjects(
   query: ProjectListQuery = {},
 ): Promise<ProjectListResponse> {
-  return apiRequest<ProjectListResponse>(
-    `/projects${toProjectListQuery(query)}`,
-    { method: "GET" },
-  );
+  const queryParams: { page?: number; page_size?: number } = {};
+  if (query.page !== undefined) {
+    queryParams.page = query.page;
+  }
+  if (query.pageSize !== undefined) {
+    queryParams.page_size = query.pageSize;
+  }
+  return apiGet("/api/v1/projects", {
+    params: { query: queryParams },
+  });
 }
 
 export async function listAllProjects(): Promise<Project[]> {
@@ -47,31 +52,35 @@ export async function listAllProjects(): Promise<Project[]> {
 }
 
 export function getProject(projectId: string): Promise<Project> {
-  return apiRequest<Project>(`/projects/${encodeURIComponent(projectId)}`, {
-    method: "GET",
+  return apiGet("/api/v1/projects/{project_id}", {
+    params: { path: { project_id: projectId } },
   });
 }
 
-export function createProject(input: ProjectNameInput): Promise<Project> {
-  return apiRequest<Project>("/projects", {
-    method: "POST",
+export function createProject(input: ProjectCreateInput): Promise<Project> {
+  return apiPost("/api/v1/projects", {
     body: input,
   });
 }
 
-export function renameProject(
+export function updateProject(
   projectId: string,
-  input: ProjectNameInput,
+  input: ProjectUpdateInput,
 ): Promise<Project> {
-  return apiRequest<Project>(`/projects/${encodeURIComponent(projectId)}`, {
-    method: "PATCH",
+  return apiPatch("/api/v1/projects/{project_id}", {
     body: input,
+    params: { path: { project_id: projectId } },
   });
 }
 
-export function deleteProject(projectId: string): Promise<void> {
-  return apiRequest<void>(`/projects/${encodeURIComponent(projectId)}`, {
-    method: "DELETE",
+export function deleteProject(
+  projectId: string,
+  options?: DeleteProjectOptions,
+): Promise<void> {
+  return apiDelete("/api/v1/projects/{project_id}", {
+    params: {
+      path: { project_id: projectId },
+      query: options?.detachSessions ? { detach_sessions: true } : undefined,
+    },
   });
 }
-

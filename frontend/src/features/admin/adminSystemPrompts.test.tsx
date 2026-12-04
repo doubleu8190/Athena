@@ -84,6 +84,13 @@ function installSimplePromptFetch(main: SystemPromptVersion) {
         if (url.pathname.endsWith("/auth/me")) {
           return jsonResponse(TEST_ADMIN);
         }
+        if (url.pathname.endsWith("/auth/providers")) {
+          return jsonResponse({
+            feishu_enabled: false,
+            local_login_enabled: true,
+            mock_enabled: false,
+          });
+        }
         if (isCurrentPath(url, "main")) {
           return jsonResponse(main);
         }
@@ -247,7 +254,7 @@ describe("管理员系统提示词页", () => {
     expect(saveCalls).toBe(1);
 
     await user.click(screen.getByRole("button", { name: "账户菜单" }));
-    await user.click(screen.getByRole("menuitem", { name: "个人页面" }));
+    await user.click(screen.getByRole("menuitem", { name: "个人资料与安全" }));
 
     expect(
       screen.getByRole("heading", {
@@ -339,7 +346,7 @@ describe("管理员系统提示词页", () => {
     );
     await screen.findByRole("button", { name: "正在保存…" });
     await user.click(screen.getByRole("button", { name: "账户菜单" }));
-    await user.click(screen.getByRole("menuitem", { name: "个人页面" }));
+    await user.click(screen.getByRole("menuitem", { name: "个人资料与安全" }));
     expect(
       screen.getByRole("heading", {
         name: "保存请求处理中，仍要离开？",
@@ -421,7 +428,7 @@ describe("管理员系统提示词页", () => {
     );
     await screen.findByRole("button", { name: "正在保存…" });
     await user.click(screen.getByRole("button", { name: "账户菜单" }));
-    await user.click(screen.getByRole("menuitem", { name: "个人页面" }));
+    await user.click(screen.getByRole("menuitem", { name: "个人资料与安全" }));
 
     act(() => {
       saveGate.reject(new TypeError("Failed to fetch"));
@@ -437,7 +444,7 @@ describe("管理员系统提示词页", () => {
       target: { value: laterDraft },
     });
     await user.click(screen.getByRole("button", { name: "账户菜单" }));
-    await user.click(screen.getByRole("menuitem", { name: "个人页面" }));
+    await user.click(screen.getByRole("menuitem", { name: "个人资料与安全" }));
 
     expect(
       screen.getByRole("heading", {
@@ -506,7 +513,7 @@ describe("管理员系统提示词页", () => {
     );
     await screen.findByRole("button", { name: "正在保存…" });
     await user.click(screen.getByRole("button", { name: "账户菜单" }));
-    await user.click(screen.getByRole("menuitem", { name: "个人页面" }));
+    await user.click(screen.getByRole("menuitem", { name: "个人资料与安全" }));
     act(() => {
       saveGate.reject(new TypeError("Failed to fetch"));
     });
@@ -533,7 +540,7 @@ describe("管理员系统提示词页", () => {
       target: { value: laterDraft },
     });
     await user.click(screen.getByRole("button", { name: "账户菜单" }));
-    await user.click(screen.getByRole("menuitem", { name: "个人页面" }));
+    await user.click(screen.getByRole("menuitem", { name: "个人资料与安全" }));
 
     expect(
       screen.getByRole("heading", {
@@ -698,13 +705,7 @@ describe("管理员系统提示词页", () => {
       await screen.findByText(/服务端当前版本已在编辑期间变化/),
     ).toBeInTheDocument();
 
-    expect(
-      screen.getByText(
-        (_content, element) =>
-          element?.classList.contains("admin-status-badge") === true &&
-          element.textContent.includes("编辑基线 main-v1"),
-      ),
-    ).toBeInTheDocument();
+    expect(screen.getByText("编辑基线 main-v1")).toBeInTheDocument();
     expect(screen.getByText("管理员 A")).toBeInTheDocument();
     expect(
       screen.getByText(formatDateTime(baseline.created_at)),
@@ -1253,7 +1254,7 @@ describe("管理员系统提示词页", () => {
       target: { value: "离开前必须确认的草稿" },
     });
     await user.click(screen.getByRole("button", { name: "账户菜单" }));
-    await user.click(screen.getByRole("menuitem", { name: "个人页面" }));
+    await user.click(screen.getByRole("menuitem", { name: "个人资料与安全" }));
 
     expect(
       screen.getByRole("heading", {
@@ -1422,11 +1423,17 @@ describe("管理员系统提示词页", () => {
     });
 
     expect(
-      await screen.findByRole("heading", { name: "欢迎回来" }),
+      await screen.findByRole("heading", { name: "登录工作台" }),
     ).toBeInTheDocument();
     await waitFor(() => {
-      expect(app.getLocation().pathname).toBe("/login");
+      expect(app.getLocation()).toEqual({
+        pathname: "/login",
+        search: "?reason=expired",
+      });
     });
+    expect(
+      screen.getByText("登录状态已过期或账号权限已变更，请重新登录。"),
+    ).toBeInTheDocument();
     expect(
       screen.queryByRole("heading", {
         name: "离开系统提示词页面？",
@@ -1468,7 +1475,11 @@ describe("管理员系统提示词页", () => {
     });
 
     act(() => {
-      window.dispatchEvent(new CustomEvent(ADMIN_FORBIDDEN_EVENT));
+      window.dispatchEvent(
+        new CustomEvent(ADMIN_FORBIDDEN_EVENT, {
+          detail: { path: "/admin/system-prompts" },
+        }),
+      );
     });
 
     expect(
@@ -1509,8 +1520,9 @@ describe("管理员系统提示词页", () => {
       screen.queryByRole("heading", { name: "系统提示词" }),
     ).not.toBeInTheDocument();
     expect(
-      fetchMock.mock.calls.every(([input]) =>
-        requestUrl(input).pathname.endsWith("/auth/me"),
+      fetchMock.mock.calls.every(
+        ([input]) =>
+          !requestUrl(input).pathname.startsWith("/api/v1/admin"),
       ),
     ).toBe(true);
   });

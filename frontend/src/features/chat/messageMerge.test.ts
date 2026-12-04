@@ -6,6 +6,7 @@ import {
   shouldApplyStreamSnapshot,
   type RunSnapshotPayload,
 } from "./model";
+import { upsertMessagesIntoInfiniteData } from "./useSessionChatController";
 
 describe("会话消息合并", () => {
   it("按 sequence 跨页去重，并让当前 Run 快照覆盖同序号历史文本", () => {
@@ -46,10 +47,15 @@ describe("会话消息合并", () => {
 
     const merged = mergeConversationMessages([latest, older], "run-1", [
       {
+        completed_at: null,
         created_at: "2026-11-10T03:00:00Z",
         id: "m4",
+        parts: [{ text: "快照第四", type: "text" }],
+        reply_to_message_id: null,
         role: "assistant",
+        run_id: null,
         sequence: 4,
+        session_id: "s1",
         status: "completed",
         text: "快照第四",
       },
@@ -62,7 +68,7 @@ describe("会话消息合并", () => {
     ]);
   });
 
-  it("快照只权威替换文本，保留同一条消息的非文本 parts 和关联字段", () => {
+  it("快照携带完整结构化 parts 覆盖同序号历史消息，并在缺失 run_id 时回退保留历史 run_id", () => {
     const filePart = {
       file_id: "file-1",
       filename: "季度报告.pdf",
@@ -77,10 +83,9 @@ describe("会话消息合并", () => {
       type: "tool_call" as const,
     };
     const resultPart = {
-      artifact_id: "artifact-1",
       artifacts: [],
       output: "查询完成",
-      status: "completed",
+      status: "success" as const,
       tool_call_id: "tool-call-1",
       type: "tool_result" as const,
     };
@@ -111,10 +116,20 @@ describe("会话消息合并", () => {
       "stream-run",
       [
         {
+          completed_at: null,
           created_at: "2026-11-10T03:03:00Z",
           id: "msg-full",
+          parts: [
+            filePart,
+            { text: "快照权威文本", type: "text" },
+            callPart,
+            resultPart,
+          ],
+          reply_to_message_id: null,
           role: "assistant",
+          run_id: null,
           sequence: 5,
+          session_id: "s1",
           status: "completed",
           text: "快照权威文本",
         },
@@ -123,10 +138,10 @@ describe("会话消息合并", () => {
 
     expect(merged).toHaveLength(1);
     expect(merged[0]).toMatchObject({
-      completed_at: "2026-11-10T03:02:00Z",
+      completed_at: null,
       created_at: "2026-11-10T03:03:00Z",
       id: "msg-full",
-      reply_to_message_id: "msg-user",
+      reply_to_message_id: null,
       role: "assistant",
       run_id: "history-run",
       sequence: 5,
@@ -145,12 +160,99 @@ describe("会话消息合并", () => {
       ),
     ).toBe(false);
   });
+
+  it("自包含快照携带完整 parts 与关联字段时直接保留附件块与元数据，无需历史缓存兜底", () => {
+    const filePart = {
+      file_id: "file-inline-1",
+      filename: "季度汇总.xlsx",
+      mime_type:
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      size_bytes: 4096,
+      type: "file_ref" as const,
+    };
+    const merged = mergeConversationMessages([], "run-inline", [
+      {
+        completed_at: "2026-11-10T03:05:00Z",
+        created_at: "2026-11-10T03:04:00Z",
+        id: "msg-inline-final",
+        parts: [
+          { text: "这是完整的最终回复。", type: "text" },
+          filePart,
+        ],
+        reply_to_message_id: "msg-user-1",
+        role: "assistant",
+        run_id: "run-inline",
+        sequence: 2,
+        session_id: "s-inline",
+        status: "completed",
+        text: "这是完整的最终回复。",
+      },
+    ]);
+
+    expect(merged).toEqual([
+      {
+        completed_at: "2026-11-10T03:05:00Z",
+        created_at: "2026-11-10T03:04:00Z",
+        id: "msg-inline-final",
+        parts: [
+          { text: "这是完整的最终回复。", type: "text" },
+          filePart,
+        ],
+        reply_to_message_id: "msg-user-1",
+        role: "assistant",
+        run_id: "run-inline",
+        sequence: 2,
+        session_id: "s-inline",
+        status: "completed",
+      },
+    ]);
+  });
+
+  it("upsertMessagesIntoInfiniteData 已有 seq 1..3 且 next_before_sequence 为 null 时合入 seq 4 绝不覆写游标", () => {
+    const existing = {
+      pageParams: [undefined],
+      pages: [
+        {
+          items: [
+            makeMessage({ id: "m1", sequence: 1, session_id: "s1" }),
+            makeMessage({ id: "m2", sequence: 2, session_id: "s1" }),
+            makeMessage({ id: "m3", sequence: 3, session_id: "s1" }),
+          ],
+          next_before_sequence: null,
+        },
+      ],
+    };
+    const incoming = [makeMessage({ id: "m4", sequence: 4, session_id: "s1" })];
+
+    const updated = upsertMessagesIntoInfiniteData(existing, incoming, 4);
+    expect(updated?.pages).toHaveLength(1);
+    expect(updated?.pages[0]?.items.map((m) => m.sequence)).toEqual([
+      1, 2, 3, 4,
+    ]);
+    // 历史已触顶（next_before_sequence === null）时，裁剪快照传入的 fallbackNextBeforeSequence=4 不得覆写为非空。
+    expect(updated?.pages[0]?.next_before_sequence).toBeNull();
+
+    // 冷缓存初始化与空占位页首次填充仍采用 fallbackNextBeforeSequence。
+    const cold = upsertMessagesIntoInfiniteData(undefined, incoming, 4);
+    expect(cold?.pages[0]?.next_before_sequence).toBe(4);
+
+    const emptyPlaceholder = upsertMessagesIntoInfiniteData(
+      {
+        pageParams: [undefined],
+        pages: [{ items: [], next_before_sequence: null }],
+      },
+      incoming,
+      4,
+    );
+    expect(emptyPlaceholder?.pages[0]?.next_before_sequence).toBe(4);
+  });
 });
 
 function makeSnapshot(
   overrides: Partial<RunSnapshotPayload> = {},
 ): RunSnapshotPayload {
   return {
+    assistant_message_id: null,
     event_sequence: 5,
     events: [],
     events_after_sequence: null,

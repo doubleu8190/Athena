@@ -4,8 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import calendar
+import sys
+from pathlib import Path
 
-from mcp.server import MCPServer
+_REPO_ROOT = str(Path(__file__).resolve().parents[2])
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+
+from mcp_servers.common import MCPServer, ToolError, configure_stderr_logging  # noqa: E402
 
 type PayrollRecord = dict[str, object]
 
@@ -175,9 +181,12 @@ async def payroll_query(month: str) -> dict[str, object]:
         可直接作为 Skill ``payroll_inputs`` 参数的结构化原始数据。
 
     异常:
-        请求月份不是固定测试月份时抛出 ``ValueError``。
+        请求月份不是固定测试月份时抛出 ``ToolError``。
     """
-    return _build_payroll_payload(month)
+    try:
+        return _build_payroll_payload(month)
+    except ValueError as error:
+        raise ToolError(str(error)) from error
 
 
 def main() -> None:
@@ -192,6 +201,7 @@ def main() -> None:
     异常:
         MCP SDK 在协议启动失败时向上抛出异常。
     """
+    configure_stderr_logging("athena.mcp.payroll", "payroll-mcp")
     asyncio.run(server.run_stdio_async())
 
 

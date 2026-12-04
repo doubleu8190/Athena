@@ -1,8 +1,7 @@
-import { apiRequest } from "../../shared/api/client";
+import { apiGet, apiPost, type ApiSchemas } from "../../shared/api/client";
 import type {
   ConversationMessagePage,
   Run,
-  RunEventListResponse,
   RunListResponse,
   RunToolCallDetail,
   RunToolCallListResponse,
@@ -10,58 +9,65 @@ import type {
 
 const API_PREFIX = "/api/v1";
 
-function sessionRunsPath(sessionId: string): string {
-  return `/sessions/${encodeURIComponent(sessionId)}/runs`;
-}
-
-function runPath(sessionId: string, runId: string): string {
-  return `${sessionRunsPath(sessionId)}/${encodeURIComponent(runId)}`;
-}
-
 export function listMessages(
   sessionId: string,
   beforeSequence?: number,
   limit = 20,
 ): Promise<ConversationMessagePage> {
-  const params = new URLSearchParams({ limit: String(limit) });
+  const query: { limit: number; before_sequence?: number } = { limit };
   if (beforeSequence !== undefined) {
-    params.set("before_sequence", String(beforeSequence));
+    query.before_sequence = beforeSequence;
   }
-  return apiRequest<ConversationMessagePage>(
-    `/sessions/${encodeURIComponent(sessionId)}/messages?${params.toString()}`,
-    { method: "GET" },
-  );
+  return apiGet("/api/v1/sessions/{session_id}/messages", {
+    params: {
+      path: { session_id: sessionId },
+      query,
+    },
+  });
 }
 
 export function listRuns(
   sessionId: string,
   limit = 1,
+  cursor?: string,
 ): Promise<RunListResponse> {
-  const params = new URLSearchParams({ limit: String(limit) });
-  return apiRequest<RunListResponse>(
-    `${sessionRunsPath(sessionId)}?${params.toString()}`,
-    { method: "GET" },
-  );
+  return apiGet("/api/v1/sessions/{session_id}/runs", {
+    params: {
+      path: { session_id: sessionId },
+      query: { cursor, limit },
+    },
+  });
+}
+
+export function listRunReasoning(
+  sessionId: string,
+  runId: string,
+  afterRound: number,
+) {
+  return apiGet("/api/v1/sessions/{session_id}/runs/{run_id}/reasoning", {
+    params: {
+      path: { run_id: runId, session_id: sessionId },
+      query: { after_round: afterRound },
+    },
+  });
 }
 
 export function getRun(sessionId: string, runId: string): Promise<Run> {
-  return apiRequest<Run>(runPath(sessionId, runId), { method: "GET" });
+  return apiGet("/api/v1/sessions/{session_id}/runs/{run_id}", {
+    params: { path: { run_id: runId, session_id: sessionId } },
+  });
 }
 
-export function listRunEvents(
-  sessionId: string,
-  runId: string,
-  afterSequence = 0,
-  limit = 100,
-): Promise<RunEventListResponse> {
-  const params = new URLSearchParams({
-    after_sequence: String(afterSequence),
-    limit: String(limit),
-  });
-  return apiRequest<RunEventListResponse>(
-    `${runPath(sessionId, runId)}/events?${params.toString()}`,
-    { method: "GET" },
-  );
+export interface SubmitRunOptions {
+  /**
+   * 知识库检索范围三态：
+   * - null：企业默认范围（企业公共库 + 本部门共享库，项目内自动合并项目库）
+   * - []：本轮显式关闭知识库检索
+   * - string[]：仅检索指定的知识库 ID 列表（最多 20 个）
+   */
+  knowledgeBaseIds?: string[] | null;
+  /** 指定对话模型配置 ID；null 表示沿用系统默认模型。 */
+  modelProfileId?: string | null;
 }
 
 export function submitRun(
@@ -70,21 +76,38 @@ export function submitRun(
   text: string,
   skillIds: string[] = [],
   inputFileIds: string[] = [],
+  options?: SubmitRunOptions,
 ): Promise<Run> {
-  return apiRequest<Run>(sessionRunsPath(sessionId), {
-    method: "POST",
-    body: {
-      request_id: requestId,
-      text,
-      skill_ids: skillIds,
-      input_file_ids: inputFileIds,
-    },
+  const body: ApiSchemas["RunSubmitRequest"] = {
+    request_id: requestId,
+    text,
+    skill_ids: skillIds,
+    input_file_ids: inputFileIds,
+  };
+  // 显式传入时才写入对应字段，精确区分 undefined（未传入）与 null / [] / string[] 三态。
+  if (
+    options &&
+    "knowledgeBaseIds" in options &&
+    options.knowledgeBaseIds !== undefined
+  ) {
+    body.knowledge_base_ids = options.knowledgeBaseIds;
+  }
+  if (
+    options &&
+    "modelProfileId" in options &&
+    options.modelProfileId !== undefined
+  ) {
+    body.model_profile_id = options.modelProfileId;
+  }
+  return apiPost("/api/v1/sessions/{session_id}/runs", {
+    body,
+    params: { path: { session_id: sessionId } },
   });
 }
 
 export function cancelRun(sessionId: string, runId: string): Promise<Run> {
-  return apiRequest<Run>(`${runPath(sessionId, runId)}/cancel`, {
-    method: "POST",
+  return apiPost("/api/v1/sessions/{session_id}/runs/{run_id}/cancel", {
+    params: { path: { run_id: runId, session_id: sessionId } },
   });
 }
 
@@ -93,12 +116,12 @@ export function retryRun(
   runId: string,
   requestId: string,
 ): Promise<Run> {
-  return apiRequest<Run>(`${runPath(sessionId, runId)}/retry`, {
-    method: "POST",
+  return apiPost("/api/v1/sessions/{session_id}/runs/{run_id}/retry", {
     body: {
-      request_id: requestId,
       confirm_unknown: true,
+      request_id: requestId,
     },
+    params: { path: { run_id: runId, session_id: sessionId } },
   });
 }
 
@@ -110,16 +133,20 @@ export function answerRunInput(
   text: string,
   inputFileIds: string[] = [],
 ): Promise<Run> {
-  return apiRequest<Run>(
-    `${runPath(sessionId, runId)}/input-requests/${encodeURIComponent(
-      inputRequestId,
-    )}/answer`,
+  return apiPost(
+    "/api/v1/sessions/{session_id}/runs/{run_id}/input-requests/{input_request_id}/answer",
     {
-      method: "POST",
       body: {
+        input_file_ids: inputFileIds,
         request_id: requestId,
         text,
-        input_file_ids: inputFileIds,
+      },
+      params: {
+        path: {
+          input_request_id: inputRequestId,
+          run_id: runId,
+          session_id: sessionId,
+        },
       },
     },
   );
@@ -131,14 +158,23 @@ export function decideRunToolApproval(
   callId: string,
   requestId: string,
   decision: "approve" | "reject",
+  expectedScriptSha256?: string | null,
 ): Promise<Run> {
-  return apiRequest<Run>(
-    `${runPath(sessionId, runId)}/tool-calls/${encodeURIComponent(
-      callId,
-    )}/approval`,
+  const body: {
+    decision: "approve" | "reject";
+    expected_script_sha256?: string;
+    request_id: string;
+  } = { decision, request_id: requestId };
+  if (expectedScriptSha256 && expectedScriptSha256.trim()) {
+    body.expected_script_sha256 = expectedScriptSha256.trim();
+  }
+  return apiPost(
+    "/api/v1/sessions/{session_id}/runs/{run_id}/tool-calls/{call_id}/approval",
     {
-      method: "POST",
-      body: { request_id: requestId, decision },
+      body,
+      params: {
+        path: { call_id: callId, run_id: runId, session_id: sessionId },
+      },
     },
   );
 }
@@ -149,14 +185,12 @@ export function listRunToolCalls(
   afterOrdinal = 0,
   limit = 100,
 ): Promise<RunToolCallListResponse> {
-  const params = new URLSearchParams({
-    after_ordinal: String(afterOrdinal),
-    limit: String(limit),
+  return apiGet("/api/v1/sessions/{session_id}/runs/{run_id}/tool-calls", {
+    params: {
+      path: { run_id: runId, session_id: sessionId },
+      query: { after_ordinal: afterOrdinal, limit },
+    },
   });
-  return apiRequest<RunToolCallListResponse>(
-    `${runPath(sessionId, runId)}/tool-calls?${params.toString()}`,
-    { method: "GET" },
-  );
 }
 
 export function getRunToolCall(
@@ -164,13 +198,18 @@ export function getRunToolCall(
   runId: string,
   callId: string,
 ): Promise<RunToolCallDetail> {
-  return apiRequest<RunToolCallDetail>(
-    `${runPath(sessionId, runId)}/tool-calls/${encodeURIComponent(callId)}`,
-    { method: "GET" },
+  return apiGet(
+    "/api/v1/sessions/{session_id}/runs/{run_id}/tool-calls/{call_id}",
+    {
+      params: {
+        path: { call_id: callId, run_id: runId, session_id: sessionId },
+      },
+    },
   );
 }
 
 export function runStreamUrl(sessionId: string, runId: string): string {
-  return `${API_PREFIX}${runPath(sessionId, runId)}/stream`;
+  return `${API_PREFIX}/sessions/${encodeURIComponent(
+    sessionId,
+  )}/runs/${encodeURIComponent(runId)}/stream`;
 }
-

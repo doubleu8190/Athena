@@ -1,6 +1,7 @@
+import { Download } from "lucide-react";
 import { useState } from "react";
 
-import { Icon } from "../../shared/ui/Icons";
+import { buttonVariants, TEXT_BUTTON_CLASS } from "../../shared/ui";
 import { downloadKnowledgeSource } from "./api";
 import { knowledgeErrorMessage } from "./errorMessages";
 
@@ -51,18 +52,32 @@ export function KnowledgeSourceButton({
   };
 
   return (
-    <span className="knowledge-source-action">
+    <span className="inline-flex flex-wrap items-center gap-1.5">
       <button
-        className={compact ? "text-button" : "button-quiet"}
+        className={
+          compact
+            ? TEXT_BUTTON_CLASS
+            : buttonVariants({ size: "sm", variant: "outline" })
+        }
         disabled={pending}
         onClick={() => void handleDownload()}
         type="button"
       >
-        {!compact ? <Icon name="download" size={14} /> : null}
+        {!compact ? (
+          <Download
+            aria-hidden="true"
+            focusable="false"
+            size={14}
+            strokeWidth={1.7}
+          />
+        ) : null}
         {pending ? "正在准备下载…" : "下载来源"}
       </button>
       {error ? (
-        <span className="knowledge-inline-error" role="alert">
+        <span
+          className="block text-xs leading-[1.5] text-danger"
+          role="alert"
+        >
           {error}
         </span>
       ) : null}

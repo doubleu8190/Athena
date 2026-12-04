@@ -1,7 +1,11 @@
 import {
+  apiDelete,
   apiDownload,
+  apiGet,
   apiMultipart,
-  apiRequest,
+  apiPatch,
+  apiPost,
+  apiPut,
   type DownloadedFile,
 } from "../../shared/api/client";
 import type {
@@ -27,24 +31,6 @@ function documentPath(baseId: string, documentId: string): string {
   return `${basePath(baseId)}/documents/${encodeURIComponent(documentId)}`;
 }
 
-function toListQuery(query: KnowledgeListQuery): string {
-  const params = new URLSearchParams();
-  if (query.page !== undefined) {
-    params.set("page", String(query.page));
-  }
-  if (query.pageSize !== undefined) {
-    params.set("page_size", String(query.pageSize));
-  }
-  const serialized = params.toString();
-  return serialized ? `?${serialized}` : "";
-}
-
-function toDocumentListQuery(
-  query: KnowledgeDocumentListQuery,
-): string {
-  return toListQuery(query);
-}
-
 function idempotencyHeaders(key: string): HeadersInit {
   return { "Idempotency-Key": key };
 }
@@ -52,10 +38,27 @@ function idempotencyHeaders(key: string): HeadersInit {
 export function listKnowledgeBases(
   query: KnowledgeListQuery = {},
 ): Promise<KnowledgeBaseListResponse> {
-  return apiRequest<KnowledgeBaseListResponse>(
-    `/knowledge-bases${toListQuery(query)}`,
-    { method: "GET" },
-  );
+  const queryParams: {
+    page?: number;
+    page_size?: number;
+    visibility_scope?: "company" | "department" | "personal";
+    owner_department_id?: string;
+  } = {};
+  if (query.page !== undefined) {
+    queryParams.page = query.page;
+  }
+  if (query.pageSize !== undefined) {
+    queryParams.page_size = query.pageSize;
+  }
+  if (query.visibilityScope !== undefined) {
+    queryParams.visibility_scope = query.visibilityScope;
+  }
+  if (query.ownerDepartmentId !== undefined && query.ownerDepartmentId.trim()) {
+    queryParams.owner_department_id = query.ownerDepartmentId.trim();
+  }
+  return apiGet("/api/v1/knowledge-bases", {
+    params: { query: queryParams },
+  });
 }
 
 export async function listAllKnowledgeBases(): Promise<KnowledgeBase[]> {
@@ -74,14 +77,15 @@ export async function listAllKnowledgeBases(): Promise<KnowledgeBase[]> {
 }
 
 export function getKnowledgeBase(baseId: string): Promise<KnowledgeBase> {
-  return apiRequest<KnowledgeBase>(basePath(baseId), { method: "GET" });
+  return apiGet("/api/v1/knowledge-bases/{base_id}", {
+    params: { path: { base_id: baseId } },
+  });
 }
 
 export function createKnowledgeBase(
   input: KnowledgeBaseInput,
 ): Promise<KnowledgeBase> {
-  return apiRequest<KnowledgeBase>("/knowledge-bases", {
-    method: "POST",
+  return apiPost("/api/v1/knowledge-bases", {
     body: input,
   });
 }
@@ -90,32 +94,34 @@ export function updateKnowledgeBase(
   baseId: string,
   input: KnowledgeBasePatch,
 ): Promise<KnowledgeBase> {
-  return apiRequest<KnowledgeBase>(basePath(baseId), {
-    method: "PATCH",
+  return apiPatch("/api/v1/knowledge-bases/{base_id}", {
     body: input,
+    params: { path: { base_id: baseId } },
   });
 }
 
 export function deleteKnowledgeBase(baseId: string): Promise<void> {
-  return apiRequest<void>(basePath(baseId), { method: "DELETE" });
+  return apiDelete("/api/v1/knowledge-bases/{base_id}", {
+    params: { path: { base_id: baseId } },
+  });
 }
 
 export function listKnowledgeDocuments(
   baseId: string,
   query: KnowledgeDocumentListQuery = {},
 ): Promise<KnowledgeDocumentListResponse> {
-  return apiRequest<KnowledgeDocumentListResponse>(
-    `${basePath(baseId)}/documents${toDocumentListQuery(query)}`,
-    { method: "GET" },
-  );
-}
-
-export function getKnowledgeDocument(
-  baseId: string,
-  documentId: string,
-): Promise<KnowledgeDocument> {
-  return apiRequest<KnowledgeDocument>(documentPath(baseId, documentId), {
-    method: "GET",
+  const queryParams: { page?: number; page_size?: number } = {};
+  if (query.page !== undefined) {
+    queryParams.page = query.page;
+  }
+  if (query.pageSize !== undefined) {
+    queryParams.page_size = query.pageSize;
+  }
+  return apiGet("/api/v1/knowledge-bases/{base_id}/documents", {
+    params: {
+      path: { base_id: baseId },
+      query: queryParams,
+    },
   });
 }
 
@@ -123,9 +129,11 @@ export function listKnowledgeVersions(
   baseId: string,
   documentId: string,
 ): Promise<KnowledgeVersion[]> {
-  return apiRequest<KnowledgeVersion[]>(
-    `${documentPath(baseId, documentId)}/versions`,
-    { method: "GET" },
+  return apiGet(
+    "/api/v1/knowledge-bases/{base_id}/documents/{document_id}/versions",
+    {
+      params: { path: { base_id: baseId, document_id: documentId } },
+    },
   );
 }
 
@@ -135,14 +143,13 @@ export function importKnowledgeText(
   text: string,
   idempotencyKey: string,
 ): Promise<KnowledgeImportResponse> {
-  return apiRequest<KnowledgeImportResponse>(
-    `${basePath(baseId)}/documents/text`,
-    {
-      method: "POST",
-      body: { title, text },
-      headers: idempotencyHeaders(idempotencyKey),
+  return apiPost("/api/v1/knowledge-bases/{base_id}/documents/text", {
+    body: { title, text },
+    params: {
+      header: { "Idempotency-Key": idempotencyKey },
+      path: { base_id: baseId },
     },
-  );
+  });
 }
 
 export function uploadKnowledgeDocument(
@@ -168,12 +175,14 @@ export function replaceKnowledgeText(
   text: string,
   idempotencyKey: string,
 ): Promise<KnowledgeImportResponse> {
-  return apiRequest<KnowledgeImportResponse>(
-    `${documentPath(baseId, documentId)}/versions/text`,
+  return apiPost(
+    "/api/v1/knowledge-bases/{base_id}/documents/{document_id}/versions/text",
     {
-      method: "POST",
       body: { title, text },
-      headers: idempotencyHeaders(idempotencyKey),
+      params: {
+        header: { "Idempotency-Key": idempotencyKey },
+        path: { base_id: baseId, document_id: documentId },
+      },
     },
   );
 }
@@ -198,9 +207,9 @@ export function renameKnowledgeDocument(
   documentId: string,
   title: string,
 ): Promise<KnowledgeDocument> {
-  return apiRequest<KnowledgeDocument>(documentPath(baseId, documentId), {
-    method: "PATCH",
+  return apiPatch("/api/v1/knowledge-bases/{base_id}/documents/{document_id}", {
     body: { title },
+    params: { path: { base_id: baseId, document_id: documentId } },
   });
 }
 
@@ -208,9 +217,12 @@ export function deleteKnowledgeDocument(
   baseId: string,
   documentId: string,
 ): Promise<void> {
-  return apiRequest<void>(documentPath(baseId, documentId), {
-    method: "DELETE",
-  });
+  return apiDelete(
+    "/api/v1/knowledge-bases/{base_id}/documents/{document_id}",
+    {
+      params: { path: { base_id: baseId, document_id: documentId } },
+    },
+  );
 }
 
 export function retryKnowledgeVersion(
@@ -218,11 +230,17 @@ export function retryKnowledgeVersion(
   documentId: string,
   versionId: string,
 ): Promise<KnowledgeVersion> {
-  return apiRequest<KnowledgeVersion>(
-    `${documentPath(baseId, documentId)}/versions/${encodeURIComponent(
-      versionId,
-    )}/retry`,
-    { method: "POST" },
+  return apiPost(
+    "/api/v1/knowledge-bases/{base_id}/documents/{document_id}/versions/{version_id}/retry",
+    {
+      params: {
+        path: {
+          base_id: baseId,
+          document_id: documentId,
+          version_id: versionId,
+        },
+      },
+    },
   );
 }
 
@@ -244,9 +262,9 @@ export function searchKnowledgeBase(
   query: string,
   limit: number,
 ): Promise<KnowledgeSearchResponse> {
-  return apiRequest<KnowledgeSearchResponse>(`${basePath(baseId)}/search`, {
-    method: "POST",
+  return apiPost("/api/v1/knowledge-bases/{base_id}/search", {
     body: { query, limit },
+    params: { path: { base_id: baseId } },
   });
 }
 
@@ -254,41 +272,33 @@ export function getKnowledgeChunk(
   baseId: string,
   chunkId: string,
 ): Promise<KnowledgeSearchHit> {
-  return apiRequest<KnowledgeSearchHit>(
-    `${basePath(baseId)}/chunks/${encodeURIComponent(chunkId)}`,
-    { method: "GET" },
-  );
+  return apiGet("/api/v1/knowledge-bases/{base_id}/chunks/{chunk_id}", {
+    params: { path: { base_id: baseId, chunk_id: chunkId } },
+  });
 }
 
 export function listProjectKnowledgeBases(
   projectId: string,
 ): Promise<KnowledgeBase[]> {
-  return apiRequest<KnowledgeBase[]>(
-    `/projects/${encodeURIComponent(projectId)}/knowledge-bases`,
-    { method: "GET" },
-  );
+  return apiGet("/api/v1/projects/{project_id}/knowledge-bases", {
+    params: { path: { project_id: projectId } },
+  });
 }
 
 export function bindProjectKnowledgeBase(
   projectId: string,
   baseId: string,
 ): Promise<void> {
-  return apiRequest<void>(
-    `/projects/${encodeURIComponent(projectId)}/knowledge-bases/${encodeURIComponent(
-      baseId,
-    )}`,
-    { method: "PUT" },
-  );
+  return apiPut("/api/v1/projects/{project_id}/knowledge-bases/{base_id}", {
+    params: { path: { base_id: baseId, project_id: projectId } },
+  });
 }
 
 export function unbindProjectKnowledgeBase(
   projectId: string,
   baseId: string,
 ): Promise<void> {
-  return apiRequest<void>(
-    `/projects/${encodeURIComponent(projectId)}/knowledge-bases/${encodeURIComponent(
-      baseId,
-    )}`,
-    { method: "DELETE" },
-  );
+  return apiDelete("/api/v1/projects/{project_id}/knowledge-bases/{base_id}", {
+    params: { path: { base_id: baseId, project_id: projectId } },
+  });
 }

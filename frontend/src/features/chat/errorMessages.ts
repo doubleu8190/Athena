@@ -30,6 +30,10 @@ const CHAT_ERROR_COPY: Record<string, string> = {
     "该技能审批缺少安全投影，服务端只允许拒绝。请刷新后重试。",
   skill_approval_metadata_unavailable:
     "技能审批元数据已失效，服务端只允许拒绝。请刷新后重试。",
+  sandbox_approval_hash_mismatch:
+    "待执行脚本与当前审批内容不一致，请刷新页面重新确认后再试。",
+  sandbox_isolation_required:
+    "当前环境未启用隔离沙盒容器，无法执行即时脚本。",
   session_file_quota_exceeded:
     "当前会话已达到文件数量上限，请创建新会话继续。",
   file_storage_unavailable: "文件存储暂时不可用，请稍后重试。",

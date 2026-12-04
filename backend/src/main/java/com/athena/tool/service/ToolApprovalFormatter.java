@@ -43,7 +43,9 @@ public class ToolApprovalFormatter {
                     Map.entry("builtin_skill_read_resource", "读取技能资源"),
                     Map.entry("skill_read_resource", "读取技能资源"),
                     Map.entry("builtin_skill_execute", "执行技能脚本"),
-                    Map.entry("skill_execute", "执行技能脚本"));
+                    Map.entry("skill_execute", "执行技能脚本"),
+                    Map.entry("builtin_sandbox_execute", "沙盒执行脚本"),
+                    Map.entry("sandbox_execute", "沙盒执行脚本"));
 
     /**
      * 组装面向业务人员的中文待审批卡片投影。

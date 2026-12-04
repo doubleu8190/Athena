@@ -57,9 +57,26 @@ scripts/test-docker.sh up
 
 ```bash
 cp .env.example .env.prod
-# 填写生产数据库、Redis、MinIO、Embedding 与 ATHENA_MCP_SECRET_KEY
+# 填写生产数据库、Redis、MinIO、Embedding、ATHENA_MCP_SECRET_KEY 与 ATHENA_SANDBOX_AUTH_TOKEN
+docker compose --profile sandbox-image build sandbox-runtime
 docker compose --env-file .env.prod up -d
 ```
+
+若线上将沙盒部署在独立宿主机/节点（推荐），可在沙盒节点运行 [compose.sandbox.yml](compose.sandbox.yml)：
+
+```bash
+docker compose -f compose.sandbox.yml --profile sandbox-image build sandbox-runtime
+ATHENA_SANDBOX_AUTH_TOKEN=<shared-token> ATHENA_SANDBOX_BIND_ADDR=<private-ip> docker compose -f compose.sandbox.yml up -d --build
+```
+
+业务端将 `ATHENA_SANDBOX_ENDPOINT` 指向独立沙盒节点地址（如 `http://<private-ip>:8090`）即可。
+
+## 隔离沙盒执行架构 (`sandbox/`)
+
+- **架构拓扑**：`backend` 通过 `ATHENA_SANDBOX_ENDPOINT`（测试混部时走内部网络 `sandbox-control-net`，线上分部署时直连独立沙盒节点）调用 Go 编写的无业务密钥网关 `sandbox-gateway`；网关直连宿主机 `/var/run/docker.sock`，为每次脚本执行拉起一次性断网短命容器 (`athena-sandbox-runtime:latest`)。
+- **沙盒安全性**：执行容器强制 `--network=none`、`--read-only`、`--cap-drop=ALL`、`no-new-privileges`、非 root (`1000:1000`)、内存/CPU/PID/文件大小硬限额，并将 `/workspace` 挂载于限额 `tmpfs`（默认 256 MiB）避免耗尽宿主机磁盘；Linux 宿主机安装 gVisor 后可设置 `ATHENA_SANDBOX_OCI_RUNTIME=runsc` 启用用户态内核强隔离。
+- **运行时与能力**：预装 Python 3.12 数据分析与文档栈（`numpy`/`pandas`/`scipy`/`matplotlib`/`seaborn`/`openpyxl`/`pypdf`/`python-docx` 等）、Bash 与 Node.js，同时支持 Skill 多语言脚本 (`skill_execute`) 与 Agent 即时代码执行 (`sandbox_execute`)，输入文件挂载至 `/workspace/inputs/`，写入 `/workspace/outputs/` 的产物自动持久化至会话文件。
+- **核心配置 (`ATHENA_SANDBOX_*`)**：`ATHENA_SANDBOX_MODE=remote`（生产护栏强制；本地 `mode=local` 时自动关闭 `sandbox_execute` 防止在宿主机 JVM 进程内运行模型即时脚本）、`ATHENA_SANDBOX_ENDPOINT`、`ATHENA_SANDBOX_AUTH_TOKEN`、`ATHENA_SANDBOX_TOOL_ENABLED`、`ATHENA_SANDBOX_TOOL_REQUIRES_APPROVAL`、`ATHENA_SANDBOX_TIMEOUT_SECONDS`、`ATHENA_SANDBOX_MAX_TIMEOUT_SECONDS`。
 
 ## 离线运维 CLI (`com.athena.cli`)
 

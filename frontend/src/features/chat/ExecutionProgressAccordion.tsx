@@ -44,6 +44,7 @@ import {
   type SubagentTaskSummary,
   type ToolOutcomeStatus,
 } from "./model";
+import { SafeSandboxCodePreview } from "./SafeSandboxCodePreview";
 import { SafeSkillProjection } from "./SafeSkillProjection";
 
 function formatDurationMs(durationMs: number | null): string | null {
@@ -408,6 +409,12 @@ function ToolStepRow({
                   </>
                 )}
               </div>
+
+              {details.data.safe_sandbox_projection ? (
+                <SafeSandboxCodePreview
+                  projection={details.data.safe_sandbox_projection}
+                />
+              ) : null}
 
               {outcome && outcomeStatusInfo ? (
                 <div className="space-y-1.5 border-t border-border-subtle pt-2.5">

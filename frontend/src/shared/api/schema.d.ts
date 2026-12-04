@@ -3065,6 +3065,7 @@ export interface components {
              * Format: date-time
              */
             requested_at: string;
+            safe_sandbox_projection?: components["schemas"]["SafeSandboxApprovalProjectionResponse"] | null;
             safe_skill_projection: components["schemas"]["SafeSkillApprovalProjectionResponse"] | null;
             /** Sub Run Id */
             sub_run_id: string;
@@ -3338,6 +3339,7 @@ export interface components {
              * Format: date-time
              */
             requested_at: string;
+            safe_sandbox_projection?: components["schemas"]["SafeSandboxApprovalProjectionResponse"] | null;
             safe_skill_projection: components["schemas"]["SafeSkillApprovalProjectionResponse"] | null;
             tool_kind: components["schemas"]["ToolKind"] | null;
         };
@@ -3493,8 +3495,31 @@ export interface components {
              * @enum {string}
              */
             decision: "approve" | "reject";
+            /** Expected Script Sha256 */
+            expected_script_sha256?: string | null;
             /** Request Id */
             request_id: string;
+        };
+        /** SafeSandboxApprovalProjectionResponse */
+        SafeSandboxApprovalProjectionResponse: {
+            /** Can Approve */
+            can_approve: boolean;
+            /** Char Count */
+            char_count: number;
+            /** Input File Ids */
+            input_file_ids: string[];
+            /** Line Count */
+            line_count: number;
+            /** Purpose */
+            purpose: string | null;
+            /** Runtime */
+            runtime: string;
+            /** Script */
+            script: string;
+            /** Script Sha256 */
+            script_sha256: string;
+            /** Timeout Seconds */
+            timeout_seconds: number | null;
         };
         /** RunToolCallDetailResponse */
         RunToolCallDetailResponse: {
@@ -3521,6 +3546,7 @@ export interface components {
             outcome: components["schemas"]["RunToolOutcomeResponse"] | null;
             /** Safe Error Code */
             safe_error_code: string | null;
+            safe_sandbox_projection?: components["schemas"]["SafeSandboxApprovalProjectionResponse"] | null;
             safe_skill_projection: components["schemas"]["SafeSkillApprovalProjectionResponse"] | null;
             /** Started At */
             started_at: string | null;

@@ -31,6 +31,7 @@ public class RunToolCallEntity {
     private Instant requestedAt;
     private String approvalDecision;
     private Instant approvalDecidedAt;
+    private String approvedPayloadSha256;
     private Instant startedAt;
     private Instant finishedAt;
     private String safeErrorCode;
@@ -169,6 +170,14 @@ public class RunToolCallEntity {
 
     public void setApprovalDecidedAt(Instant approvalDecidedAt) {
         this.approvalDecidedAt = approvalDecidedAt;
+    }
+
+    public String getApprovedPayloadSha256() {
+        return approvedPayloadSha256;
+    }
+
+    public void setApprovedPayloadSha256(String approvedPayloadSha256) {
+        this.approvedPayloadSha256 = approvedPayloadSha256;
     }
 
     public Instant getStartedAt() {

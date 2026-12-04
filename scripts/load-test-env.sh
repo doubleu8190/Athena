@@ -9,6 +9,7 @@ _athena_clear_test_credentials() {
   unset ATHENA_STORAGE_ACCESS_KEY ATHENA_STORAGE_SECRET_KEY
   unset ATHENA_TEST_MINIO_ENDPOINT ATHENA_TEST_MINIO_BUCKET
   unset ATHENA_TEST_MINIO_ACCESS_KEY ATHENA_TEST_MINIO_SECRET_KEY ATHENA_MCP_SECRET_KEY
+  unset ATHENA_SANDBOX_AUTH_TOKEN
 }
 
 _athena_clear_test_credentials
@@ -93,6 +94,11 @@ ATHENA_MCP_SECRET_KEY="$(_athena_read_secret mcp_secret_key)" || {
   _athena_clear_test_credentials
   return 1
 }
+ATHENA_SANDBOX_AUTH_TOKEN="$(_athena_read_secret sandbox_auth_token)" || {
+  printf '提示：请先运行 python3 scripts/bootstrap-test-secrets.py 初始化 sandbox_auth_token。\n' >&2
+  _athena_clear_test_credentials
+  return 1
+}
 
 # URL 凭据必须逐段百分号编码，避免密码中的 @、:、/ 等字符改写连接地址。
 ATHENA_DATABASE_URL="$(ATHENA_TEST_SECRET_DIRECTORY="$_ATHENA_TEST_ROOT/secrets" \
@@ -123,6 +129,7 @@ export ATHENA_STORAGE_ENDPOINT ATHENA_STORAGE_BUCKET ATHENA_STORAGE_SECURE
 export ATHENA_STORAGE_ACCESS_KEY ATHENA_STORAGE_SECRET_KEY
 export ATHENA_TEST_MINIO_ENDPOINT ATHENA_TEST_MINIO_BUCKET
 export ATHENA_TEST_MINIO_ACCESS_KEY ATHENA_TEST_MINIO_SECRET_KEY ATHENA_MCP_SECRET_KEY
+export ATHENA_SANDBOX_AUTH_TOKEN
 
 unset _ATHENA_TEST_ROOT
 unset _ATHENA_TEST_MINIO_USER _ATHENA_TEST_MINIO_PASSWORD

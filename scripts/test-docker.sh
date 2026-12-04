@@ -84,6 +84,10 @@ ensure_env_file() {
 
 load_test_environment() {
   ensure_env_file
+  if [[ ! -s "$ROOT_DIR/secrets/sandbox_auth_token" ]]; then
+    info "初始化缺失的本地沙盒密钥 (sandbox_auth_token)..."
+    python3 "$ROOT_DIR/scripts/bootstrap-test-secrets.py"
+  fi
   unset ATHENA_EMBEDDING_BASE_URL
   unset ATHENA_INSTALL_KNOWLEDGE
   ATHENA_TEST_ENV_TARGET=container
@@ -124,7 +128,8 @@ prepare_compose_environment() {
 
   local derived_keys=(
     ATHENA_DATABASE_URL ATHENA_TEST_DATABASE_URL ATHENA_REDIS_URL
-    ATHENA_MCP_SECRET_KEY
+    ATHENA_MCP_SECRET_KEY ATHENA_SANDBOX_AUTH_TOKEN
+    ATHENA_SANDBOX_MAX_ARTIFACTS_TOTAL_BYTES
     ATHENA_STORAGE_ENDPOINT ATHENA_STORAGE_ACCESS_KEY
     ATHENA_STORAGE_SECRET_KEY ATHENA_STORAGE_BUCKET ATHENA_STORAGE_SECURE
     ATHENA_TEST_MINIO_ENDPOINT ATHENA_TEST_MINIO_ACCESS_KEY
@@ -211,8 +216,11 @@ cmd_up() {
 
   ensure_dependencies
 
-  info "构建并启动 Athena 业务测试容器 (frontend + 一体化 backend，Flyway 将自动完成数据库迁移)..."
-  business_compose up -d --build
+  info "构建沙盒运行时基础镜像 (athena-sandbox-runtime:latest)..."
+  business_compose --profile sandbox-image build sandbox-runtime
+
+  info "构建并启动 Athena 业务测试容器 (frontend + 一体化 backend + sandbox-gateway，Flyway 将自动完成数据库迁移)..."
+  business_compose up -d --build --remove-orphans
 
   local port
   port="$(read_health_port)"
@@ -264,7 +272,7 @@ cmd_down() {
 
   load_test_environment
   info "正在停止并清理 Athena 业务测试容器 ($COMPOSE_PROJECT)..."
-  business_compose down
+  business_compose down --remove-orphans
 
   if [[ "$stop_all" == true ]]; then
     info "正在停止并清理外部测试基础设施容器 ($DEPS_COMPOSE_FILE)..."

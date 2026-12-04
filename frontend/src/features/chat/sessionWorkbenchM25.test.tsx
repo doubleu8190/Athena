@@ -1644,5 +1644,12 @@ describe("M2.5 吸底沉浸式对话工作台（下）", () => {
         tool_id: "builtin_skill_read_resource",
       }),
     ).toBe("读取技能资源");
+    expect(
+      resolveToolDisplayName({
+        display_name: null,
+        model_name: "sandbox_execute",
+        tool_id: "builtin_sandbox_execute",
+      }),
+    ).toBe("沙盒执行脚本");
   });
 });

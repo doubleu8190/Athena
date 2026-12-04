@@ -28,6 +28,8 @@ export type SkillParameterSummaryItem =
   ApiSchemas["SkillParameterSummaryItemResponse"];
 export type SafeSkillApprovalProjection =
   ApiSchemas["SafeSkillApprovalProjectionResponse"];
+export type SafeSandboxApprovalProjection =
+  ApiSchemas["SafeSandboxApprovalProjectionResponse"];
 export type RunSkillEntry = ApiSchemas["RunSkillEntryResponse"];
 export type RunModelSnapshot = ApiSchemas["RunModelSnapshotResponse"];
 export type RunSkillSnapshot = ApiSchemas["RunSkillSnapshotResponse"];
@@ -48,6 +50,7 @@ export const BUILTIN_TOOL_DISPLAY_NAMES: Record<string, string> = {
   builtin_dispatch_subagents: "协调协作助手",
   builtin_knowledge_search: "查阅企业知识库",
   builtin_request_user_input: "请求补充信息",
+  builtin_sandbox_execute: "沙盒执行脚本",
   builtin_save_user_memory: "记录个人工作偏好",
   builtin_session_file_list: "查看会话文件",
   builtin_session_file_read: "读取会话文件",
@@ -59,6 +62,7 @@ export const BUILTIN_TOOL_DISPLAY_NAMES: Record<string, string> = {
   list_session_files: "查看会话文件",
   read_session_file: "读取会话文件",
   request_user_input: "请求补充信息",
+  sandbox_execute: "沙盒执行脚本",
   save_user_memory: "记录个人工作偏好",
   skill_execute: "执行技能脚本",
   skill_load: "加载技能指南",
@@ -213,6 +217,18 @@ export function isSkillTool(
     normalized.endsWith("_skill_execute") ||
     normalized.endsWith("_skill_load") ||
     normalized.endsWith("_skill_read_resource")
+  );
+}
+
+export function isSandboxTool(
+  modelName: string,
+  toolId: string | null = null,
+): boolean {
+  const normalized = modelName.toLowerCase();
+  return (
+    toolId === "builtin_sandbox_execute" ||
+    normalized === "sandbox_execute" ||
+    normalized === "builtin_sandbox_execute"
   );
 }
 

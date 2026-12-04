@@ -821,4 +821,103 @@ class RunServiceTest {
         assertEquals(HttpStatus.UNPROCESSABLE_ENTITY, badEx.getStatus());
         assertEquals("run_skill_ids_invalid", badEx.getCode());
     }
+
+    @Test
+    void sandboxApprovalEnforcesExpectedScriptSha256AndPersistsApprovalHash() {
+        RunEntity waiting = new RunEntity();
+        waiting.setId("run_sbx");
+        waiting.setSessionId("ses_1");
+        waiting.setOwnerId("usr_1");
+        waiting.setStatus(RunModels.STATUS_WAITING_FOR_APPROVAL);
+        waiting.setTriggerMessageId("msg_t1");
+        waiting.setModelConfigVersionId("llmprof_1");
+        waiting.setInputFileIds(List.of("file_1"));
+        waiting.setQueuedAt(now);
+        waiting.setCreatedAt(now);
+        waiting.setUpdatedAt(now);
+
+        String fullScript = "def calc():\n    return 1 + 2\nprint(calc())\n";
+        ExecutionMessageEntity callMsg = new ExecutionMessageEntity();
+        callMsg.setId("emsg_sbx");
+        callMsg.setParts(
+                List.of(
+                        Map.of(
+                                "type",
+                                "tool_calls",
+                                "tool_calls",
+                                List.of(
+                                        Map.of(
+                                                "id",
+                                                "call_sbx_1",
+                                                "type",
+                                                "function",
+                                                "function",
+                                                Map.of(
+                                                        "name",
+                                                        "sandbox_execute",
+                                                        "arguments",
+                                                        "{\"runtime\":\"python\",\"purpose\":\"计算指标\",\"script\":\"def calc():\\n    return 1 + 2\\nprint(calc())\\n\"}"))))));
+        when(executionMessageMapper.selectById("emsg_sbx")).thenReturn(callMsg);
+
+        RunToolCallEntity call = new RunToolCallEntity();
+        call.setId("rtc_sbx_1");
+        call.setRunId("run_sbx");
+        call.setSessionId("ses_1");
+        call.setToolCallId("call_sbx_1");
+        call.setToolId("builtin_sandbox_execute");
+        call.setToolKind("builtin");
+        call.setModelName("sandbox_execute");
+        call.setCallMessageId("emsg_sbx");
+        call.setStatus("pending_approval");
+
+        when(runMapper.selectByIdSessionOwnerForUpdate("run_sbx", "ses_1", "usr_1"))
+                .thenReturn(waiting);
+        when(runMapper.selectByIdSessionOwner("run_sbx", "ses_1", "usr_1")).thenReturn(waiting);
+        when(runToolCallMapper.selectByRunAndCallIdForUpdate("run_sbx", "ses_1", "call_sbx_1"))
+                .thenReturn(call);
+        when(runToolCallMapper.selectPendingApprovals("run_sbx")).thenReturn(List.of());
+
+        // Missing or wrong expectedScriptSha256 must fail with 409 sandbox_approval_hash_mismatch
+        DomainException missingHashEx =
+                assertThrows(
+                        DomainException.class,
+                        () ->
+                                service.approveOrRejectToolCall(
+                                        "ses_1",
+                                        "usr_1",
+                                        "run_sbx",
+                                        "call_sbx_1",
+                                        new RunToolApprovalRequest("req_sbx_missing", "approve")));
+        assertEquals(HttpStatus.CONFLICT, missingHashEx.getStatus());
+        assertEquals("sandbox_approval_hash_mismatch", missingHashEx.getCode());
+
+        DomainException wrongHashEx =
+                assertThrows(
+                        DomainException.class,
+                        () ->
+                                service.approveOrRejectToolCall(
+                                        "ses_1",
+                                        "usr_1",
+                                        "run_sbx",
+                                        "call_sbx_1",
+                                        new RunToolApprovalRequest(
+                                                "req_sbx_wrong", "approve", "0".repeat(64))));
+        assertEquals(HttpStatus.CONFLICT, wrongHashEx.getStatus());
+        assertEquals("sandbox_approval_hash_mismatch", wrongHashEx.getCode());
+
+        // Exact matching SHA-256 succeeds and persists approvedPayloadSha256 on the entity
+        String expectedSha =
+                com.athena.sandbox.SandboxModels.computeSandboxApprovalHash(
+                        "python", fullScript, List.of("file_1"), null);
+        RunResponse resumed =
+                service.approveOrRejectToolCall(
+                        "ses_1",
+                        "usr_1",
+                        "run_sbx",
+                        "call_sbx_1",
+                        new RunToolApprovalRequest("req_sbx_ok", "approve", expectedSha));
+        assertEquals("approved", call.getStatus());
+        assertEquals(expectedSha, call.getApprovedPayloadSha256());
+        assertEquals(RunModels.STATUS_QUEUED, resumed.status());
+    }
 }

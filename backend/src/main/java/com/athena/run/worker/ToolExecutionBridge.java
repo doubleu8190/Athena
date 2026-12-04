@@ -19,7 +19,8 @@ public interface ToolExecutionBridge {
             String protocolToolCallId,
             String toolName,
             String argumentsJson,
-            String toolCallRecordId) {
+            String toolCallRecordId,
+            String approvedPayloadSha256) {
 
         public ToolExecutionContext(
                 String runId,
@@ -28,7 +29,26 @@ public interface ToolExecutionBridge {
                 String protocolToolCallId,
                 String toolName,
                 String argumentsJson) {
-            this(runId, sessionId, ownerId, protocolToolCallId, toolName, argumentsJson, null);
+            this(runId, sessionId, ownerId, protocolToolCallId, toolName, argumentsJson, null, null);
+        }
+
+        public ToolExecutionContext(
+                String runId,
+                String sessionId,
+                String ownerId,
+                String protocolToolCallId,
+                String toolName,
+                String argumentsJson,
+                String toolCallRecordId) {
+            this(
+                    runId,
+                    sessionId,
+                    ownerId,
+                    protocolToolCallId,
+                    toolName,
+                    argumentsJson,
+                    toolCallRecordId,
+                    null);
         }
     }
 

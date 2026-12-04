@@ -17,6 +17,7 @@ import com.athena.access.model.AccessModels.ResourceAccessTarget;
 import com.athena.access.service.AccessPolicyService;
 import com.athena.access.model.ResourceType;
 import com.athena.access.model.VisibilityScope;
+import com.athena.config.AthenaProperties;
 import com.athena.file.entity.SessionFileEntity;
 import com.athena.file.mapper.SessionFileMapper;
 import com.athena.mcp.entity.McpServerEntity;
@@ -30,6 +31,7 @@ import com.athena.run.mapper.RunMapper;
 import com.athena.run.worker.ToolExecutionBridge.ToolCallInspection;
 import com.athena.run.worker.ToolExecutionBridge.ToolExecutionContext;
 import com.athena.run.worker.ToolExecutionBridge.ToolExecutionResult;
+import com.athena.sandbox.SandboxToolExecutor;
 import com.athena.skill.entity.SkillEntity;
 import com.athena.skill.runtime.SkillScriptExecutor;
 import com.athena.skill.service.SkillService;
@@ -931,7 +933,8 @@ class AthenaToolExecutionBridgeTest {
                         eq(ver),
                         eq("scripts/audit.py"),
                         any(),
-                        eq(List.of("file_1"))))
+                        eq(List.of("file_1")),
+                        eq("usr_1")))
                 .thenReturn(
                         new SkillScriptExecutor.ScriptExecutionOutcome(
                                 true, "skillexec_1", "{\"ok\":true}", null));
@@ -956,7 +959,8 @@ class AthenaToolExecutionBridgeTest {
                         eq(ver),
                         eq("scripts/audit.py"),
                         any(),
-                        eq(List.of("file_1")));
+                        eq(List.of("file_1")),
+                        eq("usr_1"));
     }
 
     @Test
@@ -1080,5 +1084,153 @@ class AthenaToolExecutionBridgeTest {
         assertTrue(loadRes.outputText().contains("月度薪酬审计"));
         assertTrue(loadRes.outputText().contains("parameters Schema:"));
         assertTrue(loadRes.outputText().contains("\"employees\""));
+    }
+
+    @Test
+    void sandboxExecuteSupportsDiscoveryApprovalExecutionAndSubagentFiltering() {
+        SandboxToolExecutor sandboxToolExecutor = mock(SandboxToolExecutor.class);
+        AthenaProperties props = new AthenaProperties();
+        props.getSandbox().setToolEnabled(true);
+        props.getSandbox().setToolRequiresApproval(true);
+
+        AthenaToolExecutionBridge sandboxBridge =
+                new AthenaToolExecutionBridge(
+                        builtinToolExecutor,
+                        mcpServerMapper,
+                        mcpToolMapper,
+                        mcpService,
+                        mcpTransportClient,
+                        skillService,
+                        skillScriptExecutor,
+                        subagentService,
+                        accessPolicyService,
+                        approvalFormatter,
+                        runMapper,
+                        Optional.empty(),
+                        Optional.of(sessionFileMapper),
+                        new ToolArgumentsValidator(),
+                        Optional.of(sandboxToolExecutor),
+                        Optional.of(props));
+
+        when(sandboxToolExecutor.isAvailable()).thenReturn(true);
+        when(mcpServerMapper.selectList(any())).thenReturn(List.of());
+        when(skillService.listEnabledSkillsForUser("usr_1")).thenReturn(List.of());
+        when(subagentService.listEnabledSubagentsForUser("usr_1")).thenReturn(List.of());
+
+        RunEntity rootRun = new RunEntity();
+        rootRun.setId("run_1");
+        rootRun.setOwnerId("usr_1");
+        rootRun.setDepth(0);
+
+        List<String> rootNames =
+                sandboxBridge.listToolsForRun(rootRun).stream()
+                        .map(t -> (String) ((Map<?, ?>) t.get("function")).get("name"))
+                        .toList();
+        assertTrue(rootNames.contains("sandbox_execute"));
+
+        ToolCallInspection ins =
+                sandboxBridge.inspectToolCall(
+                        rootRun,
+                        new ToolExecutionContext(
+                                "run_1",
+                                "sess_1",
+                                "usr_1",
+                                "call_sbx",
+                                "sandbox_execute",
+                                "{\"runtime\":\"python\",\"script\":\"print(1)\",\"purpose\":\"数据统计\"}"));
+        assertTrue(ins.isValid());
+        assertTrue(ins.requiresApproval());
+        assertEquals("builtin_sandbox_execute", ins.toolId());
+        assertEquals("builtin", ins.toolKind());
+
+        when(sandboxToolExecutor.execute(any(), any(), any()))
+                .thenReturn(ToolExecutionResult.ok("1\n", Map.of("status", "ok")));
+        ToolExecutionResult execRes =
+                sandboxBridge.executeToolCall(
+                        new ToolExecutionContext(
+                                "run_1",
+                                "sess_1",
+                                "usr_1",
+                                "call_sbx",
+                                "sandbox_execute",
+                                "{\"runtime\":\"python\",\"script\":\"print(1)\"}",
+                                "rtcall_sbx_1"));
+        assertTrue(execRes.success());
+        verify(sandboxToolExecutor).execute(any(), any(), any());
+
+        // Subagent without builtin_sandbox_execute in allowed_tool_ids cannot see or invoke it
+        RunEntity subWithoutSandbox = new RunEntity();
+        subWithoutSandbox.setId("sub_1");
+        subWithoutSandbox.setOwnerId("usr_1");
+        subWithoutSandbox.setDepth(1);
+        subWithoutSandbox.setToolSnapshot(
+                Map.of("allowed_tool_ids", List.of("builtin_knowledge_search")));
+        assertFalse(
+                sandboxBridge.listToolsForRun(subWithoutSandbox).stream()
+                        .map(t -> (String) ((Map<?, ?>) t.get("function")).get("name"))
+                        .toList()
+                        .contains("sandbox_execute"));
+        assertEquals(
+                "subagent_tool_forbidden",
+                sandboxBridge
+                        .inspectToolCall(
+                                subWithoutSandbox,
+                                new ToolExecutionContext(
+                                        "sub_1",
+                                        "sess_1",
+                                        "usr_1",
+                                        "c_sub",
+                                        "sandbox_execute",
+                                        "{\"runtime\":\"bash\",\"script\":\"id\"}"))
+                        .validationError()
+                        .errorCode());
+
+        // Subagent explicitly granted builtin_sandbox_execute can invoke it
+        RunEntity subWithSandbox = new RunEntity();
+        subWithSandbox.setId("sub_2");
+        subWithSandbox.setOwnerId("usr_1");
+        subWithSandbox.setDepth(1);
+        subWithSandbox.setToolSnapshot(
+                Map.of("allowed_tool_ids", List.of("builtin_sandbox_execute")));
+        assertTrue(
+                sandboxBridge.listToolsForRun(subWithSandbox).stream()
+                        .map(t -> (String) ((Map<?, ?>) t.get("function")).get("name"))
+                        .toList()
+                        .contains("sandbox_execute"));
+        assertTrue(
+                sandboxBridge
+                        .inspectToolCall(
+                                subWithSandbox,
+                                new ToolExecutionContext(
+                                        "sub_2",
+                                        "sess_1",
+                                        "usr_1",
+                                        "c_sub2",
+                                        "sandbox_execute",
+                                        "{\"runtime\":\"bash\",\"script\":\"echo ok\"}"))
+                        .isValid());
+
+        // When isolated remote sandbox runtime is unavailable (e.g., default local mode),
+        // sandbox_execute must not be exposed to LLM and direct calls must be rejected.
+        when(sandboxToolExecutor.isAvailable()).thenReturn(false);
+        assertFalse(
+                sandboxBridge.listToolsForRun(rootRun).stream()
+                        .map(t -> (String) ((Map<?, ?>) t.get("function")).get("name"))
+                        .toList()
+                        .contains("sandbox_execute"));
+        assertEquals(
+                "sandbox_isolation_required",
+                sandboxBridge
+                        .inspectToolCall(
+                                rootRun,
+                                new ToolExecutionContext(
+                                        "run_1",
+                                        "sess_1",
+                                        "usr_1",
+                                        "c_local",
+                                        "sandbox_execute",
+                                        "{\"runtime\":\"python\",\"script\":\"print(1)\"}"))
+                        .validationError()
+                        .errorCode());
     }
 }

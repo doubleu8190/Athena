@@ -12,8 +12,16 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.athena.config.AthenaProperties;
+import com.athena.sandbox.LocalProcessSandboxClient;
+import com.athena.sandbox.SandboxExecutionClient;
+import com.athena.sandbox.SandboxModels.SandboxArtifactFile;
+import com.athena.sandbox.SandboxModels.SandboxExecutionRequest;
+import com.athena.sandbox.SandboxModels.SandboxExecutionResult;
+import com.athena.sandbox.SandboxModels.SavedArtifactInfo;
+import com.athena.sandbox.SandboxWorkspaceService;
 import com.athena.skill.runtime.SkillScriptExecutor.ScriptExecutionOutcome;
 import com.athena.storage.ObjectStorageService;
+import com.athena.tool.runtime.ToolArgumentsValidator;
 import com.athena.web.DomainException;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -192,5 +200,82 @@ class SkillScriptExecutorTest {
             zos.closeEntry();
         }
         return baos.toByteArray();
+    }
+
+    @Test
+    void supportsBashSkillScriptAndPersistsOutputsViaSandbox() throws Exception {
+        AthenaProperties props = new AthenaProperties();
+        props.getSkill().setTempRoot(tempDir.toString());
+        ObjectStorageService storage = mock(ObjectStorageService.class);
+        SkillPackageService packageService = new SkillPackageService(storage);
+        SkillExecutionMapper executionMapper = mock(SkillExecutionMapper.class);
+        SandboxWorkspaceService workspaceService = mock(SandboxWorkspaceService.class);
+
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        try (ZipOutputStream zos = new ZipOutputStream(baos, StandardCharsets.UTF_8)) {
+            zos.putNextEntry(new ZipEntry("SKILL.md"));
+            zos.write("---\nname: bash-skill\ndescription: d\nslug: bash-skill\n---\n# g\n".getBytes(StandardCharsets.UTF_8));
+            zos.closeEntry();
+            zos.putNextEntry(new ZipEntry("scripts/build.sh"));
+            zos.write("#!/usr/bin/env bash\necho bash_ok\necho result > outputs/report.txt\n".getBytes(StandardCharsets.UTF_8));
+            zos.closeEntry();
+        }
+        when(storage.getStream("skills/skill_sh/ver_1.zip"))
+                .thenReturn(new ByteArrayInputStream(baos.toByteArray()));
+        when(workspaceService.loadInputFiles("sess_1", "usr_1", List.of())).thenReturn(List.of());
+        when(workspaceService.persistArtifacts(any(), any(), any(), any()))
+                .thenReturn(
+                        List.of(
+                                new SavedArtifactInfo(
+                                        "file_out_1", "report.txt", "text/plain", 7L, 0)));
+
+        SandboxExecutionClient localClient = new LocalProcessSandboxClient(props);
+        SkillScriptExecutor executor =
+                new SkillScriptExecutor(
+                        props,
+                        packageService,
+                        storage,
+                        executionMapper,
+                        Duration.ofSeconds(5),
+                        new ToolArgumentsValidator(),
+                        localClient,
+                        workspaceService);
+
+        SkillEntity skill = new SkillEntity();
+        skill.setId("skill_sh");
+        SkillVersionEntity version = new SkillVersionEntity();
+        version.setId("ver_1");
+        version.setSkillId("skill_sh");
+        version.setObjectKey("skills/skill_sh/ver_1.zip");
+        version.setManifest(
+                Map.of(
+                        "scripts",
+                        List.of(
+                                Map.of(
+                                        "path",
+                                        "scripts/build.sh",
+                                        "label",
+                                        "生成报告",
+                                        "purpose",
+                                        "Bash 报告生成",
+                                        "parameters",
+                                        Map.of("type", "object")))));
+
+        ScriptExecutionOutcome outcome =
+                executor.executeScript(
+                        "run_1",
+                        "sess_1",
+                        "rtcall_sh_1",
+                        skill,
+                        version,
+                        "scripts/build.sh",
+                        Map.of(),
+                        List.of(),
+                        "usr_1");
+
+        assertTrue(outcome.success());
+        assertTrue(outcome.outputText().contains("bash_ok"));
+        assertEquals(1, outcome.artifacts().size());
+        assertEquals("file_out_1", outcome.artifacts().get(0).get("file_id"));
     }
 }

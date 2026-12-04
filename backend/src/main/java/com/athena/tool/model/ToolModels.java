@@ -55,7 +55,17 @@ public final class ToolModels {
             String displayName,
             String approvalSummary,
             List<FormattedToolArgument> formattedArguments,
-            int hiddenArgumentCount) {}
+            int hiddenArgumentCount,
+            Map<String, Object> safeSandboxProjection) {
+
+        public ApprovalCardProjection(
+                String displayName,
+                String approvalSummary,
+                List<FormattedToolArgument> formattedArguments,
+                int hiddenArgumentCount) {
+            this(displayName, approvalSummary, formattedArguments, hiddenArgumentCount, null);
+        }
+    }
 
     /**
      * 管理员局部更新工具审批与业务展示元信息补丁（使用 *Set 区分未传与显式传 null）。

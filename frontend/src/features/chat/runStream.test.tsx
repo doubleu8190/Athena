@@ -586,6 +586,7 @@ describe("自包含终态快照解析与内联收敛", () => {
       model_name: "skill__run_script",
       ordinal: 1,
       requested_at: "2026-11-10T03:00:03Z",
+      safe_sandbox_projection: null,
       safe_skill_projection: {
         call_id: "call-skill-1",
         can_approve: true,
@@ -642,6 +643,7 @@ describe("自包含终态快照解析与内联收敛", () => {
       model_name: "mcp__kb_search",
       ordinal: 2,
       requested_at: "2026-11-10T03:00:04Z",
+      safe_sandbox_projection: null,
       safe_skill_projection: null,
       sub_run_id: "sub-run-2",
       subagent_name: "制度顾问",

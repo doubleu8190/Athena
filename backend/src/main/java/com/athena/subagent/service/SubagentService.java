@@ -10,6 +10,7 @@ import com.athena.access.service.AccessPolicyService;
 import com.athena.access.model.ResourceType;
 import com.athena.access.model.VisibilityScope;
 import com.athena.common.Ids;
+import com.athena.sandbox.SandboxModels;
 import com.athena.llm.entity.LlmModelProfileVersionEntity;
 import com.athena.llm.mapper.LlmModelProfileVersionMapper;
 import com.athena.mcp.entity.McpServerEntity;
@@ -106,9 +107,17 @@ public class SubagentService {
                     new AvailableToolItemResponse(
                             SkillModels.SKILL_EXECUTE_TOOL_ID,
                             "skill_execute",
-                            "执行已启用技能包中声明的 Python 脚本",
+                            "执行已启用技能包中声明的脚本（支持 Python / Bash / Node.js）",
                             "builtin",
                             false,
+                            null,
+                            null),
+                    new AvailableToolItemResponse(
+                            SandboxModels.SANDBOX_EXECUTE_TOOL_ID,
+                            SandboxModels.SANDBOX_EXECUTE_MODEL_NAME,
+                            "在隔离沙盒容器中执行临时编写的 Python / Bash / Node.js 脚本",
+                            "builtin",
+                            true,
                             null,
                             null));
 

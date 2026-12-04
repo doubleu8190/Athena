@@ -129,7 +129,7 @@ public class SubagentProjectionService {
                     for (RunToolCallEntity call : approvals) {
                         ApprovalCardProjection card =
                                 toolCallProjectionHelper.buildToolCardProjection(
-                                        call, toolCallProjectionHelper.loadMcpToolMeta(call));
+                                        child, call, toolCallProjectionHelper.loadMcpToolMeta(call));
                         pendingApprovals.add(
                                 new PendingSubagentApprovalResponse(
                                         subRunId,
@@ -150,7 +150,8 @@ public class SubagentProjectionService {
                                         call.getRequestedAt() != null
                                                 ? call.getRequestedAt()
                                                 : createdAt,
-                                        call.getSafeSkillProjection()));
+                                        call.getSafeSkillProjection(),
+                                        card.safeSandboxProjection()));
                     }
                 }
             }

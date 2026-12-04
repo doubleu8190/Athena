@@ -68,7 +68,13 @@ public final class RunModels {
     public record RunRetryRequest(String requestId, Boolean confirmUnknown) {}
 
     @JsonIgnoreProperties(ignoreUnknown = false)
-    public record RunToolApprovalRequest(String requestId, String decision) {}
+    public record RunToolApprovalRequest(
+            String requestId, String decision, String expectedScriptSha256) {
+
+        public RunToolApprovalRequest(String requestId, String decision) {
+            this(requestId, decision, null);
+        }
+    }
 
     public record RunModelSnapshotResponse(
             String id,
@@ -148,6 +154,7 @@ public final class RunModels {
             String toolKind,
             Instant requestedAt,
             Map<String, Object> safeSkillProjection,
+            Map<String, Object> safeSandboxProjection,
             String displayName,
             String approvalSummary,
             List<Map<String, Object>> formattedArguments,
@@ -166,6 +173,8 @@ public final class RunModels {
                             ? ToolModels.toFormattedArgumentMaps(projection.formattedArguments())
                             : List.of();
             int hiddenCount = projection != null ? projection.hiddenArgumentCount() : 0;
+            Map<String, Object> safeSandbox =
+                    projection != null ? projection.safeSandboxProjection() : null;
             return new RunPendingToolApprovalResponse(
                     entity.getToolCallId(),
                     entity.getCallMessageId(),
@@ -174,6 +183,7 @@ public final class RunModels {
                     entity.getToolKind(),
                     entity.getRequestedAt() != null ? entity.getRequestedAt() : Instant.EPOCH,
                     entity.getSafeSkillProjection(),
+                    safeSandbox,
                     displayName,
                     approvalSummary,
                     formattedArgs,
@@ -222,7 +232,8 @@ public final class RunModels {
             int hiddenArgumentCount,
             String toolKind,
             Instant requestedAt,
-            Map<String, Object> safeSkillProjection) {}
+            Map<String, Object> safeSkillProjection,
+            Map<String, Object> safeSandboxProjection) {}
 
     public record RunInputInteractionResponse(
             String inputRequestId,
@@ -401,7 +412,8 @@ public final class RunModels {
             int hiddenArgumentCount,
             Map<String, Object> outcome,
             List<Object> artifacts,
-            Map<String, Object> safeSkillProjection) {
+            Map<String, Object> safeSkillProjection,
+            Map<String, Object> safeSandboxProjection) {
 
         public static RunToolCallDetailResponse fromEntityProjected(
                 RunToolCallEntity row,
@@ -432,7 +444,8 @@ public final class RunModels {
                     card != null ? card.hiddenArgumentCount() : 0,
                     outcome,
                     List.of(),
-                    row.getSafeSkillProjection());
+                    row.getSafeSkillProjection(),
+                    card != null ? card.safeSandboxProjection() : null);
         }
     }
 

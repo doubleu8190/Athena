@@ -232,6 +232,40 @@ function parseSafeSkillApprovalProjection(value: unknown): SafeSkillApprovalProj
   };
 }
 
+function parseSafeSandboxApprovalProjection(
+  value: unknown,
+): import("./model").SafeSandboxApprovalProjection | null {
+  if (!isRecord(value)) return null;
+  const runtime = str(value, "runtime");
+  const script = str(value, "script");
+  const scriptSha256 = str(value, "script_sha256");
+  const lineCount = num(value, "line_count");
+  const charCount = num(value, "char_count");
+  if (
+    runtime === null ||
+    script === null ||
+    scriptSha256 === null ||
+    lineCount === null ||
+    charCount === null
+  ) {
+    return null;
+  }
+  const inputFileIds = Array.isArray(value.input_file_ids)
+    ? value.input_file_ids.filter((item): item is string => typeof item === "string")
+    : [];
+  return {
+    can_approve: boolOr(value, "can_approve", false),
+    char_count: charCount,
+    input_file_ids: inputFileIds,
+    line_count: lineCount,
+    purpose: str(value, "purpose"),
+    runtime,
+    script,
+    script_sha256: scriptSha256,
+    timeout_seconds: num(value, "timeout_seconds"),
+  };
+}
+
 /** 复用提取子智能体任务/待输入/待审批共同的基础定位字段。 */
 function parseSubagentBase(record: JsonRecord) {
   const ids = reqStrings(record, ["sub_run_id", "subagent_name", "subagent_slug"]);
@@ -282,6 +316,9 @@ function parsePendingSubagentApproval(value: unknown): PendingSubagentApproval |
     formatted_arguments: parseFilteredArray(value.formatted_arguments, parseFormattedToolArgument),
     hidden_argument_count: numOr(value, "hidden_argument_count", 0),
     ordinal,
+    safe_sandbox_projection: value.safe_sandbox_projection != null
+      ? parseSafeSandboxApprovalProjection(value.safe_sandbox_projection)
+      : null,
     safe_skill_projection: value.safe_skill_projection != null
       ? parseSafeSkillApprovalProjection(value.safe_skill_projection)
       : null,

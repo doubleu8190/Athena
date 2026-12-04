@@ -59,6 +59,16 @@ class AthenaEnvironmentPostProcessorTest {
                                         Map.entry("ATHENA_MCP_STDIO_BASE_ENV_NAMES", "PATH,HOME"),
                                         Map.entry("ATHENA_SKILL_PYTHON_EXECUTABLE", "/usr/bin/python3"),
                                         Map.entry("ATHENA_SKILL_TEMP_ROOT", "/tmp/athena-skills"),
+                                        Map.entry("ATHENA_SANDBOX_MODE", "remote"),
+                                        Map.entry("ATHENA_SANDBOX_ENDPOINT", "http://sandbox-gateway:8090"),
+                                        Map.entry("ATHENA_SANDBOX_AUTH_TOKEN", "sbx-token"),
+                                        Map.entry("ATHENA_SANDBOX_TOOL_ENABLED", "true"),
+                                        Map.entry("ATHENA_SANDBOX_TOOL_REQUIRES_APPROVAL", "false"),
+                                        Map.entry("ATHENA_SANDBOX_TIMEOUT_SECONDS", "90"),
+                                        Map.entry("ATHENA_SANDBOX_MAX_TIMEOUT_SECONDS", "240"),
+                                        Map.entry("ATHENA_SANDBOX_MAX_ARTIFACTS_TOTAL_BYTES", "67108864"),
+                                        Map.entry("ATHENA_SANDBOX_MAX_ARTIFACT_BYTES", "20971520"),
+                                        Map.entry("ATHENA_SANDBOX_MAX_ARTIFACTS", "12"),
                                         Map.entry("ATHENA_RERANK_BASE_URL", "https://rerank.internal/v1"),
                                         Map.entry("ATHENA_RERANK_API_KEY", "sk-rerank"),
                                         Map.entry("ATHENA_RERANK_MODEL", "BAAI/bge-reranker-v2-m3"),
@@ -79,6 +89,16 @@ class AthenaEnvironmentPostProcessorTest {
         assertEquals("PATH,HOME", env.getProperty("athena.mcp.stdio-base-env-names"));
         assertEquals("/usr/bin/python3", env.getProperty("athena.skill.python-executable"));
         assertEquals("/tmp/athena-skills", env.getProperty("athena.skill.temp-root"));
+        assertEquals("remote", env.getProperty("athena.sandbox.mode"));
+        assertEquals("http://sandbox-gateway:8090", env.getProperty("athena.sandbox.endpoint"));
+        assertEquals("sbx-token", env.getProperty("athena.sandbox.auth-token"));
+        assertEquals("true", env.getProperty("athena.sandbox.tool-enabled"));
+        assertEquals("false", env.getProperty("athena.sandbox.tool-requires-approval"));
+        assertEquals("90", env.getProperty("athena.sandbox.timeout-seconds"));
+        assertEquals("240", env.getProperty("athena.sandbox.max-timeout-seconds"));
+        assertEquals("67108864", env.getProperty("athena.sandbox.max-artifacts-total-bytes"));
+        assertEquals("20971520", env.getProperty("athena.sandbox.max-artifact-bytes"));
+        assertEquals("12", env.getProperty("athena.sandbox.max-artifacts"));
         assertEquals("https://rerank.internal/v1", env.getProperty("athena.rerank.base-url"));
         assertEquals("sk-rerank", env.getProperty("athena.rerank.api-key"));
         assertEquals("BAAI/bge-reranker-v2-m3", env.getProperty("athena.rerank.model"));

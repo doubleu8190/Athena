@@ -72,6 +72,16 @@ services:
       ATHENA_SKILL_PYTHON_EXECUTABLE: ${ATHENA_SKILL_PYTHON_EXECUTABLE:-python3}
       ATHENA_SKILL_TEMP_ROOT: ${ATHENA_SKILL_TEMP_ROOT:-/app/var/skill-executions}
 
+      # 隔离沙盒执行网关（Docker 断网短命容器沙盒）
+      ATHENA_SANDBOX_MODE: ${ATHENA_SANDBOX_MODE:-remote}
+      ATHENA_SANDBOX_ENDPOINT: ${ATHENA_SANDBOX_ENDPOINT:-http://sandbox-gateway:8090}
+      ATHENA_SANDBOX_AUTH_TOKEN: ${ATHENA_SANDBOX_AUTH_TOKEN:-}
+      ATHENA_SANDBOX_TOOL_ENABLED: ${ATHENA_SANDBOX_TOOL_ENABLED:-true}
+      ATHENA_SANDBOX_TOOL_REQUIRES_APPROVAL: ${ATHENA_SANDBOX_TOOL_REQUIRES_APPROVAL:-true}
+      ATHENA_SANDBOX_TIMEOUT_SECONDS: ${ATHENA_SANDBOX_TIMEOUT_SECONDS:-60}
+      ATHENA_SANDBOX_MAX_TIMEOUT_SECONDS: ${ATHENA_SANDBOX_MAX_TIMEOUT_SECONDS:-180}
+      ATHENA_SANDBOX_MAX_ARTIFACTS_TOTAL_BYTES: ${ATHENA_SANDBOX_MAX_ARTIFACTS_TOTAL_BYTES:-52428800}
+
       # 统一单私有桶对象存储（MinIO / S3）
       ATHENA_STORAGE_ENDPOINT: ${ATHENA_STORAGE_ENDPOINT:-}
       ATHENA_STORAGE_ACCESS_KEY: ${ATHENA_STORAGE_ACCESS_KEY:-}
@@ -116,6 +126,9 @@ services:
     volumes:
       # 挂载工作运行时临时目录以持久化临时脚本输出
       - athena-var:/app/var
+    depends_on:
+      sandbox-gateway:
+        condition: service_healthy
     healthcheck:
       # 检查存活端点 /health，确保 JVM 与 Spring 上下文就绪后前端再接入流量
       test: ["CMD", "curl", "-f", "http://127.0.0.1:8000/health"]
@@ -126,10 +139,63 @@ services:
     restart: unless-stopped
     networks:
       - athena-network
+      - sandbox-control-net
+
+  # ============================================================================
+  # 3. 沙盒编排网关 (Go，无业务密钥，直连 Docker Socket 为每次脚本执行拉起断网短命容器)
+  # ============================================================================
+  sandbox-gateway:
+    build:
+      context: ./sandbox/gateway
+    image: athena-sandbox-gateway:latest
+    container_name: athena-sandbox-gateway
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      LISTEN_ADDR: ":8090"
+      DOCKER_HOST: ${ATHENA_SANDBOX_DOCKER_HOST:-unix:///var/run/docker.sock}
+      SANDBOX_AUTH_TOKEN: ${ATHENA_SANDBOX_AUTH_TOKEN:-}
+      SANDBOX_RUNTIME_IMAGE: ${ATHENA_SANDBOX_IMAGE:-athena-sandbox-runtime:latest}
+      SANDBOX_OCI_RUNTIME: ${ATHENA_SANDBOX_OCI_RUNTIME:-}
+      SANDBOX_MEMORY_MB: ${ATHENA_SANDBOX_MEMORY_MB:-768}
+      SANDBOX_WORKSPACE_MB: ${ATHENA_SANDBOX_WORKSPACE_MB:-256}
+      SANDBOX_CPUS: ${ATHENA_SANDBOX_CPUS:-1.0}
+      SANDBOX_PIDS_LIMIT: ${ATHENA_SANDBOX_PIDS_LIMIT:-64}
+      SANDBOX_DEFAULT_TIMEOUT_SECONDS: ${ATHENA_SANDBOX_TIMEOUT_SECONDS:-60}
+      SANDBOX_MAX_TIMEOUT_SECONDS: ${ATHENA_SANDBOX_MAX_TIMEOUT_SECONDS:-180}
+      SANDBOX_MAX_ARTIFACTS_TOTAL_BYTES: ${ATHENA_SANDBOX_MAX_ARTIFACTS_TOTAL_BYTES:-52428800}
+      SANDBOX_MAX_CONCURRENCY: ${ATHENA_SANDBOX_MAX_CONCURRENCY:-4}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/sandbox-gateway", "-healthcheck"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+    networks:
+      - sandbox-control-net
+    restart: unless-stopped
+
+  # ============================================================================
+  # 4. 沙盒运行时基础镜像（仅用于构建 athena-sandbox-runtime:latest，不常驻运行）
+  # ============================================================================
+  sandbox-runtime:
+    build:
+      context: ./sandbox/runtime
+    image: athena-sandbox-runtime:latest
+    profiles:
+      - sandbox-image
 
 networks:
   athena-network:
     driver: bridge
+  sandbox-control-net:
+    driver: bridge
+    internal: true
 
 volumes:
   athena-var:

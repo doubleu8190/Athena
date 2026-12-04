@@ -48,5 +48,18 @@ public class AthenaGuardrailValidator {
                 throw new IllegalStateException("cookie_secure_required_in_production");
             }
         }
+
+        // 生产环境严禁以宿主容器进程裸跑 Skill/沙盒脚本，必须启用远程隔离沙盒网关
+        String sandboxMode =
+                properties.getSandbox().getMode() != null
+                        ? properties.getSandbox().getMode().trim()
+                        : "";
+        if (!"remote".equalsIgnoreCase(sandboxMode)) {
+            throw new IllegalStateException("sandbox_remote_required_in_production");
+        }
+        if (!StringUtils.hasText(properties.getSandbox().getEndpoint())
+                || !StringUtils.hasText(properties.getSandbox().getAuthToken())) {
+            throw new IllegalStateException("sandbox_config_incomplete_in_production");
+        }
     }
 }

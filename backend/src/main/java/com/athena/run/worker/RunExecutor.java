@@ -538,6 +538,21 @@ public class RunExecutor {
                 continue;
             }
 
+            if (com.athena.sandbox.SandboxModels.isSandboxExecuteCall(
+                            entity.getToolId(), entity.getModelName())
+                    && (entity.getApprovedPayloadSha256() == null
+                            || entity.getApprovedPayloadSha256().isBlank())) {
+                recordImmediateFailedToolCall(
+                        run,
+                        entity,
+                        ToolExecutionResult.error(
+                                "sandbox_approval_hash_mismatch",
+                                "待执行脚本缺少有效审批签名，已拒绝执行。"),
+                        false,
+                        null);
+                continue;
+            }
+
             executeAndRecordToolCall(run, entity, argumentsJson, false);
         }
         if (isRunOrParentCancelled(run)) {
@@ -570,7 +585,8 @@ public class RunExecutor {
                         entity.getToolCallId(),
                         entity.getModelName(),
                         argumentsJson,
-                        entity.getId());
+                        entity.getId(),
+                        entity.getApprovedPayloadSha256());
         ToolExecutionResult toolRes = toolBridge.executeToolCall(context);
         Instant finishedAt = clock.instant();
         String resultMsgId =

@@ -3,6 +3,19 @@ package com.athena.skill.runtime;
 import com.athena.common.Ids;
 import com.athena.config.AthenaProperties;
 import com.athena.config.JacksonConfig;
+import com.athena.sandbox.LocalProcessSandboxClient;
+import com.athena.sandbox.SandboxExecutionClient;
+import com.athena.sandbox.SandboxModels;
+import com.athena.sandbox.SandboxModels.SandboxExecutionRequest;
+import com.athena.sandbox.SandboxModels.SandboxExecutionResult;
+import com.athena.sandbox.SandboxModels.SandboxInputFile;
+import com.athena.sandbox.SandboxModels.SavedArtifactInfo;
+import com.athena.sandbox.SandboxWorkspaceService;
+import com.athena.skill.entity.SkillEntity;
+import com.athena.skill.entity.SkillExecutionEntity;
+import com.athena.skill.entity.SkillVersionEntity;
+import com.athena.skill.mapper.SkillExecutionMapper;
+import com.athena.skill.model.SkillModels;
 import com.athena.storage.ObjectStorageService;
 import com.athena.tool.runtime.ToolArgumentsValidator;
 import com.athena.tool.runtime.ToolArgumentsValidator.ValidationResult;
@@ -12,17 +25,12 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.stream.Stream;
+import java.util.Optional;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 import org.slf4j.Logger;
@@ -30,11 +38,6 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
-import com.athena.skill.entity.SkillEntity;
-import com.athena.skill.entity.SkillExecutionEntity;
-import com.athena.skill.entity.SkillVersionEntity;
-import com.athena.skill.mapper.SkillExecutionMapper;
-import com.athena.skill.model.SkillModels;
 
 /**
  * 技能脚本受控沙箱执行器与技能包文本资源读取器。
@@ -45,8 +48,8 @@ public class SkillScriptExecutor {
     private static final Logger log = LoggerFactory.getLogger(SkillScriptExecutor.class);
     private static final ObjectMapper JSON_MAPPER = JacksonConfig.sharedJsonMapper();
     private static final Duration DEFAULT_TIMEOUT = Duration.ofSeconds(60);
-    private static final int MAX_LOG_BYTES = 512 * 1024;
-    private static final int MAX_OUTPUT_CHARS = 32_000;
+    private static final int MAX_LOG_BYTES = SandboxModels.MAX_LOG_BYTES;
+    private static final int MAX_OUTPUT_CHARS = SandboxModels.MAX_OUTPUT_CHARS;
     private static final int MAX_RESOURCE_TEXT_BYTES = 512 * 1024;
 
     private final AthenaProperties properties;
@@ -55,6 +58,8 @@ public class SkillScriptExecutor {
     private final SkillExecutionMapper executionMapper;
     private final Duration executionTimeout;
     private final ToolArgumentsValidator argumentsValidator;
+    private final SandboxExecutionClient sandboxExecutionClient;
+    private final SandboxWorkspaceService workspaceService;
 
     @Autowired
     public SkillScriptExecutor(
@@ -62,14 +67,18 @@ public class SkillScriptExecutor {
             SkillPackageService packageService,
             ObjectStorageService objectStorageService,
             SkillExecutionMapper executionMapper,
-            ToolArgumentsValidator argumentsValidator) {
+            ToolArgumentsValidator argumentsValidator,
+            SandboxExecutionClient sandboxExecutionClient,
+            Optional<SandboxWorkspaceService> workspaceService) {
         this(
                 properties,
                 packageService,
                 objectStorageService,
                 executionMapper,
                 DEFAULT_TIMEOUT,
-                argumentsValidator);
+                argumentsValidator,
+                sandboxExecutionClient,
+                workspaceService != null ? workspaceService.orElse(null) : null);
     }
 
     SkillScriptExecutor(
@@ -94,6 +103,26 @@ public class SkillScriptExecutor {
             SkillExecutionMapper executionMapper,
             Duration executionTimeout,
             ToolArgumentsValidator argumentsValidator) {
+        this(
+                properties,
+                packageService,
+                objectStorageService,
+                executionMapper,
+                executionTimeout,
+                argumentsValidator,
+                new LocalProcessSandboxClient(properties, executionTimeout),
+                null);
+    }
+
+    SkillScriptExecutor(
+            AthenaProperties properties,
+            SkillPackageService packageService,
+            ObjectStorageService objectStorageService,
+            SkillExecutionMapper executionMapper,
+            Duration executionTimeout,
+            ToolArgumentsValidator argumentsValidator,
+            SandboxExecutionClient sandboxExecutionClient,
+            SandboxWorkspaceService workspaceService) {
         this.properties = properties;
         this.packageService = packageService;
         this.objectStorageService = objectStorageService;
@@ -101,6 +130,11 @@ public class SkillScriptExecutor {
         this.executionTimeout = executionTimeout != null ? executionTimeout : DEFAULT_TIMEOUT;
         this.argumentsValidator =
                 Objects.requireNonNullElseGet(argumentsValidator, ToolArgumentsValidator::new);
+        this.sandboxExecutionClient =
+                sandboxExecutionClient != null
+                        ? sandboxExecutionClient
+                        : new LocalProcessSandboxClient(properties, this.executionTimeout);
+        this.workspaceService = workspaceService;
     }
 
     /**
@@ -179,10 +213,17 @@ public class SkillScriptExecutor {
             boolean success,
             String executionId,
             String outputText,
-            String errorCode) {}
+            String errorCode,
+            List<Map<String, Object>> artifacts) {
+
+        public ScriptExecutionOutcome(
+                boolean success, String executionId, String outputText, String errorCode) {
+            this(success, executionId, outputText, errorCode, List.of());
+        }
+    }
 
     /**
-     * 在隔离临时目录解压技能包并通过受控 Python 解释器执行指定脚本，落库 skill_executions 记录。
+     * 执行技能包内声明的受控脚本（向后兼容 8 参数签名）。
      */
     public ScriptExecutionOutcome executeScript(
             String runId,
@@ -193,11 +234,36 @@ public class SkillScriptExecutor {
             String scriptPath,
             Map<String, Object> parameters,
             List<String> inputFileIds) {
+        return executeScript(
+                runId,
+                sessionId,
+                toolCallRecordId,
+                skill,
+                version,
+                scriptPath,
+                parameters,
+                inputFileIds,
+                null);
+    }
+
+    /**
+     * 通过隔离沙盒客户端执行技能包内指定脚本（支持 Python / Bash / Node.js），挂载输入文件并落库产物与执行记录。
+     */
+    public ScriptExecutionOutcome executeScript(
+            String runId,
+            String sessionId,
+            String toolCallRecordId,
+            SkillEntity skill,
+            SkillVersionEntity version,
+            String scriptPath,
+            Map<String, Object> parameters,
+            List<String> inputFileIds,
+            String ownerId) {
         if (toolCallRecordId == null || toolCallRecordId.isBlank()) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "tool_context_invalid");
         }
         String normalizedScript = SkillPackageService.validateMemberPath(scriptPath, false);
-        if (!normalizedScript.startsWith("scripts/") || !normalizedScript.endsWith(".py")) {
+        if (!SandboxModels.isSupportedScriptPath(normalizedScript)) {
             throw new DomainException(
                     HttpStatus.UNPROCESSABLE_ENTITY, "skill_script_path_invalid");
         }
@@ -233,7 +299,6 @@ public class SkillScriptExecutor {
         }
         String paramsSha256 =
                 MarkdownSkillParser.sha256Hex(paramsJson.getBytes(StandardCharsets.UTF_8));
-        String pythonExec = resolvePythonExecutable();
         String pythonVersion =
                 version.getDependencyCheck() != null
                                 && version.getDependencyCheck().get("python_version")
@@ -262,46 +327,61 @@ public class SkillScriptExecutor {
         record.setCreatedAt(now);
         executionMapper.insert(record);
 
-        Path workDir = null;
         String finalStatus = "failed";
         String errorCode = null;
-        String cleanupErrorCode = null;
         String capturedOutput = "";
         boolean truncated = false;
+        List<Map<String, Object>> savedArtifacts = List.of();
 
         try {
-            workDir = createIsolatedWorkDir(executionId);
-            extractPackageToDir(version.getObjectKey(), workDir);
-            Path scriptFile = workDir.resolve(normalizedScript).normalize();
-            if (!scriptFile.startsWith(workDir) || !Files.isRegularFile(scriptFile)) {
-                errorCode = "skill_script_missing";
+            byte[] packageZipBytes = readPackageBytes(version.getObjectKey());
+            List<SandboxInputFile> mountedInputs =
+                    (workspaceService != null && ownerId != null && !ownerId.isBlank())
+                            ? workspaceService.loadInputFiles(sessionId, ownerId, inputFileIds)
+                            : List.of();
+
+            String runtime = SandboxModels.inferRuntimeFromPath(normalizedScript);
+            SandboxExecutionRequest request =
+                    new SandboxExecutionRequest(
+                            executionId,
+                            runtime,
+                            normalizedScript,
+                            packageZipBytes,
+                            null,
+                            paramsJson,
+                            executionTimeout,
+                            mountedInputs);
+
+            SandboxExecutionResult result = sandboxExecutionClient.execute(request);
+            capturedOutput = result.output() != null ? result.output() : "";
+            truncated = result.truncated();
+
+            if (result.timedOut()) {
+                errorCode = "skill_execution_timeout";
+            } else if (result.exitCode() != 0) {
+                errorCode = "skill_execution_failed";
             } else {
-                ProcessResult procResult =
-                        runPythonProcess(pythonExec, workDir, scriptFile, paramsJson);
-                capturedOutput = procResult.output();
-                truncated = procResult.truncated();
-                if (procResult.timedOut()) {
-                    errorCode = "skill_execution_timeout";
-                } else if (procResult.exitCode() != 0) {
-                    errorCode = "skill_execution_failed";
-                } else {
-                    finalStatus = "succeeded";
-                }
+                finalStatus = "succeeded";
+            }
+
+            if (workspaceService != null
+                    && ownerId != null
+                    && !ownerId.isBlank()
+                    && result.artifacts() != null
+                    && !result.artifacts().isEmpty()) {
+                List<SavedArtifactInfo> saved =
+                        workspaceService.persistArtifacts(
+                                sessionId, ownerId, toolCallRecordId, result.artifacts());
+                savedArtifacts = saved.stream().map(SavedArtifactInfo::toMap).toList();
             }
         } catch (DomainException e) {
-            errorCode = e.getCode();
+            errorCode =
+                    "sandbox_timeout".equals(e.getCode())
+                            ? "skill_execution_timeout"
+                            : e.getCode();
         } catch (Exception e) {
             log.error("skill_script_execution_error execution_id={}", executionId, e);
             errorCode = "skill_execution_failed";
-        } finally {
-            if (workDir != null) {
-                try {
-                    deleteDirectoryRecursively(workDir);
-                } catch (IOException cleanupEx) {
-                    log.warn("skill_temp_cleanup_failed work_dir={}", workDir, cleanupEx);
-                    cleanupErrorCode = "skill_temp_cleanup_failed";
-                }
-            }
         }
 
         // 尝试上传执行日志到对象存储 skill-logs/ 前缀
@@ -327,10 +407,11 @@ public class SkillScriptExecutor {
 
         record.setStatus(finalStatus);
         record.setErrorCode(errorCode);
-        record.setCleanupErrorCode(cleanupErrorCode);
+        record.setCleanupErrorCode(null);
         record.setLogObjectKey(logObjectKey);
         record.setLogTruncated(truncated);
         record.setLogErrorCode(logErrorCode);
+        record.setResultArtifacts(savedArtifacts);
         record.setFinishedAt(Instant.now());
         executionMapper.updateById(record);
 
@@ -339,132 +420,28 @@ public class SkillScriptExecutor {
                         ? capturedOutput.substring(0, MAX_OUTPUT_CHARS)
                         : capturedOutput;
         return new ScriptExecutionOutcome(
-                "succeeded".equals(finalStatus), executionId, safeText, errorCode);
+                "succeeded".equals(finalStatus),
+                executionId,
+                safeText,
+                errorCode,
+                savedArtifacts);
     }
 
-    private Path createIsolatedWorkDir(String executionId) throws IOException {
-        String configuredRoot =
-                properties.getSkill() != null ? properties.getSkill().getTempRoot() : null;
-        Path baseRoot =
-                (configuredRoot != null && !configuredRoot.isBlank())
-                        ? Path.of(configuredRoot.trim())
-                        : Path.of(System.getProperty("java.io.tmpdir"), "athena-skill-runtime");
-        Files.createDirectories(baseRoot);
-        return Files.createTempDirectory(baseRoot, executionId + "_");
-    }
-
-    private void extractPackageToDir(String objectKey, Path targetDir) throws IOException {
+    private byte[] readPackageBytes(String objectKey) throws IOException {
         try (InputStream pkgStream = packageService.openPackageStream(objectKey);
-                ZipInputStream zis = new ZipInputStream(pkgStream, StandardCharsets.UTF_8)) {
-            ZipEntry entry;
-            while ((entry = zis.getNextEntry()) != null) {
-                String safeRelative =
-                        SkillPackageService.validateMemberPath(entry.getName(), entry.isDirectory());
-                if (safeRelative.isEmpty() || entry.isDirectory()) {
-                    zis.closeEntry();
-                    continue;
-                }
-                Path resolved = targetDir.resolve(safeRelative).normalize();
-                if (!resolved.startsWith(targetDir)) {
+                ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            byte[] buf = new byte[16 * 1024];
+            long total = 0L;
+            int read;
+            while ((read = pkgStream.read(buf)) != -1) {
+                total += read;
+                if (total > SkillModels.MAX_PACKAGE_ZIP_BYTES) {
                     throw new DomainException(
-                            HttpStatus.UNPROCESSABLE_ENTITY, "skill_zip_path_invalid");
+                            HttpStatus.UNPROCESSABLE_ENTITY, "skill_zip_too_large");
                 }
-                Files.createDirectories(resolved.getParent());
-                Files.copy(zis, resolved);
-                zis.closeEntry();
+                out.write(buf, 0, read);
             }
-        }
-    }
-
-    private record ProcessResult(int exitCode, boolean timedOut, String output, boolean truncated) {}
-
-    private ProcessResult runPythonProcess(
-            String pythonExec, Path workDir, Path scriptFile, String paramsJson)
-            throws IOException, InterruptedException {
-        ProcessBuilder pb = new ProcessBuilder(pythonExec, scriptFile.toString());
-        pb.directory(workDir.toFile());
-        pb.redirectErrorStream(true);
-
-        // 严禁透传宿主 ATHENA_* 密钥，仅注入受控最小环境变量
-        Map<String, String> env = pb.environment();
-        String pathEnv = env.get("PATH");
-        env.clear();
-        if (pathEnv != null) {
-            env.put("PATH", pathEnv);
-        }
-        env.put("LANG", "C.UTF-8");
-        env.put("LC_ALL", "C.UTF-8");
-        env.put("PYTHONIOENCODING", "utf-8");
-        env.put("ATHENA_SKILL_WORK_DIR", workDir.toString());
-        env.put("ATHENA_SKILL_PARAMETERS", paramsJson);
-
-        Process process = pb.start();
-        ByteArrayOutputStream outputBuf = new ByteArrayOutputStream();
-        AtomicBoolean truncated = new AtomicBoolean(false);
-
-        // 使用独立守护线程异步读取 stdout，避免同步 read 阻塞导致 waitFor 超时保护失效
-        Thread readerThread =
-                new Thread(
-                        () -> {
-                            try (InputStream stdout = process.getInputStream()) {
-                                byte[] buf = new byte[8192];
-                                int read;
-                                while ((read = stdout.read(buf)) != -1) {
-                                    if (outputBuf.size() < MAX_LOG_BYTES) {
-                                        int allowed =
-                                                Math.min(read, MAX_LOG_BYTES - outputBuf.size());
-                                        outputBuf.write(buf, 0, allowed);
-                                        if (allowed < read) {
-                                            truncated.set(true);
-                                        }
-                                    } else {
-                                        truncated.set(true);
-                                    }
-                                }
-                            } catch (IOException ignored) {
-                                // 子进程超时销毁时管道关闭，属预期行为
-                            }
-                        },
-                        "athena-skill-stdout-reader");
-        readerThread.setDaemon(true);
-        readerThread.start();
-
-        boolean finished =
-                process.waitFor(Math.max(1L, executionTimeout.toMillis()), TimeUnit.MILLISECONDS);
-        if (!finished) {
-            // 超时先强杀子进程（关闭 stdout 管道解除读取线程阻塞），再等待读取线程汇总
-            process.destroyForcibly();
-            process.waitFor(5, TimeUnit.SECONDS);
-            readerThread.join(2000);
-            return new ProcessResult(
-                    -1,
-                    true,
-                    outputBuf.toString(StandardCharsets.UTF_8),
-                    truncated.get());
-        }
-        readerThread.join(2000);
-        return new ProcessResult(
-                process.exitValue(),
-                false,
-                outputBuf.toString(StandardCharsets.UTF_8),
-                truncated.get());
-    }
-
-    private String resolvePythonExecutable() {
-        String configured =
-                properties.getSkill() != null ? properties.getSkill().getPythonExecutable() : null;
-        return (configured != null && !configured.isBlank()) ? configured.trim() : "python3";
-    }
-
-    private static void deleteDirectoryRecursively(Path dir) throws IOException {
-        if (!Files.exists(dir)) {
-            return;
-        }
-        try (Stream<Path> walk = Files.walk(dir)) {
-            List<Path> paths = walk.sorted(Comparator.reverseOrder()).toList();
-            for (Path p : paths) {
-                Files.deleteIfExists(p);
-            }
+            return out.toByteArray();
         }
     }
 }

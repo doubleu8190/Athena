@@ -17,6 +17,7 @@ public class AthenaProperties {
     private FeishuProperties feishu = new FeishuProperties();
     private McpProperties mcp = new McpProperties();
     private SkillProperties skill = new SkillProperties();
+    private SandboxProperties sandbox = new SandboxProperties();
     private StorageProperties storage = new StorageProperties();
     private EmbeddingProperties embedding = new EmbeddingProperties();
     private RerankProperties rerank = new RerankProperties();
@@ -89,6 +90,14 @@ public class AthenaProperties {
 
     public void setSkill(SkillProperties skill) {
         this.skill = skill;
+    }
+
+    public SandboxProperties getSandbox() {
+        return sandbox;
+    }
+
+    public void setSandbox(SandboxProperties sandbox) {
+        this.sandbox = sandbox;
     }
 
     public StorageProperties getStorage() {
@@ -230,6 +239,113 @@ public class AthenaProperties {
 
         public void setTempRoot(String tempRoot) {
             this.tempRoot = tempRoot;
+        }
+    }
+
+    /**
+     * 沙盒执行配置。
+     * 注意：默认 mode=local 仅用于本地开发运行受管技能脚本（skill_execute）；
+     * 即时代码执行工具（sandbox_execute）仅在 mode=remote 且配置有效隔离网关 endpoint 与 authToken 时才开放。
+     */
+    public static class SandboxProperties {
+        private String mode = "local";
+        private String endpoint;
+        private String authToken;
+        private boolean toolEnabled = true;
+        private boolean toolRequiresApproval = true;
+        private int timeoutSeconds = 60;
+        private int maxTimeoutSeconds = 180;
+        private long maxInputTotalBytes = 30L * 1024 * 1024;
+        private long maxArtifactBytes = 20L * 1024 * 1024;
+        private long maxArtifactsTotalBytes = 50L * 1024 * 1024;
+        private int maxArtifacts = 10;
+
+        public String getMode() {
+            return mode;
+        }
+
+        public void setMode(String mode) {
+            this.mode = mode;
+        }
+
+        public String getEndpoint() {
+            return endpoint;
+        }
+
+        public void setEndpoint(String endpoint) {
+            this.endpoint = endpoint;
+        }
+
+        public String getAuthToken() {
+            return authToken;
+        }
+
+        public void setAuthToken(String authToken) {
+            this.authToken = authToken;
+        }
+
+        public boolean isToolEnabled() {
+            return toolEnabled;
+        }
+
+        public void setToolEnabled(boolean toolEnabled) {
+            this.toolEnabled = toolEnabled;
+        }
+
+        public boolean isToolRequiresApproval() {
+            return toolRequiresApproval;
+        }
+
+        public void setToolRequiresApproval(boolean toolRequiresApproval) {
+            this.toolRequiresApproval = toolRequiresApproval;
+        }
+
+        public int getTimeoutSeconds() {
+            return timeoutSeconds;
+        }
+
+        public void setTimeoutSeconds(int timeoutSeconds) {
+            this.timeoutSeconds = timeoutSeconds;
+        }
+
+        public int getMaxTimeoutSeconds() {
+            return maxTimeoutSeconds;
+        }
+
+        public void setMaxTimeoutSeconds(int maxTimeoutSeconds) {
+            this.maxTimeoutSeconds = maxTimeoutSeconds;
+        }
+
+        public long getMaxInputTotalBytes() {
+            return maxInputTotalBytes;
+        }
+
+        public void setMaxInputTotalBytes(long maxInputTotalBytes) {
+            this.maxInputTotalBytes = maxInputTotalBytes;
+        }
+
+        public long getMaxArtifactBytes() {
+            return maxArtifactBytes;
+        }
+
+        public void setMaxArtifactBytes(long maxArtifactBytes) {
+            this.maxArtifactBytes = maxArtifactBytes;
+        }
+
+        public long getMaxArtifactsTotalBytes() {
+            return maxArtifactsTotalBytes;
+        }
+
+        public void setMaxArtifactsTotalBytes(long maxArtifactsTotalBytes) {
+            this.maxArtifactsTotalBytes = maxArtifactsTotalBytes;
+        }
+
+        public int getMaxArtifacts() {
+            return maxArtifacts;
+        }
+
+        public void setMaxArtifacts(int maxArtifacts) {
+            this.maxArtifacts = maxArtifacts;
         }
     }
 

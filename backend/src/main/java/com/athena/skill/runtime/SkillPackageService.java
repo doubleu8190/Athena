@@ -1,6 +1,7 @@
 package com.athena.skill.runtime;
 
 import com.athena.common.Hashes;
+import com.athena.sandbox.SandboxModels;
 import com.athena.skill.model.SkillModels.PackageResource;
 import com.athena.skill.model.SkillModels.SkillScriptDefinition;
 import com.athena.skill.model.SkillModels.ValidatedSkillPackage;
@@ -46,7 +47,23 @@ public class SkillPackageService {
     private static final Set<String> ALLOWED_ROOTS = Set.of("scripts", "templates", "references");
     private static final Set<String> ROOT_IGNORED_METADATA = Set.of("readme.md", "requirements.txt");
     private static final Set<String> TEXT_EXTENSIONS =
-            Set.of(".md", ".txt", ".py", ".json", ".yaml", ".yml", ".csv", ".tsv", ".html", ".xml", ".sql");
+            Set.of(
+                    ".md",
+                    ".txt",
+                    ".py",
+                    ".sh",
+                    ".bash",
+                    ".js",
+                    ".mjs",
+                    ".cjs",
+                    ".json",
+                    ".yaml",
+                    ".yml",
+                    ".csv",
+                    ".tsv",
+                    ".html",
+                    ".xml",
+                    ".sql");
     private static final Pattern FRONTMATTER_PATTERN =
             Pattern.compile(
                     "\\A---[ \\t]*\\r?\\n(?<metadata>.*?)(?:\\r?\\n)---[ \\t]*(?:\\r?\\n|\\Z)",
@@ -274,7 +291,7 @@ public class SkillPackageService {
     /**
      * 严格校验 ZIP 成员路径，阻断 Zip Slip（路径遍历、绝对路径、反斜杠、控制字符）。
      */
-    static String validateMemberPath(String rawName, boolean isDirectory) {
+    public static String validateMemberPath(String rawName, boolean isDirectory) {
         if (rawName == null || rawName.isEmpty() || rawName.length() > SAFE_MEMBER_PATH_CHARACTERS) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "skill_zip_path_invalid");
         }
@@ -396,10 +413,7 @@ public class SkillPackageService {
             String path = m.get("path") instanceof String s ? s.trim() : "";
             String label = m.get("label") instanceof String s ? s.trim() : "";
             String purpose = m.get("purpose") instanceof String s ? s.trim() : "";
-            if (!path.startsWith("scripts/")
-                    || !path.endsWith(".py")
-                    || path.contains("..")
-                    || path.contains("\\")) {
+            if (!SandboxModels.isSupportedScriptPath(path)) {
                 throw memberError("skill_script_path_invalid", "SKILL.md");
             }
             if (label.isEmpty() || label.length() > 160 || purpose.isEmpty() || purpose.length() > 1000) {

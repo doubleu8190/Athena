@@ -67,9 +67,19 @@ public class AthenaEnvironmentPostProcessor implements EnvironmentPostProcessor,
         putIfPresent(environment, mapped, "ATHENA_MCP_SECRET_KEY_VERSION", "athena.mcp.secret-key-version");
         putIfPresent(environment, mapped, "ATHENA_MCP_STDIO_BASE_ENV_NAMES", "athena.mcp.stdio-base-env-names");
 
-        // 5.1 Skill 执行环境配置映射
+        // 5.1 Skill 与沙盒执行环境配置映射
         putIfPresent(environment, mapped, "ATHENA_SKILL_PYTHON_EXECUTABLE", "athena.skill.python-executable");
         putIfPresent(environment, mapped, "ATHENA_SKILL_TEMP_ROOT", "athena.skill.temp-root");
+        putIfPresent(environment, mapped, "ATHENA_SANDBOX_MODE", "athena.sandbox.mode");
+        putIfPresent(environment, mapped, "ATHENA_SANDBOX_ENDPOINT", "athena.sandbox.endpoint");
+        putIfPresent(environment, mapped, "ATHENA_SANDBOX_AUTH_TOKEN", "athena.sandbox.auth-token");
+        putIfPresent(environment, mapped, "ATHENA_SANDBOX_TOOL_ENABLED", "athena.sandbox.tool-enabled");
+        putIfPresent(environment, mapped, "ATHENA_SANDBOX_TOOL_REQUIRES_APPROVAL", "athena.sandbox.tool-requires-approval");
+        putIfPresent(environment, mapped, "ATHENA_SANDBOX_TIMEOUT_SECONDS", "athena.sandbox.timeout-seconds");
+        putIfPresent(environment, mapped, "ATHENA_SANDBOX_MAX_TIMEOUT_SECONDS", "athena.sandbox.max-timeout-seconds");
+        putIfPresent(environment, mapped, "ATHENA_SANDBOX_MAX_ARTIFACTS_TOTAL_BYTES", "athena.sandbox.max-artifacts-total-bytes");
+        putIfPresent(environment, mapped, "ATHENA_SANDBOX_MAX_ARTIFACT_BYTES", "athena.sandbox.max-artifact-bytes");
+        putIfPresent(environment, mapped, "ATHENA_SANDBOX_MAX_ARTIFACTS", "athena.sandbox.max-artifacts");
 
         // 6. 知识库、Embedding 与 Worker 配置映射
         putIfPresent(environment, mapped, "ATHENA_KNOWLEDGE_SEMANTIC_MIN_SCORE", "athena.workers.knowledge.semantic-min-score");

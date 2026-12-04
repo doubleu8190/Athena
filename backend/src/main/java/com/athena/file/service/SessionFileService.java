@@ -62,6 +62,9 @@ public class SessionFileService {
     private static final Set<String> EXTRACTABLE_EXTENSIONS =
             Set.of(".pdf", ".docx", ".xlsx", ".pptx");
 
+    private static final Set<String> SAFE_FALLBACK_TEXT_ARTIFACT_EXTENSIONS =
+            Set.of(".yaml", ".yml", ".py", ".sh", ".bash", ".js", ".mjs", ".cjs", ".sql", ".xml");
+
     private record TypeSpec(String canonicalMime, Set<String> acceptedMimes) {}
 
     private static final Map<String, TypeSpec> TEXT_TYPES = Map.of(
@@ -267,6 +270,136 @@ public class SessionFileService {
         entity.setOutputIndex(null);
         entity.setIdempotencyKey(idempotencyKey);
         entity.setRequestFingerprint(fingerprint);
+        entity.setExtractionStatus("none");
+        entity.setExtractedTextKey(null);
+        entity.setExtractedTextBytes(null);
+        entity.setExtractionErrorCode(null);
+        entity.setCreatedAt(clock.instant());
+        sessionFileMapper.insert(entity);
+        return entity;
+    }
+
+    /**
+     * 幂等保存工具/沙盒执行产出的会话文件（source='artifact'），按 (source_call_id, output_index) 去重。
+     */
+    public SessionFileResponse saveArtifact(
+            String sessionId,
+            String ownerId,
+            String sourceCallId,
+            int outputIndex,
+            String rawFilename,
+            byte[] content) {
+        if (sessionId == null
+                || sessionId.isBlank()
+                || ownerId == null
+                || ownerId.isBlank()
+                || sourceCallId == null
+                || sourceCallId.isBlank()
+                || outputIndex < 0) {
+            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "file_artifact_invalid");
+        }
+        if (content == null || content.length > MAX_SESSION_FILE_BYTES) {
+            throw new DomainException(
+                    HttpStatus.PAYLOAD_TOO_LARGE, "document_file_too_large");
+        }
+        String safeFilename = sanitizeFilename(rawFilename);
+
+        SessionEntity visibleSession = sessionMapper.selectOne(
+                new LambdaQueryWrapper<SessionEntity>()
+                        .eq(SessionEntity::getId, sessionId)
+                        .eq(SessionEntity::getOwnerId, ownerId)
+                        .isNull(SessionEntity::getDeletedTime));
+        if (visibleSession == null) {
+            throw new DomainException(HttpStatus.NOT_FOUND, "session_not_found");
+        }
+
+        SessionFileEntity existingBefore =
+                sessionFileMapper.findByArtifactOrigin(sourceCallId, outputIndex);
+        if (existingBefore != null) {
+            if (!sessionId.equals(existingBefore.getSessionId())
+                    || !ownerId.equals(existingBefore.getOwnerId())) {
+                throw new DomainException(HttpStatus.CONFLICT, "artifact_origin_conflict");
+            }
+            return SessionFileResponse.fromEntity(existingBefore);
+        }
+
+        String mimeType = validateArtifactMimeType(safeFilename, content);
+        String sha256 = Hashes.sha256Hex(content);
+        String fileId = Ids.newId("file");
+        String objectKey = "session-artifacts/" + sha256.substring(0, 2) + "/" + fileId;
+
+        objectStorageService.putBytes(objectKey, content, mimeType);
+        try {
+            SessionFileEntity published = transactionTemplate.execute(
+                    status -> publishArtifactInTx(
+                            sessionId,
+                            ownerId,
+                            fileId,
+                            safeFilename,
+                            mimeType,
+                            content.length,
+                            sha256,
+                            objectKey,
+                            sourceCallId,
+                            outputIndex));
+            if (published == null) {
+                throw new IllegalStateException("publish_artifact_returned_null");
+            }
+            if (!fileId.equals(published.getId())) {
+                safeDeleteOrphan(objectKey);
+            }
+            return SessionFileResponse.fromEntity(published);
+        } catch (RuntimeException ex) {
+            safeDeleteOrphan(objectKey);
+            throw ex;
+        }
+    }
+
+    private SessionFileEntity publishArtifactInTx(
+            String sessionId,
+            String ownerId,
+            String fileId,
+            String filename,
+            String mimeType,
+            long sizeBytes,
+            String sha256,
+            String objectKey,
+            String sourceCallId,
+            int outputIndex) {
+        SessionEntity lockedSession =
+                sessionMapper.selectActiveByIdAndOwnerForUpdate(sessionId, ownerId);
+        if (lockedSession == null) {
+            throw new DomainException(HttpStatus.NOT_FOUND, "session_not_found");
+        }
+        SessionFileEntity existing =
+                sessionFileMapper.findByArtifactOrigin(sourceCallId, outputIndex);
+        if (existing != null) {
+            if (!sessionId.equals(existing.getSessionId())
+                    || !ownerId.equals(existing.getOwnerId())) {
+                throw new DomainException(HttpStatus.CONFLICT, "artifact_origin_conflict");
+            }
+            return existing;
+        }
+        long count = sessionFileMapper.countBySessionId(sessionId);
+        if (count >= MAX_SESSION_FILES) {
+            throw new DomainException(HttpStatus.CONFLICT, "session_file_quota_exceeded");
+        }
+
+        SessionFileEntity entity = new SessionFileEntity();
+        entity.setId(fileId);
+        entity.setSessionId(sessionId);
+        entity.setOwnerId(ownerId);
+        entity.setSource("artifact");
+        entity.setFilename(filename);
+        entity.setLabel(null);
+        entity.setMimeType(mimeType);
+        entity.setSizeBytes(sizeBytes);
+        entity.setSha256(sha256);
+        entity.setObjectKey(objectKey);
+        entity.setSourceCallId(sourceCallId);
+        entity.setOutputIndex(outputIndex);
+        entity.setIdempotencyKey(null);
+        entity.setRequestFingerprint(null);
         entity.setExtractionStatus("none");
         entity.setExtractedTextKey(null);
         entity.setExtractedTextBytes(null);
@@ -495,16 +628,7 @@ public class SessionFileService {
         TypeSpec textSpec = TEXT_TYPES.get(ext);
         if (textSpec != null) {
             validateDeclaredMime(declaredMime, textSpec.acceptedMimes());
-            byte[] allBytes = Files.readAllBytes(path);
-            try {
-                String text = decodeStrictUtf8(allBytes, allBytes.length);
-                if (".json".equals(ext)) {
-                    JSON_VALIDATOR.readTree(text);
-                }
-            } catch (Exception e) {
-                throw new DomainException(
-                        HttpStatus.UNPROCESSABLE_ENTITY, "file_content_mismatch");
-            }
+            validateTextBytes(ext, Files.readAllBytes(path));
             return textSpec.canonicalMime();
         }
 
@@ -514,13 +638,9 @@ public class SessionFileService {
         }
         validateDeclaredMime(declaredMime, binarySpec.acceptedMimes());
 
-        if (".xlsx".equals(ext) || ".docx".equals(ext) || ".pptx".equals(ext)) {
-            String requiredMarker = switch (ext) {
-                case ".xlsx" -> "xl/workbook.xml";
-                case ".docx" -> "word/document.xml";
-                default -> "ppt/presentation.xml";
-            };
-            validateOfficeZip(path, requiredMarker);
+        String officeMarker = officeMarkerForExtension(ext);
+        if (officeMarker != null) {
+            validateOfficeZip(path, officeMarker);
             return binarySpec.canonicalMime();
         }
 
@@ -529,7 +649,97 @@ public class SessionFileService {
         try (InputStream in = Files.newInputStream(path)) {
             read = in.read(header);
         }
-        boolean matched = switch (ext) {
+        if (!matchesMagicBytes(ext, header, read)) {
+            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "file_content_mismatch");
+        }
+        return binarySpec.canonicalMime();
+    }
+
+    private static String validateArtifactMimeType(String filename, byte[] content) {
+        String ext = extensionOf(filename);
+        TypeSpec textSpec = TEXT_TYPES.get(ext);
+        if (textSpec != null) {
+            validateTextBytes(ext, content);
+            return textSpec.canonicalMime();
+        }
+
+        TypeSpec binarySpec = BINARY_TYPES.get(ext);
+        if (binarySpec != null) {
+            String officeMarker = officeMarkerForExtension(ext);
+            if (officeMarker != null) {
+                Path tempFile = null;
+                try {
+                    tempFile = Files.createTempFile("athena-artifact-", ext);
+                    Files.write(tempFile, content);
+                    validateOfficeZip(tempFile, officeMarker);
+                } catch (IOException e) {
+                    throw new DomainException(
+                            HttpStatus.UNPROCESSABLE_ENTITY, "file_content_mismatch");
+                } finally {
+                    if (tempFile != null) {
+                        try {
+                            Files.deleteIfExists(tempFile);
+                        } catch (IOException ignored) {
+                        }
+                    }
+                }
+                return binarySpec.canonicalMime();
+            }
+            if (!matchesMagicBytes(ext, content, Math.min(content.length, 16))) {
+                throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "file_content_mismatch");
+            }
+            return binarySpec.canonicalMime();
+        }
+
+        return deriveSafeFallbackArtifactMime(ext, content);
+    }
+
+    private static String deriveSafeFallbackArtifactMime(String ext, byte[] content) {
+        if (".zip".equals(ext)) {
+            return "application/zip";
+        }
+        if (".tsv".equals(ext)) {
+            return isValidUtf8(content)
+                    ? "text/tab-separated-values"
+                    : "application/octet-stream";
+        }
+        if (SAFE_FALLBACK_TEXT_ARTIFACT_EXTENSIONS.contains(ext)) {
+            return isValidUtf8(content) ? "text/plain" : "application/octet-stream";
+        }
+        return "application/octet-stream";
+    }
+
+    private static boolean isValidUtf8(byte[] bytes) {
+        try {
+            decodeStrictUtf8(bytes, bytes.length);
+            return true;
+        } catch (CharacterCodingException e) {
+            return false;
+        }
+    }
+
+    private static void validateTextBytes(String ext, byte[] allBytes) {
+        try {
+            String text = decodeStrictUtf8(allBytes, allBytes.length);
+            if (".json".equals(ext)) {
+                JSON_VALIDATOR.readTree(text);
+            }
+        } catch (Exception e) {
+            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "file_content_mismatch");
+        }
+    }
+
+    private static String officeMarkerForExtension(String ext) {
+        return switch (ext) {
+            case ".xlsx" -> "xl/workbook.xml";
+            case ".docx" -> "word/document.xml";
+            case ".pptx" -> "ppt/presentation.xml";
+            default -> null;
+        };
+    }
+
+    private static boolean matchesMagicBytes(String ext, byte[] header, int read) {
+        return switch (ext) {
             case ".pdf" -> read >= 5
                     && header[0] == '%'
                     && header[1] == 'P'
@@ -560,10 +770,6 @@ public class SessionFileService {
                     && header[11] == 'P';
             default -> false;
         };
-        if (!matched) {
-            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "file_content_mismatch");
-        }
-        return binarySpec.canonicalMime();
     }
 
     private static void validateDeclaredMime(String declaredMime, Set<String> accepted) {

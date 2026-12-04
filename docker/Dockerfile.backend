@@ -27,7 +27,7 @@ FROM eclipse-temurin:21-jre
 
 WORKDIR /app
 
-# 安装 python3（供 Skill 脚本沙箱执行与测试 Mock MCP Server）及 curl（供容器健康探活）
+# 安装 python3（仅保留供本地测试 Mock MCP Server 使用；生产 Skill/任意脚本统一在隔离的 athena-sandbox-runtime 容器中执行）及 curl（供容器健康探活）
 RUN set -eux; \
     apt-get update; \
     apt-get install -y --no-install-recommends \

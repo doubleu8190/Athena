@@ -1,0 +1,264 @@
+package com.athena.sandbox;
+
+import com.athena.common.Hashes;
+import com.athena.skill.runtime.SkillPackageService;
+import com.athena.web.DomainException;
+import java.time.Duration;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import org.springframework.http.HttpStatus;
+
+/**
+ * 沙盒执行领域常量、路径/运行时规范化辅助函数及请求响应 DTO。
+ */
+public final class SandboxModels {
+
+    private SandboxModels() {}
+
+    public static final String SANDBOX_EXECUTE_TOOL_ID = "builtin_sandbox_execute";
+    public static final String SANDBOX_EXECUTE_MODEL_NAME = "sandbox_execute";
+
+    public static final Set<String> ALLOWED_RUNTIMES =
+            Set.of("python", "bash", "sh", "node", "auto");
+
+    public static final Set<String> ALLOWED_SCRIPT_EXTENSIONS =
+            Set.of(".py", ".sh", ".bash", ".js", ".mjs", ".cjs");
+
+    public static final int MAX_INLINE_SCRIPT_CHARS = 64_000;
+    public static final int MAX_LOG_BYTES = 512 * 1024;
+    public static final int MAX_OUTPUT_CHARS = 32_000;
+
+    /**
+     * 判断技能包内脚本路径是否合法且为受支持脚本后缀。
+     */
+    public static boolean isSupportedScriptPath(String path) {
+        if (path == null || path.isBlank()) {
+            return false;
+        }
+        try {
+            String normalized = SkillPackageService.validateMemberPath(path, false);
+            if (!normalized.startsWith("scripts/")) {
+                return false;
+            }
+            String lower = normalized.toLowerCase(Locale.ROOT);
+            for (String ext : ALLOWED_SCRIPT_EXTENSIONS) {
+                if (lower.endsWith(ext)) {
+                    return true;
+                }
+            }
+            return false;
+        } catch (DomainException ignored) {
+            return false;
+        }
+    }
+
+    /**
+     * 根据脚本路径后缀推断沙盒运行时标识。
+     */
+    public static String inferRuntimeFromPath(String path) {
+        if (path == null) {
+            return "auto";
+        }
+        String lower = path.trim().toLowerCase(Locale.ROOT);
+        if (lower.endsWith(".py")) {
+            return "python";
+        }
+        if (lower.endsWith(".sh") || lower.endsWith(".bash")) {
+            return "bash";
+        }
+        if (lower.endsWith(".js") || lower.endsWith(".mjs") || lower.endsWith(".cjs")) {
+            return "node";
+        }
+        return "auto";
+    }
+
+    /**
+     * 校验并规范化运行时标识。
+     */
+    public static String normalizeRuntime(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return "auto";
+        }
+        String normalized = raw.trim().toLowerCase(Locale.ROOT);
+        if (!ALLOWED_RUNTIMES.contains(normalized)) {
+            throw new DomainException(
+                    HttpStatus.UNPROCESSABLE_ENTITY, "sandbox_runtime_unsupported");
+        }
+        return normalized;
+    }
+
+    /**
+     * 判断是否为内置沙盒即时脚本执行工具调用。
+     */
+    public static boolean isSandboxExecuteCall(String toolId, String modelName) {
+        return SANDBOX_EXECUTE_TOOL_ID.equals(toolId)
+                || SANDBOX_EXECUTE_MODEL_NAME.equals(modelName)
+                || SANDBOX_EXECUTE_TOOL_ID.equals(modelName);
+    }
+
+    /**
+     * 合并工具参数显式声明的输入文件 ID 与 Run 级附带的输入文件 ID（去重保序）。
+     */
+    public static List<String> mergeInputFileIds(
+            List<String> runInputFileIds, Object rawExplicitIds) {
+        Set<String> merged = new LinkedHashSet<>();
+        if (rawExplicitIds instanceof List<?> explicitList) {
+            for (Object item : explicitList) {
+                if (item instanceof String s && !s.isBlank()) {
+                    merged.add(s.trim());
+                }
+            }
+        }
+        if (runInputFileIds != null) {
+            for (String id : runInputFileIds) {
+                if (id != null && !id.isBlank()) {
+                    merged.add(id.trim());
+                }
+            }
+        }
+        return List.copyOf(merged);
+    }
+
+    /**
+     * 解析参数中显式指定的超时秒数（未提供或非数字时返回 null）。
+     */
+    public static Integer extractExplicitTimeoutSeconds(Object rawTimeout) {
+        if (rawTimeout instanceof Number num) {
+            return Math.max(1, num.intValue());
+        }
+        return null;
+    }
+
+    /**
+     * 计算待审批沙盒脚本执行载荷的规范 SHA-256 摘要（长度前缀单射编码，确保审批与待执行代码及参数强绑定）。
+     */
+    public static String computeSandboxApprovalHash(
+            String normalizedRuntime,
+            String script,
+            List<String> mergedInputFileIds,
+            Integer explicitTimeoutSeconds) {
+        String rt = normalizedRuntime != null ? normalizedRuntime : "python";
+        String sc = script != null ? script : "";
+        String timeoutPart = explicitTimeoutSeconds != null ? explicitTimeoutSeconds.toString() : "";
+        List<String> files = mergedInputFileIds != null ? mergedInputFileIds : List.of();
+        StringBuilder sb = new StringBuilder(sc.length() + 128);
+        sb.append("sandbox_approval_v1\n");
+        sb.append(rt.length()).append(':').append(rt).append('\n');
+        sb.append(timeoutPart.length()).append(':').append(timeoutPart).append('\n');
+        sb.append(files.size()).append('\n');
+        for (String f : files) {
+            String safe = f != null ? f : "";
+            sb.append(safe.length()).append(':').append(safe).append('\n');
+        }
+        sb.append(sc.length()).append(':').append(sc);
+        return Hashes.sha256Hex(sb.toString());
+    }
+
+    /**
+     * 统计脚本行数（空串为 0，其余按换行符计数）。
+     */
+    public static int countScriptLines(String script) {
+        if (script == null || script.isEmpty()) {
+            return 0;
+        }
+        int lines = 1;
+        for (int i = 0; i < script.length(); i++) {
+            if (script.charAt(i) == '\n') {
+                lines++;
+            }
+        }
+        return lines;
+    }
+
+    /**
+     * 面向审批卡片与步骤详情的沙盒脚本安全审阅投影（完整保留换行与缩进，绝不截断）。
+     */
+    public record SafeSandboxApprovalProjection(
+            boolean canApprove,
+            String runtime,
+            String purpose,
+            String script,
+            String scriptSha256,
+            int lineCount,
+            int charCount,
+            List<String> inputFileIds,
+            Integer timeoutSeconds) {
+
+        public Map<String, Object> toMap() {
+            Map<String, Object> map = new LinkedHashMap<>();
+            map.put("can_approve", canApprove);
+            map.put("runtime", runtime);
+            map.put("purpose", purpose);
+            map.put("script", script);
+            map.put("script_sha256", scriptSha256);
+            map.put("line_count", lineCount);
+            map.put("char_count", charCount);
+            map.put("input_file_ids", inputFileIds != null ? inputFileIds : List.of());
+            map.put("timeout_seconds", timeoutSeconds);
+            return Collections.unmodifiableMap(map);
+        }
+    }
+
+    /**
+     * 为内联脚本确定工作区相对入口路径。
+     */
+    public static String inlineScriptFilename(String runtime) {
+        return switch (normalizeRuntime(runtime)) {
+            case "python" -> "_inline/script.py";
+            case "node" -> "_inline/script.js";
+            default -> "_inline/script.sh";
+        };
+    }
+
+    public record SandboxInputFile(String filename, byte[] content) {}
+
+    public record SandboxArtifactFile(String filename, byte[] content, long sizeBytes) {}
+
+    public record SandboxExecutionRequest(
+            String executionId,
+            String runtime,
+            String entrypoint,
+            byte[] packageZipBytes,
+            String inlineScript,
+            String parametersJson,
+            Duration timeout,
+            List<SandboxInputFile> inputFiles) {}
+
+    public record SandboxExecutionResult(
+            int exitCode,
+            boolean timedOut,
+            String output,
+            boolean truncated,
+            List<SandboxArtifactFile> artifacts,
+            boolean artifactsTruncated,
+            List<String> warnings) {
+
+        public SandboxExecutionResult(
+                int exitCode,
+                boolean timedOut,
+                String output,
+                boolean truncated,
+                List<SandboxArtifactFile> artifacts) {
+            this(exitCode, timedOut, output, truncated, artifacts, false, List.of());
+        }
+    }
+
+    public record SavedArtifactInfo(
+            String fileId, String filename, String mimeType, long sizeBytes, int outputIndex) {
+
+        public Map<String, Object> toMap() {
+            Map<String, Object> map = new LinkedHashMap<>();
+            map.put("file_id", fileId);
+            map.put("filename", filename);
+            map.put("mime_type", mimeType);
+            map.put("size_bytes", sizeBytes);
+            map.put("output_index", outputIndex);
+            return map;
+        }
+    }
+}

@@ -24,6 +24,13 @@ public interface SessionFileMapper extends BaseMapper<SessionFileEntity> {
             @Param("idempotencyKey") String idempotencyKey);
 
     @Select(
+            "SELECT * FROM session_files "
+                    + "WHERE source_call_id = #{sourceCallId} AND output_index = #{outputIndex}")
+    SessionFileEntity findByArtifactOrigin(
+            @Param("sourceCallId") String sourceCallId,
+            @Param("outputIndex") int outputIndex);
+
+    @Select(
             "SELECT sf.* FROM session_files sf "
                     + "INNER JOIN sessions s ON s.id = sf.session_id "
                     + "WHERE sf.id = #{fileId} "

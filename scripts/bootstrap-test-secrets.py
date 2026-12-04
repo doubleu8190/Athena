@@ -14,13 +14,15 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 CONFIG_PATH = PROJECT_ROOT / "docker" / "test.env"
 CONFIG_TEMPLATE_PATH = PROJECT_ROOT / "docker" / "test.env.example"
 SECRETS_DIRECTORY = PROJECT_ROOT / "secrets"
-SECRET_NAMES = (
+DATA_BOUND_SECRET_NAMES = (
     "postgres_user",
     "postgres_password",
     "minio_root_user",
     "minio_root_password",
     "mcp_secret_key",
 )
+RUNTIME_SECRET_NAMES = ("sandbox_auth_token",)
+SECRET_NAMES = DATA_BOUND_SECRET_NAMES + RUNTIME_SECRET_NAMES
 
 
 def _generated_secret(name: str) -> str:
@@ -75,11 +77,14 @@ def main() -> int:
             raise ValueError("未找到 docker/test.env 或其模板；未创建任何文件")
 
         existing = {name: _read_existing_secret(name) for name in SECRET_NAMES}
-        missing = [name for name, val in existing.items() if not val]
-        if missing and _has_existing_data():
+        missing_data_bound = [
+            name for name in DATA_BOUND_SECRET_NAMES if not existing.get(name)
+        ]
+        if missing_data_bound and _has_existing_data():
             raise ValueError(
-                f"data/ 中已有持久化数据但缺少 secret（{', '.join(missing)}）；请恢复原 secret 或清空 data/ 后重试"
+                f"data/ 中已有持久化数据但缺少 secret（{', '.join(missing_data_bound)}）；请恢复原 secret 或清空 data/ 后重试"
             )
+        missing = [name for name, val in existing.items() if not val]
 
         if not config_exists:
             CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)

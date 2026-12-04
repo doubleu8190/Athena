@@ -257,6 +257,7 @@ class RunControllerTest {
                                 0,
                                 Map.of("status", "completed"),
                                 List.of(),
+                                null,
                                 null));
         mvc.perform(
                         get("/api/v1/sessions/ses_1/runs/run_1/tool-calls/call_1")

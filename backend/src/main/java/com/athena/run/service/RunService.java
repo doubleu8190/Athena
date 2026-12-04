@@ -635,7 +635,7 @@ public class RunService {
         if (call == null) {
             throw new DomainException(HttpStatus.NOT_FOUND, "tool_call_not_found");
         }
-        return projectToolCallDetail(call);
+        return projectToolCallDetail(run, call);
     }
 
     /**
@@ -655,8 +655,19 @@ public class RunService {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "run_approval_invalid");
         }
 
+        String expectedScriptSha =
+                req.expectedScriptSha256() != null
+                        ? req.expectedScriptSha256().trim().toLowerCase(java.util.Locale.ROOT)
+                        : "";
         String fingerprint =
-                RunModels.sha256Hex("approval|" + runId + "|" + callId + "|" + req.decision());
+                RunModels.sha256Hex(
+                        "approval|"
+                                + runId
+                                + "|"
+                                + callId
+                                + "|"
+                                + req.decision()
+                                + (expectedScriptSha.isEmpty() ? "" : "|" + expectedScriptSha));
         RunResponse replay =
                 findIdempotentReplay(
                         ownerId,
@@ -688,6 +699,16 @@ public class RunService {
 
         Instant now = clock.instant();
         boolean approved = "approve".equals(req.decision());
+        if (approved && ToolCallProjectionHelper.isSandboxExecuteCall(call)) {
+            String actualSha =
+                    toolCallProjectionHelper.computeExpectedSandboxApprovalHash(run, call);
+            if (actualSha == null
+                    || expectedScriptSha.isEmpty()
+                    || !actualSha.equalsIgnoreCase(expectedScriptSha)) {
+                throw new DomainException(HttpStatus.CONFLICT, "sandbox_approval_hash_mismatch");
+            }
+            call.setApprovedPayloadSha256(actualSha);
+        }
         call.setApprovalDecision(req.decision());
         call.setApprovalDecidedAt(now);
         call.setStatus(approved ? "approved" : "cancelled");
@@ -967,7 +988,7 @@ public class RunService {
                         ? runToolCallMapper.selectPendingApprovals(run.getId())
                         : List.of();
         List<RunPendingToolApprovalResponse> projected =
-                pendingApprovals.stream().map(this::projectPendingApproval).toList();
+                pendingApprovals.stream().map(call -> projectPendingApproval(run, call)).toList();
         SubagentProjectionBundle subagentBundle =
                 subagentProjectionService.projectForParentRun(run);
         List<RunInputInteractionResponse> inputInteractions =
@@ -986,20 +1007,22 @@ public class RunService {
     /**
      * 通过 ToolApprovalFormatter 为待审批工具调用投影中文展示名称、摘要与可读参数。
      */
-    private RunPendingToolApprovalResponse projectPendingApproval(RunToolCallEntity call) {
+    private RunPendingToolApprovalResponse projectPendingApproval(
+            RunEntity run, RunToolCallEntity call) {
         ApprovalCardProjection card =
                 toolCallProjectionHelper.buildToolCardProjection(
-                        call, toolCallProjectionHelper.loadMcpToolMeta(call));
+                        run, call, toolCallProjectionHelper.loadMcpToolMeta(call));
         return RunPendingToolApprovalResponse.fromEntity(call, card);
     }
 
     /**
      * 构建单条工具调用详情响应，为 MCP 工具补充白名单参数与结果投影。
      */
-    private RunToolCallDetailResponse projectToolCallDetail(RunToolCallEntity call) {
+    private RunToolCallDetailResponse projectToolCallDetail(
+            RunEntity run, RunToolCallEntity call) {
         McpToolEntity mcpTool = toolCallProjectionHelper.loadMcpToolMeta(call);
         ApprovalCardProjection card =
-                toolCallProjectionHelper.buildToolCardProjection(call, mcpTool);
+                toolCallProjectionHelper.buildToolCardProjection(run, call, mcpTool);
         List<Map<String, Object>> formattedArgs =
                 ToolModels.toFormattedArgumentMaps(card.formattedArguments());
 

@@ -3,6 +3,7 @@ package com.athena.tool.runtime;
 import com.athena.access.model.AccessModels.ResourceAccessTarget;
 import com.athena.access.service.AccessPolicyService;
 import com.athena.access.model.ResourceType;
+import com.athena.config.AthenaProperties;
 import com.athena.config.JacksonConfig;
 import com.athena.file.entity.SessionFileEntity;
 import com.athena.file.mapper.SessionFileMapper;
@@ -18,6 +19,8 @@ import com.athena.mcp.client.McpTransportClient;
 import com.athena.run.entity.RunEntity;
 import com.athena.run.mapper.RunMapper;
 import com.athena.run.worker.ToolExecutionBridge;
+import com.athena.sandbox.SandboxModels;
+import com.athena.sandbox.SandboxToolExecutor;
 import com.athena.session.entity.SessionEntity;
 import com.athena.session.mapper.SessionMapper;
 import com.athena.skill.entity.SkillEntity;
@@ -217,6 +220,63 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
                     "additionalProperties",
                     false);
 
+    private static final Map<String, Object> SCHEMA_SANDBOX_EXECUTE =
+            Map.of(
+                    "type",
+                    "object",
+                    "properties",
+                    Map.of(
+                            "runtime",
+                            Map.of(
+                                    "type",
+                                    "string",
+                                    "enum",
+                                    List.of("python", "bash", "sh", "node", "auto"),
+                                    "description",
+                                    "脚本运行环境：python（预装 numpy/pandas/scipy/matplotlib/seaborn/openpyxl/pypdf/python-docx/pillow 等）、bash、sh、node 或 auto"),
+                            "script",
+                            Map.of(
+                                    "type",
+                                    "string",
+                                    "minLength",
+                                    1,
+                                    "maxLength",
+                                    SandboxModels.MAX_INLINE_SCRIPT_CHARS,
+                                    "description",
+                                    "要执行的完整脚本代码。输入文件位于 /workspace/inputs/，生成供用户下载的文件请写入 /workspace/outputs/"),
+                            "purpose",
+                            Map.of(
+                                    "type",
+                                    "string",
+                                    "maxLength",
+                                    200,
+                                    "description",
+                                    "简述本次脚本执行目的，用于人工审批卡片展示"),
+                            "input_file_ids",
+                            Map.of(
+                                    "type",
+                                    "array",
+                                    "items",
+                                    Map.of("type", "string", "minLength", 1),
+                                    "maxItems",
+                                    20,
+                                    "description",
+                                    "需要挂载到 /workspace/inputs/ 的会话文件 ID 列表"),
+                            "timeout_seconds",
+                            Map.of(
+                                    "type",
+                                    "integer",
+                                    "minimum",
+                                    1,
+                                    "maximum",
+                                    180,
+                                    "description",
+                                    "执行超时秒数（可选，默认 60 秒）")),
+                    "required",
+                    List.of("runtime", "script"),
+                    "additionalProperties",
+                    false);
+
     private static final Map<String, Object> SCHEMA_DISPATCH_SUBAGENTS =
             Map.of(
                     "type",
@@ -287,8 +347,15 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
                     new BuiltinToolSpec(
                             SkillModels.SKILL_EXECUTE_TOOL_ID,
                             "skill_execute",
-                            "执行已启用技能包中声明的 Python 脚本",
+                            "执行已启用技能包中声明的脚本（支持 Python / Bash / Node.js）",
                             SCHEMA_SKILL_EXECUTE,
+                            false,
+                            false),
+                    new BuiltinToolSpec(
+                            SandboxModels.SANDBOX_EXECUTE_TOOL_ID,
+                            SandboxModels.SANDBOX_EXECUTE_MODEL_NAME,
+                            null,
+                            SCHEMA_SANDBOX_EXECUTE,
                             false,
                             false),
                     new BuiltinToolSpec(
@@ -324,6 +391,8 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
     private final SessionMapper sessionMapper;
     private final SessionFileMapper sessionFileMapper;
     private final ToolArgumentsValidator argumentsValidator;
+    private final SandboxToolExecutor sandboxToolExecutor;
+    private final AthenaProperties athenaProperties;
 
     public AthenaToolExecutionBridge(
             BuiltinToolExecutor builtinToolExecutor,
@@ -353,7 +422,43 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
                 runMapper,
                 sessionMapper,
                 Optional.empty(),
-                argumentsValidator);
+                argumentsValidator,
+                Optional.empty(),
+                Optional.empty());
+    }
+
+    public AthenaToolExecutionBridge(
+            BuiltinToolExecutor builtinToolExecutor,
+            McpServerMapper mcpServerMapper,
+            McpToolMapper mcpToolMapper,
+            McpService mcpService,
+            McpTransportClient mcpTransportClient,
+            SkillService skillService,
+            SkillScriptExecutor skillScriptExecutor,
+            SubagentService subagentService,
+            AccessPolicyService accessPolicyService,
+            ToolApprovalFormatter approvalFormatter,
+            RunMapper runMapper,
+            Optional<SessionMapper> sessionMapper,
+            Optional<SessionFileMapper> sessionFileMapper,
+            ToolArgumentsValidator argumentsValidator) {
+        this(
+                builtinToolExecutor,
+                mcpServerMapper,
+                mcpToolMapper,
+                mcpService,
+                mcpTransportClient,
+                skillService,
+                skillScriptExecutor,
+                subagentService,
+                accessPolicyService,
+                approvalFormatter,
+                runMapper,
+                sessionMapper,
+                sessionFileMapper,
+                argumentsValidator,
+                Optional.empty(),
+                Optional.empty());
     }
 
     @Autowired
@@ -371,7 +476,9 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
             RunMapper runMapper,
             Optional<SessionMapper> sessionMapper,
             Optional<SessionFileMapper> sessionFileMapper,
-            ToolArgumentsValidator argumentsValidator) {
+            ToolArgumentsValidator argumentsValidator,
+            Optional<SandboxToolExecutor> sandboxToolExecutor,
+            Optional<AthenaProperties> athenaProperties) {
         this.builtinToolExecutor = builtinToolExecutor;
         this.mcpServerMapper = mcpServerMapper;
         this.mcpToolMapper = mcpToolMapper;
@@ -387,6 +494,9 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
         this.sessionFileMapper = sessionFileMapper != null ? sessionFileMapper.orElse(null) : null;
         this.argumentsValidator =
                 argumentsValidator != null ? argumentsValidator : new ToolArgumentsValidator();
+        this.sandboxToolExecutor =
+                sandboxToolExecutor != null ? sandboxToolExecutor.orElse(null) : null;
+        this.athenaProperties = athenaProperties != null ? athenaProperties.orElse(null) : null;
     }
 
     /**
@@ -405,6 +515,15 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
             if (spec.core()) {
                 tools.add(buildFunctionTool(spec.modelName(), spec.description(), spec.schema()));
             }
+        }
+
+        // 1.5 受控隔离沙盒执行工具（按配置开关暴露，默认需审批）
+        if (isSandboxToolEnabled()) {
+            tools.add(
+                    buildFunctionTool(
+                            SandboxModels.SANDBOX_EXECUTE_MODEL_NAME,
+                            "在隔离沙盒容器中执行临时编写的 Python / Bash / Node.js 脚本（完全断网，预装 pandas/openpyxl/matplotlib/pypdf 等常用库；会话输入文件位于 /workspace/inputs/，写入 /workspace/outputs/ 的产物会自动保存为可下载的会话文件）",
+                            SCHEMA_SANDBOX_EXECUTE));
         }
 
         // 2. 实时权限过滤后的启用 MCP 工具
@@ -465,7 +584,7 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
                 tools.add(
                         buildFunctionTool(
                                 "skill_execute",
-                                "执行已启用技能包中声明的 Python 脚本",
+                                "执行已启用技能包中声明的脚本（支持 Python / Bash / Node.js）",
                                 SCHEMA_SKILL_EXECUTE));
             }
         }
@@ -568,6 +687,8 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
                                 validated.resolvedSkill(),
                                 validated.resolvedSkillVersion(),
                                 args);
+                case SandboxModels.SANDBOX_EXECUTE_MODEL_NAME ->
+                        executeSandboxTool(validated.resolvedRun(), context, args);
                 case "dispatch_subagents" ->
                         ToolExecutionResult.error(
                                 "subagent_async_dispatch_required",
@@ -738,6 +859,42 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
                 return prepareSkillCall(
                         name, builtinId, builtinSpec, validation.arguments(), currentRun, context);
             }
+            if (SandboxModels.SANDBOX_EXECUTE_MODEL_NAME.equals(modelName)) {
+                boolean sandboxApproval = isSandboxRequiresApproval();
+                if (!isSandboxToolEnabled()) {
+                    return ValidatedCall.failure(
+                            builtinId,
+                            "builtin",
+                            sandboxApproval,
+                            currentRun,
+                            ToolExecutionResult.error(
+                                    "sandbox_isolation_required",
+                                    "即时脚本执行仅在远程隔离沙盒可用时启用。"));
+                }
+                Object rawScript = validation.arguments().get("script");
+                if (!(rawScript instanceof String script)
+                        || script.isBlank()
+                        || script.indexOf('\0') >= 0) {
+                    return ValidatedCall.failure(
+                            builtinId,
+                            "builtin",
+                            sandboxApproval,
+                            currentRun,
+                            ToolExecutionResult.error(
+                                    "sandbox_script_invalid", "脚本内容无效或包含非法空字符。"));
+                }
+                return ValidatedCall.ok(
+                        name,
+                        builtinId,
+                        "builtin",
+                        sandboxApproval,
+                        builtinSpec,
+                        validation.arguments(),
+                        currentRun,
+                        null,
+                        null,
+                        null);
+            }
             return ValidatedCall.ok(
                     name,
                     builtinId,
@@ -801,11 +958,31 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
     }
 
     private boolean fallbackApprovalRequired(BuiltinToolSpec spec, String ownerId) {
-        if (spec.alwaysApprovalFree() || ownerId == null) {
+        if (spec.alwaysApprovalFree()) {
+            return false;
+        }
+        if (SandboxModels.SANDBOX_EXECUTE_MODEL_NAME.equals(spec.modelName())) {
+            return isSandboxRequiresApproval();
+        }
+        if (ownerId == null) {
             return false;
         }
         return skillService.listEnabledSkillsForUser(ownerId).stream()
                 .anyMatch(s -> Boolean.TRUE.equals(s.getScriptRequiresApproval()));
+    }
+
+    private boolean isSandboxToolEnabled() {
+        return sandboxToolExecutor != null
+                && sandboxToolExecutor.isAvailable()
+                && (athenaProperties == null
+                        || athenaProperties.getSandbox() == null
+                        || athenaProperties.getSandbox().isToolEnabled());
+    }
+
+    private boolean isSandboxRequiresApproval() {
+        return athenaProperties == null
+                || athenaProperties.getSandbox() == null
+                || athenaProperties.getSandbox().isToolRequiresApproval();
     }
 
     @SuppressWarnings("unchecked")
@@ -1257,7 +1434,8 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
                             version,
                             scriptPath,
                             params,
-                            inputFiles);
+                            inputFiles,
+                            context.ownerId());
             if (!execOutcome.success()) {
                 return ToolExecutionResult.error(
                         execOutcome.errorCode(),
@@ -1265,17 +1443,53 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
                                 ? "技能脚本执行失败。"
                                 : execOutcome.outputText());
             }
+            List<Map<String, Object>> artifacts =
+                    execOutcome.artifacts() != null ? execOutcome.artifacts() : List.of();
+            String outputText = appendSkillArtifactsSummary(execOutcome.outputText(), artifacts);
             Map<String, Object> outcome = new LinkedHashMap<>();
             outcome.put("status", "ok");
             outcome.put("execution_id", execOutcome.executionId());
             outcome.put("skill_id", skill.getId());
             outcome.put("script_path", scriptPath);
+            outcome.put("artifacts", artifacts);
             outcome.put("summary", "技能脚本执行成功");
             outcome.put("truncated", false);
-            return ToolExecutionResult.ok(execOutcome.outputText(), outcome);
+            return ToolExecutionResult.ok(outputText, outcome);
         } catch (DomainException e) {
             return ToolExecutionResult.error(e.getCode(), "技能脚本执行失败。");
         }
+    }
+
+    private ToolExecutionResult executeSandboxTool(
+            RunEntity resolvedRun, ToolExecutionContext context, Map<String, Object> args) {
+        if (!isSandboxToolEnabled()) {
+            return ToolExecutionResult.error(
+                    "sandbox_isolation_required", "即时脚本执行仅在远程隔离沙盒可用时启用。");
+        }
+        return sandboxToolExecutor.execute(resolvedRun, context, args);
+    }
+
+    private static String appendSkillArtifactsSummary(
+            String rawOutput, List<Map<String, Object>> artifacts) {
+        String safe = rawOutput != null ? rawOutput : "";
+        if (artifacts == null || artifacts.isEmpty()) {
+            return safe;
+        }
+        StringBuilder sb = new StringBuilder(safe);
+        if (!safe.isEmpty() && !safe.endsWith("\n")) {
+            sb.append('\n');
+        }
+        sb.append("[技能脚本产出文件已保存至会话文件]\n");
+        for (Map<String, Object> art : artifacts) {
+            sb.append("- ")
+                    .append(art.get("filename"))
+                    .append(" (file_id=")
+                    .append(art.get("file_id"))
+                    .append(", size_bytes=")
+                    .append(art.get("size_bytes"))
+                    .append(")\n");
+        }
+        return sb.toString();
     }
 
     private ToolExecutionResult executeMcpTool(McpToolEntity tool, Map<String, Object> args) {
@@ -1437,25 +1651,7 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
     }
 
     private static boolean isValidSkillScriptPath(String path) {
-        if (path == null
-                || path.isEmpty()
-                || path.startsWith("/")
-                || path.contains("\\")
-                || path.contains(":")) {
-            return false;
-        }
-        for (int i = 0; i < path.length(); i++) {
-            if (Character.getType(path.charAt(i)) == Character.CONTROL) {
-                return false;
-            }
-        }
-        String[] parts = path.split("/", -1);
-        for (String part : parts) {
-            if (part.isEmpty() || ".".equals(part) || "..".equals(part)) {
-                return false;
-            }
-        }
-        return path.startsWith("scripts/") && path.endsWith(".py");
+        return SandboxModels.isSupportedScriptPath(path);
     }
 
     private static ToolExecutionResult convertBuiltinOutcome(BuiltinToolOutcome outcome) {

@@ -33,3 +33,5 @@ data/
 secrets/
 .agents/
 AGENTS.md
+
+.vscode/

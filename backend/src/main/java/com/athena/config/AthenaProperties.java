@@ -1,6 +1,8 @@
 package com.athena.config;
 
 import java.time.Duration;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 /**
@@ -23,6 +25,7 @@ public class AthenaProperties {
     private RerankProperties rerank = new RerankProperties();
     private WorkersProperties workers = new WorkersProperties();
     private GuardrailsProperties guardrails = new GuardrailsProperties();
+    private SecurityProperties security = new SecurityProperties();
 
     public boolean isProduction() {
         return "production".equalsIgnoreCase(env != null ? env.trim() : "");
@@ -711,6 +714,50 @@ public class AthenaProperties {
 
         public void setEnabled(boolean enabled) {
             this.enabled = enabled;
+        }
+    }
+
+    public SecurityProperties getSecurity() {
+        return security;
+    }
+
+    public void setSecurity(SecurityProperties security) {
+        this.security = security != null ? security : new SecurityProperties();
+    }
+
+    public static class SecurityProperties {
+        private Map<String, String> identityBoundParams = defaultIdentityBoundParams();
+        private String identitySpoofingPolicy = "override";
+
+        private static Map<String, String> defaultIdentityBoundParams() {
+            Map<String, String> map = new LinkedHashMap<>();
+            map.put("operator_no", "employee_no");
+            map.put("auditor_no", "employee_no");
+            map.put("applicant_no", "employee_no");
+            map.put("requester_no", "employee_no");
+            return map;
+        }
+
+        public Map<String, String> getIdentityBoundParams() {
+            return identityBoundParams;
+        }
+
+        public void setIdentityBoundParams(Map<String, String> identityBoundParams) {
+            this.identityBoundParams =
+                    identityBoundParams != null
+                            ? new LinkedHashMap<>(identityBoundParams)
+                            : new LinkedHashMap<>();
+        }
+
+        public String getIdentitySpoofingPolicy() {
+            return identitySpoofingPolicy;
+        }
+
+        public void setIdentitySpoofingPolicy(String identitySpoofingPolicy) {
+            this.identitySpoofingPolicy =
+                    identitySpoofingPolicy != null && !identitySpoofingPolicy.isBlank()
+                            ? identitySpoofingPolicy.trim()
+                            : "override";
         }
     }
 }

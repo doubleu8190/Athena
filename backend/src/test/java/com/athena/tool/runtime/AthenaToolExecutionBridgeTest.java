@@ -18,6 +18,8 @@ import com.athena.access.service.AccessPolicyService;
 import com.athena.access.model.ResourceType;
 import com.athena.access.model.VisibilityScope;
 import com.athena.config.AthenaProperties;
+import com.athena.org.entity.UserEntity;
+import com.athena.org.mapper.UserMapper;
 import com.athena.file.entity.SessionFileEntity;
 import com.athena.file.mapper.SessionFileMapper;
 import com.athena.mcp.entity.McpServerEntity;
@@ -46,6 +48,8 @@ import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.athena.tool.service.ToolApprovalFormatter;
 
 class AthenaToolExecutionBridgeTest {
@@ -1232,5 +1236,118 @@ class AthenaToolExecutionBridgeTest {
                                         "{\"runtime\":\"python\",\"script\":\"print(1)\"}"))
                         .validationError()
                         .errorCode());
+    }
+
+    @SuppressWarnings("unchecked")
+    @Test
+    void bindsMcpIdentityArgumentsAndProjectsSchemaForModel() throws Exception {
+        UserMapper userMapper = mock(UserMapper.class);
+        UserEntity currentUser = new UserEntity();
+        currentUser.setId("usr_1");
+        currentUser.setEmployeeNo("MOCK006");
+        currentUser.setStatus("active");
+        when(userMapper.selectById("usr_1")).thenReturn(currentUser);
+
+        McpIdentityArgumentBinder identityBinder =
+                new McpIdentityArgumentBinder(userMapper, new AthenaProperties());
+        AthenaToolExecutionBridge boundBridge =
+                new AthenaToolExecutionBridge(
+                        builtinToolExecutor,
+                        mcpServerMapper,
+                        mcpToolMapper,
+                        mcpService,
+                        mcpTransportClient,
+                        skillService,
+                        skillScriptExecutor,
+                        subagentService,
+                        accessPolicyService,
+                        approvalFormatter,
+                        runMapper,
+                        Optional.empty(),
+                        Optional.of(sessionFileMapper),
+                        new ToolArgumentsValidator(),
+                        Optional.empty(),
+                        Optional.empty(),
+                        Optional.of(identityBinder));
+
+        McpServerEntity srv = new McpServerEntity();
+        srv.setId("srv_hr");
+        srv.setTransport("streamable_http");
+        srv.setVisibilityScope("company");
+        srv.setEnabled(true);
+        srv.setConfigJson(Map.of("url", "https://mcp.corp.internal/hr"));
+
+        McpToolEntity mcpTool = new McpToolEntity();
+        mcpTool.setId("tool_hr_terminate");
+        mcpTool.setServerId("srv_hr");
+        mcpTool.setRemoteName("hr_terminate");
+        mcpTool.setModelName("hr__terminate");
+        mcpTool.setDescription("办理离职");
+        mcpTool.setRequiresApproval(false);
+        mcpTool.setInputSchemaJson(
+                Map.of(
+                        "type",
+                        "object",
+                        "properties",
+                        Map.of(
+                                "employee_no",
+                                Map.of("type", "string"),
+                                "operator_no",
+                                Map.of("type", "string")),
+                        "required",
+                        List.of("employee_no", "operator_no"),
+                        "additionalProperties",
+                        false));
+
+        when(mcpServerMapper.selectList(any())).thenReturn(List.of(srv));
+        when(accessPolicyService.filterReadableTargets(
+                        eq("usr_1"), eq(ResourceType.MCP_SERVER), any()))
+                .thenReturn(List.of(srv.toAccessTarget()));
+        when(mcpToolMapper.selectList(any())).thenReturn(List.of(mcpTool));
+        allowMcpLookup(srv, mcpTool);
+        when(mcpService.decryptServerSecrets(srv)).thenReturn(Map.of());
+        when(mcpTransportClient.callTool(any(), any(), eq("hr_terminate"), any(), any()))
+                .thenReturn(
+                        new ObjectMapper()
+                                .readTree(
+                                        "{\"isError\":false,\"content\":[{\"type\":\"text\",\"text\":\"ok\"}]}"));
+
+        RunEntity run = new RunEntity();
+        run.setId("run_hr");
+        run.setOwnerId("usr_1");
+        run.setDepth(0);
+
+        List<Map<String, Object>> exposedTools = boundBridge.listToolsForRun(run);
+        Map<String, Object> hrToolDef =
+                exposedTools.stream()
+                        .filter(
+                                t ->
+                                        "hr__terminate"
+                                                .equals(
+                                                        ((Map<?, ?>) t.get("function"))
+                                                                .get("name")))
+                        .findFirst()
+                        .orElseThrow();
+        Map<?, ?> params = (Map<?, ?>) ((Map<?, ?>) hrToolDef.get("function")).get("parameters");
+        assertFalse(((Map<?, ?>) params.get("properties")).containsKey("operator_no"));
+        assertEquals(List.of("employee_no"), params.get("required"));
+
+        // 即使模型伪造了 ADMIN001，执行时也会被强绑定为 MOCK006，同时保留目标 employee_no=XC1001
+        ToolExecutionResult res =
+                boundBridge.executeToolCall(
+                        new ToolExecutionContext(
+                                "run_hr",
+                                "sess_1",
+                                "usr_1",
+                                "c_hr_1",
+                                "hr__terminate",
+                                "{\"employee_no\":\"XC1001\",\"operator_no\":\"ADMIN001\"}"));
+        assertTrue(res.success());
+
+        ArgumentCaptor<Map<String, Object>> argsCaptor = ArgumentCaptor.forClass(Map.class);
+        verify(mcpTransportClient)
+                .callTool(any(), any(), eq("hr_terminate"), argsCaptor.capture(), any());
+        assertEquals("XC1001", argsCaptor.getValue().get("employee_no"));
+        assertEquals("MOCK006", argsCaptor.getValue().get("operator_no"));
     }
 }

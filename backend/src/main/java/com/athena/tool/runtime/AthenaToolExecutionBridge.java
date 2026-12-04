@@ -393,6 +393,7 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
     private final ToolArgumentsValidator argumentsValidator;
     private final SandboxToolExecutor sandboxToolExecutor;
     private final AthenaProperties athenaProperties;
+    private final McpIdentityArgumentBinder identityArgumentBinder;
 
     public AthenaToolExecutionBridge(
             BuiltinToolExecutor builtinToolExecutor,
@@ -423,6 +424,7 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
                 sessionMapper,
                 Optional.empty(),
                 argumentsValidator,
+                Optional.empty(),
                 Optional.empty(),
                 Optional.empty());
     }
@@ -458,6 +460,44 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
                 sessionFileMapper,
                 argumentsValidator,
                 Optional.empty(),
+                Optional.empty(),
+                Optional.empty());
+    }
+
+    public AthenaToolExecutionBridge(
+            BuiltinToolExecutor builtinToolExecutor,
+            McpServerMapper mcpServerMapper,
+            McpToolMapper mcpToolMapper,
+            McpService mcpService,
+            McpTransportClient mcpTransportClient,
+            SkillService skillService,
+            SkillScriptExecutor skillScriptExecutor,
+            SubagentService subagentService,
+            AccessPolicyService accessPolicyService,
+            ToolApprovalFormatter approvalFormatter,
+            RunMapper runMapper,
+            Optional<SessionMapper> sessionMapper,
+            Optional<SessionFileMapper> sessionFileMapper,
+            ToolArgumentsValidator argumentsValidator,
+            Optional<SandboxToolExecutor> sandboxToolExecutor,
+            Optional<AthenaProperties> athenaProperties) {
+        this(
+                builtinToolExecutor,
+                mcpServerMapper,
+                mcpToolMapper,
+                mcpService,
+                mcpTransportClient,
+                skillService,
+                skillScriptExecutor,
+                subagentService,
+                accessPolicyService,
+                approvalFormatter,
+                runMapper,
+                sessionMapper,
+                sessionFileMapper,
+                argumentsValidator,
+                sandboxToolExecutor,
+                athenaProperties,
                 Optional.empty());
     }
 
@@ -478,7 +518,8 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
             Optional<SessionFileMapper> sessionFileMapper,
             ToolArgumentsValidator argumentsValidator,
             Optional<SandboxToolExecutor> sandboxToolExecutor,
-            Optional<AthenaProperties> athenaProperties) {
+            Optional<AthenaProperties> athenaProperties,
+            Optional<McpIdentityArgumentBinder> identityArgumentBinder) {
         this.builtinToolExecutor = builtinToolExecutor;
         this.mcpServerMapper = mcpServerMapper;
         this.mcpToolMapper = mcpToolMapper;
@@ -497,6 +538,8 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
         this.sandboxToolExecutor =
                 sandboxToolExecutor != null ? sandboxToolExecutor.orElse(null) : null;
         this.athenaProperties = athenaProperties != null ? athenaProperties.orElse(null) : null;
+        this.identityArgumentBinder =
+                identityArgumentBinder != null ? identityArgumentBinder.orElse(null) : null;
     }
 
     /**
@@ -530,10 +573,14 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
         Map<String, String> mcpModelToId = new LinkedHashMap<>();
         for (McpToolEntity mcpTool : listReadableEnabledMcpTools(userId)) {
             mcpModelToId.put(mcpTool.getModelName(), mcpTool.getId());
-            Map<String, Object> schema =
+            Map<String, Object> rawSchema =
                     mcpTool.getInputSchemaJson() != null
                             ? mcpTool.getInputSchemaJson()
                             : Map.of("type", "object", "properties", Map.of());
+            Map<String, Object> schema =
+                    identityArgumentBinder != null
+                            ? identityArgumentBinder.projectSchemaForModel(rawSchema)
+                            : rawSchema;
             tools.add(
                     buildFunctionTool(
                             mcpTool.getModelName(),
@@ -933,8 +980,28 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
                 mcpTool.getInputSchemaJson() != null
                         ? mcpTool.getInputSchemaJson()
                         : Map.of("type", "object");
+        String effectiveArgumentsJson = context.argumentsJson();
+        if (identityArgumentBinder != null) {
+            McpIdentityArgumentBinder.BindResult bindResult =
+                    identityArgumentBinder.bindArgumentsJson(
+                            context.runId(),
+                            context.ownerId(),
+                            mcpToolId,
+                            mcpSchema,
+                            effectiveArgumentsJson);
+            if (!bindResult.ok()) {
+                return ValidatedCall.failure(
+                        mcpToolId,
+                        "mcp",
+                        mcpApproval,
+                        currentRun,
+                        ToolExecutionResult.error(
+                                bindResult.errorCode(), bindResult.errorMessage()));
+            }
+            effectiveArgumentsJson = bindResult.effectiveArgumentsJson();
+        }
         ValidationResult validation =
-                argumentsValidator.parseAndValidate(context.argumentsJson(), mcpSchema);
+                argumentsValidator.parseAndValidate(effectiveArgumentsJson, mcpSchema);
         if (!validation.valid()) {
             return ValidatedCall.failure(
                     mcpToolId,

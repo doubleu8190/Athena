@@ -13,6 +13,7 @@ import com.athena.sandbox.SandboxModels.SafeSandboxApprovalProjection;
 import com.athena.tool.model.ToolModels;
 import com.athena.tool.model.ToolModels.ApprovalCardProjection;
 import com.athena.tool.model.ToolModels.FormattedToolArgument;
+import com.athena.tool.runtime.McpIdentityArgumentBinder;
 import com.athena.tool.service.ToolApprovalFormatter;
 import com.athena.web.DomainException;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -21,6 +22,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
@@ -34,19 +36,36 @@ public class ToolCallProjectionHelper {
     private final McpToolMapper mcpToolMapper;
     private final ToolApprovalFormatter toolApprovalFormatter;
     private final ObjectMapper objectMapper;
+    private final McpIdentityArgumentBinder identityArgumentBinder;
+
+    public ToolCallProjectionHelper(
+            ExecutionMessageMapper executionMessageMapper,
+            McpToolMapper mcpToolMapper,
+            ToolApprovalFormatter toolApprovalFormatter,
+            ObjectMapper objectMapper) {
+        this(
+                executionMessageMapper,
+                mcpToolMapper,
+                toolApprovalFormatter,
+                objectMapper,
+                Optional.empty());
+    }
 
     @Autowired
     public ToolCallProjectionHelper(
             ExecutionMessageMapper executionMessageMapper,
             McpToolMapper mcpToolMapper,
             ToolApprovalFormatter toolApprovalFormatter,
-            ObjectMapper objectMapper) {
+            ObjectMapper objectMapper,
+            Optional<McpIdentityArgumentBinder> identityArgumentBinder) {
         this.executionMessageMapper = executionMessageMapper;
         this.mcpToolMapper = mcpToolMapper;
         this.toolApprovalFormatter =
                 toolApprovalFormatter != null ? toolApprovalFormatter : new ToolApprovalFormatter();
         this.objectMapper =
                 objectMapper != null ? objectMapper : JacksonConfig.sharedJsonMapper();
+        this.identityArgumentBinder =
+                identityArgumentBinder != null ? identityArgumentBinder.orElse(null) : null;
     }
 
     public McpToolEntity loadMcpToolMeta(RunToolCallEntity call) {
@@ -85,6 +104,11 @@ public class ToolCallProjectionHelper {
                         ? ToolModels.toStringMap(mcpTool.getParameterLabelsJson())
                         : Map.of();
         Map<String, Object> formattedSourceArgs = arguments;
+        if (mcpTool != null && run != null && identityArgumentBinder != null) {
+            formattedSourceArgs =
+                    identityArgumentBinder.applyForDisplay(
+                            run.getOwnerId(), mcpTool.getInputSchemaJson(), formattedSourceArgs);
+        }
         Map<String, Object> safeSandboxProjection = null;
         if (mcpTool == null && isSandboxExecuteCall(call)) {
             boolean hasPurpose =

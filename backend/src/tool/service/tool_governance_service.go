@@ -80,7 +80,13 @@ func (s *ToolGovernanceService) ListAdminTools(actor *secmodel.AuthContext, serv
 			CreatedAt:               t.CreatedAt,
 		})
 	}
-	return &toolmodel.AdminToolListResponse{Items: items}, nil
+	pageSize := max(len(items), 20)
+	return &toolmodel.AdminToolListResponse{
+		Items:    items,
+		Total:    len(items),
+		Page:     1,
+		PageSize: pageSize,
+	}, nil
 }
 
 func (s *ToolGovernanceService) PatchToolMetadata(actor *secmodel.AuthContext, toolID string, patch *toolmodel.ToolMetadataPatch) (*toolmodel.AdminToolResponse, error) {

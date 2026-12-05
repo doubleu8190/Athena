@@ -16,7 +16,7 @@ type ToolBatchApprovalRequest struct {
 }
 
 type AdminToolResponse struct {
-	ID                      string         `json:"id"`
+	ID                      string         `json:"tool_id"`
 	ServerID                string         `json:"server_id"`
 	ServerName              string         `json:"server_name"`
 	RemoteName              string         `json:"remote_name"`
@@ -32,7 +32,10 @@ type AdminToolResponse struct {
 }
 
 type AdminToolListResponse struct {
-	Items []AdminToolResponse `json:"items"`
+	Items    []AdminToolResponse `json:"items"`
+	Total    int                 `json:"total"`
+	Page     int                 `json:"page"`
+	PageSize int                 `json:"page_size"`
 }
 
 type AdminToolBatchApprovalResponse struct {

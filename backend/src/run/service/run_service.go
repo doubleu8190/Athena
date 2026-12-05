@@ -244,11 +244,15 @@ func (s *RunService) CreateRun(sessionID, ownerID, authSessionID, idempotencyKey
 			return web.ErrNotFound("session_not_found")
 		}
 		if effKey != "" && s.runRequestRepository != nil {
-			if ex, err := s.runRequestRepository.WithDB(tx).FindByIdempotency(sessionID, ownerID, effKey); err == nil && ex != nil {
-				if ex.RequestFingerprint != fp {
+			if ex, err := s.runRequestRepository.WithDB(tx).FindByIdempotency(sessionID, ownerID, "submit", effKey); err == nil && ex != nil {
+				if ex.Fingerprint != fp {
 					return web.ErrConflict("idempotency_conflict")
 				}
-				replayedID = ex.RunID
+				var res struct {
+					RunID string `json:"run_id"`
+				}
+				_ = json.Unmarshal([]byte(ex.Result), &res)
+				replayedID = res.RunID
 				replayed = true
 				return nil
 			}
@@ -322,14 +326,16 @@ func (s *RunService) CreateRun(sessionID, ownerID, authSessionID, idempotencyKey
 			return err
 		}
 		if effKey != "" && s.runRequestRepository != nil {
+			resBytes, _ := json.Marshal(map[string]string{"run_id": runID})
 			_ = s.runRequestRepository.WithDB(tx).Insert(&runentity.RunRequestEntity{
-				ID:                 common.NewID("rreq"),
-				SessionID:          sessionID,
-				OwnerID:            ownerID,
-				IdempotencyKey:     effKey,
-				RequestFingerprint: fp,
-				RunID:              runID,
-				CreatedAt:          now,
+				ID:          common.NewID("rreq"),
+				SessionID:   sessionID,
+				OwnerID:     ownerID,
+				Operation:   "submit",
+				RequestID:   effKey,
+				Fingerprint: fp,
+				Result:      string(resBytes),
+				CreatedAt:   now,
 			})
 		}
 		return nil
@@ -414,11 +420,15 @@ func (s *RunService) RetryRun(ctx context.Context, sessionID, ownerID, runID, au
 		if sess == nil {
 			return web.ErrNotFound("session_not_found")
 		}
-		if ex, err := s.runRequestRepository.WithDB(tx).FindByIdempotency(sessionID, ownerID, reqID); err == nil && ex != nil {
-			if ex.RequestFingerprint != fp {
+		if ex, err := s.runRequestRepository.WithDB(tx).FindByIdempotency(sessionID, ownerID, "retry", reqID); err == nil && ex != nil {
+			if ex.Fingerprint != fp {
 				return web.ErrConflict("idempotency_conflict")
 			}
-			createdID = ex.RunID
+			var res struct {
+				RunID string `json:"run_id"`
+			}
+			_ = json.Unmarshal([]byte(ex.Result), &res)
+			createdID = res.RunID
 			replayed = true
 			return nil
 		}
@@ -503,14 +513,16 @@ func (s *RunService) RetryRun(ctx context.Context, sessionID, ownerID, runID, au
 		if err := rm.Insert(&newRun); err != nil {
 			return err
 		}
+		resBytes, _ := json.Marshal(map[string]string{"run_id": newRunID})
 		_ = s.runRequestRepository.WithDB(tx).Insert(&runentity.RunRequestEntity{
-			ID:                 common.NewID("rreq"),
-			SessionID:          sessionID,
-			OwnerID:            ownerID,
-			IdempotencyKey:     reqID,
-			RequestFingerprint: fp,
-			RunID:              newRunID,
-			CreatedAt:          now,
+			ID:          common.NewID("rreq"),
+			SessionID:   sessionID,
+			OwnerID:     ownerID,
+			Operation:   "retry",
+			RequestID:   reqID,
+			Fingerprint: fp,
+			Result:      string(resBytes),
+			CreatedAt:   now,
 		})
 		createdID = newRunID
 		return nil

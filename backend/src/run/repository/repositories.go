@@ -258,9 +258,9 @@ func (m *RunRequestRepository) WithDB(tx *gorm.DB) *RunRequestRepository { retur
 func (m *RunRequestRepository) Insert(e *entity.RunRequestEntity) error {
 	return m.db.Create(e).Error
 }
-func (m *RunRequestRepository) FindByIdempotency(sessionID, ownerID, key string) (*entity.RunRequestEntity, error) {
+func (m *RunRequestRepository) FindByIdempotency(sessionID, ownerID, operation, requestID string) (*entity.RunRequestEntity, error) {
 	var row entity.RunRequestEntity
-	err := m.db.Where("session_id = ? AND owner_id = ? AND idempotency_key = ?", sessionID, ownerID, key).First(&row).Error
+	err := m.db.Where("session_id = ? AND owner_id = ? AND operation = ? AND request_id = ?", sessionID, ownerID, operation, requestID).First(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, nil
 	}

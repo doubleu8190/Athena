@@ -145,7 +145,10 @@ func McpServerResponseFromEntity(e *entity.McpServerEntity, grants []accmodel.Vi
 }
 
 type McpServerListResponse struct {
-	Items []McpServerResponse `json:"items"`
+	Items    []McpServerResponse `json:"items"`
+	Total    int                 `json:"total"`
+	Page     int                 `json:"page"`
+	PageSize int                 `json:"page_size"`
 }
 
 type McpToolResponse struct {

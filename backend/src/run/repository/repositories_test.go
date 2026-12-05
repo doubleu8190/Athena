@@ -110,7 +110,7 @@ func TestRunRepositories(t *testing.T) {
 				if !found {
 					return &rmRows{cols: []string{"id"}}, nil
 				}
-				return &rmRows{cols: []string{"id", "session_id", "owner_id", "idempotency_key", "request_fingerprint", "run_id", "created_at"}, data: [][]driver.Value{{"rq1", "s1", "u1", "k1", "fp", "r1", now}}}, nil
+				return &rmRows{cols: []string{"id", "owner_id", "session_id", "operation", "request_id", "fingerprint", "result", "created_at"}, data: [][]driver.Value{{"rq1", "u1", "s1", "submit", "k1", "fp", `{"run_id":"r1"}`, now}}}, nil
 			case strings.Contains(ql, "session_context_summaries"):
 				if !found {
 					return &rmRows{cols: []string{"id"}}, nil
@@ -213,8 +213,8 @@ func TestRunRepositories(t *testing.T) {
 	}
 
 	rqm := NewRunRequestRepository(db).WithDB(db)
-	_ = rqm.Insert(&entity.RunRequestEntity{ID: "rq1", SessionID: "s1", OwnerID: "u1", IdempotencyKey: "k1", RequestFingerprint: "fp", RunID: "r1", CreatedAt: now})
-	if got, err := rqm.FindByIdempotency("s1", "u1", "k1"); err != nil || got == nil {
+	_ = rqm.Insert(&entity.RunRequestEntity{ID: "rq1", OwnerID: "u1", SessionID: "s1", Operation: "submit", RequestID: "k1", Fingerprint: "fp", Result: `{"run_id":"r1"}`, CreatedAt: now})
+	if got, err := rqm.FindByIdempotency("s1", "u1", "submit", "k1"); err != nil || got == nil {
 		t.Fatal(err)
 	}
 
@@ -259,7 +259,7 @@ func TestRunRepositories(t *testing.T) {
 	if r, _ := irm.SelectPendingByRunID("x"); r != nil {
 		t.Fatal("expected nil")
 	}
-	if r, _ := rqm.FindByIdempotency("s1", "u1", "x"); r != nil {
+	if r, _ := rqm.FindByIdempotency("s1", "u1", "submit", "x"); r != nil {
 		t.Fatal("expected nil")
 	}
 	if r, _ := sm.SelectLatestBySessionID("x"); r != nil {

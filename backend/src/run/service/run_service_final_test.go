@@ -75,7 +75,7 @@ func TestRunServiceCreateRetryApprovalAndAutoTitleFinal(t *testing.T) {
 				if !idempHit {
 					return &rsRows{cols: []string{"id"}}, nil
 				}
-				return &rsRows{cols: []string{"id", "session_id", "owner_id", "idempotency_key", "request_fingerprint", "run_id", "created_at"}, data: [][]driver.Value{{"rq1", "s1", "u1", "k1", idempFP, "r1", now}}}, nil
+				return &rsRows{cols: []string{"id", "owner_id", "session_id", "operation", "request_id", "fingerprint", "result", "created_at"}, data: [][]driver.Value{{"rq1", "u1", "s1", "submit", "k1", idempFP, `{"run_id":"r1"}`, now}}}, nil
 			case strings.Contains(ql, "run_tool_calls"):
 				return &rsRows{
 					cols: []string{"id", "run_id", "session_id", "tool_call_id", "ordinal", "tool_id", "tool_kind", "model_name", "status", "call_message_id", "requires_approval", "approved_payload_sha256", "round"},

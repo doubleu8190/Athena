@@ -110,13 +110,14 @@ type RunInputRequestEntity struct {
 func (RunInputRequestEntity) TableName() string { return "run_input_requests" }
 
 type RunRequestEntity struct {
-	ID                 string    `gorm:"column:id;primaryKey"`
-	SessionID          string    `gorm:"column:session_id"`
-	OwnerID            string    `gorm:"column:owner_id"`
-	IdempotencyKey     string    `gorm:"column:idempotency_key"`
-	RequestFingerprint string    `gorm:"column:request_fingerprint"`
-	RunID              string    `gorm:"column:run_id"`
-	CreatedAt          time.Time `gorm:"column:created_at"`
+	ID          string    `gorm:"column:id;primaryKey"`
+	OwnerID     string    `gorm:"column:owner_id"`
+	SessionID   string    `gorm:"column:session_id"`
+	Operation   string    `gorm:"column:operation"`
+	RequestID   string    `gorm:"column:request_id"`
+	Fingerprint string    `gorm:"column:fingerprint"`
+	Result      string    `gorm:"column:result;type:jsonb"`
+	CreatedAt   time.Time `gorm:"column:created_at"`
 }
 
 func (RunRequestEntity) TableName() string { return "run_requests" }

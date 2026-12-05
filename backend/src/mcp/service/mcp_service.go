@@ -209,7 +209,13 @@ func (s *McpService) ListServers(actor *secmodel.AuthContext, enabled *bool) (*m
 		}
 		items = append(items, *response)
 	}
-	return &mcpmodel.McpServerListResponse{Items: items}, nil
+	pageSize := max(len(items), 20)
+	return &mcpmodel.McpServerListResponse{
+		Items:    items,
+		Total:    len(items),
+		Page:     1,
+		PageSize: pageSize,
+	}, nil
 }
 
 func (s *McpService) GetServer(actor *secmodel.AuthContext, serverID string) (*mcpmodel.McpServerResponse, error) {

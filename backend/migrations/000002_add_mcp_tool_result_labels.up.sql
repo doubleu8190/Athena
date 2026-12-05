@@ -1,0 +1,1 @@
+ALTER TABLE mcp_tools ADD COLUMN IF NOT EXISTS result_labels_json JSONB DEFAULT '{}' NOT NULL;

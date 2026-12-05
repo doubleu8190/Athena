@@ -1,0 +1,39 @@
+# ==============================================================================
+# Athena_Golang 后端统一构建镜像 Dockerfile (athena-golang-backend:latest)
+# ==============================================================================
+FROM golang:1.26-bookworm AS builder
+
+WORKDIR /src
+
+# 先拷贝 go.mod 与 go.sum 利用 Docker 层缓存预拉取依赖
+COPY backend/go.mod backend/go.sum ./backend/
+RUN --mount=type=cache,target=/go/pkg/mod \
+    cd backend && go mod download
+
+# 拷贝源码并编译静态链接二进制 /out/athena
+COPY backend/ ./backend/
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    cd backend && CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/athena ./src
+
+FROM python:3.12-slim
+
+WORKDIR /app
+
+# 安装探活工具 curl、TLS 证书，以及兼容 Python 3.12+ MCP Server / Skill 脚本包的 mcp SDK
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends \
+        curl \
+        ca-certificates; \
+    rm -rf /var/lib/apt/lists/*; \
+    pip install --no-cache-dir -i https://pypi.tuna.tsinghua.edu.cn/simple mcp==2.3.0
+
+COPY --from=builder /out/athena /app/athena
+COPY docker/entrypoint.sh /app/entrypoint.sh
+RUN chmod +x /app/entrypoint.sh
+
+EXPOSE 8000
+
+ENTRYPOINT ["/app/entrypoint.sh"]
+CMD ["api"]

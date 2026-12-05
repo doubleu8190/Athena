@@ -1,0 +1,192 @@
+package com.athena.tool.runtime;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+import com.athena.access.service.AccessPolicyService;
+import com.athena.config.AthenaProperties;
+import com.athena.file.entity.SessionFileEntity;
+import com.athena.file.mapper.SessionFileMapper;
+import com.athena.mcp.client.McpTransportClient;
+import com.athena.mcp.entity.McpServerEntity;
+import com.athena.mcp.entity.McpToolEntity;
+import com.athena.mcp.mapper.McpServerMapper;
+import com.athena.mcp.mapper.McpToolMapper;
+import com.athena.mcp.service.McpService;
+import com.athena.run.entity.RunEntity;
+import com.athena.run.mapper.RunMapper;
+import com.athena.run.worker.ToolExecutionBridge.ToolCallInspection;
+import com.athena.run.worker.ToolExecutionBridge.ToolExecutionContext;
+import com.athena.run.worker.ToolExecutionBridge.ToolExecutionResult;
+import com.athena.sandbox.SandboxToolExecutor;
+import com.athena.session.mapper.SessionMapper;
+import com.athena.skill.entity.SkillEntity;
+import com.athena.skill.entity.SkillVersionEntity;
+import com.athena.skill.runtime.SkillScriptExecutor;
+import com.athena.skill.runtime.SkillScriptExecutor.ScriptExecutionOutcome;
+import com.athena.skill.service.SkillService;
+import com.athena.subagent.service.SubagentService;
+import com.athena.tool.service.ToolApprovalFormatter;
+import com.athena.web.DomainException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpStatus;
+
+class AthenaToolExecutionBridgeExtendedTest {
+
+    @Test
+    void skillAndMcpPaths_coverPrepareInspectExecuteAndErrors() throws Exception {
+        BuiltinToolExecutor builtinExec = mock(BuiltinToolExecutor.class);
+        McpServerMapper mcpServerMapper = mock(McpServerMapper.class);
+        McpToolMapper mcpToolMapper = mock(McpToolMapper.class);
+        McpService mcpService = mock(McpService.class);
+        McpTransportClient mcpClient = mock(McpTransportClient.class);
+        SkillService skillService = mock(SkillService.class);
+        SkillScriptExecutor skillExec = mock(SkillScriptExecutor.class);
+        SubagentService subagentService = mock(SubagentService.class);
+        AccessPolicyService accessPolicy = mock(AccessPolicyService.class);
+        RunMapper runMapper = mock(RunMapper.class);
+        SessionMapper sessionMapper = mock(SessionMapper.class);
+        SessionFileMapper fileMapper = mock(SessionFileMapper.class);
+        SandboxToolExecutor sandboxExec = mock(SandboxToolExecutor.class);
+
+        AthenaToolExecutionBridge bridge = new AthenaToolExecutionBridge(
+                builtinExec, mcpServerMapper, mcpToolMapper, mcpService, mcpClient,
+                skillService, skillExec, subagentService, accessPolicy,
+                new ToolApprovalFormatter(), runMapper, Optional.of(sessionMapper),
+                Optional.of(fileMapper), new ToolArgumentsValidator(),
+                Optional.of(sandboxExec), Optional.of(new AthenaProperties()), Optional.empty());
+
+        // 1. Blank tool name
+        assertThat(bridge.executeToolCall(new ToolExecutionContext("r1", "s1", "u1", "c1", " ", "{}")).errorCode())
+                .isEqualTo("tool_unavailable");
+
+        // 2. Skill setup with resources & scripts
+        SkillEntity skill = new SkillEntity();
+        skill.setId("sk_1");
+        skill.setSlug("finance-calc");
+        skill.setFormat("package");
+        skill.setEnabled(true);
+        skill.setScriptRequiresApproval(true);
+        skill.setCurrentVersionId("sv_1");
+
+        SkillVersionEntity ver = new SkillVersionEntity();
+        ver.setId("sv_1");
+        ver.setOrdinal(1);
+        ver.setManifest(Map.of(
+                "name", "Finance Calc",
+                "files", List.of(
+                        Map.of("path", "SKILL.md", "text", true),
+                        Map.of("path", "refs/rules.md", "text", true),
+                        Map.of("path", "refs/bin.dat", "text", false)),
+                "scripts", List.of(Map.of(
+                        "path", "scripts/calc.py", "label", "Calc", "purpose", "Run calc",
+                        "parameters", Map.of(
+                                "type", "object",
+                                "properties", Map.of(
+                                        "items", Map.of("title", "Items", "type", "array"),
+                                        "meta", Map.of("description", "Meta info", "type", "object")))))));
+        when(skillService.listEnabledSkillsForUser("u1")).thenReturn(List.of(skill));
+        when(skillService.getVersionEntity("sv_1")).thenReturn(ver);
+
+        RunEntity run = new RunEntity();
+        run.setId("r1");
+        run.setSessionId("s1");
+        run.setOwnerId("u1");
+        run.setInputFileIds(List.of("f1", "f_missing"));
+        when(runMapper.selectById("r1")).thenReturn(run);
+
+        SessionFileEntity f1 = new SessionFileEntity();
+        f1.setId("f1"); f1.setSessionId("s1"); f1.setFilename("data.csv"); f1.setMimeType("text/csv"); f1.setSizeBytes(10L);
+        when(fileMapper.selectById("f1")).thenReturn(f1);
+
+        // skill_load -> enriches guide with manifest resources & scripts
+        when(skillExec.loadSkillGuide(skill, ver)).thenReturn("# Guide");
+        ToolExecutionResult loadRes = bridge.executeToolCall(
+                new ToolExecutionContext("r1", "s1", "u1", "c1", "skill_load", "{\"slug\":\"finance-calc\"}"));
+        assertThat(loadRes.success()).isTrue();
+        assertThat(loadRes.outputText()).contains("refs/rules.md").contains("scripts/calc.py");
+
+        // skill_read_resource -> ok & DomainException
+        when(skillExec.readSkillResource(skill, ver, "refs/rules.md")).thenReturn("rule 1");
+        assertThat(bridge.executeToolCall(
+                new ToolExecutionContext("r1", "s1", "u1", "c2", "skill_read_resource",
+                        "{\"slug\":\"finance-calc\",\"path\":\"refs/rules.md\"}")).success()).isTrue();
+        when(skillExec.readSkillResource(skill, ver, "refs/bad.md"))
+                .thenThrow(new DomainException(HttpStatus.NOT_FOUND, "skill_resource_not_found"));
+        assertThat(bridge.executeToolCall(
+                new ToolExecutionContext("r1", "s1", "u1", "c3", "skill_read_resource",
+                        "{\"slug\":\"finance-calc\",\"path\":\"refs/bad.md\"}")).errorCode())
+                .isEqualTo("skill_resource_not_found");
+
+        // skill_execute inspect (invalid path, missing script, valid with hidden params & input files)
+        assertThat(bridge.inspectToolCall(run, new ToolExecutionContext("r1", "s1", "u1", "c4", "skill_execute",
+                "{\"slug\":\"finance-calc\",\"script_path\":\"bad.txt\"}")).isValid()).isFalse();
+        assertThat(bridge.inspectToolCall(run, new ToolExecutionContext("r1", "s1", "u1", "c5", "skill_execute",
+                "{\"slug\":\"finance-calc\",\"script_path\":\"scripts/other.py\"}")).isValid()).isFalse();
+        ToolCallInspection validInsp = bridge.inspectToolCall(run, new ToolExecutionContext("r1", "s1", "u1", "c6", "skill_execute",
+                "{\"slug\":\"finance-calc\",\"script_path\":\"scripts/calc.py\",\"parameters\":{\"items\":[1,2],\"meta\":{\"a\":1},\"extra\":true}}"));
+        assertThat(validInsp.isValid()).isTrue();
+        assertThat(validInsp.requiresApproval()).isTrue();
+        assertThat(validInsp.safeSkillProjection()).containsEntry("hidden_parameter_count", 1);
+
+        // skill_execute run -> success with artifacts, failure, DomainException
+        when(skillExec.executeScript(eq("r1"), eq("s1"), eq("rtc_1"), eq(skill), eq(ver), eq("scripts/calc.py"), any(), any(), eq("u1")))
+                .thenReturn(new ScriptExecutionOutcome(true, "exec_1", "42", null,
+                        List.of(Map.of("filename", "out.xlsx", "file_id", "f_out", "size_bytes", 100))));
+        ToolExecutionResult execOk = bridge.executeToolCall(
+                new ToolExecutionContext("r1", "s1", "u1", "c7", "skill_execute",
+                        "{\"slug\":\"finance-calc\",\"script_path\":\"scripts/calc.py\"}", "rtc_1"));
+        assertThat(execOk.success()).isTrue();
+        assertThat(execOk.outputText()).contains("out.xlsx");
+
+        when(skillExec.executeScript(eq("r1"), eq("s1"), eq("rtc_2"), eq(skill), eq(ver), eq("scripts/calc.py"), any(), any(), eq("u1")))
+                .thenReturn(new ScriptExecutionOutcome(false, "exec_2", "", "skill_execution_failed"));
+        assertThat(bridge.executeToolCall(
+                new ToolExecutionContext("r1", "s1", "u1", "c8", "skill_execute",
+                        "{\"slug\":\"finance-calc\",\"script_path\":\"scripts/calc.py\"}", "rtc_2")).errorCode())
+                .isEqualTo("skill_execution_failed");
+
+        // dispatch_subagents placeholder
+        assertThat(bridge.executeToolCall(
+                new ToolExecutionContext("r1", "s1", "u1", "c9", "dispatch_subagents",
+                        "{\"subagent_slug\":\"a\",\"task\":\"b\"}")).errorCode())
+                .isEqualTo("subagent_async_dispatch_required");
+
+        // MCP tool execution: structuredContent, isError=true, exception
+        McpServerEntity srv = new McpServerEntity();
+        srv.setId("srv_1"); srv.setEnabled(true); srv.setVisibilityScope("company"); srv.setTransport("streamable_http");
+        srv.setConfigJson(Map.of("url", "https://mcp.example.com/rpc"));
+        McpToolEntity mcpTool = new McpToolEntity();
+        mcpTool.setId("mt_1"); mcpTool.setServerId("srv_1"); mcpTool.setModelName("crm__get"); mcpTool.setRemoteName("get");
+        when(mcpToolMapper.selectByModelName("crm__get")).thenReturn(mcpTool);
+        when(mcpServerMapper.selectById("srv_1")).thenReturn(srv);
+        when(accessPolicy.canReadTarget(eq("u1"), any())).thenReturn(true);
+        when(mcpService.decryptServerSecrets(srv)).thenReturn(Map.of());
+
+        ObjectMapper om = new ObjectMapper();
+        when(mcpClient.callTool(any(), any(), eq("get"), any(), any()))
+                .thenReturn(om.readTree("{\"content\":[{\"type\":\"text\",\"text\":\"ok\"}],\"structuredContent\":{\"k\":1}}"));
+        ToolExecutionResult mcpOk = bridge.executeToolCall(
+                new ToolExecutionContext("r1", "s1", "u1", "c10", "crm__get", "{}"));
+        assertThat(mcpOk.success()).isTrue();
+        assertThat(mcpOk.outcome()).containsKey("structured");
+
+        when(mcpClient.callTool(any(), any(), eq("get"), any(), any()))
+                .thenReturn(om.readTree("{\"isError\":true,\"content\":[{\"type\":\"text\",\"text\":\"bad req\"}]}"));
+        assertThat(bridge.executeToolCall(
+                new ToolExecutionContext("r1", "s1", "u1", "c11", "crm__get", "{}")).errorCode())
+                .isEqualTo("mcp_tool_error");
+
+        when(mcpClient.callTool(any(), any(), eq("get"), any(), any())).thenThrow(new RuntimeException("net"));
+        assertThat(bridge.executeToolCall(
+                new ToolExecutionContext("r1", "s1", "u1", "c12", "crm__get", "{}")).errorCode())
+                .isEqualTo("mcp_call_failed");
+    }
+}

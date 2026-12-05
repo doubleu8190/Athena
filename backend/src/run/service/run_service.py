@@ -113,10 +113,17 @@ class RunService:
         sess = await self._session_repository.select_visible(owner_id, session_id)
         if sess is None:
             raise DomainException(404, "session_not_found")
+        submit_fingerprint = Hashes.sha256_hex(
+            f"submit:{session_id}:{req.text}:{req.model_profile_id or ''}"
+        )
         existing = await self._run_request_repository.select_by_key(
             session_id, owner_id, req.request_id
         )
         if existing is not None:
+            if existing.operation != "submit" or (
+                existing.fingerprint and existing.fingerprint != submit_fingerprint
+            ):
+                raise DomainException(409, "idempotency_key_conflict")
             run = await self._run_repository.select_by_id(existing.run_id)
             if run is not None:
                 return self._to_response(run, has_reasoning=False, replayed=True)
@@ -228,10 +235,15 @@ class RunService:
         self, session_id: str, owner_id: str, run_id: str, req: RunRetryRequest
     ) -> RunResponse:
         """基于失败或已取消的 Run 创建重试 Run（幂等键去重）。"""
+        retry_fingerprint = Hashes.sha256_hex(f"retry:{session_id}:{run_id}")
         existing = await self._run_request_repository.select_by_key(
             session_id, owner_id, req.request_id
         )
         if existing is not None:
+            if existing.operation != "retry" or (
+                existing.fingerprint and existing.fingerprint != retry_fingerprint
+            ):
+                raise DomainException(409, "idempotency_key_conflict")
             existing_run = await self._run_repository.select_by_id(existing.run_id)
             if existing_run is not None:
                 return self._to_response(existing_run, has_reasoning=False, replayed=True)
@@ -366,6 +378,8 @@ class RunService:
         tc = await self._tool_call_repository.select_by_id(call_id)
         if tc is None or tc.run_id != run_id:
             raise DomainException(404, "run_tool_call_not_found")
+        if tc.status != "waiting_for_approval":
+            raise DomainException(409, "tool_call_not_waiting_for_approval")
         now = TimeConfig.utc_now()
         tc.approval_decision = req.decision
         tc.approval_decided_at = now
@@ -391,6 +405,8 @@ class RunService:
         inp = await self._input_request_repository.select_by_id(input_request_id)
         if inp is None or inp.run_id != run_id:
             raise DomainException(404, "input_request_not_found")
+        if inp.status != "pending":
+            raise DomainException(409, "input_request_already_answered")
         now = TimeConfig.utc_now()
         inp.answer_text = req.text.strip()
         inp.status = "answered"

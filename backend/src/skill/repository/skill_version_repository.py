@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -29,3 +31,12 @@ class SkillVersionRepository:
                 .order_by(SkillVersionEntity.created_at.desc())
             )
             return list((await session.execute(stmt)).scalars().all())
+
+    async def list_all_object_keys(self) -> set[str]:
+        """返回所有 Skill 版本引用的对象存储键，供离线维护任务防误删校验。"""
+        async with self._sessions() as session:
+            stmt = select(SkillVersionEntity.package_object_key).where(
+                SkillVersionEntity.package_object_key.is_not(None)
+            )
+            result: Any = await session.execute(stmt)
+            return {str(k) for k in result.scalars().all() if k}

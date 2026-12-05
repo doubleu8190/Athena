@@ -358,9 +358,12 @@ class ModelProfileService:
         if entity is None:
             return CompressionPolicyResponse()
         default_row = await self._default_repository.get_default()
+        resolved_profile_id = entity.compression_model_profile_id or (
+            default_row.profile_id if default_row else None
+        )
         return self._to_compression_policy_response(
             entity,
-            compression_model_profile_id=default_row.profile_id if default_row else None,
+            compression_model_profile_id=resolved_profile_id,
         )
 
     async def save_compression_policy(
@@ -452,11 +455,11 @@ class ModelProfileService:
         return CompressionPolicyResponse(
             id=entity.id,
             compression_model_profile_id=compression_model_profile_id,
-            trigger_tokens=int(round(entity.trigger_ratio * 128000)),
-            recent_ratio=entity.target_ratio,
-            recent_token_cap=entity.keep_recent_turns * 1000,
-            summary_ratio=0.08,
-            summary_token_cap=entity.summary_max_tokens,
+            trigger_tokens=entity.trigger_tokens,
+            recent_ratio=entity.recent_ratio,
+            recent_token_cap=entity.recent_token_cap,
+            summary_ratio=entity.summary_ratio,
+            summary_token_cap=entity.summary_token_cap,
             created_at=entity.created_at,
         )
 

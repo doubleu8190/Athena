@@ -35,3 +35,11 @@ class SkillExecutionRepository:
                 .limit(1)
             )
             return (await session.execute(stmt)).scalar_one_or_none()
+
+    async def list_all_object_keys(self) -> set[str]:
+        """返回所有 Skill 执行日志引用的对象存储键，供离线维护任务防误删校验。"""
+        async with self._sessions() as session:
+            stmt = select(SkillExecutionEntity.log_object_key).where(
+                SkillExecutionEntity.log_object_key.is_not(None)
+            )
+            return {k for k in (await session.execute(stmt)).scalars().all() if k}

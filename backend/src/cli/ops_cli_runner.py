@@ -21,6 +21,8 @@ from org.repository.user_department_repository import UserDepartmentRepository
 from org.repository.user_repository import UserRepository
 from org.service.org_service import OrgService
 from security.crypto.argon2_password_hasher import Argon2PasswordHasher
+from skill.repository.skill_execution_repository import SkillExecutionRepository
+from skill.repository.skill_version_repository import SkillVersionRepository
 from storage.object_storage_service import ObjectStorageService
 from web.domain_exception import DomainException
 
@@ -182,13 +184,18 @@ class OpsCliRunner:
         db = DatabaseManager(self._properties.database)
         try:
             file_repository = SessionFileRepository(db.session_factory)
+            skill_version_repository = SkillVersionRepository(db.session_factory)
+            skill_execution_repository = SkillExecutionRepository(db.session_factory)
             storage = ObjectStorageService(self._properties)
             if not storage.is_configured:
                 print("storage not configured", file=sys.stderr)
                 return 1
 
             cutoff = TimeConfig.utc_now() - timedelta(seconds=retention_seconds)
-            referenced = await file_repository.list_all_object_keys()
+            # 汇总会话文件、Skill 包与 Skill 执行日志全部活跃对象引用，防止误删非孤儿对象
+            referenced = set(await file_repository.list_all_object_keys())
+            referenced.update(await skill_version_repository.list_all_object_keys())
+            referenced.update(await skill_execution_repository.list_all_object_keys())
             counters = {
                 "examined": 0,
                 "candidates": 0,

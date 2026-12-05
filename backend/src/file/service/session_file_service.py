@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import mimetypes
 from pathlib import PurePath
+from typing import Literal
 
 from config.time_config import TimeConfig
 from knowledge.pipeline.document_parser_service import DocumentParserService
@@ -123,8 +124,8 @@ class SessionFileService:
             return "none", None, None, None
         try:
             if ext in {".pdf", ".docx", ".xlsx", ".pptx", ".html", ".htm"}:
-                parsed = self._document_parser.parse(filename, content, mime_type)
-                text = "\n\n".join(s.text for s in parsed.sections if s.text)
+                # DocumentParserService.parse(filename, content) 直接返回提取后的纯文本
+                text = self._document_parser.parse(filename, content)
             else:
                 text = content.decode("utf-8", errors="replace")
             encoded = text.encode("utf-8")
@@ -223,9 +224,10 @@ class SessionFileService:
         if entity is None:
             raise DomainException(404, "session_file_not_found")
         extracted_key = getattr(entity, "extracted_text_key", None)
+        source_kind: Literal["raw_text", "extracted_document"]
         if entity.extraction_status == "ready" and extracted_key:
             raw = await self._storage.get_bytes(extracted_key)
-            source_kind = "extracted_text"
+            source_kind = "extracted_document"
         else:
             raw = await self._storage.get_bytes(entity.object_key)
             source_kind = "raw_text"

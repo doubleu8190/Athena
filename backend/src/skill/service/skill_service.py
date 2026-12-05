@@ -481,9 +481,9 @@ class SkillService:
             package_sha256=guide_sha,
             dependency_requirements={},
             dependency_check={},
-            idempotency_key=ver_id,
-            request_fingerprint=guide_sha,
-            request_operation="personal_create",
+            idempotency_key=norm_key or ver_id,
+            request_fingerprint=fingerprint,
+            request_operation="admin_markdown_version",
             created_by=ctx.user.id,
             created_at=now,
         )

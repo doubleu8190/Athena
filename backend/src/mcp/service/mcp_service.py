@@ -127,6 +127,7 @@ class McpService:
         endpoint_url = req.endpoint_url or req.url
         self._validate_transport_fields(transport, endpoint_url, req.command)
 
+        old_transport = entity.transport
         entity.name = req.name.strip()
         entity.description = req.description.strip() if req.description else None
         entity.transport = transport
@@ -138,6 +139,17 @@ class McpService:
         entity.owner_department_id = req.owner_department_id
         if req.secrets is not None:
             ciphertext, nonce, key_version = self._seal_secrets(server_id, transport, req.secrets)
+            entity.secret_ciphertext = ciphertext
+            entity.secret_nonce = nonce
+            entity.secret_key_version = key_version
+        elif transport != old_transport and entity.secret_ciphertext:
+            # 切换传输方式时按旧 transport 用途解封并用新 transport 重新封装，防止 AAD 失配
+            existing_secrets = await self.open_server_secrets(
+                entity, transport_override=old_transport
+            )
+            ciphertext, nonce, key_version = self._seal_secrets(
+                server_id, transport, existing_secrets
+            )
             entity.secret_ciphertext = ciphertext
             entity.secret_nonce = nonce
             entity.secret_key_version = key_version
@@ -173,6 +185,7 @@ class McpService:
             entity.visibility_scope = scope.value
             entity.owner_department_id = dept_id
 
+        old_transport = entity.transport
         if "name" in fields and req.name is not None:
             entity.name = req.name.strip()
         if "description" in fields:
@@ -190,9 +203,15 @@ class McpService:
 
         self._validate_transport_fields(entity.transport, entity.endpoint_url, entity.command)
 
-        # 增量合并 secrets：先解封旧密文，再按 secrets_remove 删除、secrets_upsert 覆盖
-        if req.secrets_upsert is not None or req.secrets_remove is not None:
-            merged_secrets = await self.open_server_secrets(entity)
+        # 增量合并或切换 transport 时：按旧 transport 用途解封旧密文，再按新 transport 重新封装
+        secrets_mutated = req.secrets_upsert is not None or req.secrets_remove is not None
+        transport_changed_with_secrets = (
+            entity.transport != old_transport and bool(entity.secret_ciphertext)
+        )
+        if secrets_mutated or transport_changed_with_secrets:
+            merged_secrets = await self.open_server_secrets(
+                entity, transport_override=old_transport
+            )
             for key in req.secrets_remove or []:
                 merged_secrets.pop(key, None)
             for key, val in (req.secrets_upsert or {}).items():
@@ -271,14 +290,17 @@ class McpService:
         await self._require_manageable_server(ctx, server_id)
         await self._server_repository.soft_delete(server_id, TimeConfig.utc_now())
 
-    async def open_server_secrets(self, server: McpServerEntity) -> dict[str, str]:
+    async def open_server_secrets(
+        self, server: McpServerEntity, *, transport_override: str | None = None
+    ) -> dict[str, str]:
         if not server.secret_ciphertext or not server.secret_nonce or not server.secret_key_version:
             return {}
         if self._secret_cipher is None:
             raise DomainException(503, "mcp_secret_key_missing")
+        effective_transport = transport_override or server.transport
         purpose = (
             SecretPurpose.HTTP_HEADERS
-            if server.transport == "http"
+            if effective_transport == "http"
             else SecretPurpose.STDIO_ENVIRONMENT
         )
         return self._secret_cipher.open(

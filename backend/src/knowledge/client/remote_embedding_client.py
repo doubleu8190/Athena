@@ -51,4 +51,6 @@ class RemoteEmbeddingClient:
             if len(vec) != self._cfg.dimensions or not all(math.isfinite(v) for v in vec):
                 raise DomainException(502, "embedding_response_invalid")
             vectors.append(vec)
+        if len(vectors) != len(texts):
+            raise DomainException(502, "embedding_response_invalid")
         return vectors

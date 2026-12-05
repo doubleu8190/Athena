@@ -25,7 +25,14 @@ from subagent.model.subagent_models import (
 )
 from subagent.repository.subagent_repository import SubagentRepository
 
-_FORBIDDEN_SUBAGENT_TOOL_IDS = frozenset({"builtin_dispatch_subagents", "dispatch_subagents"})
+_FORBIDDEN_SUBAGENT_TOOL_IDS = frozenset(
+    {
+        "builtin_dispatch_subagent",
+        "dispatch_subagent",
+        "builtin_dispatch_subagents",
+        "dispatch_subagents",
+    }
+)
 
 
 class SubagentService:

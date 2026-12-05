@@ -167,7 +167,7 @@ class KnowledgeSearchService:
         return SearchResultResponse(
             hits=bounded,
             channels=list(dict.fromkeys(channels)),
-            degraded=list(dict.fromkeys(degraded)),
+            degraded_reasons=list(dict.fromkeys(degraded)),
         )
 
     async def get_chunk(self, owner_id: str, base_id: str, chunk_id: str) -> SearchHitResponse:

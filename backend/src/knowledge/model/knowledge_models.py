@@ -61,6 +61,7 @@ class KnowledgeDocumentResponse(BaseModel):
     title: str
     active_version_id: str | None = None
     pending_version_id: str | None = None
+    latest_version: KnowledgeVersionResponse | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -80,7 +81,9 @@ class KnowledgeVersionResponse(BaseModel):
     profile_id: str | None = None
     chunk_count: int = 0
     error_code: str | None = None
+    warnings: list[str] = Field(default_factory=list)
     created_at: datetime
+    completed_at: datetime | None = None
     activated_at: datetime | None = None
 
 
@@ -119,4 +122,4 @@ class SearchHitResponse(BaseModel):
 class SearchResultResponse(BaseModel):
     hits: list[SearchHitResponse] = Field(default_factory=list)
     channels: list[str] = Field(default_factory=list)
-    degraded: list[str] = Field(default_factory=list)
+    degraded_reasons: list[str] = Field(default_factory=list)

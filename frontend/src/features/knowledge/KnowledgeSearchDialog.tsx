@@ -264,13 +264,9 @@ export function KnowledgeSearchDialog({
       ) : null}
 
       {search.isSuccess ? (() => {
-        // 兼容后端返回 degraded 或 schema 中的 degraded_reasons，避免字段缺失导致崩溃
         const hits = search.data.hits ?? [];
         const channels = search.data.channels ?? [];
-        const degradedReasons =
-          search.data.degraded_reasons ??
-          (search.data as { degraded?: string[] }).degraded ??
-          [];
+        const degradedReasons = search.data.degraded_reasons ?? [];
         return (
         <section
           aria-label="检索结果"

@@ -115,8 +115,12 @@ class KnowledgeDocumentService:
         offset = max(page - 1, 0) * page_size
         all_rows = await self._document_repository.list_by_base(base_id, offset=0, limit=10000)
         paged = all_rows[offset : offset + page_size]
+        items = [
+            self._to_response(r, await self._resolve_latest_version(r))
+            for r in paged
+        ]
         return KnowledgeDocumentListResponse(
-            items=[self._to_response(r) for r in paged],
+            items=items,
             total=len(all_rows),
             page=page,
             page_size=page_size,
@@ -127,7 +131,8 @@ class KnowledgeDocumentService:
     ) -> KnowledgeDocumentResponse:
         await self._knowledge_service.require_readable_base(owner_id, base_id)
         doc = await self._require_active_document(base_id, doc_id)
-        return self._to_response(doc)
+        latest = await self._resolve_latest_version(doc)
+        return self._to_response(doc, latest)
 
     async def rename_document(
         self, owner_id: str, base_id: str, doc_id: str, title: str
@@ -137,7 +142,8 @@ class KnowledgeDocumentService:
         doc.title = title.strip()
         doc.updated_at = TimeConfig.utc_now()
         await self._document_repository.update_entity(doc)
-        return self._to_response(doc)
+        latest = await self._resolve_latest_version(doc)
+        return self._to_response(doc, latest)
 
     async def delete_document(self, owner_id: str, base_id: str, doc_id: str) -> None:
         await self._knowledge_service.require_manageable_base(owner_id, base_id)
@@ -366,14 +372,27 @@ class KnowledgeDocumentService:
             status_url=f"/api/v1/knowledge-bases/{base_id}/documents/{doc.id}",
         )
 
-    @staticmethod
-    def _to_response(doc: KnowledgeDocumentEntity) -> KnowledgeDocumentResponse:
+    async def _resolve_latest_version(
+        self, doc: KnowledgeDocumentEntity
+    ) -> KnowledgeDocumentVersionEntity | None:
+        versions = await self._version_repository.list_by_document(doc.id)
+        if not versions:
+            return None
+        return max(versions, key=lambda v: v.created_at)
+
+    @classmethod
+    def _to_response(
+        cls,
+        doc: KnowledgeDocumentEntity,
+        latest: KnowledgeDocumentVersionEntity | None = None,
+    ) -> KnowledgeDocumentResponse:
         return KnowledgeDocumentResponse(
             id=doc.id,
             knowledge_base_id=doc.knowledge_base_id,
             title=doc.title,
             active_version_id=doc.active_version_id,
             pending_version_id=doc.pending_version_id,
+            latest_version=cls._to_version_response(latest) if latest is not None else None,
             created_at=doc.created_at,
             updated_at=doc.updated_at,
         )
@@ -388,6 +407,8 @@ class KnowledgeDocumentService:
             profile_id=ver.profile_id,
             chunk_count=ver.chunk_count,
             error_code=ver.error_code,
+            warnings=list(ver.warnings or []),
             created_at=ver.created_at,
+            completed_at=ver.completed_at,
             activated_at=getattr(ver, "activated_at", None) or ver.completed_at,
         )

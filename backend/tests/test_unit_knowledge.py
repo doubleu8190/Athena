@@ -243,10 +243,13 @@ def test_knowledge_document_service_text_upload_versions_retry_and_download() ->
     # list_documents, get_document, rename_document
     listed = asyncio.run(svc.list_documents("u1", "kb_1", page=1, page_size=10))
     assert listed.total == 2
+    assert all(item.latest_version is not None for item in listed.items)
     got = asyncio.run(svc.get_document("u1", "kb_1", imp1.document_id))
     assert got.title == "Handbook"
+    assert got.latest_version is not None and got.latest_version.id == imp1.version_id
     renamed = asyncio.run(svc.rename_document("u1", "kb_1", imp1.document_id, "  New Title  "))
     assert renamed.title == "New Title"
+    assert renamed.latest_version is not None and renamed.latest_version.id == imp1.version_id
 
     # list_versions, add_text_version, add_upload_version
     v_text2 = asyncio.run(
@@ -359,7 +362,7 @@ def test_knowledge_search_service_hybrid_rerank_degradation_and_get_chunk() -> N
     # Full hybrid + rerank
     res = asyncio.run(svc.search("u1", ["kb_1"], "Athena search", limit=5, context_budget=1000))
     assert res.channels == ["keyword", "semantic", "rerank"]
-    assert res.degraded == []
+    assert res.degraded_reasons == []
     assert len(res.hits) == 1 and res.hits[0].chunk_id == "chk_1"
     assert set(res.hits[0].channels) == {"keyword", "semantic"}
 
@@ -367,8 +370,8 @@ def test_knowledge_search_service_hybrid_rerank_degradation_and_get_chunk() -> N
     emb.embed = AsyncMock(side_effect=RuntimeError("emb down"))
     rerank.rerank = AsyncMock(side_effect=RuntimeError("rerank down"))
     res_deg = asyncio.run(svc.search("u1", ["kb_1"], "Athena search", limit=5, context_budget=1000))
-    assert "semantic_unavailable" in res_deg.degraded
-    assert "rerank_unavailable" in res_deg.degraded
+    assert "semantic_unavailable" in res_deg.degraded_reasons
+    assert "rerank_unavailable" in res_deg.degraded_reasons
     assert len(res_deg.hits) == 1
 
     # get_chunk found & not found

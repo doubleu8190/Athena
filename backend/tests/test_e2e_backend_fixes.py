@@ -1,0 +1,644 @@
+"""Docker E2E 后端 6 项缺陷修复回归测试。"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from datetime import UTC, datetime
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import AsyncMock
+
+import pytest
+from fastapi import FastAPI, Request, Response
+from fastapi.testclient import TestClient
+from knowledge.controller.project_knowledge_controller import build_project_knowledge_router
+from knowledge.entity.knowledge_base_entity import KnowledgeBaseEntity
+from knowledge.entity.knowledge_document_version_entity import KnowledgeDocumentVersionEntity
+from knowledge.entity.knowledge_job_entity import KnowledgeJobEntity
+from knowledge.entity.knowledge_source_entity import KnowledgeSourceEntity
+from knowledge.entity.project_knowledge_base_entity import ProjectKnowledgeBaseEntity
+from knowledge.model.knowledge_models import CreateTextDocumentRequest
+from knowledge.service.knowledge_document_service import KnowledgeDocumentService
+from knowledge.service.knowledge_service import KnowledgeService
+from llm.entity.llm_compression_policy_version_entity import LlmCompressionPolicyVersionEntity
+from llm.entity.llm_current_compression_policy_entity import LlmCurrentCompressionPolicyEntity
+from llm.entity.llm_default_model_profile_entity import LlmDefaultModelProfileEntity
+from llm.entity.llm_model_profile_version_entity import LlmModelProfileVersionEntity
+from llm.mapper.llm_current_compression_policy_mapper import LlmCurrentCompressionPolicyMapper
+from llm.mapper.llm_default_model_profile_mapper import LlmDefaultModelProfileMapper
+from llm.model.llm_models import CompressionPolicyRequest, CreateModelProfileRequest
+from llm.service.model_profile_service import ModelProfileService
+from message.entity.conversation_message_entity import ConversationMessageEntity
+from run.entity.run_entity import RunEntity
+from run.entity.run_reasoning_round_entity import RunRequestEntity
+from run.mapper.run_mapper import RunMapper
+from run.model.run_models import RunSubmitRequest
+from run.service.run_service import RunService
+from security.model.auth_context import AuthContext
+from security.model.auth_user import AuthUser
+from security.model.user_role import UserRole
+from session.entity.session_entity import SessionEntity
+from skill.entity.skill_entity import SkillEntity
+from skill.entity.skill_version_entity import SkillVersionEntity
+from skill.mapper.skill_mapper import SkillMapper
+from skill.model.skill_models import CreateMarkdownSkillRequest
+from skill.service.skill_service import SkillService
+from sqlalchemy.dialects.postgresql import JSONB
+from web.domain_exception import DomainException
+
+
+class _FakeSession:
+    def __init__(self) -> None:
+        self.ops: list[tuple[str, object]] = []
+        self.get_calls: list[tuple[object, object]] = []
+
+    async def __aenter__(self) -> _FakeSession:
+        return self
+
+    async def __aexit__(self, *args: object) -> None:
+        return None
+
+    def begin(self) -> _FakeSession:
+        return self
+
+    def add(self, obj: object) -> None:
+        snapshot = getattr(obj, "active_version_id", None)
+        self.ops.append(("add", (type(obj).__name__, snapshot)))
+
+    async def merge(self, obj: object) -> object:
+        self.ops.append(("merge", type(obj).__name__))
+        return obj
+
+    async def flush(self) -> None:
+        self.ops.append(("flush", None))
+
+    async def get(self, model: object, key: object) -> None:
+        self.get_calls.append((model, key))
+        return None
+
+
+def _make_sessionmaker(session: _FakeSession) -> Callable[[], _FakeSession]:
+    return lambda: session
+
+
+def _make_auth_ctx(user_id: str, role: UserRole) -> AuthContext:
+    now = datetime.now(UTC)
+    return AuthContext(
+        user=AuthUser(
+            id=user_id,
+            email=f"{user_id}@example.com",
+            display_name=user_id,
+            status="active",
+            role=role,
+            auth_provider="local",
+            avatar_url=None,
+            job_title=None,
+            created_at=now,
+            updated_at=now,
+        ),
+        session_id="asess_1",
+    )
+
+
+@pytest.mark.anyio
+async def test_singleton_id_uses_integer_one() -> None:
+    session = _FakeSession()
+    default_mapper = LlmDefaultModelProfileMapper(_make_sessionmaker(session))  # type: ignore[arg-type]
+    policy_mapper = LlmCurrentCompressionPolicyMapper(_make_sessionmaker(session))  # type: ignore[arg-type]
+
+    await default_mapper.get_default()
+    await policy_mapper.get_current()
+
+    assert session.get_calls[0][1] == 1
+    assert session.get_calls[1][1] == 1
+
+    upserted_defaults: list[LlmDefaultModelProfileEntity] = []
+    upserted_policies: list[LlmCurrentCompressionPolicyEntity] = []
+
+    profile_row = SimpleNamespace(
+        profile_id="llm_1",
+        id="llmv_1",
+        version=1,
+        name="gpt-4o",
+        model="gpt-4o",
+        base_url="https://api.example.com/v1",
+        scenario_label=None,
+        tokenizer_encoding="o200k_base",
+        context_window_tokens=128000,
+        max_output_tokens=4096,
+        temperature=0.2,
+        request_timeout_seconds=60,
+        max_concurrency=4,
+        supports_stream=True,
+        supports_tools=True,
+        supports_parallel_tool_calls=True,
+        supports_vision=False,
+        enabled=True,
+        created_at=datetime.now(UTC),
+    )
+    fake_profile_mapper = SimpleNamespace(
+        select_latest_by_profile_id=AsyncMock(return_value=profile_row),
+    )
+    fake_default_mapper = SimpleNamespace(
+        upsert=AsyncMock(side_effect=lambda e: upserted_defaults.append(e)),
+    )
+    fake_policy_mapper = SimpleNamespace(
+        next_version=AsyncMock(return_value=1),
+        insert=AsyncMock(),
+    )
+    fake_current_policy_mapper = SimpleNamespace(
+        upsert=AsyncMock(side_effect=lambda e: upserted_policies.append(e)),
+    )
+    svc = ModelProfileService(
+        fake_profile_mapper,  # type: ignore[arg-type]
+        fake_default_mapper,  # type: ignore[arg-type]
+        fake_policy_mapper,  # type: ignore[arg-type]
+        fake_current_policy_mapper,  # type: ignore[arg-type]
+        secret_cipher=None,
+    )
+    admin_ctx = _make_auth_ctx("u_admin", UserRole.SUPER_ADMIN)
+
+    await svc.set_default_profile(admin_ctx, "llm_1")
+    await svc.save_compression_policy(
+        admin_ctx,
+        CompressionPolicyRequest(
+            compression_model_profile_id="llm_1",
+            trigger_tokens=64000,
+            recent_ratio=0.5,
+            recent_token_cap=8000,
+            summary_ratio=0.2,
+            summary_token_cap=2000,
+        ),
+    )
+
+    assert upserted_defaults[0].singleton_id == 1
+    assert upserted_policies[0].singleton_id == 1
+
+
+@pytest.mark.anyio
+async def test_create_profile_and_compression_policy_populate_not_null_columns() -> None:
+    inserted_profiles: list[LlmModelProfileVersionEntity] = []
+    inserted_policies: list[LlmCompressionPolicyVersionEntity] = []
+
+    fake_cipher = SimpleNamespace(
+        seal=lambda pid, purpose, payload: SimpleNamespace(
+            ciphertext=b"cipher", nonce=b"0123456789ab", key_version=1
+        )
+    )
+    fake_profile_mapper = SimpleNamespace(
+        insert=AsyncMock(side_effect=lambda e: inserted_profiles.append(e)),
+        select_latest_by_profile_id=AsyncMock(
+            side_effect=lambda pid: inserted_profiles[-1] if inserted_profiles else None
+        ),
+    )
+    fake_default_mapper = SimpleNamespace(upsert=AsyncMock())
+    fake_policy_mapper = SimpleNamespace(
+        next_version=AsyncMock(return_value=1),
+        insert=AsyncMock(side_effect=lambda e: inserted_policies.append(e)),
+    )
+    fake_current_policy_mapper = SimpleNamespace(upsert=AsyncMock())
+
+    svc = ModelProfileService(
+        fake_profile_mapper,  # type: ignore[arg-type]
+        fake_default_mapper,  # type: ignore[arg-type]
+        fake_policy_mapper,  # type: ignore[arg-type]
+        fake_current_policy_mapper,  # type: ignore[arg-type]
+        secret_cipher=fake_cipher,  # type: ignore[arg-type]
+    )
+    admin_ctx = _make_auth_ctx("u_admin", UserRole.SUPER_ADMIN)
+
+    await svc.create_profile(
+        admin_ctx,
+        CreateModelProfileRequest(
+            name="Test Model",
+            model="gpt-4o",
+            base_url="https://api.example.com/v1",
+            api_key="sk-test-1234",
+            tokenizer_encoding="o200k_base",
+            context_window_tokens=128000,
+            max_output_tokens=4096,
+            request_timeout_seconds=60,
+            max_concurrency=4,
+            supports_stream=True,
+            supports_tools=True,
+            supports_parallel_tool_calls=True,
+            supports_vision=False,
+            enabled=True,
+        ),
+    )
+
+    assert len(inserted_profiles) == 1
+    prof = inserted_profiles[0]
+    assert prof.protocol == "chat_completions"
+    assert prof.updated_at is not None
+    assert prof.updated_at == prof.created_at
+
+    await svc.save_compression_policy(
+        admin_ctx,
+        CompressionPolicyRequest(
+            compression_model_profile_id=prof.id,
+            trigger_tokens=64000,
+            recent_ratio=0.5,
+            recent_token_cap=8000,
+            summary_ratio=0.2,
+            summary_token_cap=2000,
+        ),
+    )
+    assert len(inserted_policies) == 1
+    pol = inserted_policies[0]
+    assert pol.compression_model_profile_id == prof.id
+    assert pol.trigger_tokens == 64000
+    assert pol.recent_ratio == 0.5
+    assert pol.recent_token_cap == 8000
+    assert pol.summary_ratio == 0.2
+
+
+@pytest.mark.anyio
+async def test_submit_run_sets_non_null_context_turn_id() -> None:
+    inserted_msgs: list[ConversationMessageEntity] = []
+    sess = SimpleNamespace(next_message_sequence=1, updated_at=datetime.now(UTC))
+
+    svc = RunService(
+        run_mapper=SimpleNamespace(insert=AsyncMock()),  # type: ignore[arg-type]
+        run_request_mapper=SimpleNamespace(  # type: ignore[arg-type]
+            select_by_key=AsyncMock(return_value=None),
+            insert=AsyncMock(),
+        ),
+        run_event_mapper=SimpleNamespace(),  # type: ignore[arg-type]
+        tool_call_mapper=SimpleNamespace(),  # type: ignore[arg-type]
+        input_request_mapper=SimpleNamespace(),  # type: ignore[arg-type]
+        reasoning_mapper=SimpleNamespace(),  # type: ignore[arg-type]
+        session_mapper=SimpleNamespace(  # type: ignore[arg-type]
+            select_visible=AsyncMock(return_value=sess),
+            update_entity=AsyncMock(),
+        ),
+        conversation_message_mapper=SimpleNamespace(  # type: ignore[arg-type]
+            insert=AsyncMock(side_effect=lambda m: inserted_msgs.append(m))
+        ),
+        profile_mapper=None,
+        default_profile_mapper=None,
+    )
+
+    resp = await svc.submit_run(
+        "sess_1",
+        "u_1",
+        RunSubmitRequest(request_id="req_1", text="hello"),
+    )
+
+    assert len(inserted_msgs) == 1
+    msg = inserted_msgs[0]
+    assert msg.context_turn_id == resp.id
+    assert msg.run_id == resp.id
+
+
+@pytest.mark.anyio
+async def test_submit_run_requires_configured_model_and_populates_prompt_versions() -> None:
+    sess = SimpleNamespace(next_message_sequence=1, updated_at=datetime.now(UTC))
+    unconfigured_svc = RunService(
+        run_mapper=SimpleNamespace(insert=AsyncMock()),  # type: ignore[arg-type]
+        run_request_mapper=SimpleNamespace(  # type: ignore[arg-type]
+            select_by_key=AsyncMock(return_value=None),
+            insert=AsyncMock(),
+        ),
+        run_event_mapper=SimpleNamespace(),  # type: ignore[arg-type]
+        tool_call_mapper=SimpleNamespace(),  # type: ignore[arg-type]
+        input_request_mapper=SimpleNamespace(),  # type: ignore[arg-type]
+        reasoning_mapper=SimpleNamespace(),  # type: ignore[arg-type]
+        session_mapper=SimpleNamespace(  # type: ignore[arg-type]
+            select_visible=AsyncMock(return_value=sess),
+            update_entity=AsyncMock(),
+        ),
+        conversation_message_mapper=SimpleNamespace(insert=AsyncMock()),  # type: ignore[arg-type]
+        profile_mapper=SimpleNamespace(  # type: ignore[arg-type]
+            select_by_id=AsyncMock(return_value=None),
+            select_latest_by_profile_id=AsyncMock(return_value=None),
+        ),
+        default_profile_mapper=SimpleNamespace(  # type: ignore[arg-type]
+            get_default=AsyncMock(return_value=None)
+        ),
+    )
+
+    with pytest.raises(DomainException) as exc_info:
+        await unconfigured_svc.submit_run(
+            "sess_1",
+            "u_1",
+            RunSubmitRequest(request_id="req_unconfigured", text="hello"),
+        )
+    assert exc_info.value.status_code == 409
+    assert exc_info.value.code == "default_model_not_configured"
+
+    inserted_runs: list[RunEntity] = []
+    inserted_requests: list[RunRequestEntity] = []
+    profile_row = SimpleNamespace(
+        id="llmv_1",
+        profile_id="llm_1",
+        model="gpt-4o",
+        name="Default Model",
+        scenario_label=None,
+        supports_vision=False,
+        version=1,
+        enabled=True,
+    )
+    configured_svc = RunService(
+        run_mapper=SimpleNamespace(  # type: ignore[arg-type]
+            insert=AsyncMock(side_effect=lambda r: inserted_runs.append(r))
+        ),
+        run_request_mapper=SimpleNamespace(  # type: ignore[arg-type]
+            select_by_key=AsyncMock(return_value=None),
+            insert=AsyncMock(side_effect=lambda rq: inserted_requests.append(rq)),
+        ),
+        run_event_mapper=SimpleNamespace(),  # type: ignore[arg-type]
+        tool_call_mapper=SimpleNamespace(),  # type: ignore[arg-type]
+        input_request_mapper=SimpleNamespace(),  # type: ignore[arg-type]
+        reasoning_mapper=SimpleNamespace(),  # type: ignore[arg-type]
+        session_mapper=SimpleNamespace(  # type: ignore[arg-type]
+            select_visible=AsyncMock(return_value=sess),
+            update_entity=AsyncMock(),
+        ),
+        conversation_message_mapper=SimpleNamespace(insert=AsyncMock()),  # type: ignore[arg-type]
+        profile_mapper=SimpleNamespace(  # type: ignore[arg-type]
+            select_by_id=AsyncMock(return_value=None),
+            select_latest_by_profile_id=AsyncMock(return_value=profile_row),
+        ),
+        default_profile_mapper=SimpleNamespace(  # type: ignore[arg-type]
+            get_default=AsyncMock(return_value=SimpleNamespace(profile_id="llm_1"))
+        ),
+        system_prompt_service=SimpleNamespace(  # type: ignore[arg-type]
+            resolve_active_version_id=AsyncMock(side_effect=lambda k: f"spv_{k}")
+        ),
+    )
+
+    resp = await configured_svc.submit_run(
+        "sess_1",
+        "u_1",
+        RunSubmitRequest(request_id="req_ok", text="hello"),
+    )
+    assert len(inserted_runs) == 1
+    assert inserted_runs[0].model_config_version_id == "llmv_1"
+    assert inserted_runs[0].main_prompt_version_id == "spv_main"
+    assert inserted_runs[0].compression_prompt_version_id == "spv_compression"
+    assert len(inserted_requests) == 1
+    assert inserted_requests[0].operation == "submit"
+    assert len(inserted_requests[0].fingerprint) == 64
+    assert inserted_requests[0].result == {"run_id": resp.id}
+
+
+@pytest.mark.anyio
+async def test_run_mapper_insert_submission_single_transaction_order() -> None:
+    session = _FakeSession()
+    mapper = RunMapper(_make_sessionmaker(session))  # type: ignore[arg-type]
+    now = datetime.now(UTC)
+    sess = SessionEntity(
+        id="sess_1",
+        owner_id="u_1",
+        title="t",
+        next_message_sequence=2,
+        created_at=now,
+        updated_at=now,
+    )
+    msg = ConversationMessageEntity(
+        id="cmsg_1",
+        session_id="sess_1",
+        sequence=1,
+        role="user",
+        parts=[{"type": "text", "text": "hi"}],
+        context_turn_id="run_1",
+        run_id="run_1",
+        created_at=now,
+    )
+    run = RunEntity(
+        id="run_1",
+        session_id="sess_1",
+        owner_id="u_1",
+        status="queued",
+        trigger_message_id="cmsg_1",
+        context_cutoff_sequence=0,
+        queued_at=now,
+        created_at=now,
+        updated_at=now,
+    )
+    req_entity = RunRequestEntity(
+        id="rreq_1",
+        session_id="sess_1",
+        owner_id="u_1",
+        request_id="req_1",
+        run_id="run_1",
+        created_at=now,
+    )
+
+    await mapper.insert_submission(sess, msg, run, req_entity)
+
+    assert session.ops == [
+        ("merge", "SessionEntity"),
+        ("add", ("RunEntity", None)),
+        ("flush", None),
+        ("add", ("ConversationMessageEntity", None)),
+        ("add", ("RunRequestEntity", None)),
+    ]
+
+
+@pytest.mark.anyio
+async def test_create_text_document_populates_storage_key_and_puts_bytes() -> None:
+    inserted_sources: list[KnowledgeSourceEntity] = []
+    inserted_versions: list[KnowledgeDocumentVersionEntity] = []
+    inserted_jobs: list[KnowledgeJobEntity] = []
+    put_calls: list[tuple[str, bytes, str]] = []
+
+    async def fake_put_bytes(key: str, data: bytes, media_type: str) -> None:
+        put_calls.append((key, data, media_type))
+
+    svc = KnowledgeDocumentService(
+        knowledge_service=SimpleNamespace(  # type: ignore[arg-type]
+            require_manageable_base=AsyncMock(return_value=SimpleNamespace(id="kb_1"))
+        ),
+        document_mapper=SimpleNamespace(  # type: ignore[arg-type]
+            insert=AsyncMock(),
+            update_entity=AsyncMock(),
+        ),
+        version_mapper=SimpleNamespace(  # type: ignore[arg-type]
+            insert=AsyncMock(side_effect=lambda v: inserted_versions.append(v))
+        ),
+        source_mapper=SimpleNamespace(  # type: ignore[arg-type]
+            insert=AsyncMock(side_effect=lambda s: inserted_sources.append(s))
+        ),
+        job_mapper=SimpleNamespace(  # type: ignore[arg-type]
+            insert=AsyncMock(side_effect=lambda j: inserted_jobs.append(j))
+        ),
+        embedding_client=SimpleNamespace(profile_id="emb_1"),  # type: ignore[arg-type]
+        storage=SimpleNamespace(put_bytes=AsyncMock(side_effect=fake_put_bytes)),  # type: ignore[arg-type]
+    )
+
+    await svc.create_text_document(
+        "u_1",
+        "kb_1",
+        CreateTextDocumentRequest(title="测试文档", text="hello knowledge"),
+    )
+
+    assert len(inserted_sources) == 1
+    src = inserted_sources[0]
+    assert src.storage_key
+    assert src.filename == "测试文档.txt"
+    assert src.media_type == "text/plain; charset=utf-8"
+    assert len(inserted_versions) == 1
+    assert inserted_versions[0].owner_id == "u_1"
+    assert inserted_versions[0].content_hash == src.sha256
+    assert len(inserted_jobs) == 1
+    assert inserted_jobs[0].owner_id == "u_1"
+    assert inserted_jobs[0].version_id == inserted_versions[0].id
+    assert inserted_jobs[0].next_attempt_at == inserted_jobs[0].created_at
+    assert len(put_calls) == 1
+    assert put_calls[0][0] == src.storage_key
+    assert put_calls[0][1] == b"hello knowledge"
+
+
+@pytest.mark.anyio
+async def test_skill_mapper_two_phase_insert_avoids_fk_cycle() -> None:
+    session = _FakeSession()
+    mapper = SkillMapper(_make_sessionmaker(session))  # type: ignore[arg-type]
+    now = datetime.now(UTC)
+    skill = SkillEntity(
+        id="sk_1",
+        slug="test-skill",
+        name="Test",
+        description="desc",
+        visibility_scope="personal",
+        owner_id="u_1",
+        owner_department_id=None,
+        active_version_id="skv_1",
+        requires_approval=False,
+        enabled=True,
+        created_at=now,
+        updated_at=now,
+    )
+    version = SkillVersionEntity(
+        id="skv_1",
+        skill_id="sk_1",
+        version_label="v1",
+        guide_markdown="# Test\nbody",
+        manifest={},
+        created_by="u_1",
+        created_at=now,
+    )
+
+    await mapper.insert_with_initial_version(skill, version)
+
+    assert session.ops == [
+        ("add", ("SkillEntity", None)),
+        ("flush", None),
+        ("add", ("SkillVersionEntity", None)),
+        ("flush", None),
+    ]
+    assert skill.active_version_id == "skv_1"
+
+    captured: list[tuple[SkillEntity, SkillVersionEntity]] = []
+    skill_svc = SkillService(
+        skill_mapper=SimpleNamespace(  # type: ignore[arg-type]
+            insert_with_initial_version=AsyncMock(side_effect=lambda s, v: captured.append((s, v)))
+        ),
+        version_mapper=SimpleNamespace(),  # type: ignore[arg-type]
+        access_policy=SimpleNamespace(),  # type: ignore[arg-type]
+    )
+    user_ctx = _make_auth_ctx("u_1", UserRole.MEMBER)
+    resp = await skill_svc.create_markdown_skill(
+        user_ctx,
+        CreateMarkdownSkillRequest(
+            name="My Skill",
+            description="desc",
+            visibility_scope="personal",
+            guide="---\nname: My Skill\ndescription: desc\n---\n\nbody",
+        ),
+    )
+    assert len(captured) == 1
+    assert resp.id == captured[0][0].id
+    created_ver = captured[0][1]
+    assert isinstance(SkillVersionEntity.__table__.c.dependency_requirements.type, JSONB)
+    assert created_ver.dependency_requirements == {}
+    assert created_ver.dependency_check == {}
+    assert created_ver.request_operation == "personal_create"
+    assert created_ver.idempotency_key == created_ver.id
+
+
+@pytest.mark.anyio
+async def test_attach_to_project_sets_owner_id() -> None:
+    now = datetime.now(UTC)
+    kb = KnowledgeBaseEntity(
+        id="kb_1",
+        owner_id="u_1",
+        name="KB One",
+        description=None,
+        visibility_scope="personal",
+        owner_department_id=None,
+        created_at=now,
+        updated_at=now,
+        deleted_time=None,
+    )
+    attached: list[ProjectKnowledgeBaseEntity] = []
+    svc = KnowledgeService(
+        base_mapper=SimpleNamespace(select_by_id=AsyncMock(return_value=kb)),  # type: ignore[arg-type]
+        project_kb_mapper=SimpleNamespace(  # type: ignore[arg-type]
+            attach=AsyncMock(side_effect=lambda e: attached.append(e))
+        ),
+        access_policy=SimpleNamespace(can_read=AsyncMock(return_value=True)),  # type: ignore[arg-type]
+    )
+
+    await svc.attach_to_project("u_1", "proj_1", "kb_1")
+
+    assert len(attached) == 1
+    assert attached[0].project_id == "proj_1"
+    assert attached[0].knowledge_base_id == "kb_1"
+    assert attached[0].owner_id == "u_1"
+
+
+def test_project_knowledge_bases_endpoint_returns_list_of_objects() -> None:
+    now = datetime.now(UTC)
+    kb_active = KnowledgeBaseEntity(
+        id="kb_1",
+        owner_id="u_1",
+        name="KB One",
+        description="desc",
+        visibility_scope="personal",
+        owner_department_id=None,
+        created_at=now,
+        updated_at=now,
+        deleted_time=None,
+    )
+    kb_deleted = KnowledgeBaseEntity(
+        id="kb_2",
+        owner_id="u_1",
+        name="KB Deleted",
+        description=None,
+        visibility_scope="personal",
+        owner_department_id=None,
+        created_at=now,
+        updated_at=now,
+        deleted_time=now,
+    )
+    kb_map = {"kb_1": kb_active, "kb_2": kb_deleted}
+
+    svc = KnowledgeService(
+        base_mapper=SimpleNamespace(  # type: ignore[arg-type]
+            select_by_id=AsyncMock(side_effect=lambda bid: kb_map.get(bid))
+        ),
+        project_kb_mapper=SimpleNamespace(  # type: ignore[arg-type]
+            list_base_ids=AsyncMock(return_value=["kb_1", "kb_2"])
+        ),
+        access_policy=SimpleNamespace(can_read=AsyncMock(return_value=True)),  # type: ignore[arg-type]
+    )
+
+    app = FastAPI()
+
+    @app.middleware("http")
+    async def inject_auth(request: Request, call_next: Callable[[Request], Any]) -> Response:
+        request.state.auth_context = _make_auth_ctx("u_1", UserRole.MEMBER)
+        return await call_next(request)  # type: ignore[no-any-return]
+
+    app.include_router(build_project_knowledge_router(svc))
+    client = TestClient(app)
+
+    res = client.get("/api/v1/projects/proj_1/knowledge-bases")
+    assert res.status_code == 200
+    data = res.json()
+    assert isinstance(data, list)
+    assert len(data) == 1
+    assert data[0]["id"] == "kb_1"
+    assert data[0]["name"] == "KB One"

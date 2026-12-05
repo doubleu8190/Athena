@@ -3,12 +3,15 @@ import { useState } from "react";
 
 import { Badge, Button, InlineAlert, cn } from "../../shared/ui";
 import {
+  isSandboxTool,
   isSkillTool,
   resolveToolDisplayName,
   type FormattedToolArgument,
+  type SafeSandboxApprovalProjection,
   type SafeSkillApprovalProjection,
   type ToolKind,
 } from "./model";
+import { SafeSandboxCodePreview } from "./SafeSandboxCodePreview";
 import { SafeSkillProjection } from "./SafeSkillProjection";
 
 export interface BusinessApprovalItem {
@@ -18,6 +21,7 @@ export interface BusinessApprovalItem {
   approval_summary: string | null;
   formatted_arguments: FormattedToolArgument[];
   hidden_argument_count?: number;
+  safe_sandbox_projection?: SafeSandboxApprovalProjection | null;
   safe_skill_projection: SafeSkillApprovalProjection | null;
   tool_kind?: ToolKind | null;
 }
@@ -59,12 +63,23 @@ export function BusinessApprovalCard({
   const projectedSkill = approval.safe_skill_projection;
   const skillCall =
     Boolean(projectedSkill) || isSkillTool(approval.model_name);
+  const projectedSandbox = approval.safe_sandbox_projection ?? null;
+  const sandboxCall =
+    !skillCall &&
+    (Boolean(projectedSandbox) || isSandboxTool(approval.model_name));
   const formattedArguments = approval.formatted_arguments;
   const hasFormattedArguments = formattedArguments.length > 0;
   const hiddenArgumentCount = approval.hidden_argument_count ?? 0;
 
-  // 安全铁律：凡识别为技能工具，缺失安全投影或 can_approve=false 时均禁止确认执行，仅允许拒绝。
-  const canApprove = !skillCall || Boolean(projectedSkill?.can_approve);
+  // 安全铁律：技能脚本与沙盒即时脚本缺失安全投影或 can_approve=false 时均禁止确认执行，仅允许拒绝。
+  const canApprove = skillCall
+    ? Boolean(projectedSkill?.can_approve)
+    : sandboxCall
+      ? Boolean(
+          projectedSandbox?.can_approve &&
+            projectedSandbox.script_sha256.trim().length > 0,
+        )
+      : true;
   // 业务展示名优先；MCP 工具未配置别名时兜底显示「业务工具操作」，防止暴露底层 mcp__xxxx。
   const title = resolveToolDisplayName(approval);
   const summary = approval.approval_summary?.trim() || null;
@@ -151,6 +166,42 @@ export function BusinessApprovalCard({
           <div className="mt-3">
             <InlineAlert
               description="服务端没有返回可审批的安全投影，页面不会读取或展示原始技能参数。请拒绝该调用，刷新后再重试。"
+              variant="warning"
+            />
+          </div>
+        )
+      ) : sandboxCall ? (
+        /* 分支 2：沙盒即时脚本调用展示元信息参数与完整可展开代码（保留换行缩进并绑定 SHA-256）。 */
+        projectedSandbox ? (
+          <div className="mt-3 space-y-2.5">
+            {hasFormattedArguments ? (
+              <dl className="grid grid-cols-1 gap-x-6 gap-y-2 rounded-lg border border-warning-border/70 bg-canvas/90 px-3.5 py-2.5 sm:grid-cols-2">
+                {formattedArguments.map((arg) => (
+                  <div
+                    className="grid min-w-0 grid-cols-[minmax(72px,auto)_1fr] items-baseline gap-2.5"
+                    key={arg.key}
+                  >
+                    <dt className="text-xs font-medium text-text-secondary">
+                      {arg.label}
+                    </dt>
+                    <dd className="min-w-0 break-words text-xs font-medium text-text-primary">
+                      {arg.value}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            ) : null}
+            <SafeSandboxCodePreview projection={projectedSandbox} />
+            {hiddenArgumentCount > 0 ? (
+              <p className="text-[11px] text-text-tertiary">
+                另有 {hiddenArgumentCount} 个内部参数未向普通用户展示。
+              </p>
+            ) : null}
+          </div>
+        ) : (
+          <div className="mt-3">
+            <InlineAlert
+              description="服务端没有返回完整的待执行脚本与审批签名，页面禁止批准执行。请拒绝该调用，刷新后再重试。"
               variant="warning"
             />
           </div>

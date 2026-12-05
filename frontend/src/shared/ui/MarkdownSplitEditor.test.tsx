@@ -409,18 +409,17 @@ describe("MarkdownSplitEditor", () => {
     await user.click(screen.getByRole("tab", { name: "仅预览" }));
     expect(screen.getByRole("tabpanel")).toHaveClass("h-[320px]", "sm:h-[360px]", "min-h-0");
 
-    // 传入自定义 heightClassName 覆盖默认高度类，并保留 minHeightClassName 向下兼容
+    // 传入自定义 heightClassName 覆盖默认高度类
     rerender(
       <ControlledEditor
         heightClassName="h-[480px]"
         id="fixed-height-guide"
         initialValue={"# 固定高度测试\n\n长文内容"}
         label="固定高度正文"
-        minHeightClassName="min-h-[300px]"
       />,
     );
     const updatedPanel = screen.getByRole("tabpanel");
-    expect(updatedPanel).toHaveClass("h-[480px]", "min-h-[300px]");
+    expect(updatedPanel).toHaveClass("h-[480px]");
     expect(updatedPanel).not.toHaveClass("h-[320px]", "sm:h-[360px]");
   });
 });

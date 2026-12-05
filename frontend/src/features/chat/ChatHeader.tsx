@@ -1,6 +1,7 @@
 import {
   Folder,
   FolderInput,
+  History,
   Loader2,
   Lock,
   MoreHorizontal,
@@ -37,6 +38,8 @@ import {
   type Session,
 } from "../sessions/model";
 
+import { RunHistoryDialog } from "./RunHistoryDialog";
+
 export interface ChatHeaderProps {
   hasActiveRun: boolean;
   onOpenFilesDrawer: () => void;
@@ -66,6 +69,7 @@ export const ChatHeader = memo(function ChatHeader({
   const [focusRetryToken, setFocusRetryToken] = useState(0);
   const [moveDialogOpen, setMoveDialogOpen] = useState(false);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+  const [runHistoryOpen, setRunHistoryOpen] = useState(false);
 
   const inputRef = useRef<HTMLInputElement>(null);
   const cancelGuardRef = useRef(false);
@@ -83,6 +87,7 @@ export const ChatHeader = memo(function ChatHeader({
     setInlineError(null);
     setMoveDialogOpen(false);
     setDeleteDialogOpen(false);
+    setRunHistoryOpen(false);
     wasEditingRef.current = false;
   }, [sessionId]);
 
@@ -383,6 +388,10 @@ export const ChatHeader = memo(function ChatHeader({
                       : "调整所属项目"}
                   </span>
                 </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => setRunHistoryOpen(true)}>
+                  <History aria-hidden="true" className="h-3.5 w-3.5" />
+                  <span>执行历史</span>
+                </DropdownMenuItem>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem
                   destructive
@@ -396,6 +405,12 @@ export const ChatHeader = memo(function ChatHeader({
           ) : null}
         </div>
       </header>
+
+      <RunHistoryDialog
+        onOpenChange={setRunHistoryOpen}
+        open={runHistoryOpen}
+        sessionId={sessionId}
+      />
 
       <MoveSessionProjectDialog
         onClose={() => setMoveDialogOpen(false)}

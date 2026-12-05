@@ -26,7 +26,8 @@ import {
   runStreamReducer,
   type RunStreamAction,
 } from "./runStream";
-import { parseSnapshotPayload, useRunStream } from "./useRunStream";
+import { parseSnapshotPayload } from "./sseParsers";
+import { useRunStream } from "./useRunStream";
 
 beforeEach(() => {
   FakeSseStream.instances = [];
@@ -82,10 +83,13 @@ function snapshot(
     messages: text
       ? [
           {
+            completed_at: null,
             created_at: "2026-11-10T03:00:00Z",
             id: "msg-assistant",
             parts: [{ text, type: "text" }],
+            reply_to_message_id: null,
             role: "assistant",
+            run_id: null,
             sequence: 2,
             session_id: "session-1",
             status: "completed",
@@ -326,7 +330,7 @@ describe("Run 状态投影", () => {
 });
 
 describe("自包含终态快照解析与内联收敛", () => {
-  it("parseSnapshotPayload 完整解析 assistant_message_id 与 4 类 parts，还原 exclude_none 省略的可空字段并丢弃非法消息", () => {
+  it("parseSnapshotPayload 完整解析 assistant_message_id 与 4 类 parts，规范化可空字段并丢弃非法消息", () => {
     const parsed = parseSnapshotPayload({
       assistant_message_id: "msg-final-1",
       event_sequence: 9,
@@ -378,10 +382,9 @@ describe("自包含终态快照解析与内联收敛", () => {
           status: "completed",
           text: "请查收报告附件。",
         },
-        // 后端 exclude_none=True 会省略值为 None 的 reply_to_message_id / completed_at / run_id
         {
           created_at: "2026-11-10T03:00:00Z",
-          id: "msg-exclude-none",
+          id: "msg-nullable",
           parts: [{ text: "生成 Q4 汇总", type: "text" }],
           role: "user",
           sequence: 1,
@@ -432,7 +435,7 @@ describe("自包含终态快照解析与内联收敛", () => {
     expect(parsed?.messages[0]?.parts).toHaveLength(4);
     expect(parsed?.messages[1]).toMatchObject({
       completed_at: null,
-      id: "msg-exclude-none",
+      id: "msg-nullable",
       reply_to_message_id: null,
       run_id: null,
       session_id: "session-1",
@@ -463,7 +466,7 @@ describe("自包含终态快照解析与内联收敛", () => {
     expect(allValid?.messages_complete).toBe(true);
   });
 
-  it("parseSnapshotPayload 还原后端 exclude_none=True 省略的子任务、待审批与安全技能投影可空字段且无 undefined", () => {
+  it("parseSnapshotPayload 规范化子任务、待审批与安全技能投影可空字段且无 undefined", () => {
     const parsed = parseSnapshotPayload({
       event_sequence: 12,
       events: [],
@@ -477,7 +480,6 @@ describe("自包含终态快照解析与内联收敛", () => {
           model_name: "skill__run_script",
           ordinal: 1,
           requested_at: "2026-11-10T03:00:03Z",
-          // 模拟 exclude_none=True 省略 tool_kind / display_name / approval_summary / formatted_arguments
           safe_skill_projection: {
             call_id: "call-skill-1",
             can_approve: true,
@@ -487,7 +489,6 @@ describe("自包含终态快照解析与内联收敛", () => {
                 available: true,
                 file_id: "file-in-1",
                 filename: "raw-data.bin",
-                // 模拟 exclude_none=True 省略 mime_type 与 size_bytes
               },
             ],
             // 模拟省略 parameter_summary 与 unavailable_reason
@@ -513,7 +514,6 @@ describe("自包含终态快照解析与内联收敛", () => {
           model_name: "mcp__kb_search",
           ordinal: 2,
           requested_at: "2026-11-10T03:00:04Z",
-          // 模拟 exclude_none=True 省略 tool_kind / safe_skill_projection / display_name / approval_summary / hidden_argument_count
           sub_run_id: "sub-run-2",
           subagent_name: "制度顾问",
           subagent_slug: "policy-advisor",
@@ -545,7 +545,6 @@ describe("自包含终态快照解析与内联收敛", () => {
           subagent_slug: "finance-analyst",
           task_index: 1,
           task_summary: "核对费用表",
-          // 模拟 exclude_none=True 省略 subagent_profile_id / safe_error_code / first_started_at / finished_at
         },
       ],
     });
@@ -587,6 +586,7 @@ describe("自包含终态快照解析与内联收敛", () => {
       model_name: "skill__run_script",
       ordinal: 1,
       requested_at: "2026-11-10T03:00:03Z",
+      safe_sandbox_projection: null,
       safe_skill_projection: {
         call_id: "call-skill-1",
         can_approve: true,
@@ -643,6 +643,7 @@ describe("自包含终态快照解析与内联收敛", () => {
       model_name: "mcp__kb_search",
       ordinal: 2,
       requested_at: "2026-11-10T03:00:04Z",
+      safe_sandbox_projection: null,
       safe_skill_projection: null,
       sub_run_id: "sub-run-2",
       subagent_name: "制度顾问",
@@ -727,9 +728,11 @@ describe("自包含终态快照解析与内联收敛", () => {
         assistant_message_id: null,
         messages: [
           {
+            completed_at: null,
             created_at: "2026-11-10T03:00:02Z",
             id: "msg-final-no-id",
             parts: [{ text: "按角色与 run_id 命中", type: "text" }],
+            reply_to_message_id: null,
             role: "assistant",
             run_id: "run-1",
             sequence: 2,
@@ -751,9 +754,11 @@ describe("自包含终态快照解析与内联收敛", () => {
           assistant_message_id: "msg-trimmed-out",
           messages: [
             {
+              completed_at: null,
               created_at: "2026-11-10T03:00:01Z",
               id: "msg-earlier-delivery",
               parts: [{ text: "旧交付", type: "text" }],
+              reply_to_message_id: null,
               role: "assistant",
               run_id: "run-1",
               sequence: 1,
@@ -784,9 +789,11 @@ describe("自包含终态快照解析与内联收敛", () => {
           has_unparseable_messages: true,
           messages: [
             {
+              completed_at: null,
               created_at: "2026-11-10T03:00:02Z",
               id: "msg-final",
               parts: [{ text: "完整最终回答", type: "text" }],
+              reply_to_message_id: null,
               role: "assistant",
               run_id: "run-1",
               sequence: 2,
@@ -834,9 +841,11 @@ describe("自包含终态快照解析与内联收敛", () => {
           ...snapshot("failed", "", null),
           messages: [
             {
+              completed_at: null,
               created_at: "2026-11-10T03:00:04Z",
               id: "msg-delivery",
               parts: [{ text: "中途交付", type: "text" }],
+              reply_to_message_id: null,
               role: "assistant",
               run_id: "run-1",
               sequence: 4,
@@ -857,6 +866,7 @@ describe("自包含终态快照解析与内联收敛", () => {
           ...snapshot("failed", "", "msg-report"),
           messages: [
             {
+              completed_at: null,
               created_at: "2026-11-10T03:00:04Z",
               id: "msg-report",
               parts: [{ text: "冒充报告", type: "text" }],
@@ -958,6 +968,58 @@ describe("单次有界终态兜底与报告身份校验", () => {
 });
 
 describe("fetch + eventsource-parser Run SSE hook", () => {
+  it("按轮次批量接收思考增量，在执行代次切换后丢弃过期片段", async () => {
+    const sseFetch = createFakeSseFetch();
+    const onReasoningChanged = vi.fn();
+    const { result } = renderHook(() =>
+      useRunStream({
+        fetch: sseFetch,
+        onReasoningChanged,
+        runId: "run-1",
+        sessionId: "session-1",
+        status: "running",
+      }),
+    );
+    await waitFor(() => expect(result.current.state.connection).toBe("open"));
+    const source = FakeSseStream.instances.at(-1)!;
+    const emit = (execution_epoch: number, round_no: number, text: string) =>
+      source.emit("reasoning_delta", {
+        execution_epoch,
+        payload: { round_no, text },
+        run_id: "run-1",
+      });
+
+    act(() => {
+      emit(1, 1, "先");
+      emit(1, 1, "分析");
+      emit(1, 2, "后查证");
+    });
+    await waitFor(() => expect(result.current.reasoning).toEqual([
+      { round_no: 1, text: "先分析" },
+      { round_no: 2, text: "后查证" },
+    ]));
+    expect(result.current.state.transientText).toBe("");
+
+    act(() => {
+      emit(2, 3, "恢复后的轮次");
+      emit(1, 2, "迟到的增量");
+      source.emit("run_event", {
+        payload: { event: {
+          created_at: "2026-01-01T00:00:00Z",
+          id: "event-1",
+          payload: { round_no: 3 },
+          run_id: "run-1",
+          sequence: 1,
+          type: "run_reasoning_round_saved",
+        } },
+      });
+    });
+    await waitFor(() => {
+      expect(onReasoningChanged).toHaveBeenCalledWith("run-1");
+      expect(result.current.reasoning).toEqual([{ round_no: 3, text: "恢复后的轮次" }]);
+    });
+  });
+
   it("终态 run_event 先到达时保持连接等待下一帧终态 snapshot；若随后直接 EOF 则安静关流不报错不重连", async () => {
     // 场景 1：分包先收 run_event(completed)，保持连接直到收到终态 snapshot 才关闭。
     const sseFetch = createFakeSseFetch();

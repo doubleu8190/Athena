@@ -1,20 +1,22 @@
 # ==============================================================================
 # Athena v2 生产环境容器编排配置 (Docker Compose)
 # ------------------------------------------------------------------------------
-# 业务范围：编排 Athena 自身的前端、API、Run Worker 与知识库解析 Worker。
-# 外部依赖（PostgreSQL、Redis、MinIO、远程 Embedding）均由外部基础设施提供，并通过环境变量或 .env 注入连接
+# 业务范围：编排 Athena 前端 Nginx、单进程一体化后端容器（API + 内嵌 RunWorker + KnowledgeWorker）
+#          以及隔离沙盒编排网关（sandbox-gateway）。
+# 外部依赖（PostgreSQL + pgvector、Redis、MinIO、远程 Embedding/Rerank）由外部基础设施提供，
+# 通过环境变量或 .env 注入连接。
 # ==============================================================================
 
 name: athena
 
-# 通用后端环境变量定义（通过 YAML Anchor 避免在 API 与 Worker 间冗余重复）
+# 通用后端环境变量定义（供 backend 与 backend-migration 共享）
 x-backend-environment: &backend-environment
-  # 核心数据库连接：支持标准 PostgreSQL+asyncpg（需包含 pgvector 扩展）
+  # 核心数据库连接：Python 异步驱动需使用 postgresql+asyncpg://（需包含 pgvector 扩展）
   ATHENA_DATABASE_URL: ${ATHENA_DATABASE_URL:-postgresql+asyncpg://postgres:postgres@host.docker.internal:5432/athena}
   ATHENA_DATABASE_POOL_SIZE: ${ATHENA_DATABASE_POOL_SIZE:-5}
   ATHENA_DATABASE_MAX_OVERFLOW: ${ATHENA_DATABASE_MAX_OVERFLOW:-10}
 
-  # Redis 临时事件传输与 Pub/Sub 订阅
+  # Redis 临时事件传输、Pub/Sub 订阅与分布式认证限流
   ATHENA_REDIS_URL: ${ATHENA_REDIS_URL:-redis://host.docker.internal:6379/0}
 
   # MCP 协议凭据加密主密钥（32 字节 Base64 编码字符串）
@@ -23,14 +25,16 @@ x-backend-environment: &backend-environment
   ATHENA_MCP_SECRET_KEY_VERSION: ${ATHENA_MCP_SECRET_KEY_VERSION:-1}
   ATHENA_MCP_STDIO_BASE_ENV_NAMES: ${ATHENA_MCP_STDIO_BASE_ENV_NAMES:-}
 
-  # 运行环境标识：production 模式下强制要求配置 ATHENA_REDIS_URL 驱动分布式认证限流
+  # 运行环境标识与安全护栏（production 模式下强制要求配置 ATHENA_REDIS_URL 驱动分布式认证限流）
   ATHENA_ENV: ${ATHENA_ENV:-development}
-
-  # 安全与同源校验配置：
   # 若生产环境部署在反向代理 HTTPS 之后，请将 ATHENA_COOKIE_SECURE 设置为 true
   ATHENA_COOKIE_SECURE: ${ATHENA_COOKIE_SECURE:-false}
   # 允许跨域写请求的规范 Origin，未设置时后端默认使用请求自身的 scheme://netloc
   ATHENA_PUBLIC_ORIGIN: ${ATHENA_PUBLIC_ORIGIN:-http://localhost}
+  # 非生产本地 Mock 组织与快捷登录开关（ATHENA_ENV=production 时开启将强制拒绝启动）
+  ATHENA_AUTH_MOCK_ENABLED: ${ATHENA_AUTH_MOCK_ENABLED:-false}
+  ATHENA_GUARDRAILS_ENABLED: ${ATHENA_GUARDRAILS_ENABLED:-true}
+  ATHENA_SECURITY_IDENTITY_SPOOFING_POLICY: ${ATHENA_SECURITY_IDENTITY_SPOOFING_POLICY:-override}
 
   # 飞书原生 SSO 与通讯录组织树同步（生产开启时强制依赖 ATHENA_REDIS_URL 与 HTTPS）
   ATHENA_FEISHU_ENABLED: ${ATHENA_FEISHU_ENABLED:-false}
@@ -39,12 +43,22 @@ x-backend-environment: &backend-environment
   ATHENA_FEISHU_REDIRECT_URI: ${ATHENA_FEISHU_REDIRECT_URI:-}
   ATHENA_FEISHU_BASE_URL: ${ATHENA_FEISHU_BASE_URL:-https://open.feishu.cn}
 
-  # 非生产本地 Mock 组织与快捷登录开关（ATHENA_ENV=production 时开启将强制拒绝启动）
-  ATHENA_AUTH_MOCK_ENABLED: ${ATHENA_AUTH_MOCK_ENABLED:-false}
-
   # 技能脚本运行时解释器与可写目录
-  ATHENA_SKILL_PYTHON_EXECUTABLE: ${ATHENA_SKILL_PYTHON_EXECUTABLE:-}
+  ATHENA_SKILL_PYTHON_EXECUTABLE: ${ATHENA_SKILL_PYTHON_EXECUTABLE:-python3}
   ATHENA_SKILL_TEMP_ROOT: ${ATHENA_SKILL_TEMP_ROOT:-/app/var/skill-executions}
+
+  # 隔离沙盒执行网关（Docker 断网短命容器沙盒）
+  ATHENA_SANDBOX_MODE: ${ATHENA_SANDBOX_MODE:-remote}
+  ATHENA_SANDBOX_ENDPOINT: ${ATHENA_SANDBOX_ENDPOINT:-http://sandbox-gateway:8090}
+  ATHENA_SANDBOX_AUTH_TOKEN: ${ATHENA_SANDBOX_AUTH_TOKEN:-}
+  ATHENA_SANDBOX_TOOL_ENABLED: ${ATHENA_SANDBOX_TOOL_ENABLED:-true}
+  ATHENA_SANDBOX_TOOL_REQUIRES_APPROVAL: ${ATHENA_SANDBOX_TOOL_REQUIRES_APPROVAL:-true}
+  ATHENA_SANDBOX_TIMEOUT_SECONDS: ${ATHENA_SANDBOX_TIMEOUT_SECONDS:-60}
+  ATHENA_SANDBOX_MAX_TIMEOUT_SECONDS: ${ATHENA_SANDBOX_MAX_TIMEOUT_SECONDS:-180}
+  ATHENA_SANDBOX_MAX_INPUT_TOTAL_BYTES: ${ATHENA_SANDBOX_MAX_INPUT_TOTAL_BYTES:-31457280}
+  ATHENA_SANDBOX_MAX_ARTIFACTS: ${ATHENA_SANDBOX_MAX_ARTIFACTS:-10}
+  ATHENA_SANDBOX_MAX_ARTIFACT_BYTES: ${ATHENA_SANDBOX_MAX_ARTIFACT_BYTES:-20971520}
+  ATHENA_SANDBOX_MAX_ARTIFACTS_TOTAL_BYTES: ${ATHENA_SANDBOX_MAX_ARTIFACTS_TOTAL_BYTES:-52428800}
 
   # 统一对象存储（必填：私有 MinIO / S3，单桶按业务前缀隔离 knowledge/、session-files/、skills/ 等）
   ATHENA_STORAGE_ENDPOINT: ${ATHENA_STORAGE_ENDPOINT:-}
@@ -54,7 +68,7 @@ x-backend-environment: &backend-environment
   # 对象存储 TLS 开关：本地容器测试可为 false，生产环境（S3 / HTTPS MinIO）必须显式设为 true
   ATHENA_STORAGE_SECURE: ${ATHENA_STORAGE_SECURE:-false}
 
-  # 知识库检索与远程 OpenAI 兼容 Embedding 服务（必填，无状态化，不加载本地权重）
+  # 知识库检索、远程 OpenAI 兼容 Embedding 与 Rerank 服务（无状态化，不加载本地权重）
   ATHENA_KNOWLEDGE_SEMANTIC_MIN_SCORE: ${ATHENA_KNOWLEDGE_SEMANTIC_MIN_SCORE:-0.35}
   ATHENA_EMBEDDING_BASE_URL: ${ATHENA_EMBEDDING_BASE_URL:-}
   ATHENA_EMBEDDING_API_KEY: ${ATHENA_EMBEDDING_API_KEY:-}
@@ -63,6 +77,31 @@ x-backend-environment: &backend-environment
   ATHENA_EMBEDDING_SEND_DIMENSIONS: ${ATHENA_EMBEDDING_SEND_DIMENSIONS:-true}
   ATHENA_EMBEDDING_TIMEOUT_SECONDS: ${ATHENA_EMBEDDING_TIMEOUT_SECONDS:-30.0}
   ATHENA_EMBEDDING_BATCH_SIZE: ${ATHENA_EMBEDDING_BATCH_SIZE:-32}
+  ATHENA_RERANK_BASE_URL: ${ATHENA_RERANK_BASE_URL:-}
+  ATHENA_RERANK_API_KEY: ${ATHENA_RERANK_API_KEY:-}
+  ATHENA_RERANK_MODEL: ${ATHENA_RERANK_MODEL:-BAAI/bge-reranker-v2-m3}
+  ATHENA_RERANK_CANDIDATE_LIMIT: ${ATHENA_RERANK_CANDIDATE_LIMIT:-32}
+  ATHENA_RERANK_MIN_SCORE: ${ATHENA_RERANK_MIN_SCORE:-0.2}
+  ATHENA_RERANK_TIMEOUT_SECONDS: ${ATHENA_RERANK_TIMEOUT_SECONDS:-15.0}
+  ATHENA_RERANK_MAX_RETRIES: ${ATHENA_RERANK_MAX_RETRIES:-1}
+
+  # 内嵌 Knowledge Worker 并发参数
+  ATHENA_KNOWLEDGE_WORKER_ENABLED: ${ATHENA_KNOWLEDGE_WORKER_ENABLED:-true}
+  ATHENA_KNOWLEDGE_WORKER_CONCURRENCY: ${ATHENA_KNOWLEDGE_WORKER_CONCURRENCY:-2}
+  ATHENA_KNOWLEDGE_OWNER_CONCURRENCY: ${ATHENA_KNOWLEDGE_OWNER_CONCURRENCY:-2}
+  ATHENA_KNOWLEDGE_OCR_CACHE_ROOT: ${ATHENA_KNOWLEDGE_OCR_CACHE_ROOT:-}
+
+  # 内嵌 Run Worker 并发、执行租约与工具调用边界参数
+  ATHENA_RUN_WORKER_ENABLED: ${ATHENA_RUN_WORKER_ENABLED:-true}
+  ATHENA_RUN_WORKER_CONCURRENCY: ${ATHENA_RUN_WORKER_CONCURRENCY:-4}
+  ATHENA_RUN_LEASE_SECONDS: ${ATHENA_RUN_LEASE_SECONDS:-30}
+  ATHENA_RUN_HEARTBEAT_SECONDS: ${ATHENA_RUN_HEARTBEAT_SECONDS:-5}
+  ATHENA_RUN_EXECUTION_SECONDS: ${ATHENA_RUN_EXECUTION_SECONDS:-300}
+  ATHENA_RUN_CANCEL_POLL_SECONDS: ${ATHENA_RUN_CANCEL_POLL_SECONDS:-1}
+  ATHENA_RUN_QUEUE_POLL_SECONDS: ${ATHENA_RUN_QUEUE_POLL_SECONDS:-1}
+  ATHENA_RUN_RECLAIM_SECONDS: ${ATHENA_RUN_RECLAIM_SECONDS:-5}
+  ATHENA_RUN_TOOL_TIMEOUT_SECONDS: ${ATHENA_RUN_TOOL_TIMEOUT_SECONDS:-30}
+  ATHENA_RUN_TOOL_CONCURRENCY: ${ATHENA_RUN_TOOL_CONCURRENCY:-4}
 
   # 结构化应用日志级别
   ATHENA_LOG_LEVEL: ${ATHENA_LOG_LEVEL:-INFO}
@@ -81,23 +120,23 @@ services:
       # 对外暴露 Web 统一访问端口，默认 80 端口，可通过宿主机环境变量 PORT 覆盖
       - "${PORT:-80}:80"
     depends_on:
-      backend-api:
+      backend:
         condition: service_healthy
     restart: unless-stopped
     networks:
       - athena-network
 
   # ============================================================================
-  # 2. 后端 API 核心服务 (Backend API)
+  # 2. 后端单进程一体化服务 (FastAPI + 内嵌 RunWorker + KnowledgeWorker)
   # ============================================================================
-  backend-api:
+  backend:
     build:
       context: .
       dockerfile: docker/Dockerfile.backend
       args:
         INSTALL_KNOWLEDGE: "${ATHENA_INSTALL_KNOWLEDGE:-false}"
     image: athena-backend:latest
-    container_name: athena-backend-api
+    container_name: athena-backend
     command: ["api"]
     expose:
       - "8000"
@@ -112,6 +151,9 @@ services:
     volumes:
       # 挂载工作运行时临时目录以持久化临时脚本输出
       - athena-var:/app/var
+    depends_on:
+      sandbox-gateway:
+        condition: service_healthy
     healthcheck:
       # 检查存活端点 /health，确保进程就绪后前端再接入流量
       test: ["CMD", "curl", "-f", "http://127.0.0.1:8000/health"]
@@ -122,76 +164,62 @@ services:
     restart: unless-stopped
     networks:
       - athena-network
+      - sandbox-control-net
 
   # ============================================================================
-  # 3. 后端异步任务调度 Worker (Backend Worker)
+  # 3. 沙盒编排网关 (Go，无业务密钥，直连 Docker Socket 为每次脚本执行拉起断网短命容器)
   # ============================================================================
-  backend-worker:
+  sandbox-gateway:
     build:
-      context: .
-      dockerfile: docker/Dockerfile.backend
-      args:
-        INSTALL_KNOWLEDGE: "${ATHENA_INSTALL_KNOWLEDGE:-false}"
-    image: athena-backend:latest
-    container_name: athena-backend-worker
-    command: ["worker"]
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
+      context: ./sandbox/gateway
+    image: athena-sandbox-gateway:latest
+    container_name: athena-sandbox-gateway
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     environment:
-      <<: *backend-environment
-      # Worker 专属并发、执行租约与工具调用边界参数
-      ATHENA_RUN_WORKER_CONCURRENCY: ${ATHENA_RUN_WORKER_CONCURRENCY:-4}
-      ATHENA_RUN_LEASE_SECONDS: ${ATHENA_RUN_LEASE_SECONDS:-30}
-      ATHENA_RUN_HEARTBEAT_SECONDS: ${ATHENA_RUN_HEARTBEAT_SECONDS:-5}
-      ATHENA_RUN_EXECUTION_SECONDS: ${ATHENA_RUN_EXECUTION_SECONDS:-300}
-      ATHENA_RUN_CANCEL_POLL_SECONDS: ${ATHENA_RUN_CANCEL_POLL_SECONDS:-1}
-      ATHENA_RUN_QUEUE_POLL_SECONDS: ${ATHENA_RUN_QUEUE_POLL_SECONDS:-1}
-      ATHENA_RUN_RECLAIM_SECONDS: ${ATHENA_RUN_RECLAIM_SECONDS:-5}
-      ATHENA_RUN_TOOL_TIMEOUT_SECONDS: ${ATHENA_RUN_TOOL_TIMEOUT_SECONDS:-30.0}
-      ATHENA_RUN_TOOL_CONCURRENCY: ${ATHENA_RUN_TOOL_CONCURRENCY:-4}
+      LISTEN_ADDR: ":8090"
+      DOCKER_HOST: ${ATHENA_SANDBOX_DOCKER_HOST:-unix:///var/run/docker.sock}
+      SANDBOX_AUTH_TOKEN: ${ATHENA_SANDBOX_AUTH_TOKEN:-}
+      SANDBOX_RUNTIME_IMAGE: ${ATHENA_SANDBOX_IMAGE:-athena-sandbox-runtime:latest}
+      SANDBOX_OCI_RUNTIME: ${ATHENA_SANDBOX_OCI_RUNTIME:-}
+      SANDBOX_MEMORY_MB: ${ATHENA_SANDBOX_MEMORY_MB:-768}
+      SANDBOX_WORKSPACE_MB: ${ATHENA_SANDBOX_WORKSPACE_MB:-256}
+      SANDBOX_CPUS: ${ATHENA_SANDBOX_CPUS:-1.0}
+      SANDBOX_PIDS_LIMIT: ${ATHENA_SANDBOX_PIDS_LIMIT:-64}
+      SANDBOX_DEFAULT_TIMEOUT_SECONDS: ${ATHENA_SANDBOX_TIMEOUT_SECONDS:-60}
+      SANDBOX_MAX_TIMEOUT_SECONDS: ${ATHENA_SANDBOX_MAX_TIMEOUT_SECONDS:-180}
+      SANDBOX_MAX_ARTIFACTS_TOTAL_BYTES: ${ATHENA_SANDBOX_MAX_ARTIFACTS_TOTAL_BYTES:-52428800}
+      SANDBOX_MAX_CONCURRENCY: ${ATHENA_SANDBOX_MAX_CONCURRENCY:-4}
     volumes:
-      - athena-var:/app/var
-    depends_on:
-      backend-api:
-        condition: service_healthy
-    restart: unless-stopped
+      - /var/run/docker.sock:/var/run/docker.sock
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/sandbox-gateway", "-healthcheck"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
     networks:
-      - athena-network
+      - sandbox-control-net
+    restart: unless-stopped
 
   # ============================================================================
-  # 4. 知识库异步解析 Worker (Backend Knowledge Worker)
+  # 4. 沙盒运行时基础镜像（仅用于构建 athena-sandbox-runtime:latest，不常驻运行）
   # ============================================================================
-  # 随 docker compose up 默认启动，持续消费知识库文档异步解析、远程向量索引与孤儿清理任务
-  backend-knowledge-worker:
+  sandbox-runtime:
     build:
-      context: .
-      dockerfile: docker/Dockerfile.backend
-      args:
-        INSTALL_KNOWLEDGE: "${ATHENA_INSTALL_KNOWLEDGE:-false}"
-    image: athena-backend:latest
-    container_name: athena-backend-knowledge-worker
-    command: ["knowledge-worker"]
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
-    environment:
-      <<: *backend-environment
-      ATHENA_KNOWLEDGE_WORKER_CONCURRENCY: ${ATHENA_KNOWLEDGE_WORKER_CONCURRENCY:-2}
-      ATHENA_KNOWLEDGE_OWNER_CONCURRENCY: ${ATHENA_KNOWLEDGE_OWNER_CONCURRENCY:-2}
-      ATHENA_KNOWLEDGE_OCR_CACHE_ROOT: ${ATHENA_KNOWLEDGE_OCR_CACHE_ROOT:-}
-    volumes:
-      - athena-var:/app/var
-    depends_on:
-      backend-api:
-        condition: service_healthy
-    restart: unless-stopped
-    networks:
-      - athena-network
+      context: ./sandbox/runtime
+    image: athena-sandbox-runtime:latest
+    profiles:
+      - sandbox-image
 
   # ============================================================================
   # 5. 可选数据库迁移辅助服务 (Database Migration Profile)
   # ============================================================================
-  # 执行方式：docker compose run --rm backend-migration
-  # 也可通过已有容器直接执行：docker compose run --rm backend-api migrate
+  # 执行方式：docker compose --profile migration run --rm backend-migration
+  # 也可通过已有镜像直接执行：docker compose run --rm --no-deps backend migrate
   backend-migration:
     build:
       context: .
@@ -213,6 +241,9 @@ services:
 networks:
   athena-network:
     driver: bridge
+  sandbox-control-net:
+    driver: bridge
+    internal: true
 
 volumes:
   athena-var:

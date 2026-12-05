@@ -7,11 +7,13 @@ import { MarkdownContent } from "../../shared/ui/MarkdownContent";
 import type { FilePreviewTarget, SessionFile } from "../files/model";
 import { AthenaAvatarMark, renderMessageParts } from "./ChatMessagePart";
 import { messageText, type ConversationMessage } from "./model";
+import { ReasoningAccordion, type ReasoningDisclosure } from "./ReasoningAccordion";
 
 export interface ChatMessageRowProps {
   canRetryMessage: boolean;
   message: ConversationMessage;
   modelLabel: string | null;
+  reasoningDisclosure?: ReasoningDisclosure;
   onCopyText: (text: string) => void;
   onEditResend?: (text: string) => void;
   onNodeChange: (messageId: string, node: HTMLElement | null) => void;
@@ -20,6 +22,7 @@ export interface ChatMessageRowProps {
   sessionFilesById?: ReadonlyMap<string, SessionFile>;
   sessionId: string;
   skillToolCallIds: ReadonlySet<string>;
+  suppressReasoning?: boolean;
 }
 
 /**
@@ -30,6 +33,7 @@ export const ChatMessageRow = memo(function ChatMessageRow({
   canRetryMessage,
   message,
   modelLabel,
+  reasoningDisclosure,
   onCopyText,
   onEditResend,
   onNodeChange,
@@ -38,6 +42,7 @@ export const ChatMessageRow = memo(function ChatMessageRow({
   sessionFilesById,
   sessionId,
   skillToolCallIds,
+  suppressReasoning = false,
 }: ChatMessageRowProps) {
   const isAssistant = message.role === "assistant";
   const plainText = messageText(message).trim();
@@ -126,6 +131,15 @@ export const ChatMessageRow = memo(function ChatMessageRow({
       </header>
 
       <div className="min-w-0 pl-8">
+        {message.has_reasoning && !suppressReasoning ? (
+          <ReasoningAccordion
+            disclosure={reasoningDisclosure}
+            hasReasoning
+            onPreviewFile={onPreviewFile}
+            runId={message.run_id}
+            sessionId={sessionId}
+          />
+        ) : null}
         {renderMessageParts({
           isAssistant: true,
           onPreviewFile,

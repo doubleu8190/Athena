@@ -524,7 +524,6 @@ export function PersonalSkillEditorDialog({
                 importingMarkdown={parseMutation.isPending}
                 label="Markdown 正文"
                 maxLength={PERSONAL_SKILL_GUIDE_MAX_LENGTH}
-                minHeightClassName="min-h-[240px]"
                 onChange={(nextGuide) => updateField("guide", nextGuide)}
                 onImportMarkdownFile={(file) => void handleFileSelection(file)}
                 placeholder={"# 工作方法\n\n1. 核对输入。\n2. 按步骤输出。"}

@@ -18,7 +18,7 @@ import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
 from copy import deepcopy
-from datetime import UTC, date, datetime
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import cast
 
@@ -99,7 +99,7 @@ CHANGE_TYPE_ALIASES: dict[str, str] = {
 
 
 def _empty_overlay() -> dict[str, object]:
-    """构造空的状态叠加结构（平滑兼容 V1 既有状态文件）。"""
+    """构造空的状态叠加结构。"""
     return {
         "schema_version": 1,
         "next_ticket_seq": 2001,
@@ -131,7 +131,7 @@ def _parse_iso_date(value: str, field_name: str) -> date:
 
 def _now_iso() -> str:
     """返回标准 UTC ISO 时间戳，供状态变更留痕。"""
-    return datetime.now(tz=UTC).isoformat()
+    return datetime.now(tz=timezone.utc).isoformat()  # noqa: UP017
 
 
 def _as_dict(value: object) -> dict[str, object]:

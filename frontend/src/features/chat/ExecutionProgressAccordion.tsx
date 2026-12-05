@@ -1,3 +1,4 @@
+import { useInfiniteQuery, type InfiniteData, type QueryKey } from "@tanstack/react-query";
 import {
   AlertCircle,
   CheckCircle2,
@@ -12,6 +13,7 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
+import type { ApiSchemas } from "../../shared/api/client";
 import { formatBytes, formatDateTime } from "../../shared/lib/format";
 import {
   Badge,
@@ -30,20 +32,26 @@ import {
   type FilePreviewTarget,
 } from "../files/model";
 import { SessionFileDownloadButton } from "../files/SessionFileDownloadButton";
+import { listRunReasoning } from "./api";
 import { runFailureReason } from "./FailedRunCard";
 import { useRunDetails, useRunToolCalls, useToolCallDetail } from "./hooks";
+import { InterleavedRunTimeline } from "./InterleavedRunTimeline";
 import {
   isActiveRunStatus,
   isSkillTool,
   isTerminalRunStatus,
   resolveToolDisplayName,
   type FormattedToolArgument,
+  type ReasoningRound,
   type Run,
   type RunStatus,
   type RunToolCallSummary,
   type SubagentTaskSummary,
   type ToolOutcomeStatus,
 } from "./model";
+import { chatKeys } from "./queryKeys";
+import type { ReasoningDisclosure } from "./ReasoningAccordion";
+import { SafeSandboxCodePreview } from "./SafeSandboxCodePreview";
 import { SafeSkillProjection } from "./SafeSkillProjection";
 
 function formatDurationMs(durationMs: number | null): string | null {
@@ -267,7 +275,7 @@ function StepArtifactList({
 }
 
 /** 单个工具步骤行：点击展开后才按需懒加载 useToolCallDetail，并坚守技能安全投影铁律。 */
-function ToolStepRow({
+export function ToolStepRow({
   approvalDisplayName,
   call,
   onPreviewFile,
@@ -408,6 +416,12 @@ function ToolStepRow({
                   </>
                 )}
               </div>
+
+              {details.data.safe_sandbox_projection ? (
+                <SafeSandboxCodePreview
+                  projection={details.data.safe_sandbox_projection}
+                />
+              ) : null}
 
               {outcome && outcomeStatusInfo ? (
                 <div className="space-y-1.5 border-t border-border-subtle pt-2.5">
@@ -654,6 +668,10 @@ function NestedSubagentTaskRow({
 }
 
 export interface ExecutionProgressAccordionProps {
+  disclosure?: ReasoningDisclosure;
+  hasAnswerText?: boolean;
+  hasReasoning?: boolean;
+  liveReasoningRounds?: readonly ReasoningRound[];
   onPreviewFile?: (target: FilePreviewTarget) => void;
   run: Run | null;
   sessionId: string;
@@ -661,13 +679,19 @@ export interface ExecutionProgressAccordionProps {
   subagentTasks: SubagentTaskSummary[];
 }
 
+const EMPTY_REASONING_ROUNDS: readonly ReasoningRound[] = [];
+
 /**
- * 去工程化的消息内折叠进度条（取代旧 344px 右侧裸 JSON 轨迹栏与独立子智能体面板）：
+ * 去工程化的消息内折叠进度与思考时间线（统一呈现思考轮次、工具步骤与协作任务）：
  * - 运行态：品牌绿轻脉冲指示点 + 业务化当前步骤文案；
- * - 完成态：自动收起为单行紧凑摘要（步骤数 · 工具业务名 · 耗时），按需展开时间线与协作任务；
- * - 所有步骤详情与子智能体详情均按需懒加载，技能工具严格坚守 SafeSkillProjection 安全门禁。
+ * - 完成态：自动收起为单行紧凑摘要（步骤数 · 工具业务名 · 耗时），按需展开按轮次交错的时间线；
+ * - 所有步骤详情、思考轮次与子智能体详情均按需懒加载，技能工具严格坚守 SafeSkillProjection 安全门禁。
  */
 export function ExecutionProgressAccordion({
+  disclosure,
+  hasAnswerText = false,
+  hasReasoning = false,
+  liveReasoningRounds = EMPTY_REASONING_ROUNDS,
   onPreviewFile,
   run,
   sessionId,
@@ -698,38 +722,109 @@ export function ExecutionProgressAccordion({
   }, [run?.pending_approvals]);
 
   const hasSteps = toolCalls.length > 0 || subagentTasks.length > 0;
-  // 活跃协作态默认展开以便实时查看子任务；已完成历史任务默认收起为单行紧凑摘要。
-  const [open, setOpen] = useState(
-    () => isActive && subagentTasks.length > 0,
+  const effectiveHasReasoning = Boolean(run?.has_reasoning || hasReasoning);
+  const hasLiveReasoning = isActive && liveReasoningRounds.length > 0;
+
+  // 活跃协作态或回答正文尚未开始前的活跃思考态默认展开；已完成历史任务默认收起。
+  const [manualOpen, setManualOpen] = useState(
+    () =>
+      (isActive && subagentTasks.length > 0) ||
+      (isActive && !hasAnswerText && hasLiveReasoning),
   );
+  const effectiveOpen = disclosure?.open ?? manualOpen;
   const prevStatusRef = useRef<RunStatus | null>(status);
   const prevRunIdRef = useRef<string | null>(run?.id ?? null);
+  const prevHasAnswerRef = useRef(hasAnswerText);
+
+  const reasoningQuery = useInfiniteQuery<
+    ApiSchemas["ReasoningPage"],
+    Error,
+    InfiniteData<ApiSchemas["ReasoningPage"]>,
+    QueryKey,
+    number
+  >({
+    enabled: Boolean(run?.id && effectiveHasReasoning && (effectiveOpen || isActive)),
+    getNextPageParam: (page) => page.next_after_round ?? undefined,
+    initialPageParam: 0,
+    queryFn: ({ pageParam }) => listRunReasoning(sessionId, run?.id ?? "", pageParam),
+    queryKey: chatKeys.reasoning(sessionId, run?.id ?? ""),
+  });
+
+  const mergedReasoningRounds = useMemo(() => {
+    const map = new Map<number, ReasoningRound>();
+    if (isActive) {
+      for (const round of liveReasoningRounds) {
+        map.set(round.round_no, round);
+      }
+    }
+    for (const page of reasoningQuery.data?.pages ?? []) {
+      for (const round of page.items) {
+        map.set(round.round_no, round);
+      }
+    }
+    return Array.from(map.values()).sort((left, right) => left.round_no - right.round_no);
+  }, [isActive, liveReasoningRounds, reasoningQuery.data?.pages]);
+
+  const hasAnyReasoning = effectiveHasReasoning || mergedReasoningRounds.length > 0;
 
   useEffect(() => {
     const prevRunId = prevRunIdRef.current;
     const prevStatus = prevStatusRef.current;
+    const prevHasAnswer = prevHasAnswerRef.current;
     prevRunIdRef.current = run?.id ?? null;
     prevStatusRef.current = status;
+    prevHasAnswerRef.current = hasAnswerText;
 
     // 切换到新 Run 时重置折叠态；活跃任务进入终态时自动收起为单行紧凑摘要。
     if (prevRunId !== (run?.id ?? null)) {
-      setOpen(isActive && subagentTasks.length > 0);
+      setManualOpen(
+        (isActive && subagentTasks.length > 0) ||
+          (isActive && !hasAnswerText && hasLiveReasoning),
+      );
       return;
     }
     if (isActiveRunStatus(prevStatus) && isTerminalRunStatus(status)) {
-      setOpen(false);
+      setManualOpen(false);
+      disclosure?.setOpen(false);
+      return;
     }
-  }, [isActive, run?.id, status, subagentTasks.length]);
+    if (
+      disclosure?.open === undefined &&
+      isActive &&
+      !prevHasAnswer &&
+      hasAnswerText &&
+      subagentTasks.length === 0
+    ) {
+      setManualOpen(false);
+    }
+  }, [
+    disclosure?.open,
+    hasAnswerText,
+    hasLiveReasoning,
+    isActive,
+    run?.id,
+    status,
+    subagentTasks.length,
+  ]);
 
   useEffect(() => {
-    // 运行中首次派发出子智能体任务时自动展开进度条，便于员工及时查看协作状态。
-    if (isActive && subagentTasks.length > 0) {
-      setOpen(true);
+    // 运行中首次派发出子智能体任务，或在回答正文出现前收到流式思考时自动展开。
+    if (disclosure?.open !== undefined) {
+      return;
     }
-  }, [isActive, subagentTasks.length]);
+    if (isActive && (subagentTasks.length > 0 || (!hasAnswerText && hasLiveReasoning))) {
+      setManualOpen(true);
+    }
+  }, [disclosure?.open, hasAnswerText, hasLiveReasoning, isActive, subagentTasks.length]);
 
-  // 无 Run 或非活跃且无任何工具/协作步骤时静默隐藏，保持普通纯文本问答的极致简洁。
-  if (!run || !status || (!isActive && !hasSteps)) {
+  // 无 Run 或非活跃且无任何工具/协作步骤时：
+  // - completed 纯对话交给 ChatMessageRow 内嵌 ReasoningAccordion 处理；
+  // - failed/cancelled 若也无思考内容则静默隐藏。
+  if (
+    !run ||
+    !status ||
+    (!isActive && !hasSteps && (status === "completed" || !hasAnyReasoning))
+  ) {
     return null;
   }
 
@@ -741,7 +836,9 @@ export function ExecutionProgressAccordion({
     .find((call) => !isTerminalToolStatus(call.status));
 
   let summaryText: string;
-  if (isActive) {
+  if (!hasSteps && hasAnyReasoning) {
+    summaryText = "思考过程";
+  } else if (isActive) {
     if (status === "cancelling") {
       summaryText = "正在停止当前任务…";
     } else if (
@@ -806,17 +903,21 @@ export function ExecutionProgressAccordion({
       .join(" · ");
   }
 
-  const canExpand = hasSteps || callsQuery.isError;
+  const canExpand = hasSteps || hasAnyReasoning || callsQuery.isError;
+  const handleOpenChange = (nextOpen: boolean) => {
+    setManualOpen(nextOpen);
+    disclosure?.setOpen(nextOpen);
+  };
 
   return (
     <section
       aria-label="执行进度"
       className="rounded-xl border border-border-subtle bg-subtle/60"
     >
-      <Collapsible onOpenChange={setOpen} open={canExpand ? open : false}>
+      <Collapsible onOpenChange={handleOpenChange} open={canExpand ? effectiveOpen : false}>
         <CollapsibleTrigger asChild>
           <button
-            aria-expanded={canExpand ? open : undefined}
+            aria-expanded={canExpand ? effectiveOpen : undefined}
             className={cn(
               "flex w-full items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 text-left transition-colors",
               canExpand
@@ -864,12 +965,12 @@ export function ExecutionProgressAccordion({
 
             {canExpand ? (
               <span className="inline-flex shrink-0 items-center gap-1 text-[11px] text-text-tertiary">
-                <span>{open ? "收起" : "展开"}</span>
+                <span>{effectiveOpen ? "收起" : "展开"}</span>
                 <ChevronDown
                   aria-hidden="true"
                   className={cn(
                     "h-3.5 w-3.5 transition-transform duration-150",
-                    open && "rotate-180",
+                    effectiveOpen && "rotate-180",
                   )}
                 />
               </span>
@@ -885,51 +986,26 @@ export function ExecutionProgressAccordion({
         {canExpand ? (
           <CollapsibleContent>
             <div className="space-y-3 border-t border-border-subtle px-3.5 py-3">
-              {callsQuery.isError ? (
-                <InlineAlert
-                  action={
-                    <Button
-                      onClick={() => void callsQuery.refetch()}
-                      size="xs"
-                      variant="outline"
-                    >
-                      <RefreshCw aria-hidden="true" className="h-3 w-3" />
-                      重试
-                    </Button>
-                  }
-                  description="执行步骤加载失败，请重试。"
-                  variant="danger"
-                />
-              ) : null}
-
-              {toolCalls.length > 0 ? (
-                <ol aria-label="工具调用步骤" className="space-y-1.5">
-                  {toolCalls.map((call) => (
-                    <ToolStepRow
-                      approvalDisplayName={approvalDisplayNames.get(call.id)}
-                      call={call}
-                      key={call.id}
-                      onPreviewFile={onPreviewFile}
-                      runId={run.id}
-                      sessionId={sessionId}
-                    />
-                  ))}
-                </ol>
-              ) : null}
-
-              {callsQuery.hasNextPage ? (
-                <Button
-                  className="w-full"
-                  disabled={callsQuery.isFetchingNextPage}
-                  onClick={() => void callsQuery.fetchNextPage()}
-                  size="xs"
-                  variant="ghost"
-                >
-                  {callsQuery.isFetchingNextPage
-                    ? "正在加载更多步骤…"
-                    : "加载更多步骤"}
-                </Button>
-              ) : null}
+              <InterleavedRunTimeline
+                approvalDisplayNames={approvalDisplayNames}
+                hasNextReasoningPage={Boolean(reasoningQuery.hasNextPage)}
+                hasNextToolCallsPage={Boolean(callsQuery.hasNextPage)}
+                isActive={isActive}
+                isFetchingNextToolCallsPage={callsQuery.isFetchingNextPage}
+                isFetchingReasoning={reasoningQuery.isFetching}
+                isReasoningError={reasoningQuery.isError}
+                isReasoningPending={effectiveHasReasoning && reasoningQuery.isPending}
+                isToolCallsError={callsQuery.isError}
+                onFetchNextReasoningPage={() => void reasoningQuery.fetchNextPage()}
+                onFetchNextToolCallsPage={() => void callsQuery.fetchNextPage()}
+                onPreviewFile={onPreviewFile}
+                onRefetchReasoning={() => void reasoningQuery.refetch()}
+                onRefetchToolCalls={() => void callsQuery.refetch()}
+                reasoningRounds={mergedReasoningRounds}
+                runId={run.id}
+                sessionId={sessionId}
+                toolCalls={toolCalls}
+              />
 
               {subagentTasks.length > 0 ? (
                 <div className="space-y-2">

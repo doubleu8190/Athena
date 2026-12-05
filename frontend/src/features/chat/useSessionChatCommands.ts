@@ -56,7 +56,11 @@ interface ActiveRunCommand {
 
 type ApprovalRequestCache = Record<
   string,
-  { decision: "approve" | "reject"; requestId: string }
+  {
+    decision: "approve" | "reject";
+    expectedScriptSha256: string | null;
+    requestId: string;
+  }
 >;
 
 export interface RunSnapshotRefValue {
@@ -168,11 +172,15 @@ function resolveApprovalRequestId(
   cache: ApprovalRequestCache,
   key: string,
   decision: "approve" | "reject",
+  expectedScriptSha256: string | null = null,
 ): string {
   const previous = cache[key];
   const requestId =
-    previous?.decision === decision ? previous.requestId : newRequestId();
-  cache[key] = { decision, requestId };
+    previous?.decision === decision &&
+    previous.expectedScriptSha256 === expectedScriptSha256
+      ? previous.requestId
+      : newRequestId();
+  cache[key] = { decision, expectedScriptSha256, requestId };
   return requestId;
 }
 
@@ -675,10 +683,15 @@ export function useSessionChatCommands({
         return;
       }
       // 审批响应包含整份 Run 投影；串行提交避免较早响应迟到后覆盖最后一次决定产生的 queued 状态。
+      const expectedScriptSha256 =
+        decision === "approve"
+          ? (approval.safe_sandbox_projection?.script_sha256 ?? null)
+          : null;
       const requestId = resolveApprovalRequestId(
         approvalRequestsRef.current,
         approval.call_id,
         decision,
+        expectedScriptSha256,
       );
       setApprovalErrors((current) => {
         if (!(approval.call_id in current)) {
@@ -696,6 +709,7 @@ export function useSessionChatCommands({
           approval.call_id,
           requestId,
           decision,
+          expectedScriptSha256,
         );
         delete approvalRequestsRef.current[approval.call_id];
         setApprovalErrors((current) => {
@@ -749,10 +763,15 @@ export function useSessionChatCommands({
         return;
       }
       busySubagentApprovalKeysRef.current.add(key);
+      const expectedScriptSha256 =
+        decision === "approve"
+          ? (approval.safe_sandbox_projection?.script_sha256 ?? null)
+          : null;
       const requestId = resolveApprovalRequestId(
         subagentApprovalRequestsRef.current,
         key,
         decision,
+        expectedScriptSha256,
       );
       setSubagentApprovalErrors((current) => {
         if (!(key in current)) {
@@ -771,6 +790,7 @@ export function useSessionChatCommands({
           approval.call_id,
           requestId,
           decision,
+          expectedScriptSha256,
         );
         delete subagentApprovalRequestsRef.current[key];
         queryClient.setQueryData(

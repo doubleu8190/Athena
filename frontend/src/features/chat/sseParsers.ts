@@ -172,10 +172,11 @@ function parseRunStreamMessage(value: unknown): RunStreamMessage | null {
   const sequence = num(value, "sequence");
   const parts = parseStrictArray(value.parts, parseMessagePart);
   if (!role || !status || sequence === null || !parts) return null;
-  // 还原后端 SSE model_dump_json(exclude_none=True) 省略的可空字段为 null。
+  // 统一将缺失的可空字段规范化为 null，对齐强契约类型。
   return {
     ...fields,
     completed_at: str(value, "completed_at"),
+    has_reasoning: typeof value.has_reasoning === "boolean" ? value.has_reasoning : undefined,
     parts,
     reply_to_message_id: str(value, "reply_to_message_id"),
     role,
@@ -194,7 +195,7 @@ const parseSkillParameterSummaryItem = (v: unknown): SkillParameterSummaryItem |
 function parseSafeSkillInputFile(value: unknown): SafeSkillInputFile | null {
   const fields = reqStrings(value, ["file_id", "filename"]);
   if (!fields || !isRecord(value)) return null;
-  // 显式还原被 exclude_none=True 省略的 mime_type / size_bytes，避免下游按 null 判空时漏判 undefined。
+  // 统一将可空字段规范化为 null，避免下游按 null 判空时漏判 undefined。
   return {
     ...fields,
     available: boolOr(value, "available", true),
@@ -229,6 +230,40 @@ function parseSafeSkillApprovalProjection(value: unknown): SafeSkillApprovalProj
     input_files: inputFiles,
     parameter_summary: parameterSummary,
     unavailable_reason: str(value, "unavailable_reason"),
+  };
+}
+
+function parseSafeSandboxApprovalProjection(
+  value: unknown,
+): import("./model").SafeSandboxApprovalProjection | null {
+  if (!isRecord(value)) return null;
+  const runtime = str(value, "runtime");
+  const script = str(value, "script");
+  const scriptSha256 = str(value, "script_sha256");
+  const lineCount = num(value, "line_count");
+  const charCount = num(value, "char_count");
+  if (
+    runtime === null ||
+    script === null ||
+    scriptSha256 === null ||
+    lineCount === null ||
+    charCount === null
+  ) {
+    return null;
+  }
+  const inputFileIds = Array.isArray(value.input_file_ids)
+    ? value.input_file_ids.filter((item): item is string => typeof item === "string")
+    : [];
+  return {
+    can_approve: boolOr(value, "can_approve", false),
+    char_count: charCount,
+    input_file_ids: inputFileIds,
+    line_count: lineCount,
+    purpose: str(value, "purpose"),
+    runtime,
+    script,
+    script_sha256: scriptSha256,
+    timeout_seconds: num(value, "timeout_seconds"),
   };
 }
 
@@ -273,7 +308,7 @@ function parsePendingSubagentApproval(value: unknown): PendingSubagentApproval |
   const fields = reqStrings(value, ["batch_message_id", "call_id", "model_name", "requested_at"]);
   const ordinal = num(value, "ordinal");
   if (!base || !fields || ordinal === null) return null;
-  // 还原后端 SSE exclude_none=True 递归省略的可空字段与默认空数组，保证审批卡片强契约不被击穿。
+  // 规范化待审批卡片的可空字段与默认空数组，保证审批卡片强契约不被击穿。
   return {
     ...base,
     ...fields,
@@ -282,6 +317,9 @@ function parsePendingSubagentApproval(value: unknown): PendingSubagentApproval |
     formatted_arguments: parseFilteredArray(value.formatted_arguments, parseFormattedToolArgument),
     hidden_argument_count: numOr(value, "hidden_argument_count", 0),
     ordinal,
+    safe_sandbox_projection: value.safe_sandbox_projection != null
+      ? parseSafeSandboxApprovalProjection(value.safe_sandbox_projection)
+      : null,
     safe_skill_projection: value.safe_skill_projection != null
       ? parseSafeSkillApprovalProjection(value.safe_skill_projection)
       : null,
@@ -301,7 +339,7 @@ export function parseRunEvent(value: unknown): RunEvent | null {
 /**
  * 解析 SSE 权威 snapshot 帧：
  * - 任一消息解析失败时置位 has_unparseable_messages 且强制 messages_complete=false，通知控制器走权威 HTTP 补拉；
- * - 统一还原后端 model_dump_json(exclude_none=True) 省略的可空字段，防止下游读到 undefined。
+ * - 统一规范化可空字段为 null，防止下游读到 undefined。
  */
 export function parseSnapshotPayload(value: unknown): RunSnapshotPayload | null {
   if (!isRecord(value)) return null;
@@ -311,6 +349,7 @@ export function parseSnapshotPayload(value: unknown): RunSnapshotPayload | null 
     parsePartitionedArray(value.messages, parseRunStreamMessage);
   return {
     assistant_message_id: nonEmptyStr(value, "assistant_message_id"),
+    has_reasoning: typeof value.has_reasoning === "boolean" ? value.has_reasoning : undefined,
     events: parseFilteredArray(value.events, parseRunEvent),
     events_after_sequence: num(value, "events_after_sequence"),
     events_complete: Boolean(value.events_complete),

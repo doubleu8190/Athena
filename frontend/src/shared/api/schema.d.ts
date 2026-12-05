@@ -1701,6 +1701,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sessions/{session_id}/runs/{run_id}/reasoning": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_run_reasoning"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions/{session_id}/runs/{run_id}/input-requests/{input_request_id}/answer": {
         parameters: {
             query?: never;
@@ -2218,6 +2234,7 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            has_reasoning?: boolean;
             /** Id */
             id: string;
             /** Parts */
@@ -3065,6 +3082,7 @@ export interface components {
              * Format: date-time
              */
             requested_at: string;
+            safe_sandbox_projection?: components["schemas"]["SafeSandboxApprovalProjectionResponse"] | null;
             safe_skill_projection: components["schemas"]["SafeSkillApprovalProjectionResponse"] | null;
             /** Sub Run Id */
             sub_run_id: string;
@@ -3338,10 +3356,19 @@ export interface components {
              * Format: date-time
              */
             requested_at: string;
+            safe_sandbox_projection?: components["schemas"]["SafeSandboxApprovalProjectionResponse"] | null;
             safe_skill_projection: components["schemas"]["SafeSkillApprovalProjectionResponse"] | null;
             tool_kind: components["schemas"]["ToolKind"] | null;
         };
         /** RunResponse */
+        ReasoningRound: {
+            round_no: number;
+            text: string;
+        };
+        ReasoningPage: {
+            items: components["schemas"]["ReasoningRound"][];
+            next_after_round: number | null;
+        };
         RunResponse: {
             /** Assistant Message Id */
             assistant_message_id: string | null;
@@ -3364,6 +3391,7 @@ export interface components {
             finished_at: string | null;
             /** First Started At */
             first_started_at: string | null;
+            has_reasoning?: boolean;
             /** Id */
             id: string;
             /** Input File Ids */
@@ -3493,8 +3521,31 @@ export interface components {
              * @enum {string}
              */
             decision: "approve" | "reject";
+            /** Expected Script Sha256 */
+            expected_script_sha256?: string | null;
             /** Request Id */
             request_id: string;
+        };
+        /** SafeSandboxApprovalProjectionResponse */
+        SafeSandboxApprovalProjectionResponse: {
+            /** Can Approve */
+            can_approve: boolean;
+            /** Char Count */
+            char_count: number;
+            /** Input File Ids */
+            input_file_ids: string[];
+            /** Line Count */
+            line_count: number;
+            /** Purpose */
+            purpose: string | null;
+            /** Runtime */
+            runtime: string;
+            /** Script */
+            script: string;
+            /** Script Sha256 */
+            script_sha256: string;
+            /** Timeout Seconds */
+            timeout_seconds: number | null;
         };
         /** RunToolCallDetailResponse */
         RunToolCallDetailResponse: {
@@ -3518,9 +3569,12 @@ export interface components {
             model_name: string;
             /** Ordinal */
             ordinal: number;
+            /** Round No */
+            round_no?: number;
             outcome: components["schemas"]["RunToolOutcomeResponse"] | null;
             /** Safe Error Code */
             safe_error_code: string | null;
+            safe_sandbox_projection?: components["schemas"]["SafeSandboxApprovalProjectionResponse"] | null;
             safe_skill_projection: components["schemas"]["SafeSkillApprovalProjectionResponse"] | null;
             /** Started At */
             started_at: string | null;
@@ -3554,6 +3608,8 @@ export interface components {
             model_name: string;
             /** Ordinal */
             ordinal: number;
+            /** Round No */
+            round_no?: number;
             /** Safe Error Code */
             safe_error_code: string | null;
             /** Started At */
@@ -8475,6 +8531,31 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_run_reasoning: {
+        parameters: {
+            query?: {
+                after_round?: number;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                run_id: string;
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReasoningPage"];
                 };
             };
         };

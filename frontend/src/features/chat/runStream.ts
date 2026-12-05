@@ -340,22 +340,18 @@ export function projectRunStatus({
 
 /**
  * 将后端自包含 SSE 快照消息转换为与 /messages 接口同构的 ConversationMessage。
- * 后端 SSE 使用 model_dump_json(exclude_none=True)，值为 null 的可空字段会在 JSON 中省略，此处统一映射为 null。
  */
 export function toConversationMessageFromSnapshot(
   message: RunStreamMessage,
   fallbackRunId: string,
 ): ConversationMessage {
   return {
-    completed_at:
-      message.completed_at !== undefined ? message.completed_at : null,
+    completed_at: message.completed_at,
     created_at: message.created_at,
     id: message.id,
     parts: message.parts,
-    reply_to_message_id:
-      message.reply_to_message_id !== undefined
-        ? message.reply_to_message_id
-        : null,
+    has_reasoning: message.has_reasoning,
+    reply_to_message_id: message.reply_to_message_id,
     role: message.role,
     run_id: message.run_id ?? fallbackRunId,
     sequence: message.sequence,

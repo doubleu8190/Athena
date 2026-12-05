@@ -29,11 +29,25 @@ export function listMessages(
 export function listRuns(
   sessionId: string,
   limit = 1,
+  cursor?: string,
 ): Promise<RunListResponse> {
   return apiGet("/api/v1/sessions/{session_id}/runs", {
     params: {
       path: { session_id: sessionId },
-      query: { limit },
+      query: { cursor, limit },
+    },
+  });
+}
+
+export function listRunReasoning(
+  sessionId: string,
+  runId: string,
+  afterRound: number,
+) {
+  return apiGet("/api/v1/sessions/{session_id}/runs/{run_id}/reasoning", {
+    params: {
+      path: { run_id: runId, session_id: sessionId },
+      query: { after_round: afterRound },
     },
   });
 }
@@ -144,11 +158,20 @@ export function decideRunToolApproval(
   callId: string,
   requestId: string,
   decision: "approve" | "reject",
+  expectedScriptSha256?: string | null,
 ): Promise<Run> {
+  const body: {
+    decision: "approve" | "reject";
+    expected_script_sha256?: string;
+    request_id: string;
+  } = { decision, request_id: requestId };
+  if (expectedScriptSha256 && expectedScriptSha256.trim()) {
+    body.expected_script_sha256 = expectedScriptSha256.trim();
+  }
   return apiPost(
     "/api/v1/sessions/{session_id}/runs/{run_id}/tool-calls/{call_id}/approval",
     {
-      body: { decision, request_id: requestId },
+      body,
       params: {
         path: { call_id: callId, run_id: runId, session_id: sessionId },
       },

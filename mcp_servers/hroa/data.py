@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 
-type Record = dict[str, object]
+Record = dict[str, object]
 
 COMPANY_NAME = "星辰智联科技有限公司"
 COMPANY_SHORT_NAME = "星辰智联"

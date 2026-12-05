@@ -272,8 +272,8 @@ def test_production_dockerfile_excludes_mock_mcp_servers_and_mounts_readonly() -
     override_path = PROJECT_ROOT / "docker" / "compose.test-mcp.override.yml"
     assert override_path.is_file()
     override_text = override_path.read_text(encoding="utf-8")
-    assert "backend-api:" in override_text
-    assert "backend-worker:" in override_text
+    assert "backend:" in override_text
+    assert "./mcp_servers:/app/mcp_servers:ro" in override_text
     assert "./mcp_servers:/app/mcp_servers:ro" in override_text
 
 

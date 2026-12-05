@@ -19,6 +19,7 @@ import {
 import { runStreamUrl } from "./api";
 import {
   isTerminalRunStatus,
+  type ReasoningRound,
   type RunEvent,
   type RunSnapshotPayload,
   type RunStatus,
@@ -37,9 +38,6 @@ import {
   parseSnapshotPayload,
 } from "./sseParsers";
 
-// 保持对外导出兼容，供单测与既有调用方继续从 useRunStream 导入快照解析器。
-export { parseSnapshotPayload } from "./sseParsers";
-
 export type RunStreamConnector = (
   url: string,
   options: ConnectEventStreamOptions,
@@ -56,6 +54,7 @@ interface UseRunStreamOptions {
   fetch?: SseFetch;
   onReconcile?: (context?: RunStreamReconcileContext) => void;
   onSnapshot?: (snapshot: RunSnapshotPayload) => void;
+  onReasoningChanged?: (runId: string) => void;
   runId: string | null;
   sessionId: string;
   status: RunStatus | null;
@@ -71,16 +70,20 @@ interface UseRunStreamResult {
   lastHeartbeatAtRef: RefObject<string | null>;
   settleTerminal: (runId: string, status: RunStatus) => void;
   state: RunStreamState;
+  reasoning: readonly ReasoningRound[];
   syncStatus: (runId: string, status: RunStatus) => void;
 }
 
 const SUPPORTED_RUN_STREAM_EVENTS = new Set([
   "snapshot",
   "text_delta",
+  "reasoning_delta",
   "run_event",
   "heartbeat",
   "stream_interrupted",
 ]);
+
+const EMPTY_REASONING: readonly ReasoningRound[] = [];
 
 type WireEventOutcome =
   | { kind: "snapshot_waiting" }
@@ -174,6 +177,7 @@ export function useRunStream({
   fetch: customFetch,
   onReconcile,
   onSnapshot,
+  onReasoningChanged,
   runId,
   sessionId,
   status,
@@ -183,6 +187,17 @@ export function useRunStream({
     runStreamReducer,
     INITIAL_RUN_STREAM_STATE,
   );
+  const [liveReasoning, setLiveReasoning] = useState<{
+    epoch: number;
+    rounds: ReasoningRound[];
+    runId: string;
+    sessionId: string;
+  } | null>(null);
+  const reasoningChangedRef = useRef(onReasoningChanged);
+  useEffect(() => {
+    reasoningChangedRef.current = onReasoningChanged;
+  }, [onReasoningChanged]);
+
   const [reconnectGeneration, setReconnectGeneration] = useState(0);
   const connectionRef = useRef<EventStreamConnection | null>(null);
   const reconcileRef = useRef(onReconcile);
@@ -377,8 +392,35 @@ export function useRunStream({
     let terminalEventSeen = false;
     let connection: EventStreamConnection | null = null;
 
+    let reasoningEpoch: number | null = null;
+    const pendingReasoning = new Map<number, string>();
+    let reasoningTimer: ReturnType<typeof setTimeout> | undefined;
+    const flushReasoning = () => {
+      clearTimeout(reasoningTimer);
+      reasoningTimer = undefined;
+      const epoch = reasoningEpoch;
+      if (epoch === null || pendingReasoning.size === 0) return;
+      const batch = Array.from(pendingReasoning);
+      pendingReasoning.clear();
+      setLiveReasoning((previous) => {
+        const rounds = new Map<number, string>();
+        if (previous?.runId === runId && previous.sessionId === sessionId && previous.epoch === epoch) {
+          for (const round of previous.rounds) rounds.set(round.round_no, round.text);
+        }
+        for (const [round, text] of batch) rounds.set(round, (rounds.get(round) ?? "") + text);
+        return {
+          epoch,
+          rounds: Array.from(rounds, ([round_no, text]) => ({ round_no, text })),
+          runId,
+          sessionId,
+        };
+      });
+    };
+
     const closeConnection = () => {
       acceptEvents = false;
+      clearTimeout(reasoningTimer);
+      pendingReasoning.clear();
       cancelScheduledTextFlush();
       connection?.close();
       if (connection && connectionRef.current === connection) {
@@ -396,6 +438,30 @@ export function useRunStream({
         dispatch({ type: "error" });
         return;
       }
+      const epoch = data.execution_epoch;
+      if (data.run_id === runId && typeof epoch === "number" && Number.isSafeInteger(epoch)
+          && (message.event === "snapshot" || message.event === "reasoning_delta")) {
+        if (reasoningEpoch !== null && epoch < reasoningEpoch) return;
+        if (epoch !== reasoningEpoch) {
+          pendingReasoning.clear();
+          reasoningEpoch = epoch;
+          setLiveReasoning((previous) =>
+            previous?.runId === runId && previous.sessionId === sessionId && previous.epoch !== epoch
+              ? null
+              : previous,
+          );
+        }
+        if (message.event === "reasoning_delta" && isRecord(data.payload)) {
+          const { round_no: round, text } = data.payload;
+          if (typeof round === "number" && Number.isSafeInteger(round) && round > 0
+              && typeof text === "string" && text) {
+            pendingReasoning.set(round, (pendingReasoning.get(round) ?? "") + text);
+            reasoningTimer ??= setTimeout(flushReasoning, 16);
+          }
+        }
+      }
+      if (message.event === "reasoning_delta") return;
+
       const outcome = dispatchWireEvent(message.event, data, dispatch, {
         enqueueTextDelta,
         flushPendingText,
@@ -406,6 +472,12 @@ export function useRunStream({
       });
       if (!outcome) {
         return;
+      }
+      if (outcome.kind === "snapshot_live" || outcome.kind === "snapshot_waiting"
+          || outcome.kind === "snapshot_terminal"
+          || (outcome.kind === "run_event" && outcome.eventRunId === runId
+            && outcome.eventType === "run_reasoning_round_saved")) {
+        reasoningChangedRef.current?.(runId);
       }
       if (outcome.kind === "snapshot_live") {
         snapshotReceived = true;
@@ -504,6 +576,7 @@ export function useRunStream({
     runId,
     shouldConnect,
     reconnectGeneration,
+    sessionId,
     streamConnector,
     streamUrl,
   ]);
@@ -512,6 +585,9 @@ export function useRunStream({
     closeTerminal,
     connection: connectionRef.current,
     lastHeartbeatAtRef,
+    reasoning: liveReasoning?.runId === runId && liveReasoning.sessionId === sessionId
+      ? liveReasoning.rounds
+      : EMPTY_REASONING,
     settleTerminal,
     state,
     syncStatus,

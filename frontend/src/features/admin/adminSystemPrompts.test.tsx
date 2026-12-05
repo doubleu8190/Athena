@@ -1475,7 +1475,11 @@ describe("管理员系统提示词页", () => {
     });
 
     act(() => {
-      window.dispatchEvent(new CustomEvent(ADMIN_FORBIDDEN_EVENT));
+      window.dispatchEvent(
+        new CustomEvent(ADMIN_FORBIDDEN_EVENT, {
+          detail: { path: "/admin/system-prompts" },
+        }),
+      );
     });
 
     expect(

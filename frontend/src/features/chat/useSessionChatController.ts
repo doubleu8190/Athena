@@ -74,6 +74,7 @@ const PROGRESS_ONLY_RUN_EVENT_TYPES: ReadonlySet<string> = new Set([
   "approval_resumed",
   "cancel_requested",
   "compression_started",
+  "run_reasoning_round_saved",
   "compression_completed",
   "compression_failed",
   "waiting_for_subagents",
@@ -254,8 +255,10 @@ export function useSessionChatController({
 
   const messagesQuery = useSessionMessages(sessionId);
   const {
+    data: messagesData,
     fetchNextPage: fetchNextMessagesPage,
     isFetchedAfterMount: messagesFetchedAfterMount,
+    isFetching: messagesFetching,
     isPending: messagesPending,
     refetch: refetchMessages,
   } = messagesQuery;
@@ -394,6 +397,7 @@ export function useSessionChatController({
               ...existing,
               assistant_message_id: snapshot.assistant_message_id,
               event_sequence: snapshot.event_sequence,
+              has_reasoning: snapshot.has_reasoning ?? existing.has_reasoning,
               pending_subagent_approvals:
                 snapshot.pending_subagent_approvals ?? [],
               pending_subagent_inputs: snapshot.pending_subagent_inputs ?? [],
@@ -548,7 +552,12 @@ export function useSessionChatController({
     ],
   );
 
+  const refreshReasoning = useCallback((runId: string) => {
+    void queryClient.invalidateQueries({ queryKey: chatKeys.reasoning(sessionId, runId) });
+  }, [queryClient, sessionId]);
+
   const stream = useRunStream({
+    onReasoningChanged: refreshReasoning,
     onReconcile: scheduleReconcile,
     onSnapshot: handleStreamSnapshot,
     runId: currentRunId,
@@ -848,6 +857,9 @@ export function useSessionChatController({
 
     const terminalKey = `${terminalRunId}:${terminalStatus}`;
     if (settledTerminalRunsRef.current.has(terminalKey)) {
+      setTerminalMessageFailure((prev) =>
+        prev?.runId === terminalRunId ? null : prev,
+      );
       return;
     }
 
@@ -866,9 +878,10 @@ export function useSessionChatController({
     };
 
     const cachedMessages = flattenCachedMessages(
-      queryClient.getQueryData<MessageInfiniteData>(
-        chatKeys.messages(sessionId),
-      ),
+      (messagesData as MessageInfiniteData | undefined) ??
+        queryClient.getQueryData<MessageInfiniteData>(
+          chatKeys.messages(sessionId),
+        ),
     );
     const hasExactTargetId = Boolean(
       terminalStatus === "completed"
@@ -877,7 +890,14 @@ export function useSessionChatController({
     );
     const wasObservedLive =
       observedActiveRunIdsRef.current.has(terminalRunId) || streamMatchesRun;
-    const cachedHasTarget = hasTerminalTargetMessage(cachedMessages, matcher);
+    const cachedHasTarget =
+      hasTerminalTargetMessage(cachedMessages, matcher) ||
+      (!wasObservedLive &&
+        !transientTextRef.current &&
+        Boolean(projectedAssistantMessageId) &&
+        cachedMessages.some(
+          (message) => message.id === projectedAssistantMessageId,
+        ));
 
     // 已明确知道权威消息 ID、当前消息缓存已命中且快照未出现不可解析消息时，直接收敛零额外请求。
     if (
@@ -897,7 +917,8 @@ export function useSessionChatController({
       !transientTextRef.current &&
       terminalMessageRetry === 0
     ) {
-      if (messagesPending) {
+      // 切换会话或后台刷新消息期间等待拉取完成，避免基于旧缓存误报 not_found
+      if (messagesPending || messagesFetching) {
         return;
       }
       if (cachedHasTarget) {
@@ -990,7 +1011,9 @@ export function useSessionChatController({
     closeStreamTerminal,
     currentRunId,
     invalidateRunQueries,
+    messagesData,
     messagesFetchedAfterMount,
+    messagesFetching,
     messagesPending,
     queryClient,
     run?.assistant_message_id,
@@ -1005,6 +1028,11 @@ export function useSessionChatController({
     streamReportMessageId,
     terminalMessageRetry,
   ]);
+
+  // 切换会话时清空上一个会话残留的终态消息失败提示
+  useEffect(() => {
+    setTerminalMessageFailure(null);
+  }, [sessionId]);
 
   const messages = useMemo(
     () =>
@@ -1084,6 +1112,7 @@ export function useSessionChatController({
     streamNotice,
     subagentTasks,
     terminalMessageFailure,
+    liveReasoning: stream.reasoning,
     transientText,
     transientUnfinished,
   };

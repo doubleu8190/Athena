@@ -55,8 +55,6 @@ export interface MarkdownSplitEditorProps {
   rows?: number;
   /** 编辑/预览主体容器的固定高度类，确保分栏双侧等高与各自内部滚动。 */
   heightClassName?: string;
-  /** 保留向下兼容的最小高度类，作用于主体容器以防止高度过小导致内容塌陷。 */
-  minHeightClassName?: string;
   /** 提供时在工具栏右侧渲染「导入 .md」按钮，校验 .md 后缀后回调上层处理。 */
   onImportMarkdownFile?: (file: File) => void;
   importingMarkdown?: boolean;
@@ -229,7 +227,6 @@ export function MarkdownSplitEditor({
   importingMarkdown = false,
   label,
   maxLength,
-  minHeightClassName,
   onChange,
   onImportMarkdownFile,
   placeholder,
@@ -515,7 +512,6 @@ export function MarkdownSplitEditor({
           className={cn(
             "grid min-h-0 min-w-0",
             heightClassName,
-            minHeightClassName,
             effectiveMode === "split"
               ? "grid-cols-1 divide-y divide-border-subtle lg:grid-cols-2 lg:divide-x lg:divide-y-0"
               : "grid-cols-1",

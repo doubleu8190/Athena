@@ -18,6 +18,7 @@ import { ChatHeader } from "./ChatHeader";
 import { ChatMessageList } from "./ChatMessageList";
 import { ExecutionProgressAccordion } from "./ExecutionProgressAccordion";
 import { FailedRunCard, RetryRunAlertDialog } from "./FailedRunCard";
+import { useRunToolCalls } from "./hooks";
 import { messageText, type PendingSubagentInput } from "./model";
 import {
   SessionComposer,
@@ -154,6 +155,7 @@ function SessionWorkbench({ session, sessionId }: SessionWorkbenchProps) {
     knowledgeBaseIds,
     latestRunsIsError,
     liveAnnouncement,
+    liveReasoning,
     messages,
     messagesQuery,
     modelProfileId,
@@ -228,6 +230,25 @@ function SessionWorkbench({ session, sessionId }: SessionWorkbenchProps) {
     }
   }, [isLatestRun, openRetryDialog, status, triggerMessageText]);
 
+  const [reasoningOpen, setReasoningOpen] = useState<{ runId: string; open: boolean }>();
+  const reasoningDisclosure = useMemo(() => currentRunId ? {
+    open: reasoningOpen?.runId === currentRunId ? reasoningOpen.open : undefined,
+    setOpen: (open: boolean) => setReasoningOpen({ runId: currentRunId, open }),
+  } : undefined, [currentRunId, reasoningOpen]);
+
+  const currentRunToolCallsQuery = useRunToolCalls(
+    sessionId,
+    currentRunId,
+    Boolean(currentRunId),
+  );
+  const currentRunHasSteps = useMemo(
+    () =>
+      (currentRunToolCallsQuery.data?.pages.some((page) => page.items.length > 0) ??
+        false) ||
+      subagentTasks.length > 0,
+    [currentRunToolCallsQuery.data?.pages, subagentTasks.length],
+  );
+
   const progressSlot = useMemo(() => {
     // 零 Run 空会话必须返回 null，确保 ChatMessageList 正常渲染「开始这段对话」空态。
     if (!run || !status) {
@@ -235,6 +256,10 @@ function SessionWorkbench({ session, sessionId }: SessionWorkbenchProps) {
     }
     return (
       <ExecutionProgressAccordion
+        disclosure={reasoningDisclosure}
+        hasAnswerText={Boolean(transientText)}
+        hasReasoning={run.has_reasoning}
+        liveReasoningRounds={liveReasoning}
         onPreviewFile={handlePreviewFile}
         run={run}
         sessionId={sessionId}
@@ -242,7 +267,16 @@ function SessionWorkbench({ session, sessionId }: SessionWorkbenchProps) {
         subagentTasks={subagentTasks}
       />
     );
-  }, [handlePreviewFile, run, sessionId, status, subagentTasks]);
+  }, [
+    handlePreviewFile,
+    liveReasoning,
+    reasoningDisclosure,
+    run,
+    sessionId,
+    status,
+    subagentTasks,
+    transientText,
+  ]);
 
   const topAlertSlot = useMemo(() => {
     const hasTopAlerts =
@@ -468,6 +502,7 @@ function SessionWorkbench({ session, sessionId }: SessionWorkbenchProps) {
       <ChatMessageList
         autoScrollRequest={autoScrollRequest}
         beforeLatestAssistantSlot={progressSlot}
+        currentReasoningDisclosure={reasoningDisclosure}
         currentRunId={currentRunId}
         currentRunModelLabel={currentRunModelLabel}
         currentRunStatus={status}
@@ -490,6 +525,7 @@ function SessionWorkbench({ session, sessionId }: SessionWorkbenchProps) {
         }
         sessionFilesById={sessionFilesById}
         sessionId={sessionId}
+        suppressReasoningRunId={currentRunHasSteps ? currentRunId : null}
         topAlertSlot={topAlertSlot}
         transientText={transientText}
         transientUnfinished={transientUnfinished}

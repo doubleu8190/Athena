@@ -263,25 +263,33 @@ export function KnowledgeSearchDialog({
         </InlineAlert>
       ) : null}
 
-      {search.isSuccess ? (
+      {search.isSuccess ? (() => {
+        // 兼容后端返回 degraded 或 schema 中的 degraded_reasons，避免字段缺失导致崩溃
+        const hits = search.data.hits ?? [];
+        const channels = search.data.channels ?? [];
+        const degradedReasons =
+          search.data.degraded_reasons ??
+          (search.data as { degraded?: string[] }).degraded ??
+          [];
+        return (
         <section
           aria-label="检索结果"
           className="mt-[18px] flex flex-col gap-2.5 border-t border-border-subtle pt-4"
         >
           <div className="flex items-center justify-between gap-4">
             <strong className="text-xs text-text-primary">
-              {search.data.hits.length} 个命中片段
+              {hits.length} 个命中片段
             </strong>
             <span className="text-xs text-text-tertiary">
-              {formatChannels(search.data.channels)}
+              {formatChannels(channels)}
             </span>
           </div>
-          {search.data.degraded_reasons.length > 0 ? (
+          {degradedReasons.length > 0 ? (
             <p className={NOTICE_WARNING_CLASS} role="status">
-              检索已降级：{formatDegradedReasons(search.data.degraded_reasons)}
+              检索已降级：{formatDegradedReasons(degradedReasons)}
             </p>
           ) : null}
-          {search.data.hits.length === 0 ? (
+          {hits.length === 0 ? (
             <EmptyState
               compact
               description="后端没有返回命中片段，可调整检索内容后重试。"
@@ -290,7 +298,7 @@ export function KnowledgeSearchDialog({
             />
           ) : (
             <div className="flex flex-col gap-[9px]">
-              {search.data.hits.map((hit) => (
+              {hits.map((hit) => (
                 <article
                   className="rounded-[10px] border border-border-default bg-canvas p-3"
                   key={hit.chunk_id}
@@ -314,7 +322,8 @@ export function KnowledgeSearchDialog({
             </div>
           )}
         </section>
-      ) : null}
+        );
+      })() : null}
 
       {selectedChunkId ? (
         <ChunkDetailDialog

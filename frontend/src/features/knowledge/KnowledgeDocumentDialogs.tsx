@@ -415,7 +415,6 @@ export function KnowledgeIngestDialog({
               importingMarkdown={importingMarkdown}
               label="文本内容"
               maxLength={KNOWLEDGE_TEXT_MAX_LENGTH}
-              minHeightClassName="min-h-[240px]"
               onChange={(nextValue) => {
                 setText(nextValue);
                 setTextError(null);

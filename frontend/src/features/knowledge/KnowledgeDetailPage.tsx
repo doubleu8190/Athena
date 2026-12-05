@@ -94,6 +94,14 @@ function DocumentRow({
     latest?.state === "failed" &&
     document.pending_version_id === null;
   const activeVersionAvailable = document.active_version_id !== null;
+  // 当 latest_version 缺失时，根据 pending_version_id / active_version_id 推导合理状态，避免误显“状态未知”
+  const effectiveState =
+    latest?.state ??
+    (document.pending_version_id !== null
+      ? "queued"
+      : activeVersionAvailable
+        ? "ready"
+        : null);
 
   return (
     <article
@@ -128,7 +136,7 @@ function DocumentRow({
         className="col-span-full flex min-w-0 flex-col items-start gap-1 text-xs leading-[1.55] text-text-tertiary min-[701px]:col-span-1"
         aria-live="polite"
       >
-        <KnowledgeStateBadge state={latest?.state ?? null} />
+        <KnowledgeStateBadge state={effectiveState} />
         {latest?.state === "ready" ? (
           <span>
             {latest.chunk_count} 个检索片段

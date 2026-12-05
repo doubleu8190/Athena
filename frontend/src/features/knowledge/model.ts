@@ -257,6 +257,8 @@ export function documentStateLabel(
       return "已就绪";
     case "failed":
       return "处理失败";
+    case null:
+      return "暂无版本";
     default:
       return "状态未知";
   }

@@ -13,63 +13,63 @@ import (
 
 	accrepository "athena-golang/src/access/repository"
 	accservice "athena-golang/src/access/service"
-	authctl "athena-golang/src/auth/controller"
+	authctl "athena-golang/src/auth/api"
 	authrepository "athena-golang/src/auth/repository"
 	authservice "athena-golang/src/auth/service"
 	"athena-golang/src/cli"
 	"athena-golang/src/config"
-	filectl "athena-golang/src/file/controller"
+	filectl "athena-golang/src/file/api"
 	filerepository "athena-golang/src/file/repository"
 	fileservice "athena-golang/src/file/service"
 	kbclient "athena-golang/src/knowledge/client"
-	kbctl "athena-golang/src/knowledge/controller"
+	kbctl "athena-golang/src/knowledge/api"
 	kbrepository "athena-golang/src/knowledge/repository"
 	kbpipe "athena-golang/src/knowledge/pipeline"
 	kbservice "athena-golang/src/knowledge/service"
 	kbworker "athena-golang/src/knowledge/worker"
 	llmclient "athena-golang/src/llm/client"
-	llmctl "athena-golang/src/llm/controller"
+	llmctl "athena-golang/src/llm/api"
 	llmrepository "athena-golang/src/llm/repository"
 	llmservice "athena-golang/src/llm/service"
 	mcpclient "athena-golang/src/mcp/client"
-	mcpctl "athena-golang/src/mcp/controller"
+	mcpctl "athena-golang/src/mcp/api"
 	mcprepository "athena-golang/src/mcp/repository"
 	mcpservice "athena-golang/src/mcp/service"
-	msgctl "athena-golang/src/message/controller"
+	msgctl "athena-golang/src/message/api"
 	msgrepository "athena-golang/src/message/repository"
 	msgservice "athena-golang/src/message/service"
 	orgclient "athena-golang/src/org/client"
-	orgctl "athena-golang/src/org/controller"
+	orgctl "athena-golang/src/org/api"
 	orgrepository "athena-golang/src/org/repository"
 	orgservice "athena-golang/src/org/service"
-	prefctl "athena-golang/src/preference/controller"
+	prefctl "athena-golang/src/preference/api"
 	prefrepository "athena-golang/src/preference/repository"
 	prefservice "athena-golang/src/preference/service"
-	projctl "athena-golang/src/project/controller"
+	projctl "athena-golang/src/project/api"
 	projrepository "athena-golang/src/project/repository"
 	projservice "athena-golang/src/project/service"
-	runctl "athena-golang/src/run/controller"
+	runctl "athena-golang/src/run/api"
 	runrepository "athena-golang/src/run/repository"
 	runservice "athena-golang/src/run/service"
 	runworker "athena-golang/src/run/worker"
 	"athena-golang/src/sandbox"
 	"athena-golang/src/security/crypto"
 	"athena-golang/src/security/filter"
-	sessctl "athena-golang/src/session/controller"
+	sessctl "athena-golang/src/session/api"
 	sessrepository "athena-golang/src/session/repository"
 	sessservice "athena-golang/src/session/service"
-	skillctl "athena-golang/src/skill/controller"
+	skillctl "athena-golang/src/skill/api"
 	skillrepository "athena-golang/src/skill/repository"
 	skillrt "athena-golang/src/skill/runtime"
 	skillservice "athena-golang/src/skill/service"
 	"athena-golang/src/storage"
-	subctl "athena-golang/src/subagent/controller"
+	subctl "athena-golang/src/subagent/api"
 	subrepository "athena-golang/src/subagent/repository"
 	subservice "athena-golang/src/subagent/service"
-	spctl "athena-golang/src/systemprompt/controller"
+	spctl "athena-golang/src/systemprompt/api"
 	sprepository "athena-golang/src/systemprompt/repository"
 	spservice "athena-golang/src/systemprompt/service"
-	toolctl "athena-golang/src/tool/controller"
+	toolctl "athena-golang/src/tool/api"
 	toolrt "athena-golang/src/tool/runtime"
 	toolservice "athena-golang/src/tool/service"
 	"athena-golang/src/web"
@@ -411,23 +411,23 @@ func buildRouter(dbBundle *config.DBBundle, redisClient *redis.Client, props *co
 	r.Use(filter.AuthPrecheckMiddleware(authSvc, props))
 	r.Use(filter.UploadAdmissionMiddleware())
 
-	web.NewHealthController().RegisterRoutes(r)
-	authctl.NewAuthController(authSvc, orgSvc, props).RegisterRoutes(r)
-	orgctl.NewOrgController(orgSvc).RegisterRoutes(r)
-	spctl.NewSystemPromptController(spSvc).RegisterRoutes(r)
-	prefctl.NewPreferenceController(prefSvc).RegisterRoutes(r)
-	llmctl.NewLlmController(llmSvc).RegisterRoutes(r)
-	projctl.NewProjectController(projSvc).RegisterRoutes(r)
-	sessctl.NewSessionController(sessSvc).RegisterRoutes(r)
-	msgctl.NewMessageController(msgSvc).RegisterRoutes(r)
-	filectl.NewSessionFileController(fileSvc).RegisterRoutes(r)
-	mcpctl.NewMcpController(mcpSvc).RegisterRoutes(r)
-	subctl.NewSubagentController(subSvc).RegisterRoutes(r)
-	skillctl.NewSkillController(skillSvc, personalSkillSvc).RegisterRoutes(r)
-	kbctl.NewKnowledgeController(kbSvc, kbDocSvc, kbSearchSvc).RegisterRoutes(r)
-	kbctl.NewProjectKnowledgeController(kbSvc).RegisterRoutes(r)
-	toolctl.NewToolController(toolGovSvc).RegisterRoutes(r)
-	runctl.NewRunController(runSvc, runStreamSvc, reasoningSvc).RegisterRoutes(r)
+	web.NewHealthAPI().RegisterRoutes(r)
+	authctl.NewAuthAPI(authSvc, orgSvc, props).RegisterRoutes(r)
+	orgctl.NewOrgAPI(orgSvc).RegisterRoutes(r)
+	spctl.NewSystemPromptAPI(spSvc).RegisterRoutes(r)
+	prefctl.NewPreferenceAPI(prefSvc).RegisterRoutes(r)
+	llmctl.NewLlmAPI(llmSvc).RegisterRoutes(r)
+	projctl.NewProjectAPI(projSvc).RegisterRoutes(r)
+	sessctl.NewSessionAPI(sessSvc).RegisterRoutes(r)
+	msgctl.NewMessageAPI(msgSvc).RegisterRoutes(r)
+	filectl.NewSessionFileAPI(fileSvc).RegisterRoutes(r)
+	mcpctl.NewMcpAPI(mcpSvc).RegisterRoutes(r)
+	subctl.NewSubagentAPI(subSvc).RegisterRoutes(r)
+	skillctl.NewSkillAPI(skillSvc, personalSkillSvc).RegisterRoutes(r)
+	kbctl.NewKnowledgeAPI(kbSvc, kbDocSvc, kbSearchSvc).RegisterRoutes(r)
+	kbctl.NewProjectKnowledgeAPI(kbSvc).RegisterRoutes(r)
+	toolctl.NewToolAPI(toolGovSvc).RegisterRoutes(r)
+	runctl.NewRunAPI(runSvc, runStreamSvc, reasoningSvc).RegisterRoutes(r)
 
 	return r
 }

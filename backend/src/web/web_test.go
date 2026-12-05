@@ -124,7 +124,7 @@ func TestWriteErrorAndHelpers(t *testing.T) {
 func TestRecoveryMiddlewareAndHealth(t *testing.T) {
 	r := gin.New()
 	r.Use(RecoveryMiddleware())
-	NewHealthController().RegisterRoutes(r)
+	NewHealthAPI().RegisterRoutes(r)
 	r.GET("/panic-err", func(c *gin.Context) { panic(ErrForbidden("no_access")) })
 	r.GET("/panic-str", func(c *gin.Context) { panic("boom") })
 

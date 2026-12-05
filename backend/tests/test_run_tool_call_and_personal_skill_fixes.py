@@ -37,14 +37,14 @@ async def test_run_tool_call_records_call_message_id_and_valid_status() -> None:
     async def _update_call(entity: RunToolCallEntity) -> None:
         updated_calls.append(entity)
 
-    tool_call_mapper = MagicMock()
-    tool_call_mapper.insert = AsyncMock(side_effect=_insert_call)
-    tool_call_mapper.select_by_id = AsyncMock(side_effect=_select_by_id)
-    tool_call_mapper.update_entity = AsyncMock(side_effect=_update_call)
+    tool_call_repository = MagicMock()
+    tool_call_repository.insert = AsyncMock(side_effect=_insert_call)
+    tool_call_repository.select_by_id = AsyncMock(side_effect=_select_by_id)
+    tool_call_repository.update_entity = AsyncMock(side_effect=_update_call)
 
-    run_mapper = MagicMock()
-    run_mapper.update_entity = AsyncMock()
-    run_mapper.select_by_id = AsyncMock(return_value=None)
+    run_repository = MagicMock()
+    run_repository.update_entity = AsyncMock()
+    run_repository.select_by_id = AsyncMock(return_value=None)
 
     event_publisher = MagicMock()
     event_publisher.publish_persisted = AsyncMock()
@@ -63,17 +63,17 @@ async def test_run_tool_call_records_call_message_id_and_valid_status() -> None:
     )
 
     executor = RunExecutor(
-        run_mapper=run_mapper,
-        session_mapper=MagicMock(),
-        conversation_message_mapper=MagicMock(),
+        run_repository=run_repository,
+        session_repository=MagicMock(),
+        conversation_message_repository=MagicMock(),
         context_assembler=MagicMock(),
         streaming_client=MagicMock(),
         model_profile_service=MagicMock(),
-        profile_mapper=MagicMock(),
-        default_profile_mapper=MagicMock(),
+        profile_repository=MagicMock(),
+        default_profile_repository=MagicMock(),
         reasoning_service=MagicMock(),
         event_publisher=event_publisher,
-        tool_call_mapper=tool_call_mapper,
+        tool_call_repository=tool_call_repository,
         execution_message_writer=execution_message_writer,
         projection_helper=MagicMock(
             build_tool_card_projection=MagicMock(
@@ -143,9 +143,7 @@ async def test_personal_skill_chinese_name_and_disabled_listing() -> None:
     skills_store: dict[str, SkillEntity] = {}
     versions_store: dict[str, list[SkillVersionEntity]] = {}
 
-    async def _insert_with_initial_version(
-        skill: SkillEntity, version: SkillVersionEntity
-    ) -> None:
+    async def _insert_with_initial_version(skill: SkillEntity, version: SkillVersionEntity) -> None:
         skills_store[skill.id] = skill
         versions_store.setdefault(skill.id, []).append(version)
 
@@ -164,21 +162,23 @@ async def test_personal_skill_chinese_name_and_disabled_listing() -> None:
     async def _list_versions(skill_id: str) -> list[SkillVersionEntity]:
         return list(versions_store.get(skill_id, []))
 
-    skill_mapper = MagicMock()
-    skill_mapper.insert_with_initial_version = AsyncMock(side_effect=_insert_with_initial_version)
-    skill_mapper.select_by_id = AsyncMock(side_effect=_select_by_id)
-    skill_mapper.list_active = AsyncMock(side_effect=_list_active)
-    skill_mapper.update_entity = AsyncMock(side_effect=_update_entity)
+    skill_repository = MagicMock()
+    skill_repository.insert_with_initial_version = AsyncMock(
+        side_effect=_insert_with_initial_version
+    )
+    skill_repository.select_by_id = AsyncMock(side_effect=_select_by_id)
+    skill_repository.list_active = AsyncMock(side_effect=_list_active)
+    skill_repository.update_entity = AsyncMock(side_effect=_update_entity)
 
-    version_mapper = MagicMock()
-    version_mapper.list_by_skill = AsyncMock(side_effect=_list_versions)
+    version_repository = MagicMock()
+    version_repository.list_by_skill = AsyncMock(side_effect=_list_versions)
 
     access_policy = MagicMock()
     access_policy.can_read = AsyncMock(return_value=True)
 
     skill_service = SkillService(
-        skill_mapper=skill_mapper,
-        version_mapper=version_mapper,
+        skill_repository=skill_repository,
+        version_repository=version_repository,
         access_policy=access_policy,
     )
     personal_service = PersonalSkillService(skill_service)

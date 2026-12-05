@@ -7,19 +7,19 @@ from pathlib import PurePath
 
 from config.time_config import TimeConfig
 from knowledge.pipeline.document_parser_service import DocumentParserService
-from session.mapper.session_mapper import SessionMapper
+from session.repository.session_repository import SessionRepository
 from storage.object_storage_service import ObjectStorageService
 from web.domain_exception import DomainException
 
 from common.hashes import Hashes
 from common.ids import Ids
 from file.entity.session_file_entity import SessionFileEntity
-from file.mapper.session_file_mapper import SessionFileMapper
 from file.model.file_models import (
     SessionFileContentResponse,
     SessionFileListResponse,
     SessionFileResponse,
 )
+from file.repository.session_file_repository import SessionFileRepository
 
 _EXTRACTABLE_EXTS = frozenset(
     {".txt", ".md", ".markdown", ".csv", ".tsv", ".json", ".xml", ".html", ".htm", ".pdf", ".docx", ".xlsx", ".pptx"}
@@ -31,14 +31,14 @@ class SessionFileService:
 
     def __init__(
         self,
-        file_mapper: SessionFileMapper,
-        session_mapper: SessionMapper,
+        file_repository: SessionFileRepository,
+        session_repository: SessionRepository,
         storage: ObjectStorageService,
         *,
         document_parser: DocumentParserService | None = None,
     ) -> None:
-        self._file_mapper = file_mapper
-        self._session_mapper = session_mapper
+        self._file_repository = file_repository
+        self._session_repository = session_repository
         self._storage = storage
         self._document_parser = document_parser or DocumentParserService()
 
@@ -53,7 +53,7 @@ class SessionFileService:
         label: str | None = None,
         idempotency_key: str | None = None,
     ) -> SessionFileResponse:
-        if await self._session_mapper.select_visible(owner_id, session_id) is None:
+        if await self._session_repository.select_visible(owner_id, session_id) is None:
             raise DomainException(404, "session_not_found")
         if not content or len(content) > self.MAX_FILE_BYTES:
             raise DomainException(422, "file_size_invalid")
@@ -64,10 +64,10 @@ class SessionFileService:
         sha256 = Hashes.sha256_hex(content)
         norm_idem = idempotency_key.strip() if idempotency_key and idempotency_key.strip() else None
         fingerprint = Hashes.sha256_hex(
-            f"{safe_name}|{resolved_mime}|{len(content)}|{sha256}".encode("utf-8")
+            f"{safe_name}|{resolved_mime}|{len(content)}|{sha256}".encode()
         )
-        if norm_idem is not None and hasattr(self._file_mapper, "select_by_idempotency_key"):
-            existing = await self._file_mapper.select_by_idempotency_key(
+        if norm_idem is not None and hasattr(self._file_repository, "select_by_idempotency_key"):
+            existing = await self._file_repository.select_by_idempotency_key(
                 session_id, owner_id, norm_idem
             )
             if existing is not None:
@@ -107,7 +107,7 @@ class SessionFileService:
             entity.idempotency_key = norm_idem
         if hasattr(entity, "request_fingerprint"):
             entity.request_fingerprint = fingerprint
-        await self._file_mapper.insert(entity)
+        await self._file_repository.insert(entity)
         return self._to_response(entity)
 
     async def _extract_text_if_supported(
@@ -164,7 +164,7 @@ class SessionFileService:
             output_index=output_index,
             created_at=TimeConfig.utc_now(),
         )
-        await self._file_mapper.insert(entity)
+        await self._file_repository.insert(entity)
         return self._to_response(entity)
 
     async def list_files(
@@ -175,9 +175,9 @@ class SessionFileService:
         after_file_id: str | None = None,
         limit: int = 50,
     ) -> SessionFileListResponse:
-        if await self._session_mapper.select_visible(owner_id, session_id) is None:
+        if await self._session_repository.select_visible(owner_id, session_id) is None:
             raise DomainException(404, "session_not_found")
-        rows = await self._file_mapper.list_visible(
+        rows = await self._file_repository.list_visible(
             session_id, owner_id, after_file_id=after_file_id, limit=limit + 1
         )
         has_more = len(rows) > limit
@@ -189,7 +189,7 @@ class SessionFileService:
 
     async def get_file(self, session_id: str, owner_id: str, file_id: str) -> SessionFileResponse:
         """查询单个会话文件元数据（校验会话与文件归属）。"""
-        entity = await self._file_mapper.get_visible(session_id, owner_id, file_id)
+        entity = await self._file_repository.get_visible(session_id, owner_id, file_id)
         if entity is None:
             raise DomainException(404, "session_file_not_found")
         return self._to_response(entity)
@@ -197,7 +197,7 @@ class SessionFileService:
     async def download_file(
         self, session_id: str, owner_id: str, file_id: str
     ) -> tuple[SessionFileEntity, bytes]:
-        entity = await self._file_mapper.get_visible(session_id, owner_id, file_id)
+        entity = await self._file_repository.get_visible(session_id, owner_id, file_id)
         if entity is None:
             raise DomainException(404, "session_file_not_found")
         content = await self._storage.get_bytes(entity.object_key)
@@ -219,7 +219,7 @@ class SessionFileService:
         limit_bytes: int = 65536,
     ) -> SessionFileContentResponse:
         """按字节偏移分片读取文件文本内容（优先读取已提取的 extracted_text_key）。"""
-        entity = await self._file_mapper.get_visible(session_id, owner_id, file_id)
+        entity = await self._file_repository.get_visible(session_id, owner_id, file_id)
         if entity is None:
             raise DomainException(404, "session_file_not_found")
         extracted_key = getattr(entity, "extracted_text_key", None)
@@ -245,7 +245,7 @@ class SessionFileService:
         )
 
     async def delete_file(self, session_id: str, owner_id: str, file_id: str) -> None:
-        deleted = await self._file_mapper.soft_delete(
+        deleted = await self._file_repository.soft_delete(
             session_id, owner_id, file_id, TimeConfig.utc_now()
         )
         if not deleted:

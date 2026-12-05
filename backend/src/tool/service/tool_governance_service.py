@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from config.time_config import TimeConfig
 from mcp.entity.mcp_tool_entity import McpToolEntity
-from mcp.mapper.mcp_tool_mapper import McpToolMapper
+from mcp.repository.mcp_tool_repository import McpToolRepository
 from mcp.service.mcp_service import McpService
 from sandbox.sandbox_models import SandboxModels
 from sandbox.sandbox_tool_executor import SandboxToolExecutor
@@ -32,12 +32,12 @@ class ToolGovernanceService:
         mcp_service: McpService,
         identity_binder: McpIdentityArgumentBinder,
         sandbox_tool_executor: SandboxToolExecutor | None = None,
-        tool_mapper: McpToolMapper | None = None,
+        tool_repository: McpToolRepository | None = None,
     ) -> None:
         self._mcp_service = mcp_service
         self._identity_binder = identity_binder
         self._sandbox_tool_executor = sandbox_tool_executor
-        self._tool_mapper = tool_mapper
+        self._tool_repository = tool_repository
 
     async def list_visible_tools(
         self, ctx: AuthContext, *, page: int = 1, page_size: int = 200
@@ -85,8 +85,8 @@ class ToolGovernanceService:
         """管理员：分页列出全部内置与 MCP 工具治理信息。"""
         self._require_admin(ctx)
         items = [self._builtin_to_admin(t) for t in self._builtin_public_tools()]
-        if self._tool_mapper is not None:
-            mcp_tools = await self._tool_mapper.list_all()
+        if self._tool_repository is not None:
+            mcp_tools = await self._tool_repository.list_all()
             items.extend(self._mcp_to_admin(t) for t in mcp_tools)
         else:
             servers = await self._mcp_service.list_servers(ctx, page=1, page_size=1000)
@@ -122,9 +122,9 @@ class ToolGovernanceService:
         for builtin in self._builtin_public_tools():
             if builtin.tool_id == tool_id:
                 return self._builtin_to_admin(builtin)
-        if self._tool_mapper is None:
+        if self._tool_repository is None:
             raise DomainException(404, "tool_not_found")
-        entity = await self._tool_mapper.select_by_id(tool_id)
+        entity = await self._tool_repository.select_by_id(tool_id)
         if entity is None:
             raise DomainException(404, "tool_not_found")
         return self._mcp_to_admin(entity)
@@ -138,9 +138,9 @@ class ToolGovernanceService:
             raise DomainException(422, "mcp_request_invalid")
         if any(b.tool_id == tool_id for b in self._builtin_public_tools()):
             raise DomainException(409, "builtin_tool_readonly")
-        if self._tool_mapper is None:
+        if self._tool_repository is None:
             raise DomainException(404, "tool_not_found")
-        entity = await self._tool_mapper.select_by_id(tool_id)
+        entity = await self._tool_repository.select_by_id(tool_id)
         if entity is None:
             raise DomainException(404, "tool_not_found")
 
@@ -156,7 +156,7 @@ class ToolGovernanceService:
         if "result_labels" in fields and req.result_labels is not None:
             entity.result_labels_json = dict(req.result_labels)
         entity.updated_at = TimeConfig.utc_now()
-        await self._tool_mapper.update_entity(entity)
+        await self._tool_repository.update_entity(entity)
         return self._mcp_to_admin(entity)
 
     async def batch_update_tool_approval(
@@ -164,10 +164,10 @@ class ToolGovernanceService:
     ) -> AdminToolBatchApprovalResponse:
         """管理员：单事务原子批量更新 MCP 工具审批开关，任一工具不存在则整批回滚。"""
         self._require_admin(ctx)
-        if self._tool_mapper is None:
+        if self._tool_repository is None:
             raise DomainException(404, "tool_not_found")
         deduped_ids = list(dict.fromkeys(req.tool_ids))
-        updated = await self._tool_mapper.batch_update_approval(
+        updated = await self._tool_repository.batch_update_approval(
             deduped_ids, req.requires_approval, TimeConfig.utc_now()
         )
         if len(updated) != len(deduped_ids):

@@ -10,14 +10,14 @@ from web.domain_exception import DomainException
 from common.ids import Ids
 from systemprompt.entity.system_prompt_setting_entity import SystemPromptSettingEntity
 from systemprompt.entity.system_prompt_version_entity import SystemPromptVersionEntity
-from systemprompt.mapper.system_prompt_setting_mapper import SystemPromptSettingMapper
-from systemprompt.mapper.system_prompt_version_mapper import SystemPromptVersionMapper
 from systemprompt.model.system_prompt_models import (
     RestoreSystemPromptRequest,
     SaveSystemPromptRequest,
     SystemPromptVersionListResponse,
     SystemPromptVersionResponse,
 )
+from systemprompt.repository.system_prompt_setting_repository import SystemPromptSettingRepository
+from systemprompt.repository.system_prompt_version_repository import SystemPromptVersionRepository
 
 DEFAULT_MAIN_SYSTEM_PROMPT = "你是 Athena 企业级智能助手，请准确、简洁、安全地协助用户完成任务。"
 DEFAULT_COMPRESSION_SYSTEM_PROMPT = (
@@ -30,11 +30,11 @@ class SystemPromptService:
 
     def __init__(
         self,
-        setting_mapper: SystemPromptSettingMapper,
-        version_mapper: SystemPromptVersionMapper,
+        setting_repository: SystemPromptSettingRepository,
+        version_repository: SystemPromptVersionRepository,
     ) -> None:
-        self._setting_mapper = setting_mapper
-        self._version_mapper = version_mapper
+        self._setting_repository = setting_repository
+        self._version_repository = version_repository
 
     @classmethod
     def _default_content_for_kind(cls, kind: str) -> str:
@@ -44,9 +44,9 @@ class SystemPromptService:
 
     async def _ensure_initialized(self, kind: str) -> SystemPromptVersionEntity:
         """首次访问空库时自动初始化默认基线版本，避免管理端系统提示词页返回 404。"""
-        setting = await self._setting_mapper.select_by_kind(kind)
+        setting = await self._setting_repository.select_by_kind(kind)
         if setting is not None:
-            ver = await self._version_mapper.select_by_id(setting.current_version_id)
+            ver = await self._version_repository.select_by_id(setting.current_version_id)
             if ver is not None:
                 return ver
         now = TimeConfig.utc_now()
@@ -59,17 +59,17 @@ class SystemPromptService:
             created_by=None,
             created_at=now,
         )
-        await self._version_mapper.insert(entity)
-        await self._setting_mapper.upsert(
+        await self._version_repository.insert(entity)
+        await self._setting_repository.upsert(
             SystemPromptSettingEntity(kind=kind, current_version_id=entity.id, updated_at=now)
         )
         return entity
 
     async def resolve_active_content(self, kind: str) -> str:
-        setting = await self._setting_mapper.select_by_kind(kind)
+        setting = await self._setting_repository.select_by_kind(kind)
         if setting is None:
             return self._default_content_for_kind(kind) if kind in {"main", "compression"} else ""
-        ver = await self._version_mapper.select_by_id(setting.current_version_id)
+        ver = await self._version_repository.select_by_id(setting.current_version_id)
         return ver.content if ver is not None else self._default_content_for_kind(kind)
 
     async def resolve_active_version_id(self, kind: str) -> str:
@@ -89,7 +89,7 @@ class SystemPromptService:
         self._require_super_admin(ctx)
         self._validate_kind(kind)
         await self._ensure_initialized(kind)
-        rows = await self._version_mapper.list_by_kind(kind)
+        rows = await self._version_repository.list_by_kind(kind)
         bounded_size = max(1, min(100, page_size))
         start = max(0, (page - 1) * bounded_size)
         sliced = rows[start : start + bounded_size]
@@ -105,7 +105,7 @@ class SystemPromptService:
     ) -> SystemPromptVersionResponse:
         self._require_super_admin(ctx)
         self._validate_kind(kind)
-        ver = await self._version_mapper.select_by_id(version_id)
+        ver = await self._version_repository.select_by_id(version_id)
         if ver is None or ver.kind != kind:
             raise DomainException(404, "system_prompt_version_not_found")
         return self._to_response(ver)
@@ -116,12 +116,12 @@ class SystemPromptService:
         self._require_super_admin(ctx)
         self._validate_kind(kind)
         if req.expected_current_version_id is not None:
-            setting = await self._setting_mapper.select_by_kind(kind)
+            setting = await self._setting_repository.select_by_kind(kind)
             current_id = setting.current_version_id if setting is not None else None
             if current_id != req.expected_current_version_id:
                 raise DomainException(409, "system_prompt_version_conflict")
         now = TimeConfig.utc_now()
-        next_ver = await self._version_mapper.next_version(kind)
+        next_ver = await self._version_repository.next_version(kind)
         entity = SystemPromptVersionEntity(
             id=Ids.new_id("spv"),
             kind=kind,
@@ -132,8 +132,8 @@ class SystemPromptService:
             created_by=ctx.user.id,
             created_at=now,
         )
-        await self._version_mapper.insert(entity)
-        await self._setting_mapper.upsert(
+        await self._version_repository.insert(entity)
+        await self._setting_repository.upsert(
             SystemPromptSettingEntity(kind=kind, current_version_id=entity.id, updated_at=now)
         )
         return self._to_response(entity)
@@ -144,18 +144,18 @@ class SystemPromptService:
         self._require_super_admin(ctx)
         self._validate_kind(kind)
         if req.expected_current_version_id is not None:
-            setting = await self._setting_mapper.select_by_kind(kind)
+            setting = await self._setting_repository.select_by_kind(kind)
             current_id = setting.current_version_id if setting is not None else None
             if current_id != req.expected_current_version_id:
                 raise DomainException(409, "system_prompt_version_conflict")
         source_id = req.resolved_source_version_id()
         if not source_id:
             raise DomainException(422, "system_prompt_version_invalid")
-        source = await self._version_mapper.select_by_id(source_id)
+        source = await self._version_repository.select_by_id(source_id)
         if source is None or source.kind != kind:
             raise DomainException(404, "system_prompt_version_not_found")
         now = TimeConfig.utc_now()
-        next_ver = await self._version_mapper.next_version(kind)
+        next_ver = await self._version_repository.next_version(kind)
         restored = SystemPromptVersionEntity(
             id=Ids.new_id("spv"),
             kind=kind,
@@ -165,8 +165,8 @@ class SystemPromptService:
             created_by=ctx.user.id,
             created_at=now,
         )
-        await self._version_mapper.insert(restored)
-        await self._setting_mapper.upsert(
+        await self._version_repository.insert(restored)
+        await self._setting_repository.upsert(
             SystemPromptSettingEntity(kind=kind, current_version_id=restored.id, updated_at=now)
         )
         return self._to_response(restored)

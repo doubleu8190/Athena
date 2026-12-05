@@ -217,12 +217,12 @@ async def test_auth_service_rate_limit_disabled_user_oauth_state_and_cookie() ->
 
     users_by_email = {"alice@example.com": active_user, "bob@example.com": disabled_user}
     users_by_ext = {"ext_bob": disabled_user}
-    user_mapper = SimpleNamespace(
+    user_repository = SimpleNamespace(
         select_by_email=AsyncMock(side_effect=lambda e: users_by_email.get(e)),
         select_by_external_id=AsyncMock(side_effect=lambda eid: users_by_ext.get(eid)),
         select_by_id=AsyncMock(return_value=active_user),
     )
-    session_mapper = SimpleNamespace(insert=AsyncMock(), revoke_by_id=AsyncMock())
+    session_repository = SimpleNamespace(insert=AsyncMock(), revoke_by_id=AsyncMock())
     rate_limiter = LoginRateLimiter()
     oauth_store = OAuthStateStore()
     feishu_client = SimpleNamespace(
@@ -233,8 +233,8 @@ async def test_auth_service_rate_limit_disabled_user_oauth_state_and_cookie() ->
     props = AthenaProperties(cookie_secure=True)
     svc = AuthService(
         properties=props,
-        user_mapper=user_mapper,  # type: ignore[arg-type]
-        auth_session_mapper=session_mapper,  # type: ignore[arg-type]
+        user_repository=user_repository,  # type: ignore[arg-type]
+        auth_session_repository=session_repository,  # type: ignore[arg-type]
         password_hasher=hasher,
         rate_limiter=rate_limiter,
         oauth_state_store=oauth_store,
@@ -335,14 +335,16 @@ async def test_access_policy_and_org_service_boundaries() -> None:
         recorded_grants.extend(entities)
 
     access_svc = AccessPolicyService(
-        user_mapper=SimpleNamespace(select_by_id=AsyncMock(side_effect=lambda uid: users.get(uid))),  # type: ignore[arg-type]
-        department_mapper=SimpleNamespace(
+        user_repository=SimpleNamespace(
+            select_by_id=AsyncMock(side_effect=lambda uid: users.get(uid))
+        ),  # type: ignore[arg-type]
+        department_repository=SimpleNamespace(
             select_by_id=AsyncMock(side_effect=lambda did: depts.get(did)),
             list_active=AsyncMock(return_value=[dept_root, dept_child]),
         ),  # type: ignore[arg-type]
-        user_department_mapper=SimpleNamespace(list_by_user_id=AsyncMock(return_value=[])),  # type: ignore[arg-type]
-        dept_admin_scope_mapper=SimpleNamespace(list_by_user_id=AsyncMock(return_value=[])),  # type: ignore[arg-type]
-        grant_mapper=SimpleNamespace(replace_grants=replace_grants_fn),  # type: ignore[arg-type]
+        user_department_repository=SimpleNamespace(list_by_user_id=AsyncMock(return_value=[])),  # type: ignore[arg-type]
+        dept_admin_scope_repository=SimpleNamespace(list_by_user_id=AsyncMock(return_value=[])),  # type: ignore[arg-type]
+        grant_repository=SimpleNamespace(replace_grants=replace_grants_fn),  # type: ignore[arg-type]
     )
 
     # 1. department 作用域不存在时抛 422
@@ -387,10 +389,10 @@ async def test_access_policy_and_org_service_boundaries() -> None:
 
     # 4. 飞书同步上游错误映射
     org_svc = OrgService(
-        department_mapper=SimpleNamespace(list_active=AsyncMock(return_value=[])),  # type: ignore[arg-type]
-        user_mapper=SimpleNamespace(),  # type: ignore[arg-type]
-        user_department_mapper=SimpleNamespace(),  # type: ignore[arg-type]
-        dept_admin_scope_mapper=SimpleNamespace(),  # type: ignore[arg-type]
+        department_repository=SimpleNamespace(list_active=AsyncMock(return_value=[])),  # type: ignore[arg-type]
+        user_repository=SimpleNamespace(),  # type: ignore[arg-type]
+        user_department_repository=SimpleNamespace(),  # type: ignore[arg-type]
+        dept_admin_scope_repository=SimpleNamespace(),  # type: ignore[arg-type]
         feishu_client=SimpleNamespace(
             is_enabled=True,
             get_tenant_access_token=AsyncMock(side_effect=httpx.ConnectError("network down")),

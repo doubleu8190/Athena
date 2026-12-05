@@ -12,10 +12,6 @@ from org.client.feishu_client import FeishuClient
 from org.entity.department_entity import DepartmentEntity
 from org.entity.dept_admin_scope_entity import DeptAdminScopeEntity
 from org.entity.user_entity import UserEntity
-from org.mapper.department_mapper import DepartmentMapper
-from org.mapper.dept_admin_scope_mapper import DeptAdminScopeMapper
-from org.mapper.user_department_mapper import UserDepartmentMapper
-from org.mapper.user_mapper import UserMapper
 from org.model.org_models import (
     DepartmentListResponse,
     DepartmentResponse,
@@ -26,6 +22,10 @@ from org.model.org_models import (
     UpdateUserRoleRequest,
     UpdateUserStatusRequest,
 )
+from org.repository.department_repository import DepartmentRepository
+from org.repository.dept_admin_scope_repository import DeptAdminScopeRepository
+from org.repository.user_department_repository import UserDepartmentRepository
+from org.repository.user_repository import UserRepository
 
 
 class OrgService:
@@ -33,22 +33,22 @@ class OrgService:
 
     def __init__(
         self,
-        department_mapper: DepartmentMapper,
-        user_mapper: UserMapper,
-        user_department_mapper: UserDepartmentMapper,
-        dept_admin_scope_mapper: DeptAdminScopeMapper,
+        department_repository: DepartmentRepository,
+        user_repository: UserRepository,
+        user_department_repository: UserDepartmentRepository,
+        dept_admin_scope_repository: DeptAdminScopeRepository,
         feishu_client: FeishuClient | None = None,
     ) -> None:
-        self._department_mapper = department_mapper
-        self._user_mapper = user_mapper
-        self._user_department_mapper = user_department_mapper
-        self._dept_admin_scope_mapper = dept_admin_scope_mapper
+        self._department_repository = department_repository
+        self._user_repository = user_repository
+        self._user_department_repository = user_department_repository
+        self._dept_admin_scope_repository = dept_admin_scope_repository
         self._feishu_client = feishu_client
 
     async def list_departments(self, ctx: AuthContext) -> DepartmentListResponse:
         if ctx.user.role not in {UserRole.SUPER_ADMIN, UserRole.DEPT_ADMIN}:
             raise DomainException(403, "admin_required")
-        depts = await self._department_mapper.list_active()
+        depts = await self._department_repository.list_active()
         return DepartmentListResponse(
             items=[
                 DepartmentResponse(
@@ -76,7 +76,7 @@ class OrgService:
     ) -> OrgUserListResponse:
         if ctx.user.role not in {UserRole.SUPER_ADMIN, UserRole.DEPT_ADMIN}:
             raise DomainException(403, "admin_required")
-        users = await self._user_mapper.list_users(
+        users = await self._user_repository.list_users(
             keyword=keyword,
             status=status,
             role=role,
@@ -95,16 +95,16 @@ class OrgService:
             role = UserRole.from_value(req.role)
         except ValueError as exc:
             raise DomainException(422, "user_role_invalid") from exc
-        user = await self._user_mapper.select_by_id(user_id)
+        user = await self._user_repository.select_by_id(user_id)
         if user is None or user.deleted_time is not None:
             raise DomainException(404, "user_not_found")
         now = TimeConfig.utc_now()
         user.role = role.value
         user.updated_at = now
-        await self._user_mapper.upsert(user)
+        await self._user_repository.upsert(user)
         scopes: list[DeptAdminScopeEntity] = []
         if role is UserRole.DEPT_ADMIN:
-            active_depts = {d.id: d for d in await self._department_mapper.list_active()}
+            active_depts = {d.id: d for d in await self._department_repository.list_active()}
             seen_dept_ids: set[str] = set()
             for item in req.admin_scopes:
                 dept_id = item.department_id.strip()
@@ -122,7 +122,7 @@ class OrgService:
                         created_at=now,
                     )
                 )
-        await self._dept_admin_scope_mapper.replace_for_user(user.id, scopes)
+        await self._dept_admin_scope_repository.replace_for_user(user.id, scopes)
         return await self._to_user_response(user)
 
     async def update_user_status(
@@ -132,12 +132,12 @@ class OrgService:
             raise DomainException(403, "super_admin_required")
         if req.status not in {"active", "disabled"}:
             raise DomainException(422, "user_status_invalid")
-        user = await self._user_mapper.select_by_id(user_id)
+        user = await self._user_repository.select_by_id(user_id)
         if user is None or user.deleted_time is not None:
             raise DomainException(404, "user_not_found")
         user.status = req.status
         user.updated_at = TimeConfig.utc_now()
-        await self._user_mapper.upsert(user)
+        await self._user_repository.upsert(user)
         return await self._to_user_response(user)
 
     @staticmethod
@@ -191,7 +191,7 @@ class OrgService:
             now = TimeConfig.utc_now()
             existing_by_ext = {
                 d.external_id: d
-                for d in await self._department_mapper.list_active()
+                for d in await self._department_repository.list_active()
                 if d.external_id
             }
             synced_entities: list[DepartmentEntity] = []
@@ -232,7 +232,7 @@ class OrgService:
             if synced_entities:
                 self.reconcile_department_paths(synced_entities)
                 for entity in synced_entities:
-                    await self._department_mapper.upsert(entity)
+                    await self._department_repository.upsert(entity)
             return FeishuSyncResponse(
                 departments_synced=len(synced_entities),
                 users_synced=0,
@@ -244,8 +244,8 @@ class OrgService:
             raise DomainException(502, "feishu_sync_failed") from exc
 
     async def _to_user_response(self, user: UserEntity) -> OrgUserResponse:
-        depts = await self._user_department_mapper.list_by_user_id(user.id)
-        scopes = await self._dept_admin_scope_mapper.list_by_user_id(user.id)
+        depts = await self._user_department_repository.list_by_user_id(user.id)
+        scopes = await self._dept_admin_scope_repository.list_by_user_id(user.id)
         return OrgUserResponse(
             id=user.id,
             email=user.email,

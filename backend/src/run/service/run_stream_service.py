@@ -14,10 +14,11 @@ from config.time_config import TimeConfig
 from web.domain_exception import DomainException
 
 from run.entity.run_entity import RunEntity
-from run.mapper.run_mapper import RunEventMapper, RunMapper
+from run.repository.run_repository import RunEventRepository, RunRepository
 
 if TYPE_CHECKING:
-    from message.mapper.conversation_message_mapper import ConversationMessageMapper
+    from message.repository.conversation_message_repository import ConversationMessageRepository
+
     from run.service.subagent_projection_service import SubagentProjectionService
 
 _TERMINAL_OR_WAITING_STATUSES = frozenset(
@@ -39,17 +40,17 @@ class RunStreamService:
 
     def __init__(
         self,
-        run_mapper: RunMapper,
+        run_repository: RunRepository,
         redis_client: aioredis.Redis | None = None,
         *,
-        run_event_mapper: RunEventMapper | None = None,
-        conversation_message_mapper: ConversationMessageMapper | None = None,
+        run_event_repository: RunEventRepository | None = None,
+        conversation_message_repository: ConversationMessageRepository | None = None,
         subagent_projection_service: SubagentProjectionService | None = None,
     ) -> None:
-        self._run_mapper = run_mapper
+        self._run_repository = run_repository
         self._redis = redis_client
-        self._run_event_mapper = run_event_mapper
-        self._conv_msg_mapper = conversation_message_mapper
+        self._run_event_repository = run_event_repository
+        self._conv_msg_repository = conversation_message_repository
         self._subagent_projection = subagent_projection_service
 
     async def stream_events(
@@ -60,7 +61,7 @@ class RunStreamService:
         *,
         after_seq: int = 0,
     ) -> AsyncIterator[bytes]:
-        run = await self._run_mapper.select_by_id_session_owner(run_id, session_id, owner_id)
+        run = await self._run_repository.select_by_id_session_owner(run_id, session_id, owner_id)
         if run is None:
             raise DomainException(404, "run_not_found")
 
@@ -100,7 +101,7 @@ class RunStreamService:
                 pubsub = None
 
         try:
-            latest = await self._run_mapper.select_by_id_session_owner(run_id, session_id, owner_id)
+            latest = await self._run_repository.select_by_id_session_owner(run_id, session_id, owner_id)
             if latest is None:
                 yield encode_frame("stream_interrupted", {"reason": "stream_gap"})
                 return
@@ -151,7 +152,7 @@ class RunStreamService:
                     yield encode_frame("heartbeat", {"at": TimeConfig.utc_now().isoformat()})
                     last_heartbeat_at = now_mono
 
-                latest = await self._run_mapper.select_by_id_session_owner(
+                latest = await self._run_repository.select_by_id_session_owner(
                     run_id, session_id, owner_id
                 )
                 if latest is None:
@@ -262,11 +263,11 @@ class RunStreamService:
         cursor: int,
         encode_frame: Any,
     ) -> AsyncIterator[tuple[bytes, int]]:
-        if self._run_event_mapper is None:
+        if self._run_event_repository is None:
             return
         cur = cursor
         while True:
-            events = await self._run_event_mapper.list_after_sequence(
+            events = await self._run_event_repository.list_after_sequence(
                 run_id, after_sequence=cur, limit=100
             )
             if not events:
@@ -293,8 +294,8 @@ class RunStreamService:
         message_dtos: list[dict[str, Any]] = []
         assistant_message_id: str | None = getattr(run, "assistant_message_id", None)
 
-        if self._conv_msg_mapper is not None:
-            msgs = await self._conv_msg_mapper.list_by_session(session_id, limit=200)
+        if self._conv_msg_repository is not None:
+            msgs = await self._conv_msg_repository.list_by_session(session_id, limit=200)
             msgs_sorted = sorted(msgs, key=lambda m: int(getattr(m, "sequence", 0) or 0))
             for msg in msgs_sorted:
                 parts = list(msg.parts or [])
@@ -327,8 +328,8 @@ class RunStreamService:
                     assistant_message_id = msg.id
 
         event_dtos: list[dict[str, Any]] = []
-        if self._run_event_mapper is not None:
-            raw_events = await self._run_event_mapper.list_after_sequence(
+        if self._run_event_repository is not None:
+            raw_events = await self._run_event_repository.list_after_sequence(
                 run.id, after_sequence=0, limit=500
             )
             event_dtos = [

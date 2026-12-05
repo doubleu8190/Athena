@@ -16,8 +16,6 @@ from common.secret_purpose import SecretPurpose
 from mcp.client.mcp_transport_client import McpTransportClient
 from mcp.entity.mcp_server_entity import McpServerEntity
 from mcp.entity.mcp_tool_entity import McpToolEntity
-from mcp.mapper.mcp_server_mapper import McpServerMapper
-from mcp.mapper.mcp_tool_mapper import McpToolMapper
 from mcp.model.mcp_models import (
     CreateMcpServerRequest,
     McpSecretMetadataResponse,
@@ -29,19 +27,21 @@ from mcp.model.mcp_models import (
     PatchMcpServerRequest,
     UpdateMcpServerRequest,
 )
+from mcp.repository.mcp_server_repository import McpServerRepository
+from mcp.repository.mcp_tool_repository import McpToolRepository
 
 
 class McpService:
     def __init__(
         self,
-        server_mapper: McpServerMapper,
-        tool_mapper: McpToolMapper,
+        server_repository: McpServerRepository,
+        tool_repository: McpToolRepository,
         access_policy: AccessPolicyService,
         secret_cipher: SecretCipher | None = None,
         transport_client: McpTransportClient | None = None,
     ) -> None:
-        self._server_mapper = server_mapper
-        self._tool_mapper = tool_mapper
+        self._server_repository = server_repository
+        self._tool_repository = tool_repository
         self._access_policy = access_policy
         self._secret_cipher = secret_cipher
         self._transport_client = transport_client or McpTransportClient()
@@ -77,13 +77,13 @@ class McpService:
             created_at=now,
             updated_at=now,
         )
-        await self._server_mapper.insert(entity)
+        await self._server_repository.insert(entity)
         return await self._to_response(entity)
 
     async def list_servers(
         self, ctx: AuthContext, page: int = 1, page_size: int = 20
     ) -> McpServerListResponse:
-        rows = await self._server_mapper.list_active()
+        rows = await self._server_repository.list_active()
         visible_rows: list[McpServerEntity] = []
         for row in rows:
             if await self._access_policy.can_read(
@@ -143,7 +143,7 @@ class McpService:
             entity.secret_key_version = key_version
         entity.config_version += 1
         entity.updated_at = TimeConfig.utc_now()
-        await self._server_mapper.update_entity(entity)
+        await self._server_repository.update_entity(entity)
         return await self._to_response(entity)
 
     async def patch_server(
@@ -206,7 +206,7 @@ class McpService:
 
         entity.config_version += 1
         entity.updated_at = TimeConfig.utc_now()
-        await self._server_mapper.update_entity(entity)
+        await self._server_repository.update_entity(entity)
 
         if req.rediscover:
             await self._discover_and_sync_tools(entity)
@@ -226,7 +226,7 @@ class McpService:
         entity.enabled = enabled
         entity.config_version += 1
         entity.updated_at = TimeConfig.utc_now()
-        await self._server_mapper.update_entity(entity)
+        await self._server_repository.update_entity(entity)
         return await self._to_response(entity)
 
     async def rediscover_server(self, ctx: AuthContext, server_id: str) -> McpServerResponse:
@@ -234,7 +234,7 @@ class McpService:
         entity = await self._require_manageable_server(ctx, server_id)
         await self._discover_and_sync_tools(entity)
         entity.updated_at = TimeConfig.utc_now()
-        await self._server_mapper.update_entity(entity)
+        await self._server_repository.update_entity(entity)
         return await self._to_response(entity)
 
     async def list_server_tools(
@@ -242,7 +242,7 @@ class McpService:
     ) -> McpServerToolListResponse:
         """管理员分页查看指定 MCP Server 下属工具目录。"""
         entity = await self._require_manageable_server(ctx, server_id)
-        tools = await self._tool_mapper.list_by_server(entity.id)
+        tools = await self._tool_repository.list_by_server(entity.id)
         total = len(tools)
         start = max(page - 1, 0) * page_size
         paged = tools[start : start + page_size]
@@ -269,7 +269,7 @@ class McpService:
 
     async def delete_server(self, ctx: AuthContext, server_id: str) -> None:
         await self._require_manageable_server(ctx, server_id)
-        await self._server_mapper.soft_delete(server_id, TimeConfig.utc_now())
+        await self._server_repository.soft_delete(server_id, TimeConfig.utc_now())
 
     async def open_server_secrets(self, server: McpServerEntity) -> dict[str, str]:
         if not server.secret_ciphertext or not server.secret_nonce or not server.secret_key_version:
@@ -307,7 +307,7 @@ class McpService:
             raise DomainException(502, f"mcp_rediscover_failed:{discovery.code}")
 
         existing_by_name = {
-            t.remote_name: t for t in await self._tool_mapper.list_by_server(server.id)
+            t.remote_name: t for t in await self._tool_repository.list_by_server(server.id)
         }
         now = TimeConfig.utc_now()
         synced: list[McpToolEntity] = []
@@ -328,10 +328,10 @@ class McpService:
                     updated_at=now,
                 )
             )
-        await self._tool_mapper.replace_server_tools(server.id, synced)
+        await self._tool_repository.replace_server_tools(server.id, synced)
 
     async def _require_active_server(self, server_id: str) -> McpServerEntity:
-        entity = await self._server_mapper.select_by_id(server_id)
+        entity = await self._server_repository.select_by_id(server_id)
         if entity is None or entity.deleted_time is not None:
             raise DomainException(404, "mcp_server_not_found")
         return entity
@@ -388,7 +388,7 @@ class McpService:
         return sealed.ciphertext, sealed.nonce, sealed.key_version
 
     async def _to_response(self, entity: McpServerEntity) -> McpServerResponse:
-        tools = await self._tool_mapper.list_by_server(entity.id)
+        tools = await self._tool_repository.list_by_server(entity.id)
         secret_keys: list[McpSecretMetadataResponse] = []
         if entity.secret_ciphertext and entity.secret_nonce and entity.secret_key_version:
             try:

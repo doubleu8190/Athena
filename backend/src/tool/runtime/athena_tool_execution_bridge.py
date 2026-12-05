@@ -13,8 +13,8 @@ from access.model.resource_type import ResourceType
 from access.model.visibility_scope import VisibilityScope
 from config.athena_properties import AthenaProperties
 from mcp.client.mcp_transport_client import McpTransportClient
-from mcp.mapper.mcp_server_mapper import McpServerMapper
-from mcp.mapper.mcp_tool_mapper import McpToolMapper
+from mcp.repository.mcp_server_repository import McpServerRepository
+from mcp.repository.mcp_tool_repository import McpToolRepository
 from mcp.service.mcp_service import McpService
 from sandbox.sandbox_models import SandboxModels
 
@@ -25,7 +25,7 @@ from tool.service.tool_approval_formatter import ToolApprovalFormatter
 
 if TYPE_CHECKING:
     from access.service.access_policy_service import AccessPolicyService
-    from subagent.mapper.subagent_mapper import SubagentMapper
+    from subagent.repository.subagent_repository import SubagentRepository
 
 
 @dataclass(frozen=True, slots=True)
@@ -191,23 +191,23 @@ class AthenaToolExecutionBridge:
         self,
         builtin_executor: BuiltinToolExecutor,
         mcp_service: McpService,
-        mcp_server_mapper: McpServerMapper,
-        mcp_tool_mapper: McpToolMapper,
+        mcp_server_repository: McpServerRepository,
+        mcp_tool_repository: McpToolRepository,
         mcp_transport_client: McpTransportClient,
         identity_binder: McpIdentityArgumentBinder,
         *,
         access_policy_service: AccessPolicyService | None = None,
-        subagent_mapper: SubagentMapper | None = None,
+        subagent_repository: SubagentRepository | None = None,
         properties: AthenaProperties | None = None,
     ) -> None:
         self._builtin = builtin_executor
         self._mcp_service = mcp_service
-        self._mcp_server_mapper = mcp_server_mapper
-        self._mcp_tool_mapper = mcp_tool_mapper
+        self._mcp_server_repository = mcp_server_repository
+        self._mcp_tool_repository = mcp_tool_repository
         self._mcp_transport = mcp_transport_client
         self._identity_binder = identity_binder
         self._access_policy = access_policy_service
-        self._subagent_mapper = subagent_mapper
+        self._subagent_repository = subagent_repository
         self._properties = properties or AthenaProperties()
 
     async def resolve_run_tools(
@@ -305,7 +305,7 @@ class AthenaToolExecutionBridge:
         )
 
         # 4. 实时权限过滤后的可见 MCP 工具
-        servers = await self._mcp_server_mapper.list_active(enabled_only=True)
+        servers = await self._mcp_server_repository.list_active(enabled_only=True)
         visible_server_ids: list[str] = []
         for server in servers:
             if await self._can_read_resource(
@@ -319,7 +319,7 @@ class AthenaToolExecutionBridge:
                 visible_server_ids.append(server.id)
 
         if visible_server_ids:
-            mcp_tools = await self._mcp_tool_mapper.list_enabled_by_servers(visible_server_ids)
+            mcp_tools = await self._mcp_tool_repository.list_enabled_by_servers(visible_server_ids)
             for tool in mcp_tools:
                 projected_schema = self._identity_binder.project_schema_for_model(
                     tool.input_schema or {"type": "object", "properties": {}}
@@ -346,8 +346,8 @@ class AthenaToolExecutionBridge:
         # 5. Subagent 委派工具（受嵌套深度限制，子 Run 禁止嵌套委派）
         if depth < self.MAX_SUBAGENT_DEPTH:
             expose_subagent = True
-            if self._subagent_mapper is not None:
-                subagents = await self._subagent_mapper.list_active(enabled_only=True)
+            if self._subagent_repository is not None:
+                subagents = await self._subagent_repository.list_active(enabled_only=True)
                 expose_subagent = any(
                     [
                         await self._can_read_resource(
@@ -437,7 +437,7 @@ class AthenaToolExecutionBridge:
                 return self._finalize_outcome(raw_outcome, started=started)
 
             if tool_kind == "mcp" and tool_id:
-                tool_row = await self._mcp_tool_mapper.select_by_id(tool_id)
+                tool_row = await self._mcp_tool_repository.select_by_id(tool_id)
                 if tool_row is None or not tool_row.enabled:
                     return self._finalize_outcome(
                         {
@@ -447,7 +447,7 @@ class AthenaToolExecutionBridge:
                         },
                         started=started,
                     )
-                server = await self._mcp_server_mapper.select_by_id(tool_row.server_id)
+                server = await self._mcp_server_repository.select_by_id(tool_row.server_id)
                 if server is None or not server.enabled or server.deleted_time is not None:
                     return self._finalize_outcome(
                         {

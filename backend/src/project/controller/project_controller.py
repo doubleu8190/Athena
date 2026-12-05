@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Query, Request
+from security.filter.auth_precheck_filter import require_auth
 
 from project.model.project_models import (
     CreateProjectRequest,
@@ -11,7 +12,6 @@ from project.model.project_models import (
     UpdateProjectRequest,
 )
 from project.service.project_service import ProjectService
-from security.filter.auth_precheck_filter import require_auth
 
 
 def build_project_router(project_service: ProjectService) -> APIRouter:

@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from run.mapper.run_mapper import RunMapper, RunReasoningMapper
-from run.model.run_models import ReasoningPageResponse, ReasoningRoundResponse
-from run.service.run_event_publisher import RunEventPublisher
-from session.mapper.session_mapper import SessionMapper
+from session.repository.session_repository import SessionRepository
 from web.domain_exception import DomainException
+
+from run.model.run_models import ReasoningPageResponse, ReasoningRoundResponse
+from run.repository.run_repository import RunReasoningRepository, RunRepository
+from run.service.run_event_publisher import RunEventPublisher
 
 
 class RunReasoningService:
@@ -14,14 +15,14 @@ class RunReasoningService:
 
     def __init__(
         self,
-        run_mapper: RunMapper,
-        reasoning_mapper: RunReasoningMapper,
-        session_mapper: SessionMapper,
+        run_repository: RunRepository,
+        reasoning_repository: RunReasoningRepository,
+        session_repository: SessionRepository,
         event_publisher: RunEventPublisher,
     ) -> None:
-        self._run_mapper = run_mapper
-        self._reasoning_mapper = reasoning_mapper
-        self._session_mapper = session_mapper
+        self._run_repository = run_repository
+        self._reasoning_repository = reasoning_repository
+        self._session_repository = session_repository
         self._event_publisher = event_publisher
 
     async def save_round(
@@ -34,7 +35,7 @@ class RunReasoningService:
     ) -> bool:
         if round_no <= 0 or not text or not text.strip():
             return False
-        inserted = await self._reasoning_mapper.insert_idempotent(run_id, round_no, text)
+        inserted = await self._reasoning_repository.insert_idempotent(run_id, round_no, text)
         if inserted:
             await self._event_publisher.publish_persisted(
                 run_id,
@@ -55,11 +56,11 @@ class RunReasoningService:
     ) -> ReasoningPageResponse:
         if after_round < 0 or limit < 1 or limit > 20:
             raise DomainException(422, "run_reasoning_query_invalid")
-        run = await self._run_mapper.select_by_id_session_owner(run_id, session_id, owner_id)
-        sess = await self._session_mapper.select_visible(owner_id, session_id)
+        run = await self._run_repository.select_by_id_session_owner(run_id, session_id, owner_id)
+        sess = await self._session_repository.select_visible(owner_id, session_id)
         if run is None or run.depth != 0 or sess is None:
             raise DomainException(404, "run_not_found")
-        rows, next_after = await self._reasoning_mapper.list_page(
+        rows, next_after = await self._reasoning_repository.list_page(
             run_id, after_round=after_round, limit=limit
         )
         return ReasoningPageResponse(

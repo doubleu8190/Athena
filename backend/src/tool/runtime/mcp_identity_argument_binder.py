@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from config.athena_properties import AthenaProperties
-from org.mapper.user_mapper import UserMapper
+from org.repository.user_repository import UserRepository
 
 logger = logging.getLogger(__name__)
 
@@ -35,10 +35,10 @@ class McpIdentityArgumentBinder:
 
     def __init__(
         self,
-        user_mapper: UserMapper | None,
+        user_repository: UserRepository | None,
         properties: AthenaProperties | None = None,
     ) -> None:
-        self._user_mapper = user_mapper
+        self._user_repository = user_repository
         self._properties = properties or AthenaProperties()
 
     def project_schema_for_model(self, original_schema: Mapping[str, Any] | None) -> dict[str, Any]:
@@ -68,7 +68,7 @@ class McpIdentityArgumentBinder:
     ) -> BindResult:
         bound = self._properties.security.identity_bound_params
         raw_props = (original_schema or {}).get("properties")
-        if not bound or not isinstance(raw_props, Mapping) or self._user_mapper is None or not owner_id:
+        if not bound or not isinstance(raw_props, Mapping) or self._user_repository is None or not owner_id:
             return BindResult.success(raw_arguments_json)
         matched = {k: v for k, v in bound.items() if k in raw_props}
         if not matched:
@@ -81,7 +81,7 @@ class McpIdentityArgumentBinder:
         if not isinstance(args_map, dict):
             return BindResult.success(raw_arguments_json)
 
-        user = await self._user_mapper.select_by_id(owner_id)
+        user = await self._user_repository.select_by_id(owner_id)
         if user is None or user.status != "active" or user.deleted_time is not None:
             return BindResult.error("user_not_found", "当前登录用户无效或已停用，无法执行该工具。")
 

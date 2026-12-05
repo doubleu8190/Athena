@@ -10,10 +10,10 @@ from org.entity.department_entity import DepartmentEntity
 from org.entity.dept_admin_scope_entity import DeptAdminScopeEntity
 from org.entity.user_department_entity import UserDepartmentEntity
 from org.entity.user_entity import UserEntity
-from org.mapper.department_mapper import DepartmentMapper
-from org.mapper.dept_admin_scope_mapper import DeptAdminScopeMapper
-from org.mapper.user_department_mapper import UserDepartmentMapper
-from org.mapper.user_mapper import UserMapper
+from org.repository.department_repository import DepartmentRepository
+from org.repository.dept_admin_scope_repository import DeptAdminScopeRepository
+from org.repository.user_department_repository import UserDepartmentRepository
+from org.repository.user_repository import UserRepository
 
 
 class MockOrgSeeder:
@@ -22,17 +22,17 @@ class MockOrgSeeder:
     def __init__(
         self,
         properties: AthenaProperties,
-        department_mapper: DepartmentMapper,
-        user_mapper: UserMapper,
-        user_department_mapper: UserDepartmentMapper,
-        dept_admin_scope_mapper: DeptAdminScopeMapper,
+        department_repository: DepartmentRepository,
+        user_repository: UserRepository,
+        user_department_repository: UserDepartmentRepository,
+        dept_admin_scope_repository: DeptAdminScopeRepository,
         password_hasher: Argon2PasswordHasher,
     ) -> None:
         self._properties = properties
-        self._department_mapper = department_mapper
-        self._user_mapper = user_mapper
-        self._user_department_mapper = user_department_mapper
-        self._dept_admin_scope_mapper = dept_admin_scope_mapper
+        self._department_repository = department_repository
+        self._user_repository = user_repository
+        self._user_department_repository = user_department_repository
+        self._dept_admin_scope_repository = dept_admin_scope_repository
         self._password_hasher = password_hasher
 
     async def seed_if_enabled(self) -> None:
@@ -75,7 +75,7 @@ class MockOrgSeeder:
             ),
         ]
         for dept in depts:
-            await self._department_mapper.upsert(dept)
+            await self._department_repository.upsert(dept)
 
         pw_hash = self._password_hasher.hash_password("AthenaMock123!")
         seed_users = [
@@ -98,9 +98,9 @@ class MockOrgSeeder:
             ("user_eng_member", "dev@athena.local", "研发成员", "member", "E2001", "dept_eng"),
         ]
         for uid, email, name, role, emp_no, dept_id in seed_users:
-            existing = await self._user_mapper.select_by_id(uid)
+            existing = await self._user_repository.select_by_id(uid)
             if existing is None:
-                await self._user_mapper.upsert(
+                await self._user_repository.upsert(
                     UserEntity(
                         id=uid,
                         email=email,
@@ -114,11 +114,11 @@ class MockOrgSeeder:
                         updated_at=now,
                     )
                 )
-            await self._user_department_mapper.replace_for_user(
+            await self._user_department_repository.replace_for_user(
                 uid, [UserDepartmentEntity(user_id=uid, department_id=dept_id, is_primary=True)]
             )
             if role == "dept_admin":
-                await self._dept_admin_scope_mapper.replace_for_user(
+                await self._dept_admin_scope_repository.replace_for_user(
                     uid,
                     [
                         DeptAdminScopeEntity(

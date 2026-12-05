@@ -7,10 +7,11 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from config.athena_properties import AthenaProperties
+from web.domain_exception import DomainException
+
 from sandbox.sandbox_execution_client import SandboxExecutionClient
 from sandbox.sandbox_models import SandboxExecutionRequest, SandboxModels
 from sandbox.sandbox_workspace_service import SandboxWorkspaceService
-from web.domain_exception import DomainException
 
 logger = logging.getLogger(__name__)
 

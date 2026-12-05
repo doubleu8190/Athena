@@ -8,12 +8,12 @@ from config.time_config import TimeConfig
 
 from common.ids import Ids
 from message.entity.execution_message_entity import ExecutionMessageEntity
-from message.mapper.execution_message_mapper import ExecutionMessageMapper
+from message.repository.execution_message_repository import ExecutionMessageRepository
 
 
 class ExecutionMessageWriter:
-    def __init__(self, mapper: ExecutionMessageMapper) -> None:
-        self._mapper = mapper
+    def __init__(self, repository: ExecutionMessageRepository) -> None:
+        self._repository = repository
 
     async def append(
         self,
@@ -27,7 +27,7 @@ class ExecutionMessageWriter:
         thread_id: str | None = None,
         metadata: dict[str, Any] | None = None,
     ) -> ExecutionMessageEntity:
-        seq = await self._mapper.next_sequence(run_id)
+        seq = await self._repository.next_sequence(run_id)
         entity = ExecutionMessageEntity(
             id=Ids.new_id("emsg"),
             run_id=run_id,
@@ -45,5 +45,5 @@ class ExecutionMessageWriter:
             entity.thread_id = thread_id or run_id
         if hasattr(entity, "metadata_") and metadata is not None:
             entity.metadata_ = metadata
-        await self._mapper.insert(entity)
+        await self._repository.insert(entity)
         return entity

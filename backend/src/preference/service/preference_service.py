@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
+from config.time_config import TimeConfig
+from web.domain_exception import DomainException
+
 from common.ids import Ids
 from common.prompt_boundary_sanitizer import PromptBoundarySanitizer
-from config.time_config import TimeConfig
 from preference.entity.user_memory_entity import UserMemoryEntity
 from preference.entity.user_work_profile_entity import UserWorkProfileEntity
-from preference.mapper.user_memory_mapper import UserMemoryMapper
-from preference.mapper.user_work_profile_mapper import UserWorkProfileMapper
 from preference.model.preference_models import (
     CreateMemoryRequest,
     UpdateMemoryRequest,
@@ -18,7 +18,8 @@ from preference.model.preference_models import (
     UserWorkProfileResponse,
 )
 from preference.model.user_memory_source import UserMemorySource
-from web.domain_exception import DomainException
+from preference.repository.user_memory_repository import UserMemoryRepository
+from preference.repository.user_work_profile_repository import UserWorkProfileRepository
 
 
 class PreferenceService:
@@ -26,14 +27,14 @@ class PreferenceService:
 
     def __init__(
         self,
-        profile_mapper: UserWorkProfileMapper,
-        memory_mapper: UserMemoryMapper,
+        profile_repository: UserWorkProfileRepository,
+        memory_repository: UserMemoryRepository,
     ) -> None:
-        self._profile_mapper = profile_mapper
-        self._memory_mapper = memory_mapper
+        self._profile_repository = profile_repository
+        self._memory_repository = memory_repository
 
     async def get_profile(self, user_id: str) -> UserWorkProfileResponse:
-        row = await self._profile_mapper.select_by_user_id(user_id)
+        row = await self._profile_repository.select_by_user_id(user_id)
         if row is None:
             return UserWorkProfileResponse(
                 custom_instructions="", memory_enabled=True, updated_at=None
@@ -54,15 +55,15 @@ class PreferenceService:
             memory_enabled=req.memory_enabled,
             updated_at=now,
         )
-        await self._profile_mapper.upsert(entity)
+        await self._profile_repository.upsert(entity)
         return await self.get_profile(user_id)
 
     async def is_memory_enabled(self, user_id: str) -> bool:
-        row = await self._profile_mapper.select_by_user_id(user_id)
+        row = await self._profile_repository.select_by_user_id(user_id)
         return True if row is None else bool(row.memory_enabled)
 
     async def list_memories(self, user_id: str) -> UserMemoryListResponse:
-        rows = await self._memory_mapper.list_by_user_id(user_id)
+        rows = await self._memory_repository.list_by_user_id(user_id)
         items = [self._to_memory_response(r) for r in rows]
         return UserMemoryListResponse(items=items, total=len(items), limit=self.MAX_MEMORIES)
 
@@ -75,7 +76,7 @@ class PreferenceService:
     ) -> UserMemoryResponse:
         if not await self.is_memory_enabled(user_id):
             raise DomainException(409, "user_memory_disabled")
-        existing = await self._memory_mapper.list_by_user_id(user_id)
+        existing = await self._memory_repository.list_by_user_id(user_id)
         if len(existing) >= self.MAX_MEMORIES:
             raise DomainException(409, "user_memory_limit_reached")
         now = TimeConfig.utc_now()
@@ -87,29 +88,29 @@ class PreferenceService:
             created_at=now,
             updated_at=now,
         )
-        await self._memory_mapper.insert(entity)
+        await self._memory_repository.insert(entity)
         return self._to_memory_response(entity)
 
     async def update_memory(
         self, user_id: str, memory_id: str, req: UpdateMemoryRequest
     ) -> UserMemoryResponse:
-        entity = await self._memory_mapper.select_visible(user_id, memory_id)
+        entity = await self._memory_repository.select_visible(user_id, memory_id)
         if entity is None:
             raise DomainException(404, "user_memory_not_found")
         entity.content = req.content.strip()
         entity.updated_at = TimeConfig.utc_now()
-        await self._memory_mapper.update_entity(entity)
+        await self._memory_repository.update_entity(entity)
         return self._to_memory_response(entity)
 
     async def delete_memory(self, user_id: str, memory_id: str) -> None:
-        deleted = await self._memory_mapper.soft_delete(user_id, memory_id, TimeConfig.utc_now())
+        deleted = await self._memory_repository.soft_delete(user_id, memory_id, TimeConfig.utc_now())
         if not deleted:
             raise DomainException(404, "user_memory_not_found")
 
     async def build_preference_prompt_context(self, user_id: str) -> str | None:
         """构建经边界标签包裹的用户工作偏好与显式记忆文本块。"""
         blocks: list[str] = []
-        profile = await self._profile_mapper.select_by_user_id(user_id)
+        profile = await self._profile_repository.select_by_user_id(user_id)
         if (
             profile is not None
             and profile.custom_instructions
@@ -122,7 +123,7 @@ class PreferenceService:
             if wrapped:
                 blocks.append(wrapped)
         if profile is None or profile.memory_enabled:
-            memories = await self._memory_mapper.list_by_user_id(user_id)
+            memories = await self._memory_repository.list_by_user_id(user_id)
             if memories:
                 mem_lines = [f"- {m.content}" for m in memories]
                 wrapped_mem = PromptBoundarySanitizer.wrap_tag(

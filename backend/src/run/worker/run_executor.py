@@ -16,13 +16,13 @@ from llm.client.open_ai_streaming_client import (
     RunCancelledError,
 )
 from llm.entity.llm_model_profile_version_entity import LlmModelProfileVersionEntity
-from llm.mapper.llm_default_model_profile_mapper import LlmDefaultModelProfileMapper
-from llm.mapper.llm_model_profile_version_mapper import LlmModelProfileVersionMapper
+from llm.repository.llm_default_model_profile_repository import LlmDefaultModelProfileRepository
+from llm.repository.llm_model_profile_version_repository import LlmModelProfileVersionRepository
 from llm.service.model_profile_service import ModelProfileService
 from message.entity.conversation_message_entity import ConversationMessageEntity
-from message.mapper.conversation_message_mapper import ConversationMessageMapper
+from message.repository.conversation_message_repository import ConversationMessageRepository
 from sandbox.sandbox_models import SandboxModels
-from session.mapper.session_mapper import SessionMapper
+from session.repository.session_repository import SessionRepository
 from tool.runtime.athena_tool_execution_bridge import (
     AthenaToolExecutionBridge,
     ResolvedRunTool,
@@ -34,7 +34,11 @@ from common.ids import Ids
 from run.entity.run_entity import RunEntity
 from run.entity.run_reasoning_round_entity import RunInputRequestEntity
 from run.entity.run_tool_call_entity import RunToolCallEntity
-from run.mapper.run_mapper import RunInputRequestMapper, RunMapper, RunToolCallMapper
+from run.repository.run_repository import (
+    RunInputRequestRepository,
+    RunRepository,
+    RunToolCallRepository,
+)
 from run.service.run_event_publisher import RunEventPublisher
 from run.service.run_reasoning_service import RunReasoningService
 from run.service.tool_call_projection_helper import ToolCallProjectionHelper
@@ -54,20 +58,20 @@ class RunExecutor:
 
     def __init__(
         self,
-        run_mapper: RunMapper,
-        session_mapper: SessionMapper,
-        conversation_message_mapper: ConversationMessageMapper,
+        run_repository: RunRepository,
+        session_repository: SessionRepository,
+        conversation_message_repository: ConversationMessageRepository,
         context_assembler: RunContextAssembler,
         streaming_client: OpenAiStreamingClient,
         model_profile_service: ModelProfileService,
-        profile_mapper: LlmModelProfileVersionMapper,
-        default_profile_mapper: LlmDefaultModelProfileMapper,
+        profile_repository: LlmModelProfileVersionRepository,
+        default_profile_repository: LlmDefaultModelProfileRepository,
         event_publisher: RunEventPublisher,
         reasoning_service: RunReasoningService,
         *,
         tool_bridge: AthenaToolExecutionBridge | None = None,
-        tool_call_mapper: RunToolCallMapper | None = None,
-        input_request_mapper: RunInputRequestMapper | None = None,
+        tool_call_repository: RunToolCallRepository | None = None,
+        input_request_repository: RunInputRequestRepository | None = None,
         subagent_coordinator: SubagentRunCoordinator | None = None,
         auto_title_service: AutoTitleService | None = None,
         projection_helper: ToolCallProjectionHelper | None = None,
@@ -76,19 +80,19 @@ class RunExecutor:
         max_llm_requests: int = 12,
         max_tool_calls: int = 24,
     ) -> None:
-        self._run_mapper = run_mapper
-        self._session_mapper = session_mapper
-        self._conversation_message_mapper = conversation_message_mapper
+        self._run_repository = run_repository
+        self._session_repository = session_repository
+        self._conversation_message_repository = conversation_message_repository
         self._context_assembler = context_assembler
         self._streaming_client = streaming_client
         self._model_profile_service = model_profile_service
-        self._profile_mapper = profile_mapper
-        self._default_profile_mapper = default_profile_mapper
+        self._profile_repository = profile_repository
+        self._default_profile_repository = default_profile_repository
         self._event_publisher = event_publisher
         self._reasoning_service = reasoning_service
         self._tool_bridge = tool_bridge
-        self._tool_call_mapper = tool_call_mapper
-        self._input_request_mapper = input_request_mapper
+        self._tool_call_repository = tool_call_repository
+        self._input_request_repository = input_request_repository
         self._subagent_coordinator = subagent_coordinator
         self._auto_title_service = auto_title_service
         self._projection_helper = projection_helper or ToolCallProjectionHelper()
@@ -106,7 +110,7 @@ class RunExecutor:
             if profile is None:
                 raise RuntimeError("model_profile_not_configured")
             api_key = await self._model_profile_service.resolve_runtime_api_key(profile)
-            sess = await self._session_mapper.select_by_id(run.session_id)
+            sess = await self._session_repository.select_by_id(run.session_id)
 
             snapshot = run.skill_snapshot if isinstance(run.skill_snapshot, dict) else {}
             run_depth = run.depth or 0
@@ -135,8 +139,8 @@ class RunExecutor:
             )
 
             existing_calls = (
-                await self._tool_call_mapper.list_by_run(run.id)
-                if self._tool_call_mapper is not None
+                await self._tool_call_repository.list_by_run(run.id)
+                if self._tool_call_repository is not None
                 else []
             )
             total_tool_calls = len(existing_calls)
@@ -159,7 +163,7 @@ class RunExecutor:
 
                 run.llm_request_count = (run.llm_request_count or 0) + 1
                 round_no = run.llm_request_count
-                await self._run_mapper.update_entity(run)
+                await self._run_repository.update_entity(run)
 
                 async def _on_text(delta: str, rno: int = round_no) -> None:
                     await self._event_publisher.publish_ephemeral(
@@ -361,7 +365,7 @@ class RunExecutor:
                 run.safe_error_code = "max_llm_requests_exceeded"
                 run.finished_at = now
                 run.updated_at = now
-                await self._run_mapper.update_entity(run)
+                await self._run_repository.update_entity(run)
                 await self._event_publisher.publish_persisted(
                     run.id,
                     run.session_id,
@@ -377,8 +381,8 @@ class RunExecutor:
                 seq = sess.next_message_sequence
                 sess.next_message_sequence = seq + 1
                 sess.updated_at = now
-                await self._session_mapper.update_entity(sess)
-                await self._conversation_message_mapper.insert(
+                await self._session_repository.update_entity(sess)
+                await self._conversation_message_repository.insert(
                     ConversationMessageEntity(
                         id=assistant_msg_id,
                         session_id=run.session_id,
@@ -394,7 +398,7 @@ class RunExecutor:
             run.assistant_message_id = assistant_msg_id
             run.finished_at = now
             run.updated_at = now
-            await self._run_mapper.update_entity(run)
+            await self._run_repository.update_entity(run)
             await self._event_publisher.publish_persisted(
                 run.id,
                 run.session_id,
@@ -422,7 +426,7 @@ class RunExecutor:
             run.safe_error_code = "run_cancelled"
             run.finished_at = now
             run.updated_at = now
-            await self._run_mapper.update_entity(run)
+            await self._run_repository.update_entity(run)
             if self._subagent_coordinator is not None:
                 await self._subagent_coordinator.cascade_cancel_children(run.id)
                 if run.parent_run_id:
@@ -444,7 +448,7 @@ class RunExecutor:
             run.safe_error_code = error_code
             run.finished_at = now
             run.updated_at = now
-            await self._run_mapper.update_entity(run)
+            await self._run_repository.update_entity(run)
             if run.parent_run_id and self._subagent_coordinator is not None:
                 await self._subagent_coordinator.notify_parent_subagent_status_changed(run)
             await self._event_publisher.publish_persisted(
@@ -454,9 +458,9 @@ class RunExecutor:
     async def _process_resumed_tool_calls(
         self, run: RunEntity, resolved_tools: ResolvedRunTools
     ) -> None:
-        if self._tool_call_mapper is None:
+        if self._tool_call_repository is None:
             return
-        calls = await self._tool_call_mapper.list_by_run(run.id)
+        calls = await self._tool_call_repository.list_by_run(run.id)
         for tc in calls:
             saved_args: dict[str, Any] = {}
             if isinstance(tc.outcome, dict) and isinstance(tc.outcome.get("arguments"), dict):
@@ -471,7 +475,7 @@ class RunExecutor:
                     "arguments": saved_args,
                 }
                 tc.finished_at = now
-                await self._tool_call_mapper.update_entity(tc)
+                await self._tool_call_repository.update_entity(tc)
                 await self._event_publisher.publish_persisted(
                     run.id,
                     run.session_id,
@@ -500,7 +504,7 @@ class RunExecutor:
                             "arguments": saved_args,
                         }
                         tc.finished_at = now
-                        await self._tool_call_mapper.update_entity(tc)
+                        await self._tool_call_repository.update_entity(tc)
                         await self._event_publisher.publish_persisted(
                             run.id,
                             run.session_id,
@@ -514,7 +518,7 @@ class RunExecutor:
                         continue
 
                 tc.status = "running"
-                await self._tool_call_mapper.update_entity(tc)
+                await self._tool_call_repository.update_entity(tc)
                 await self._event_publisher.publish_persisted(
                     run.id,
                     run.session_id,
@@ -539,7 +543,7 @@ class RunExecutor:
                 tc.status = "completed" if is_ok else "failed"
                 tc.outcome = {**outcome, "arguments": saved_args}
                 tc.finished_at = now
-                await self._tool_call_mapper.update_entity(tc)
+                await self._tool_call_repository.update_entity(tc)
                 await self._event_publisher.publish_persisted(
                     run.id,
                     run.session_id,
@@ -557,8 +561,8 @@ class RunExecutor:
         now = TimeConfig.utc_now()
         question = str(args_dict.get("question") or "请补充相关信息")
         inp_id = Ids.new_id("inp")
-        if self._input_request_mapper is not None:
-            await self._input_request_mapper.insert(
+        if self._input_request_repository is not None:
+            await self._input_request_repository.insert(
                 RunInputRequestEntity(
                     id=inp_id,
                     run_id=run.id,
@@ -570,7 +574,7 @@ class RunExecutor:
             )
         run.status = "waiting_for_input"
         run.updated_at = now
-        await self._run_mapper.update_entity(run)
+        await self._run_repository.update_entity(run)
         await self._event_publisher.publish_persisted(
             run.id,
             run.session_id,
@@ -619,8 +623,8 @@ class RunExecutor:
             ),
         )
         call_entity_id = Ids.new_id("tc")
-        if self._tool_call_mapper is not None:
-            await self._tool_call_mapper.insert(
+        if self._tool_call_repository is not None:
+            await self._tool_call_repository.insert(
                 RunToolCallEntity(
                     id=call_entity_id,
                     run_id=run.id,
@@ -642,7 +646,7 @@ class RunExecutor:
             )
         run.status = "waiting_for_approval"
         run.updated_at = now
-        await self._run_mapper.update_entity(run)
+        await self._run_repository.update_entity(run)
         await self._event_publisher.publish_persisted(
             run.id,
             run.session_id,
@@ -677,8 +681,8 @@ class RunExecutor:
         call_entity_id = Ids.new_id("tc")
         tool_id = meta.tool_id if meta is not None else model_name
         tool_kind = meta.tool_kind if meta is not None else "builtin"
-        if self._tool_call_mapper is not None:
-            await self._tool_call_mapper.insert(
+        if self._tool_call_repository is not None:
+            await self._tool_call_repository.insert(
                 RunToolCallEntity(
                     id=call_entity_id,
                     run_id=run.id,
@@ -713,13 +717,13 @@ class RunExecutor:
         finished_at = TimeConfig.utc_now()
         is_ok = outcome.get("status") == "ok"
         final_status = "completed" if is_ok else "failed"
-        if self._tool_call_mapper is not None:
-            row = await self._tool_call_mapper.select_by_id(call_entity_id)
+        if self._tool_call_repository is not None:
+            row = await self._tool_call_repository.select_by_id(call_entity_id)
             if row is not None:
                 row.status = final_status
                 row.outcome = {**outcome, "arguments": args_dict}
                 row.finished_at = finished_at
-                await self._tool_call_mapper.update_entity(row)
+                await self._tool_call_repository.update_entity(row)
 
         await self._event_publisher.publish_persisted(
             run.id,
@@ -776,17 +780,17 @@ class RunExecutor:
         )
 
     async def _is_cancelled(self, run_id: str) -> bool:
-        latest = await self._run_mapper.select_by_id(run_id)
+        latest = await self._run_repository.select_by_id(run_id)
         if latest is None:
             return False
         return latest.cancel_requested_at is not None or latest.status == "cancelled"
 
     async def _resolve_trigger_text(self, run: RunEntity) -> str:
         if run.trigger_message_id:
-            msg = await self._conversation_message_mapper.select_by_id(run.trigger_message_id)
+            msg = await self._conversation_message_repository.select_by_id(run.trigger_message_id)
             if msg is not None:
                 return RunContextAssembler._extract_text_from_parts(msg.parts)
-        rows = await self._conversation_message_mapper.list_by_session(run.session_id, limit=5)
+        rows = await self._conversation_message_repository.list_by_session(run.session_id, limit=5)
         for row in rows:
             if row.role == "user":
                 return RunContextAssembler._extract_text_from_parts(row.parts)
@@ -817,15 +821,15 @@ class RunExecutor:
         self, requested_id: str | None
     ) -> LlmModelProfileVersionEntity | None:
         if requested_id:
-            found = await self._profile_mapper.select_by_id(requested_id)
+            found = await self._profile_repository.select_by_id(requested_id)
             if found is not None:
                 return found
-            found = await self._profile_mapper.select_latest_by_profile_id(requested_id)
+            found = await self._profile_repository.select_latest_by_profile_id(requested_id)
             if found is not None:
                 return found
-        default_row = await self._default_profile_mapper.get_default()
+        default_row = await self._default_profile_repository.get_default()
         if default_row is not None:
-            return await self._profile_mapper.select_latest_by_profile_id(default_row.profile_id)
+            return await self._profile_repository.select_latest_by_profile_id(default_row.profile_id)
         return None
 
 
@@ -835,11 +839,11 @@ class RunWorkerScheduler:
     def __init__(
         self,
         properties: AthenaProperties,
-        run_mapper: RunMapper,
+        run_repository: RunRepository,
         executor: RunExecutor,
     ) -> None:
         self._properties = properties
-        self._run_mapper = run_mapper
+        self._run_repository = run_repository
         self._executor = executor
         self._worker_id = Ids.new_id("worker")
         self._task: asyncio.Task[None] | None = None
@@ -865,8 +869,8 @@ class RunWorkerScheduler:
         interval = max(1.0, lease_seconds / 3.0)
         while True:
             await asyncio.sleep(interval)
-            if hasattr(self._run_mapper, "renew_lease"):
-                still_owned = await self._run_mapper.renew_lease(
+            if hasattr(self._run_repository, "renew_lease"):
+                still_owned = await self._run_repository.renew_lease(
                     run_id, self._worker_id, lease_seconds
                 )
                 if not still_owned:
@@ -889,16 +893,16 @@ class RunWorkerScheduler:
         while True:
             try:
                 reclaim_counter += 1
-                if reclaim_counter >= 10 and hasattr(self._run_mapper, "reclaim_expired_leases"):
+                if reclaim_counter >= 10 and hasattr(self._run_repository, "reclaim_expired_leases"):
                     reclaim_counter = 0
-                    await self._run_mapper.reclaim_expired_leases()
+                    await self._run_repository.reclaim_expired_leases()
                 # 并发槽位已满时先等待任一活跃任务结束，再认领下一个 queued Run，避免占着租约不执行
                 if len(self._active_tasks) >= concurrency:
                     await asyncio.wait(
                         self._active_tasks, return_when=asyncio.FIRST_COMPLETED
                     )
                     continue
-                run = await self._run_mapper.claim_next_queued(self._worker_id, lease)
+                run = await self._run_repository.claim_next_queued(self._worker_id, lease)
                 if run is None:
                     await asyncio.sleep(poll)
                     continue

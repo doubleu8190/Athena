@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import ast
-import asyncio
 import json
 import os
 import re
@@ -167,16 +166,16 @@ async def test_p1_run_stream_service_authoritative_snapshot_and_envelope() -> No
         created_at=now,
         updated_at=now,
     )
-    run_mapper = SimpleNamespace(select_by_id_session_owner=AsyncMock(return_value=run))
-    event_mapper = SimpleNamespace(list_after_sequence=AsyncMock(return_value=[]))
-    conv_mapper = SimpleNamespace(list_by_session=AsyncMock(return_value=[]))
+    run_repository = SimpleNamespace(select_by_id_session_owner=AsyncMock(return_value=run))
+    event_repository = SimpleNamespace(list_after_sequence=AsyncMock(return_value=[]))
+    conv_repository = SimpleNamespace(list_by_session=AsyncMock(return_value=[]))
     proj_svc = SimpleNamespace(list_projections_for_parent=AsyncMock(return_value=[]))
 
     svc = RunStreamService(
-        run_mapper,  # type: ignore[arg-type]
+        run_repository,  # type: ignore[arg-type]
         None,
-        run_event_mapper=event_mapper,  # type: ignore[arg-type]
-        conversation_message_mapper=conv_mapper,  # type: ignore[arg-type]
+        run_event_repository=event_repository,  # type: ignore[arg-type]
+        conversation_message_repository=conv_repository,  # type: ignore[arg-type]
         subagent_projection_service=proj_svc,  # type: ignore[arg-type]
     )
     chunks = [chunk.decode("utf-8") async for chunk in svc.stream_events("sess_1", "u1", "run_1")]
@@ -228,14 +227,14 @@ async def test_p1_subagent_async_suspend_reconcile_and_cascade_cancel() -> None:
         updated_at=now,
     )
     store = {parent.id: parent, child.id: child}
-    run_mapper = SimpleNamespace(
+    run_repository = SimpleNamespace(
         select_by_id=AsyncMock(side_effect=lambda rid: store.get(rid)),
         update_entity=AsyncMock(side_effect=lambda r: store.__setitem__(r.id, r)),
         list_by_parent_run_id=AsyncMock(
             side_effect=lambda pid: [r for r in store.values() if r.parent_run_id == pid]
         ),
     )
-    coord = SubagentRunCoordinator(run_mapper, SimpleNamespace())  # type: ignore[arg-type]
+    coord = SubagentRunCoordinator(run_repository, SimpleNamespace())  # type: ignore[arg-type]
 
     # 1. 挂起父 Run -> waiting_for_subagents
     await coord.suspend_parent_for_subagents(parent)
@@ -261,7 +260,7 @@ async def test_p1_subagent_async_suspend_reconcile_and_cascade_cancel() -> None:
 async def test_p2_session_file_idempotency_and_ops_cli_guardrails() -> None:
     # 1. SessionFileService Idempotency-Key 去重与冲突检测
     stored_files: dict[str, Any] = {}
-    file_mapper = SimpleNamespace(
+    file_repository = SimpleNamespace(
         select_by_idempotency_key=AsyncMock(
             side_effect=lambda sid, oid, key: stored_files.get(key)
         ),
@@ -269,9 +268,9 @@ async def test_p2_session_file_idempotency_and_ops_cli_guardrails() -> None:
             side_effect=lambda entity: stored_files.__setitem__(entity.idempotency_key, entity)
         ),
     )
-    sess_mapper = SimpleNamespace(select_visible=AsyncMock(return_value=SimpleNamespace(id="sess_1")))
+    sess_repository = SimpleNamespace(select_visible=AsyncMock(return_value=SimpleNamespace(id="sess_1")))
     storage = SimpleNamespace(put_bytes=AsyncMock())
-    svc = SessionFileService(file_mapper, sess_mapper, storage)  # type: ignore[arg-type]
+    svc = SessionFileService(file_repository, sess_repository, storage)  # type: ignore[arg-type]
 
     first = await svc.upload_file(
         "sess_1", "u1", "a.txt", b"hello", mime_type="text/plain", idempotency_key="idem-1"
@@ -302,8 +301,8 @@ async def test_p2_session_file_idempotency_and_ops_cli_guardrails() -> None:
     assert await runner.file_maintenance(retention_seconds=60) == 2
 
 
-def test_p0_zero_non_mapped_property_sql_refs_in_mappers() -> None:
-    """验证全部 *_mapper.py 中不存在对非持久化 @property 属性的 SQLAlchemy 列引用。"""
+def test_p0_zero_non_mapped_property_sql_refs_in_repositorys() -> None:
+    """验证全部 *_repository.py 中不存在对非持久化 @property 属性的 SQLAlchemy 列引用。"""
     src_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "src"))
     entity_props: dict[str, set[str]] = {}
     for r, _, fs in os.walk(src_dir):
@@ -324,7 +323,7 @@ def test_p0_zero_non_mapped_property_sql_refs_in_mappers() -> None:
         if "__pycache__" in r:
             continue
         for f in fs:
-            if not f.endswith("_mapper.py"):
+            if not f.endswith("_repository.py"):
                 continue
             p = os.path.join(r, f)
             txt = open(p, encoding="utf-8").read()
@@ -377,10 +376,10 @@ async def test_p1_subagent_projection_bundle_populates_sse_snapshot() -> None:
         created_at=now,
         updated_at=now,
     )
-    run_mapper = SimpleNamespace(
+    run_repository = SimpleNamespace(
         list_by_parent_run_id=AsyncMock(return_value=[child_wait_approval, child_wait_input])
     )
-    input_mapper = SimpleNamespace(
+    input_repository = SimpleNamespace(
         list_by_run=AsyncMock(
             return_value=[
                 SimpleNamespace(
@@ -392,7 +391,7 @@ async def test_p1_subagent_projection_bundle_populates_sse_snapshot() -> None:
             ]
         )
     )
-    tc_mapper = SimpleNamespace(
+    tc_repository = SimpleNamespace(
         list_by_run=AsyncMock(
             return_value=[
                 SimpleNamespace(
@@ -408,12 +407,12 @@ async def test_p1_subagent_projection_bundle_populates_sse_snapshot() -> None:
         )
     )
     proj = SubagentProjectionService(
-        run_mapper,  # type: ignore[arg-type]
-        input_request_mapper=input_mapper,  # type: ignore[arg-type]
-        tool_call_mapper=tc_mapper,  # type: ignore[arg-type]
+        run_repository,  # type: ignore[arg-type]
+        input_request_repository=input_repository,  # type: ignore[arg-type]
+        tool_call_repository=tc_repository,  # type: ignore[arg-type]
     )
     stream_svc = RunStreamService(
-        run_mapper,  # type: ignore[arg-type]
+        run_repository,  # type: ignore[arg-type]
         None,
         subagent_projection_service=proj,
     )

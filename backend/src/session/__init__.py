@@ -2,7 +2,7 @@
 
 from session.controller.session_controller import build_session_router
 from session.entity.session_entity import SessionEntity
-from session.mapper.session_mapper import SessionMapper
+from session.repository.session_repository import SessionRepository
 from session.service.session_service import SessionService
 
-__all__ = ["SessionEntity", "SessionMapper", "SessionService", "build_session_router"]
+__all__ = ["SessionEntity", "SessionRepository", "SessionService", "build_session_router"]

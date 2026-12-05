@@ -6,15 +6,15 @@ import base64
 import json
 
 import httpx2
-
 from config.athena_properties import AthenaProperties
+from web.domain_exception import DomainException
+
 from sandbox.sandbox_models import (
     SandboxArtifactFile,
     SandboxExecutionRequest,
     SandboxExecutionResult,
     SandboxModels,
 )
-from web.domain_exception import DomainException
 
 
 class RemoteHttpSandboxClient:

@@ -6,12 +6,12 @@ import json
 from typing import Any
 
 import redis.asyncio as aioredis
-
-from common.ids import Ids
 from config.redis_pub_sub_config import RedisPubSubConfig
 from config.time_config import TimeConfig
+
+from common.ids import Ids
 from run.entity.run_event_entity import RunEventEntity
-from run.mapper.run_mapper import RunEventMapper
+from run.repository.run_repository import RunEventRepository
 
 
 class RunEventPublisher:
@@ -19,10 +19,10 @@ class RunEventPublisher:
 
     def __init__(
         self,
-        event_mapper: RunEventMapper,
+        event_repository: RunEventRepository,
         redis_client: aioredis.Redis | None = None,
     ) -> None:
-        self._event_mapper = event_mapper
+        self._event_repository = event_repository
         self._redis = redis_client
 
     async def publish_persisted(
@@ -41,7 +41,7 @@ class RunEventPublisher:
             payload=payload,
             created_at=TimeConfig.utc_now(),
         )
-        seq = await self._event_mapper.append(entity)
+        seq = await self._event_repository.append(entity)
         await self.publish_ephemeral(
             run_id,
             {

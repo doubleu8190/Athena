@@ -9,10 +9,9 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
+from config.athena_properties import AthenaProperties
 from minio import Minio
 from minio.error import S3Error
-
-from config.athena_properties import AthenaProperties
 from web.domain_exception import DomainException
 
 logger = logging.getLogger(__name__)

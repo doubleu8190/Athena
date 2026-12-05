@@ -5,11 +5,11 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from config.time_config import TimeConfig
-from llm.mapper.llm_default_model_profile_mapper import LlmDefaultModelProfileMapper
-from llm.mapper.llm_model_profile_version_mapper import LlmModelProfileVersionMapper
+from llm.repository.llm_default_model_profile_repository import LlmDefaultModelProfileRepository
+from llm.repository.llm_model_profile_version_repository import LlmModelProfileVersionRepository
 from message.entity.conversation_message_entity import ConversationMessageEntity
-from message.mapper.conversation_message_mapper import ConversationMessageMapper
-from session.mapper.session_mapper import SessionMapper
+from message.repository.conversation_message_repository import ConversationMessageRepository
+from session.repository.session_repository import SessionRepository
 from web.domain_exception import DomainException
 
 if TYPE_CHECKING:
@@ -20,14 +20,6 @@ from common.ids import Ids
 from run.entity.run_entity import RunEntity
 from run.entity.run_reasoning_round_entity import RunRequestEntity
 from run.entity.run_tool_call_entity import RunToolCallEntity
-from run.mapper.run_mapper import (
-    RunEventMapper,
-    RunInputRequestMapper,
-    RunMapper,
-    RunReasoningMapper,
-    RunRequestMapper,
-    RunToolCallMapper,
-)
 from run.model.run_models import (
     RunAnswerRequest,
     RunEventListResponse,
@@ -42,6 +34,14 @@ from run.model.run_models import (
     RunToolCallListResponse,
     RunUsageResponse,
 )
+from run.repository.run_repository import (
+    RunEventRepository,
+    RunInputRequestRepository,
+    RunReasoningRepository,
+    RunRepository,
+    RunRequestRepository,
+    RunToolCallRepository,
+)
 
 
 class RunService:
@@ -49,48 +49,48 @@ class RunService:
 
     def __init__(
         self,
-        run_mapper: RunMapper,
-        run_request_mapper: RunRequestMapper,
-        run_event_mapper: RunEventMapper,
-        tool_call_mapper: RunToolCallMapper,
-        input_request_mapper: RunInputRequestMapper,
-        reasoning_mapper: RunReasoningMapper,
-        session_mapper: SessionMapper,
-        conversation_message_mapper: ConversationMessageMapper,
+        run_repository: RunRepository,
+        run_request_repository: RunRequestRepository,
+        run_event_repository: RunEventRepository,
+        tool_call_repository: RunToolCallRepository,
+        input_request_repository: RunInputRequestRepository,
+        reasoning_repository: RunReasoningRepository,
+        session_repository: SessionRepository,
+        conversation_message_repository: ConversationMessageRepository,
         *,
-        profile_mapper: LlmModelProfileVersionMapper | None = None,
-        default_profile_mapper: LlmDefaultModelProfileMapper | None = None,
+        profile_repository: LlmModelProfileVersionRepository | None = None,
+        default_profile_repository: LlmDefaultModelProfileRepository | None = None,
         system_prompt_service: SystemPromptService | None = None,
     ) -> None:
-        self._run_mapper = run_mapper
-        self._run_request_mapper = run_request_mapper
-        self._run_event_mapper = run_event_mapper
-        self._tool_call_mapper = tool_call_mapper
-        self._input_request_mapper = input_request_mapper
-        self._reasoning_mapper = reasoning_mapper
-        self._session_mapper = session_mapper
-        self._conversation_message_mapper = conversation_message_mapper
-        self._profile_mapper = profile_mapper
-        self._default_profile_mapper = default_profile_mapper
+        self._run_repository = run_repository
+        self._run_request_repository = run_request_repository
+        self._run_event_repository = run_event_repository
+        self._tool_call_repository = tool_call_repository
+        self._input_request_repository = input_request_repository
+        self._reasoning_repository = reasoning_repository
+        self._session_repository = session_repository
+        self._conversation_message_repository = conversation_message_repository
+        self._profile_repository = profile_repository
+        self._default_profile_repository = default_profile_repository
         self._system_prompt_service = system_prompt_service
 
     async def _resolve_model_snapshot(
         self, requested_profile_id: str | None
     ) -> tuple[str | None, dict[str, object] | None]:
         """在提交 Run 时固化模型元数据快照，供前端会话页稳定展示模型标签。"""
-        if self._profile_mapper is None:
+        if self._profile_repository is None:
             return requested_profile_id, None
         profile = None
         if requested_profile_id:
-            profile = await self._profile_mapper.select_by_id(requested_profile_id)
+            profile = await self._profile_repository.select_by_id(requested_profile_id)
             if profile is None:
-                profile = await self._profile_mapper.select_latest_by_profile_id(
+                profile = await self._profile_repository.select_latest_by_profile_id(
                     requested_profile_id
                 )
-        elif self._default_profile_mapper is not None:
-            default_row = await self._default_profile_mapper.get_default()
+        elif self._default_profile_repository is not None:
+            default_row = await self._default_profile_repository.get_default()
             if default_row is not None:
-                profile = await self._profile_mapper.select_latest_by_profile_id(
+                profile = await self._profile_repository.select_latest_by_profile_id(
                     default_row.profile_id
                 )
         if profile is None or not getattr(profile, "enabled", True):
@@ -110,14 +110,14 @@ class RunService:
     async def submit_run(
         self, session_id: str, owner_id: str, req: RunSubmitRequest
     ) -> RunResponse:
-        sess = await self._session_mapper.select_visible(owner_id, session_id)
+        sess = await self._session_repository.select_visible(owner_id, session_id)
         if sess is None:
             raise DomainException(404, "session_not_found")
-        existing = await self._run_request_mapper.select_by_key(
+        existing = await self._run_request_repository.select_by_key(
             session_id, owner_id, req.request_id
         )
         if existing is not None:
-            run = await self._run_mapper.select_by_id(existing.run_id)
+            run = await self._run_repository.select_by_id(existing.run_id)
             if run is not None:
                 return self._to_response(run, has_reasoning=False, replayed=True)
 
@@ -181,23 +181,23 @@ class RunService:
             result={"run_id": run_id},
             created_at=now,
         )
-        # 真实 Mapper 在单事务内落库，避免 conversation_messages 提前提交触发延迟外键失败
-        if hasattr(self._run_mapper, "insert_submission"):
-            await self._run_mapper.insert_submission(sess, user_msg, run, run_req)
+        # 真实 Repository 在单事务内落库，避免 conversation_messages 提前提交触发延迟外键失败
+        if hasattr(self._run_repository, "insert_submission"):
+            await self._run_repository.insert_submission(sess, user_msg, run, run_req)
         else:
-            await self._session_mapper.update_entity(sess)
-            await self._conversation_message_mapper.insert(user_msg)
-            await self._run_mapper.insert(run)
-            await self._run_request_mapper.insert(run_req)
+            await self._session_repository.update_entity(sess)
+            await self._conversation_message_repository.insert(user_msg)
+            await self._run_repository.insert(run)
+            await self._run_request_repository.insert(run_req)
         return self._to_response(run, has_reasoning=False)
 
     async def list_runs(
         self, session_id: str, owner_id: str, *, limit: int = 20
     ) -> RunListResponse:
-        if await self._session_mapper.select_visible(owner_id, session_id) is None:
+        if await self._session_repository.select_visible(owner_id, session_id) is None:
             raise DomainException(404, "session_not_found")
-        rows = await self._run_mapper.list_by_session(session_id, owner_id, limit=limit)
-        with_reasoning = await self._reasoning_mapper.find_run_ids_with_reasoning(
+        rows = await self._run_repository.list_by_session(session_id, owner_id, limit=limit)
+        with_reasoning = await self._reasoning_repository.find_run_ids_with_reasoning(
             [r.id for r in rows]
         )
         return RunListResponse(
@@ -205,14 +205,14 @@ class RunService:
         )
 
     async def get_run(self, session_id: str, owner_id: str, run_id: str) -> RunResponse:
-        run = await self._run_mapper.select_by_id_session_owner(run_id, session_id, owner_id)
+        run = await self._run_repository.select_by_id_session_owner(run_id, session_id, owner_id)
         if run is None:
             raise DomainException(404, "run_not_found")
-        with_reasoning = await self._reasoning_mapper.find_run_ids_with_reasoning([run.id])
+        with_reasoning = await self._reasoning_repository.find_run_ids_with_reasoning([run.id])
         return self._to_response(run, has_reasoning=(run.id in with_reasoning))
 
     async def cancel_run(self, session_id: str, owner_id: str, run_id: str) -> RunResponse:
-        run = await self._run_mapper.select_by_id_session_owner(run_id, session_id, owner_id)
+        run = await self._run_repository.select_by_id_session_owner(run_id, session_id, owner_id)
         if run is None:
             raise DomainException(404, "run_not_found")
         now = TimeConfig.utc_now()
@@ -221,22 +221,22 @@ class RunService:
             run.finished_at = now
         run.cancel_requested_at = run.cancel_requested_at or now
         run.updated_at = now
-        await self._run_mapper.update_entity(run)
+        await self._run_repository.update_entity(run)
         return self._to_response(run, has_reasoning=False)
 
     async def retry_run(
         self, session_id: str, owner_id: str, run_id: str, req: RunRetryRequest
     ) -> RunResponse:
         """基于失败或已取消的 Run 创建重试 Run（幂等键去重）。"""
-        existing = await self._run_request_mapper.select_by_key(
+        existing = await self._run_request_repository.select_by_key(
             session_id, owner_id, req.request_id
         )
         if existing is not None:
-            existing_run = await self._run_mapper.select_by_id(existing.run_id)
+            existing_run = await self._run_repository.select_by_id(existing.run_id)
             if existing_run is not None:
                 return self._to_response(existing_run, has_reasoning=False, replayed=True)
 
-        source = await self._run_mapper.select_by_id_session_owner(run_id, session_id, owner_id)
+        source = await self._run_repository.select_by_id_session_owner(run_id, session_id, owner_id)
         if source is None:
             raise DomainException(404, "run_not_found")
         if source.status not in {"failed", "cancelled", "timed_out"}:
@@ -268,8 +268,8 @@ class RunService:
             created_at=now,
             updated_at=now,
         )
-        await self._run_mapper.insert(retried)
-        await self._run_request_mapper.insert(
+        await self._run_repository.insert(retried)
+        await self._run_request_repository.insert(
             RunRequestEntity(
                 id=Ids.new_id("rreq"),
                 session_id=session_id,
@@ -293,12 +293,12 @@ class RunService:
         limit: int = 50,
     ) -> RunToolCallListResponse:
         """按顺序游标分页查询指定 Run 的工具调用记录。"""
-        run = await self._run_mapper.select_by_id_session_owner(run_id, session_id, owner_id)
+        run = await self._run_repository.select_by_id_session_owner(run_id, session_id, owner_id)
         if run is None:
             raise DomainException(404, "run_not_found")
         rows = [
             tc
-            for tc in await self._tool_call_mapper.list_by_run(run_id)
+            for tc in await self._tool_call_repository.list_by_run(run_id)
             if tc.ordinal > after_ordinal
         ]
         has_more = len(rows) > limit
@@ -312,10 +312,10 @@ class RunService:
         self, session_id: str, owner_id: str, run_id: str, call_id: str
     ) -> RunToolCallDetailResponse:
         """查询单个工具调用详情。"""
-        run = await self._run_mapper.select_by_id_session_owner(run_id, session_id, owner_id)
+        run = await self._run_repository.select_by_id_session_owner(run_id, session_id, owner_id)
         if run is None:
             raise DomainException(404, "run_not_found")
-        tc = await self._tool_call_mapper.select_by_id(call_id)
+        tc = await self._tool_call_repository.select_by_id(call_id)
         if tc is None or tc.run_id != run_id:
             raise DomainException(404, "run_tool_call_not_found")
         return self._to_tool_call_response(tc)
@@ -329,10 +329,10 @@ class RunService:
         after_sequence: int = 0,
         limit: int = 50,
     ) -> RunEventListResponse:
-        run = await self._run_mapper.select_by_id_session_owner(run_id, session_id, owner_id)
+        run = await self._run_repository.select_by_id_session_owner(run_id, session_id, owner_id)
         if run is None:
             raise DomainException(404, "run_not_found")
-        rows = await self._run_event_mapper.list_after(
+        rows = await self._run_event_repository.list_after(
             run_id, after_sequence=after_sequence, limit=limit + 1
         )
         has_more = len(rows) > limit
@@ -360,21 +360,21 @@ class RunService:
         call_id: str,
         req: RunToolApprovalRequest,
     ) -> RunResponse:
-        run = await self._run_mapper.select_by_id_session_owner(run_id, session_id, owner_id)
+        run = await self._run_repository.select_by_id_session_owner(run_id, session_id, owner_id)
         if run is None:
             raise DomainException(404, "run_not_found")
-        tc = await self._tool_call_mapper.select_by_id(call_id)
+        tc = await self._tool_call_repository.select_by_id(call_id)
         if tc is None or tc.run_id != run_id:
             raise DomainException(404, "run_tool_call_not_found")
         now = TimeConfig.utc_now()
         tc.approval_decision = req.decision
         tc.approval_decided_at = now
         tc.status = "approved" if req.decision == "approve" else "cancelled"
-        await self._tool_call_mapper.update_entity(tc)
+        await self._tool_call_repository.update_entity(tc)
         if run.status == "waiting_for_approval":
             run.status = "queued"
             run.updated_at = now
-            await self._run_mapper.update_entity(run)
+            await self._run_repository.update_entity(run)
         return self._to_response(run, has_reasoning=False)
 
     async def answer_input(
@@ -385,21 +385,21 @@ class RunService:
         input_request_id: str,
         req: RunAnswerRequest,
     ) -> RunResponse:
-        run = await self._run_mapper.select_by_id_session_owner(run_id, session_id, owner_id)
+        run = await self._run_repository.select_by_id_session_owner(run_id, session_id, owner_id)
         if run is None:
             raise DomainException(404, "run_not_found")
-        inp = await self._input_request_mapper.select_by_id(input_request_id)
+        inp = await self._input_request_repository.select_by_id(input_request_id)
         if inp is None or inp.run_id != run_id:
             raise DomainException(404, "input_request_not_found")
         now = TimeConfig.utc_now()
         inp.answer_text = req.text.strip()
         inp.status = "answered"
         inp.answered_at = now
-        await self._input_request_mapper.update_entity(inp)
+        await self._input_request_repository.update_entity(inp)
         if run.status == "waiting_for_input":
             run.status = "queued"
             run.updated_at = now
-            await self._run_mapper.update_entity(run)
+            await self._run_repository.update_entity(run)
         return self._to_response(run, has_reasoning=False)
 
     @staticmethod

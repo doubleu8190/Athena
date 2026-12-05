@@ -9,10 +9,10 @@ from typing import TYPE_CHECKING, Any
 from config.time_config import TimeConfig
 from llm.client.open_ai_streaming_client import ChatCompletionRequest, OpenAiStreamingClient
 from llm.client.token_counter import TokenCounter
-from message.mapper.conversation_message_mapper import ConversationMessageMapper
-from org.mapper.user_mapper import UserMapper
+from message.repository.conversation_message_repository import ConversationMessageRepository
+from org.repository.user_repository import UserRepository
 from preference.service.preference_service import PreferenceService
-from project.mapper.project_mapper import ProjectMapper
+from project.repository.project_repository import ProjectRepository
 from session.entity.session_entity import SessionEntity
 from systemprompt.service.system_prompt_service import SystemPromptService
 
@@ -20,16 +20,20 @@ from common.ids import Ids
 from common.prompt_boundary_sanitizer import PromptBoundarySanitizer
 from run.entity.run_entity import RunEntity
 from run.entity.run_reasoning_round_entity import SessionContextSummaryEntity
-from run.mapper.run_mapper import SessionContextSummaryMapper
+from run.repository.run_repository import SessionContextSummaryRepository
 
 if TYPE_CHECKING:
-    from llm.mapper.llm_compression_policy_version_mapper import LlmCompressionPolicyVersionMapper
-    from llm.mapper.llm_current_compression_policy_mapper import LlmCurrentCompressionPolicyMapper
-    from llm.mapper.llm_default_model_profile_mapper import LlmDefaultModelProfileMapper
-    from llm.mapper.llm_model_profile_version_mapper import LlmModelProfileVersionMapper
+    from llm.repository.llm_compression_policy_version_repository import (
+        LlmCompressionPolicyVersionRepository,
+    )
+    from llm.repository.llm_current_compression_policy_repository import (
+        LlmCurrentCompressionPolicyRepository,
+    )
+    from llm.repository.llm_default_model_profile_repository import LlmDefaultModelProfileRepository
+    from llm.repository.llm_model_profile_version_repository import LlmModelProfileVersionRepository
     from llm.service.model_profile_service import ModelProfileService
 
-    from run.mapper.run_mapper import RunInputRequestMapper, RunToolCallMapper
+    from run.repository.run_repository import RunInputRequestRepository, RunToolCallRepository
 
 logger = logging.getLogger(__name__)
 
@@ -58,36 +62,36 @@ class RunContextAssembler:
     def __init__(
         self,
         system_prompt_service: SystemPromptService,
-        project_mapper: ProjectMapper,
-        user_mapper: UserMapper,
+        project_repository: ProjectRepository,
+        user_repository: UserRepository,
         preference_service: PreferenceService,
-        conversation_message_mapper: ConversationMessageMapper,
-        summary_mapper: SessionContextSummaryMapper,
+        conversation_message_repository: ConversationMessageRepository,
+        summary_repository: SessionContextSummaryRepository,
         *,
-        compression_policy_mapper: LlmCurrentCompressionPolicyMapper | None = None,
-        compression_version_mapper: LlmCompressionPolicyVersionMapper | None = None,
+        compression_policy_repository: LlmCurrentCompressionPolicyRepository | None = None,
+        compression_version_repository: LlmCompressionPolicyVersionRepository | None = None,
         streaming_client: OpenAiStreamingClient | None = None,
         model_profile_service: ModelProfileService | None = None,
-        profile_mapper: LlmModelProfileVersionMapper | None = None,
-        default_profile_mapper: LlmDefaultModelProfileMapper | None = None,
-        tool_call_mapper: RunToolCallMapper | None = None,
-        input_request_mapper: RunInputRequestMapper | None = None,
+        profile_repository: LlmModelProfileVersionRepository | None = None,
+        default_profile_repository: LlmDefaultModelProfileRepository | None = None,
+        tool_call_repository: RunToolCallRepository | None = None,
+        input_request_repository: RunInputRequestRepository | None = None,
         token_counter: TokenCounter | None = None,
     ) -> None:
         self._system_prompt_service = system_prompt_service
-        self._project_mapper = project_mapper
-        self._user_mapper = user_mapper
+        self._project_repository = project_repository
+        self._user_repository = user_repository
         self._preference_service = preference_service
-        self._conversation_message_mapper = conversation_message_mapper
-        self._summary_mapper = summary_mapper
-        self._compression_policy_mapper = compression_policy_mapper
-        self._compression_version_mapper = compression_version_mapper
+        self._conversation_message_repository = conversation_message_repository
+        self._summary_repository = summary_repository
+        self._compression_policy_repository = compression_policy_repository
+        self._compression_version_repository = compression_version_repository
         self._streaming_client = streaming_client
         self._model_profile_service = model_profile_service
-        self._profile_mapper = profile_mapper
-        self._default_profile_mapper = default_profile_mapper
-        self._tool_call_mapper = tool_call_mapper
-        self._input_request_mapper = input_request_mapper
+        self._profile_repository = profile_repository
+        self._default_profile_repository = default_profile_repository
+        self._tool_call_repository = tool_call_repository
+        self._input_request_repository = input_request_repository
         self._token_counter = token_counter or TokenCounter()
 
     async def build_system_prompt(self, run: RunEntity) -> str:
@@ -98,7 +102,7 @@ class RunContextAssembler:
             base_prompt = await self._system_prompt_service.resolve_active_content("main")
 
         parts: list[str] = [base_prompt]
-        user = await self._user_mapper.select_by_id(run.owner_id)
+        user = await self._user_repository.select_by_id(run.owner_id)
         if user is not None:
             safe_name = PromptBoundarySanitizer.sanitize_inline_field(user.display_name, 80)
             lines = ["【当前登录用户】", f"- 姓名：{safe_name}"]
@@ -118,7 +122,7 @@ class RunContextAssembler:
     ) -> str | None:
         blocks: list[str] = []
         if session is not None and session.project_id:
-            project = await self._project_mapper.select_visible(run.owner_id, session.project_id)
+            project = await self._project_repository.select_visible(run.owner_id, session.project_id)
             if project is not None and project.instructions:
                 wrapped = PromptBoundarySanitizer.wrap_tag(
                     PromptBoundarySanitizer.PROJECT_INSTRUCTIONS_TAG, project.instructions
@@ -144,7 +148,7 @@ class RunContextAssembler:
 
         summary_text = summary_override
         if summary_text is None:
-            summary = await self._summary_mapper.select_latest(run.session_id)
+            summary = await self._summary_repository.select_latest(run.session_id)
             if summary is not None and summary.text:
                 summary_text = summary.text
         if summary_text:
@@ -167,10 +171,10 @@ class RunContextAssembler:
         max_context_tokens: int | None = None,
     ) -> list[dict[str, Any]]:
         system_prompt = await self.build_system_prompt(run)
-        latest_summary = await self._summary_mapper.select_latest(run.session_id)
+        latest_summary = await self._summary_repository.select_latest(run.session_id)
         covered_seq = latest_summary.covered_through_sequence if latest_summary is not None else 0
 
-        conv_rows = await self._conversation_message_mapper.list_by_session(
+        conv_rows = await self._conversation_message_repository.list_by_session(
             run.session_id, after_sequence=covered_seq, limit=100
         )
         uncovered_rows = [r for r in conv_rows if r.sequence > covered_seq]
@@ -264,7 +268,7 @@ class RunContextAssembler:
             text=new_summary,
             created_at=TimeConfig.utc_now(),
         )
-        await self._summary_mapper.insert(entity)
+        await self._summary_repository.insert(entity)
         updated_ref = await self.build_reference_context_text(
             run, session, summary_override=new_summary
         )
@@ -272,12 +276,12 @@ class RunContextAssembler:
 
     async def _resolve_policy(self) -> tuple[float, int, int]:
         if (
-            self._compression_policy_mapper is not None
-            and self._compression_version_mapper is not None
+            self._compression_policy_repository is not None
+            and self._compression_version_repository is not None
         ):
-            current = await self._compression_policy_mapper.get_current()
+            current = await self._compression_policy_repository.get_current()
             if current is not None:
-                ver = await self._compression_version_mapper.select_by_id(
+                ver = await self._compression_version_repository.select_by_id(
                     current.policy_version_id
                 )
                 if ver is not None:
@@ -299,18 +303,18 @@ class RunContextAssembler:
         if (
             self._streaming_client is None
             or self._model_profile_service is None
-            or self._profile_mapper is None
-            or self._default_profile_mapper is None
+            or self._profile_repository is None
+            or self._default_profile_repository is None
         ):
             return None
         try:
             profile = None
             if run.model_config_version_id:
-                profile = await self._profile_mapper.select_by_id(run.model_config_version_id)
+                profile = await self._profile_repository.select_by_id(run.model_config_version_id)
             if profile is None:
-                default_row = await self._default_profile_mapper.get_default()
+                default_row = await self._default_profile_repository.get_default()
                 if default_row is not None:
-                    profile = await self._profile_mapper.select_latest_by_profile_id(
+                    profile = await self._profile_repository.select_latest_by_profile_id(
                         default_row.profile_id
                     )
             if profile is None:
@@ -352,8 +356,8 @@ class RunContextAssembler:
     async def _append_resume_trajectory(
         self, run: RunEntity, messages: list[dict[str, Any]]
     ) -> None:
-        if self._tool_call_mapper is not None:
-            calls = await self._tool_call_mapper.list_by_run(run.id)
+        if self._tool_call_repository is not None:
+            calls = await self._tool_call_repository.list_by_run(run.id)
             completed_calls = [
                 c
                 for c in calls
@@ -387,8 +391,8 @@ class RunContextAssembler:
                         }
                     )
 
-        if self._input_request_mapper is not None:
-            inputs = await self._input_request_mapper.list_by_run(run.id)
+        if self._input_request_repository is not None:
+            inputs = await self._input_request_repository.list_by_run(run.id)
             for inp in inputs:
                 if inp.status == "answered" and inp.answer_text:
                     messages.append({"role": "assistant", "content": inp.question_text})

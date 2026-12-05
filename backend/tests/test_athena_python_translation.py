@@ -295,11 +295,11 @@ def test_tool_validator_mcp_identity_skill_and_llm_reasoning() -> None:
         status: str = "active"
         deleted_time: object = None
 
-    class _UserMapper:
+    class _UserRepository:
         async def select_by_id(self, uid: str):
             return _User() if uid == "u1" else None
 
-    binder = McpIdentityArgumentBinder(_UserMapper())  # type: ignore[arg-type]
+    binder = McpIdentityArgumentBinder(_UserRepository())  # type: ignore[arg-type]
     projected = binder.project_schema_for_model(schema)
     assert "operator_no" not in projected["properties"]
     bound = asyncio.run(
@@ -426,7 +426,7 @@ def test_phase2_security_pagination_and_atomic_batch_fixes() -> None:
     from file.entity.session_file_entity import SessionFileEntity
     from file.service.session_file_service import SessionFileService
     from mcp.entity.mcp_tool_entity import McpToolEntity
-    from mcp.mapper.mcp_tool_mapper import McpToolMapper
+    from mcp.repository.mcp_tool_repository import McpToolRepository
     from security.model.auth_context import AuthContext
     from skill.service.skill_service import SkillService
 
@@ -438,8 +438,8 @@ def test_phase2_security_pagination_and_atomic_batch_fixes() -> None:
         session_id="sess_1",
     )
     skill_svc = SkillService(
-        skill_mapper=SimpleNamespace(),  # type: ignore[arg-type]
-        version_mapper=SimpleNamespace(),  # type: ignore[arg-type]
+        skill_repository=SimpleNamespace(),  # type: ignore[arg-type]
+        version_repository=SimpleNamespace(),  # type: ignore[arg-type]
         access_policy=SimpleNamespace(),  # type: ignore[arg-type]
     )
     with pytest.raises(DomainException) as exc_info:
@@ -465,11 +465,11 @@ def test_phase2_security_pagination_and_atomic_batch_fixes() -> None:
         for i in range(1, 4)
     ]
 
-    class _FakeSessionMapper:
+    class _FakeSessionRepository:
         async def select_visible(self, owner_id: str, session_id: str):
             return SimpleNamespace(id=session_id, owner_id=owner_id)
 
-    class _FakeFileMapper:
+    class _FakeFileRepository:
         async def list_visible(
             self,
             session_id: str,
@@ -487,8 +487,8 @@ def test_phase2_security_pagination_and_atomic_batch_fixes() -> None:
             return all_files[start : start + limit]
 
     file_svc = SessionFileService(
-        file_mapper=_FakeFileMapper(),  # type: ignore[arg-type]
-        session_mapper=_FakeSessionMapper(),  # type: ignore[arg-type]
+        file_repository=_FakeFileRepository(),  # type: ignore[arg-type]
+        session_repository=_FakeSessionRepository(),  # type: ignore[arg-type]
         storage=SimpleNamespace(),  # type: ignore[arg-type]
     )
     page1 = asyncio.run(file_svc.list_files("sess_1", "u1", limit=2))
@@ -501,7 +501,7 @@ def test_phase2_security_pagination_and_atomic_batch_fixes() -> None:
     assert [f.id for f in page2.items] == ["file_3"]
     assert page2.next_after_file_id is None
 
-    # 3. McpToolMapper.batch_update_approval 在任意工具缺失时不修改任何实体
+    # 3. McpToolRepository.batch_update_approval 在任意工具缺失时不修改任何实体
     tool1 = McpToolEntity(
         id="t1",
         server_id="s1",
@@ -542,7 +542,7 @@ def test_phase2_security_pagination_and_atomic_batch_fixes() -> None:
         async def execute(self, _stmt):
             return _FakeExecResult([tool1])
 
-    mapper = McpToolMapper(sessions=lambda: _FakeSession())  # type: ignore[arg-type]
-    res = asyncio.run(mapper.batch_update_approval(["t1", "t_missing"], True, now))
+    repository = McpToolRepository(sessions=lambda: _FakeSession())  # type: ignore[arg-type]
+    res = asyncio.run(repository.batch_update_approval(["t1", "t_missing"], True, now))
     assert res == []
     assert tool1.requires_approval is False

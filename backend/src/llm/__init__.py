@@ -7,21 +7,25 @@ from llm.entity.llm_compression_policy_version_entity import LlmCompressionPolic
 from llm.entity.llm_current_compression_policy_entity import LlmCurrentCompressionPolicyEntity
 from llm.entity.llm_default_model_profile_entity import LlmDefaultModelProfileEntity
 from llm.entity.llm_model_profile_version_entity import LlmModelProfileVersionEntity
-from llm.mapper.llm_compression_policy_version_mapper import LlmCompressionPolicyVersionMapper
-from llm.mapper.llm_current_compression_policy_mapper import LlmCurrentCompressionPolicyMapper
-from llm.mapper.llm_default_model_profile_mapper import LlmDefaultModelProfileMapper
-from llm.mapper.llm_model_profile_version_mapper import LlmModelProfileVersionMapper
+from llm.repository.llm_compression_policy_version_repository import (
+    LlmCompressionPolicyVersionRepository,
+)
+from llm.repository.llm_current_compression_policy_repository import (
+    LlmCurrentCompressionPolicyRepository,
+)
+from llm.repository.llm_default_model_profile_repository import LlmDefaultModelProfileRepository
+from llm.repository.llm_model_profile_version_repository import LlmModelProfileVersionRepository
 from llm.service.model_profile_service import ModelProfileService
 
 __all__ = [
     "LlmCompressionPolicyVersionEntity",
-    "LlmCompressionPolicyVersionMapper",
+    "LlmCompressionPolicyVersionRepository",
     "LlmCurrentCompressionPolicyEntity",
-    "LlmCurrentCompressionPolicyMapper",
+    "LlmCurrentCompressionPolicyRepository",
     "LlmDefaultModelProfileEntity",
-    "LlmDefaultModelProfileMapper",
+    "LlmDefaultModelProfileRepository",
     "LlmModelProfileVersionEntity",
-    "LlmModelProfileVersionMapper",
+    "LlmModelProfileVersionRepository",
     "ModelProfileService",
     "OpenAiStreamingClient",
     "TokenCounter",

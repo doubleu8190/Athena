@@ -9,7 +9,6 @@ import time
 from dataclasses import dataclass
 
 import httpx2
-
 from config.athena_properties import AthenaProperties, RerankProperties
 
 

@@ -8,8 +8,9 @@ from pathlib import PurePath
 
 from config.athena_properties import AthenaProperties
 from file.service.session_file_service import SessionFileService
-from sandbox.sandbox_models import SandboxArtifactFile, SandboxInputFile, SavedArtifactInfo
 from web.domain_exception import DomainException
+
+from sandbox.sandbox_models import SandboxArtifactFile, SandboxInputFile, SavedArtifactInfo
 
 logger = logging.getLogger(__name__)
 

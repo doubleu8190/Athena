@@ -14,7 +14,6 @@ from web.domain_exception import DomainException
 
 from common.ids import Ids
 from subagent.entity.subagent_entity import SubagentEntity
-from subagent.mapper.subagent_mapper import SubagentMapper
 from subagent.model.subagent_models import (
     AvailableToolGroupResponse,
     AvailableToolItemResponse,
@@ -24,6 +23,7 @@ from subagent.model.subagent_models import (
     SubagentResponse,
     UpdateSubagentRequest,
 )
+from subagent.repository.subagent_repository import SubagentRepository
 
 _FORBIDDEN_SUBAGENT_TOOL_IDS = frozenset({"builtin_dispatch_subagents", "dispatch_subagents"})
 
@@ -31,11 +31,11 @@ _FORBIDDEN_SUBAGENT_TOOL_IDS = frozenset({"builtin_dispatch_subagents", "dispatc
 class SubagentService:
     def __init__(
         self,
-        subagent_mapper: SubagentMapper,
+        subagent_repository: SubagentRepository,
         access_policy: AccessPolicyService,
         tool_governance_service: ToolGovernanceService | None = None,
     ) -> None:
-        self._mapper = subagent_mapper
+        self._repository = subagent_repository
         self._access_policy = access_policy
         self._tool_governance_service = tool_governance_service
 
@@ -64,7 +64,7 @@ class SubagentService:
             created_at=now,
             updated_at=now,
         )
-        await self._mapper.insert(entity)
+        await self._repository.insert(entity)
         return self._to_response(entity)
 
     async def list_subagents(
@@ -76,7 +76,7 @@ class SubagentService:
         enabled: bool | None = None,
     ) -> SubagentListResponse:
         self._require_admin(ctx)
-        rows = await self._mapper.list_active()
+        rows = await self._repository.list_active()
         visible: list[SubagentEntity] = []
         for r in rows:
             if enabled is not None and r.enabled != enabled:
@@ -175,7 +175,7 @@ class SubagentService:
         if "enabled" in fields and req.enabled is not None:
             entity.enabled = req.enabled
         entity.updated_at = TimeConfig.utc_now()
-        await self._mapper.update_entity(entity)
+        await self._repository.update_entity(entity)
         return self._to_response(entity)
 
     async def set_subagent_enabled(
@@ -186,16 +186,16 @@ class SubagentService:
         entity = await self._require_manageable_subagent(ctx, subagent_id)
         entity.enabled = enabled
         entity.updated_at = TimeConfig.utc_now()
-        await self._mapper.update_entity(entity)
+        await self._repository.update_entity(entity)
         return self._to_response(entity)
 
     async def delete_subagent(self, ctx: AuthContext, subagent_id: str) -> None:
         self._require_admin(ctx)
         await self._require_manageable_subagent(ctx, subagent_id)
-        await self._mapper.soft_delete(subagent_id, TimeConfig.utc_now())
+        await self._repository.soft_delete(subagent_id, TimeConfig.utc_now())
 
     async def _require_active_subagent(self, subagent_id: str) -> SubagentEntity:
-        entity = await self._mapper.select_by_id(subagent_id)
+        entity = await self._repository.select_by_id(subagent_id)
         if entity is None or entity.deleted_time is not None:
             raise DomainException(404, "subagent_not_found")
         return entity

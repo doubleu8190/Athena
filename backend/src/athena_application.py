@@ -5,10 +5,10 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from access.mapper.resource_visibility_grant_mapper import ResourceVisibilityGrantMapper
+from access.repository.resource_visibility_grant_repository import ResourceVisibilityGrantRepository
 from access.service.access_policy_service import AccessPolicyService
 from auth.controller.auth_controller import build_auth_router
-from auth.mapper.auth_session_mapper import AuthSessionMapper
+from auth.repository.auth_session_repository import AuthSessionRepository
 from auth.service.auth_service import AuthService
 from auth.service.login_rate_limiter import LoginRateLimiter
 from auth.service.oauth_state_store import OAuthStateStore
@@ -18,21 +18,23 @@ from config.database import DatabaseManager
 from config.redis_pub_sub_config import RedisPubSubConfig
 from fastapi import FastAPI
 from file.controller.session_file_controller import build_session_file_router
-from file.mapper.session_file_mapper import SessionFileMapper
+from file.repository.session_file_repository import SessionFileRepository
 from file.service.session_file_service import SessionFileService
 from knowledge.client.remote_embedding_client import RemoteEmbeddingClient
 from knowledge.client.remote_rerank_client import RemoteRerankClient
 from knowledge.controller.knowledge_controller import build_knowledge_router
 from knowledge.controller.project_knowledge_controller import build_project_knowledge_router
-from knowledge.mapper.knowledge_base_mapper import KnowledgeBaseMapper
-from knowledge.mapper.knowledge_chunk_mapper import KnowledgeChunkMapper
-from knowledge.mapper.knowledge_document_mapper import KnowledgeDocumentMapper
-from knowledge.mapper.knowledge_document_version_mapper import KnowledgeDocumentVersionMapper
-from knowledge.mapper.knowledge_job_mapper import KnowledgeJobMapper
-from knowledge.mapper.knowledge_source_mapper import KnowledgeSourceMapper
-from knowledge.mapper.project_knowledge_base_mapper import ProjectKnowledgeBaseMapper
 from knowledge.pipeline.chinese_tokenizer import ChineseTokenizer
 from knowledge.pipeline.document_parser_service import DocumentParserService
+from knowledge.repository.knowledge_base_repository import KnowledgeBaseRepository
+from knowledge.repository.knowledge_chunk_repository import KnowledgeChunkRepository
+from knowledge.repository.knowledge_document_repository import KnowledgeDocumentRepository
+from knowledge.repository.knowledge_document_version_repository import (
+    KnowledgeDocumentVersionRepository,
+)
+from knowledge.repository.knowledge_job_repository import KnowledgeJobRepository
+from knowledge.repository.knowledge_source_repository import KnowledgeSourceRepository
+from knowledge.repository.project_knowledge_base_repository import ProjectKnowledgeBaseRepository
 from knowledge.service.knowledge_document_service import KnowledgeDocumentService
 from knowledge.service.knowledge_search_service import KnowledgeSearchService
 from knowledge.service.knowledge_service import KnowledgeService
@@ -41,45 +43,49 @@ from knowledge.worker.knowledge_worker_scheduler import KnowledgeWorkerScheduler
 from llm.client.open_ai_streaming_client import OpenAiStreamingClient
 from llm.client.token_counter import TokenCounter
 from llm.controller.llm_controller import build_llm_router
-from llm.mapper.llm_compression_policy_version_mapper import LlmCompressionPolicyVersionMapper
-from llm.mapper.llm_current_compression_policy_mapper import LlmCurrentCompressionPolicyMapper
-from llm.mapper.llm_default_model_profile_mapper import LlmDefaultModelProfileMapper
-from llm.mapper.llm_model_profile_version_mapper import LlmModelProfileVersionMapper
+from llm.repository.llm_compression_policy_version_repository import (
+    LlmCompressionPolicyVersionRepository,
+)
+from llm.repository.llm_current_compression_policy_repository import (
+    LlmCurrentCompressionPolicyRepository,
+)
+from llm.repository.llm_default_model_profile_repository import LlmDefaultModelProfileRepository
+from llm.repository.llm_model_profile_version_repository import LlmModelProfileVersionRepository
 from llm.service.model_profile_service import ModelProfileService
 from mcp.client.mcp_transport_client import McpTransportClient
 from mcp.controller.mcp_controller import build_mcp_router
-from mcp.mapper.mcp_server_mapper import McpServerMapper
-from mcp.mapper.mcp_tool_mapper import McpToolMapper
+from mcp.repository.mcp_server_repository import McpServerRepository
+from mcp.repository.mcp_tool_repository import McpToolRepository
 from mcp.service.mcp_service import McpService
 from message.controller.message_controller import build_message_router
-from message.mapper.conversation_message_mapper import ConversationMessageMapper
-from message.mapper.execution_message_mapper import ExecutionMessageMapper
+from message.repository.conversation_message_repository import ConversationMessageRepository
+from message.repository.execution_message_repository import ExecutionMessageRepository
 from message.service.execution_message_writer import ExecutionMessageWriter
 from message.service.message_service import MessageService
 from org.client.feishu_client import FeishuClient
 from org.controller.org_controller import build_org_router
-from org.mapper.department_mapper import DepartmentMapper
-from org.mapper.dept_admin_scope_mapper import DeptAdminScopeMapper
-from org.mapper.user_department_mapper import UserDepartmentMapper
-from org.mapper.user_mapper import UserMapper
+from org.repository.department_repository import DepartmentRepository
+from org.repository.dept_admin_scope_repository import DeptAdminScopeRepository
+from org.repository.user_department_repository import UserDepartmentRepository
+from org.repository.user_repository import UserRepository
 from org.service.mock_org_seeder import MockOrgSeeder
 from org.service.org_service import OrgService
 from preference.controller.preference_controller import build_preference_router
-from preference.mapper.user_memory_mapper import UserMemoryMapper
-from preference.mapper.user_work_profile_mapper import UserWorkProfileMapper
+from preference.repository.user_memory_repository import UserMemoryRepository
+from preference.repository.user_work_profile_repository import UserWorkProfileRepository
 from preference.service.preference_service import PreferenceService
 from project.controller.project_controller import build_project_router
-from project.mapper.project_mapper import ProjectMapper
+from project.repository.project_repository import ProjectRepository
 from project.service.project_service import ProjectService
 from run.controller.run_controller import build_run_router
-from run.mapper.run_mapper import (
-    RunEventMapper,
-    RunInputRequestMapper,
-    RunMapper,
-    RunReasoningMapper,
-    RunRequestMapper,
-    RunToolCallMapper,
-    SessionContextSummaryMapper,
+from run.repository.run_repository import (
+    RunEventRepository,
+    RunInputRequestRepository,
+    RunReasoningRepository,
+    RunRepository,
+    RunRequestRepository,
+    RunToolCallRepository,
+    SessionContextSummaryRepository,
 )
 from run.service.auto_title_service import AutoTitleService
 from run.service.run_event_publisher import RunEventPublisher
@@ -102,22 +108,22 @@ from security.filter.auth_precheck_filter import AuthPrecheckMiddleware
 from security.filter.origin_validator import OriginValidator
 from security.filter.upload_admission_filter import UploadAdmissionMiddleware
 from session.controller.session_controller import build_session_router
-from session.mapper.session_mapper import SessionMapper
+from session.repository.session_repository import SessionRepository
 from session.service.session_service import SessionService
 from skill.controller.skill_controller import build_skill_router
-from skill.mapper.skill_execution_mapper import SkillExecutionMapper
-from skill.mapper.skill_mapper import SkillMapper
-from skill.mapper.skill_version_mapper import SkillVersionMapper
+from skill.repository.skill_execution_repository import SkillExecutionRepository
+from skill.repository.skill_repository import SkillRepository
+from skill.repository.skill_version_repository import SkillVersionRepository
 from skill.runtime.skill_script_executor import SkillScriptExecutor
 from skill.service.personal_skill_service import PersonalSkillService
 from skill.service.skill_service import SkillService
 from storage.object_storage_service import ObjectStorageService
 from subagent.controller.subagent_controller import build_subagent_router
-from subagent.mapper.subagent_mapper import SubagentMapper
+from subagent.repository.subagent_repository import SubagentRepository
 from subagent.service.subagent_service import SubagentService
 from systemprompt.controller.system_prompt_controller import build_system_prompt_router
-from systemprompt.mapper.system_prompt_setting_mapper import SystemPromptSettingMapper
-from systemprompt.mapper.system_prompt_version_mapper import SystemPromptVersionMapper
+from systemprompt.repository.system_prompt_setting_repository import SystemPromptSettingRepository
+from systemprompt.repository.system_prompt_version_repository import SystemPromptVersionRepository
 from systemprompt.service.system_prompt_service import SystemPromptService
 from tool.controller.tool_controller import build_tool_router
 from tool.runtime.athena_tool_execution_bridge import AthenaToolExecutionBridge
@@ -149,75 +155,75 @@ def create_app(
     )
 
     # 1. Org / Auth / Access
-    dept_mapper = DepartmentMapper(sessions)
-    user_mapper = UserMapper(sessions)
-    user_dept_mapper = UserDepartmentMapper(sessions)
-    dept_admin_mapper = DeptAdminScopeMapper(sessions)
-    grant_mapper = ResourceVisibilityGrantMapper(sessions)
+    dept_repository = DepartmentRepository(sessions)
+    user_repository = UserRepository(sessions)
+    user_dept_repository = UserDepartmentRepository(sessions)
+    dept_admin_repository = DeptAdminScopeRepository(sessions)
+    grant_repository = ResourceVisibilityGrantRepository(sessions)
     access_policy = AccessPolicyService(
-        user_mapper, dept_mapper, user_dept_mapper, dept_admin_mapper, grant_mapper
+        user_repository, dept_repository, user_dept_repository, dept_admin_repository, grant_repository
     )
     feishu_client = FeishuClient(props)
     org_service = OrgService(
-        dept_mapper, user_mapper, user_dept_mapper, dept_admin_mapper, feishu_client
+        dept_repository, user_repository, user_dept_repository, dept_admin_repository, feishu_client
     )
     mock_seeder = MockOrgSeeder(
-        props, dept_mapper, user_mapper, user_dept_mapper, dept_admin_mapper, password_hasher
+        props, dept_repository, user_repository, user_dept_repository, dept_admin_repository, password_hasher
     )
     auth_service = AuthService(
         props,
-        user_mapper,
-        AuthSessionMapper(sessions),
+        user_repository,
+        AuthSessionRepository(sessions),
         password_hasher,
         LoginRateLimiter(redis_client),
         OAuthStateStore(redis_client),
         feishu_client,
-        user_department_mapper=user_dept_mapper,
-        department_mapper=dept_mapper,
-        dept_admin_scope_mapper=dept_admin_mapper,
+        user_department_repository=user_dept_repository,
+        department_repository=dept_repository,
+        dept_admin_scope_repository=dept_admin_repository,
     )
 
     # 2. Project / Session / Message / Preference / SystemPrompt
-    project_mapper = ProjectMapper(sessions)
-    project_service = ProjectService(project_mapper)
-    session_mapper = SessionMapper(sessions)
-    session_service = SessionService(session_mapper, project_mapper)
-    conv_msg_mapper = ConversationMessageMapper(sessions)
-    reasoning_mapper = RunReasoningMapper(sessions)
-    message_service = MessageService(session_mapper, conv_msg_mapper, reasoning_mapper)
+    project_repository = ProjectRepository(sessions)
+    project_service = ProjectService(project_repository)
+    session_repository = SessionRepository(sessions)
+    session_service = SessionService(session_repository, project_repository)
+    conv_msg_repository = ConversationMessageRepository(sessions)
+    reasoning_repository = RunReasoningRepository(sessions)
+    message_service = MessageService(session_repository, conv_msg_repository, reasoning_repository)
     preference_service = PreferenceService(
-        UserWorkProfileMapper(sessions), UserMemoryMapper(sessions)
+        UserWorkProfileRepository(sessions), UserMemoryRepository(sessions)
     )
     system_prompt_service = SystemPromptService(
-        SystemPromptSettingMapper(sessions), SystemPromptVersionMapper(sessions)
+        SystemPromptSettingRepository(sessions), SystemPromptVersionRepository(sessions)
     )
 
     # 3. File / Knowledge / LLM / MCP / Skill / Subagent
-    session_file_service = SessionFileService(SessionFileMapper(sessions), session_mapper, storage)
+    session_file_service = SessionFileService(SessionFileRepository(sessions), session_repository, storage)
     token_counter = TokenCounter()
     embedding_client = RemoteEmbeddingClient(props)
     rerank_client = RemoteRerankClient(props)
     tokenizer = ChineseTokenizer()
     knowledge_service = KnowledgeService(
-        KnowledgeBaseMapper(sessions), ProjectKnowledgeBaseMapper(sessions), access_policy
+        KnowledgeBaseRepository(sessions), ProjectKnowledgeBaseRepository(sessions), access_policy
     )
-    kb_doc_mapper = KnowledgeDocumentMapper(sessions)
-    kb_ver_mapper = KnowledgeDocumentVersionMapper(sessions)
-    kb_src_mapper = KnowledgeSourceMapper(sessions)
-    kb_job_mapper = KnowledgeJobMapper(sessions)
-    kb_chunk_mapper = KnowledgeChunkMapper(sessions)
+    kb_doc_repository = KnowledgeDocumentRepository(sessions)
+    kb_ver_repository = KnowledgeDocumentVersionRepository(sessions)
+    kb_src_repository = KnowledgeSourceRepository(sessions)
+    kb_job_repository = KnowledgeJobRepository(sessions)
+    kb_chunk_repository = KnowledgeChunkRepository(sessions)
     knowledge_doc_service = KnowledgeDocumentService(
         knowledge_service,
-        kb_doc_mapper,
-        kb_ver_mapper,
-        kb_src_mapper,
-        kb_job_mapper,
+        kb_doc_repository,
+        kb_ver_repository,
+        kb_src_repository,
+        kb_job_repository,
         embedding_client,
         storage,
     )
     knowledge_search_service = KnowledgeSearchService(
         knowledge_service,
-        kb_chunk_mapper,
+        kb_chunk_repository,
         tokenizer,
         embedding_client,
         rerank_client,
@@ -225,11 +231,11 @@ def create_app(
         props,
     )
     knowledge_worker = KnowledgeWorkerScheduler(
-        kb_job_mapper,
-        kb_doc_mapper,
-        kb_ver_mapper,
-        kb_src_mapper,
-        kb_chunk_mapper,
+        kb_job_repository,
+        kb_doc_repository,
+        kb_ver_repository,
+        kb_src_repository,
+        kb_chunk_repository,
         DocumentParserService(),
         tokenizer,
         embedding_client,
@@ -237,30 +243,30 @@ def create_app(
         storage,
     )
 
-    llm_profile_mapper = LlmModelProfileVersionMapper(sessions)
-    llm_default_mapper = LlmDefaultModelProfileMapper(sessions)
-    llm_compression_version_mapper = LlmCompressionPolicyVersionMapper(sessions)
-    llm_compression_current_mapper = LlmCurrentCompressionPolicyMapper(sessions)
+    llm_profile_repository = LlmModelProfileVersionRepository(sessions)
+    llm_default_repository = LlmDefaultModelProfileRepository(sessions)
+    llm_compression_version_repository = LlmCompressionPolicyVersionRepository(sessions)
+    llm_compression_current_repository = LlmCurrentCompressionPolicyRepository(sessions)
     model_profile_service = ModelProfileService(
-        llm_profile_mapper,
-        llm_default_mapper,
-        llm_compression_version_mapper,
-        llm_compression_current_mapper,
+        llm_profile_repository,
+        llm_default_repository,
+        llm_compression_version_repository,
+        llm_compression_current_repository,
         secret_cipher,
     )
-    mcp_server_mapper = McpServerMapper(sessions)
-    mcp_tool_mapper = McpToolMapper(sessions)
+    mcp_server_repository = McpServerRepository(sessions)
+    mcp_tool_repository = McpToolRepository(sessions)
     mcp_transport_client = McpTransportClient()
     mcp_service = McpService(
-        mcp_server_mapper, mcp_tool_mapper, access_policy, secret_cipher, mcp_transport_client
+        mcp_server_repository, mcp_tool_repository, access_policy, secret_cipher, mcp_transport_client
     )
-    skill_version_mapper = SkillVersionMapper(sessions)
-    skill_execution_mapper = SkillExecutionMapper(sessions)
+    skill_version_repository = SkillVersionRepository(sessions)
+    skill_execution_repository = SkillExecutionRepository(sessions)
     skill_service = SkillService(
-        SkillMapper(sessions),
-        skill_version_mapper,
+        SkillRepository(sessions),
+        skill_version_repository,
         access_policy,
-        skill_execution_mapper,
+        skill_execution_repository,
         storage,
     )
     personal_skill_service = PersonalSkillService(skill_service)
@@ -272,13 +278,13 @@ def create_app(
     sandbox_workspace = SandboxWorkspaceService(session_file_service, props)
     sandbox_tool_executor = SandboxToolExecutor(props, sandbox_client, sandbox_workspace)
     skill_script_executor = SkillScriptExecutor(
-        skill_version_mapper,
-        skill_execution_mapper,
+        skill_version_repository,
+        skill_execution_repository,
         storage,
         sandbox_client,
         sandbox_workspace,
     )
-    identity_binder = McpIdentityArgumentBinder(user_mapper, props)
+    identity_binder = McpIdentityArgumentBinder(user_repository, props)
     builtin_executor = BuiltinToolExecutor(
         knowledge_hook=KnowledgeSearchHookImpl(knowledge_search_service),
         preference_service=preference_service,
@@ -286,116 +292,116 @@ def create_app(
         skill_script_executor=skill_script_executor,
         sandbox_tool_executor=sandbox_tool_executor,
     )
-    subagent_mapper = SubagentMapper(sessions)
+    subagent_repository = SubagentRepository(sessions)
     tool_bridge = AthenaToolExecutionBridge(
         builtin_executor,
         mcp_service,
-        mcp_server_mapper,
-        mcp_tool_mapper,
+        mcp_server_repository,
+        mcp_tool_repository,
         mcp_transport_client,
         identity_binder,
         access_policy_service=access_policy,
-        subagent_mapper=subagent_mapper,
+        subagent_repository=subagent_repository,
         properties=props,
     )
     tool_governance_service = ToolGovernanceService(
-        mcp_service, identity_binder, sandbox_tool_executor, mcp_tool_mapper
+        mcp_service, identity_binder, sandbox_tool_executor, mcp_tool_repository
     )
     subagent_service = SubagentService(
-        subagent_mapper, access_policy, tool_governance_service
+        subagent_repository, access_policy, tool_governance_service
     )
 
-    run_mapper = RunMapper(sessions)
-    run_event_mapper = RunEventMapper(sessions)
-    run_tool_call_mapper = RunToolCallMapper(sessions)
-    run_input_request_mapper = RunInputRequestMapper(sessions)
-    run_event_publisher = RunEventPublisher(run_event_mapper, redis_client)
+    run_repository = RunRepository(sessions)
+    run_event_repository = RunEventRepository(sessions)
+    run_tool_call_repository = RunToolCallRepository(sessions)
+    run_input_request_repository = RunInputRequestRepository(sessions)
+    run_event_publisher = RunEventPublisher(run_event_repository, redis_client)
     run_reasoning_service = RunReasoningService(
-        run_mapper, reasoning_mapper, session_mapper, run_event_publisher
+        run_repository, reasoning_repository, session_repository, run_event_publisher
     )
     run_service = RunService(
-        run_mapper,
-        RunRequestMapper(sessions),
-        run_event_mapper,
-        run_tool_call_mapper,
-        run_input_request_mapper,
-        reasoning_mapper,
-        session_mapper,
-        conv_msg_mapper,
-        profile_mapper=llm_profile_mapper,
-        default_profile_mapper=llm_default_mapper,
+        run_repository,
+        RunRequestRepository(sessions),
+        run_event_repository,
+        run_tool_call_repository,
+        run_input_request_repository,
+        reasoning_repository,
+        session_repository,
+        conv_msg_repository,
+        profile_repository=llm_profile_repository,
+        default_profile_repository=llm_default_repository,
         system_prompt_service=system_prompt_service,
     )
     subagent_projection_service = SubagentProjectionService(
-        run_mapper,
-        input_request_mapper=run_input_request_mapper,
-        tool_call_mapper=run_tool_call_mapper,
+        run_repository,
+        input_request_repository=run_input_request_repository,
+        tool_call_repository=run_tool_call_repository,
     )
     run_stream_service = RunStreamService(
-        run_mapper,
+        run_repository,
         redis_client,
-        run_event_mapper=run_event_mapper,
-        conversation_message_mapper=conv_msg_mapper,
+        run_event_repository=run_event_repository,
+        conversation_message_repository=conv_msg_repository,
         subagent_projection_service=subagent_projection_service,
     )
     streaming_client = OpenAiStreamingClient()
     auto_title_service = AutoTitleService(
-        session_mapper,
+        session_repository,
         model_profile_service,
-        llm_profile_mapper,
-        llm_default_mapper,
+        llm_profile_repository,
+        llm_default_repository,
         streaming_client,
         event_publisher=run_event_publisher,
     )
     subagent_coordinator = SubagentRunCoordinator(
-        run_mapper,
-        subagent_mapper,
-        conv_msg_mapper,
+        run_repository,
+        subagent_repository,
+        conv_msg_repository,
         access_policy,
         run_event_publisher,
         subagent_projection_service,
     )
     projection_helper = ToolCallProjectionHelper(identity_binder=identity_binder)
     run_executor = RunExecutor(
-        run_mapper,
-        session_mapper,
-        conv_msg_mapper,
+        run_repository,
+        session_repository,
+        conv_msg_repository,
         RunContextAssembler(
             system_prompt_service,
-            project_mapper,
-            user_mapper,
+            project_repository,
+            user_repository,
             preference_service,
-            conv_msg_mapper,
-            SessionContextSummaryMapper(sessions),
-            compression_policy_mapper=llm_compression_current_mapper,
-            compression_version_mapper=llm_compression_version_mapper,
+            conv_msg_repository,
+            SessionContextSummaryRepository(sessions),
+            compression_policy_repository=llm_compression_current_repository,
+            compression_version_repository=llm_compression_version_repository,
             streaming_client=streaming_client,
             model_profile_service=model_profile_service,
-            profile_mapper=llm_profile_mapper,
-            default_profile_mapper=llm_default_mapper,
-            tool_call_mapper=run_tool_call_mapper,
-            input_request_mapper=run_input_request_mapper,
+            profile_repository=llm_profile_repository,
+            default_profile_repository=llm_default_repository,
+            tool_call_repository=run_tool_call_repository,
+            input_request_repository=run_input_request_repository,
             token_counter=token_counter,
         ),
         streaming_client,
         model_profile_service,
-        llm_profile_mapper,
-        llm_default_mapper,
+        llm_profile_repository,
+        llm_default_repository,
         run_event_publisher,
         run_reasoning_service,
         tool_bridge=tool_bridge,
-        tool_call_mapper=run_tool_call_mapper,
-        input_request_mapper=run_input_request_mapper,
+        tool_call_repository=run_tool_call_repository,
+        input_request_repository=run_input_request_repository,
         subagent_coordinator=subagent_coordinator,
         auto_title_service=auto_title_service,
         projection_helper=projection_helper,
-        execution_message_writer=ExecutionMessageWriter(ExecutionMessageMapper(sessions)),
+        execution_message_writer=ExecutionMessageWriter(ExecutionMessageRepository(sessions)),
         async_subagent_dispatch=True,
         max_llm_requests=props.workers.run.max_llm_requests
         if hasattr(props.workers.run, "max_llm_requests")
         else 12,
     )
-    run_worker = RunWorkerScheduler(props, run_mapper, run_executor)
+    run_worker = RunWorkerScheduler(props, run_repository, run_executor)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:

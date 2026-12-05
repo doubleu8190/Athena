@@ -17,10 +17,6 @@ from knowledge.entity.knowledge_document_entity import KnowledgeDocumentEntity
 from knowledge.entity.knowledge_document_version_entity import KnowledgeDocumentVersionEntity
 from knowledge.entity.knowledge_job_entity import KnowledgeJobEntity
 from knowledge.entity.knowledge_source_entity import KnowledgeSourceEntity
-from knowledge.mapper.knowledge_document_mapper import KnowledgeDocumentMapper
-from knowledge.mapper.knowledge_document_version_mapper import KnowledgeDocumentVersionMapper
-from knowledge.mapper.knowledge_job_mapper import KnowledgeJobMapper
-from knowledge.mapper.knowledge_source_mapper import KnowledgeSourceMapper
 from knowledge.model.knowledge_models import (
     CreateTextDocumentRequest,
     KnowledgeDocumentListResponse,
@@ -29,6 +25,12 @@ from knowledge.model.knowledge_models import (
     KnowledgeVersionListResponse,
     KnowledgeVersionResponse,
 )
+from knowledge.repository.knowledge_document_repository import KnowledgeDocumentRepository
+from knowledge.repository.knowledge_document_version_repository import (
+    KnowledgeDocumentVersionRepository,
+)
+from knowledge.repository.knowledge_job_repository import KnowledgeJobRepository
+from knowledge.repository.knowledge_source_repository import KnowledgeSourceRepository
 from knowledge.service.knowledge_service import KnowledgeService
 
 MAX_KNOWLEDGE_UPLOAD_BYTES = 20 * 1024 * 1024
@@ -38,18 +40,18 @@ class KnowledgeDocumentService:
     def __init__(
         self,
         knowledge_service: KnowledgeService,
-        document_mapper: KnowledgeDocumentMapper,
-        version_mapper: KnowledgeDocumentVersionMapper,
-        source_mapper: KnowledgeSourceMapper,
-        job_mapper: KnowledgeJobMapper,
+        document_repository: KnowledgeDocumentRepository,
+        version_repository: KnowledgeDocumentVersionRepository,
+        source_repository: KnowledgeSourceRepository,
+        job_repository: KnowledgeJobRepository,
         embedding_client: RemoteEmbeddingClient,
         storage: ObjectStorageService,
     ) -> None:
         self._knowledge_service = knowledge_service
-        self._document_mapper = document_mapper
-        self._version_mapper = version_mapper
-        self._source_mapper = source_mapper
-        self._job_mapper = job_mapper
+        self._document_repository = document_repository
+        self._version_repository = version_repository
+        self._source_repository = source_repository
+        self._job_repository = job_repository
         self._embedding_client = embedding_client
         self._storage = storage
 
@@ -71,7 +73,7 @@ class KnowledgeDocumentService:
             created_at=now,
             updated_at=now,
         )
-        await self._document_mapper.insert(doc)
+        await self._document_repository.insert(doc)
         version = await self._enqueue_version(owner_id, doc, source.id, now, source.sha256)
         return self._to_import_response(base_id, doc, version)
 
@@ -102,7 +104,7 @@ class KnowledgeDocumentService:
             created_at=now,
             updated_at=now,
         )
-        await self._document_mapper.insert(doc)
+        await self._document_repository.insert(doc)
         version = await self._enqueue_version(owner_id, doc, source.id, now, source.sha256)
         return self._to_import_response(base_id, doc, version)
 
@@ -111,7 +113,7 @@ class KnowledgeDocumentService:
     ) -> KnowledgeDocumentListResponse:
         await self._knowledge_service.require_readable_base(owner_id, base_id)
         offset = max(page - 1, 0) * page_size
-        all_rows = await self._document_mapper.list_by_base(base_id, offset=0, limit=10000)
+        all_rows = await self._document_repository.list_by_base(base_id, offset=0, limit=10000)
         paged = all_rows[offset : offset + page_size]
         return KnowledgeDocumentListResponse(
             items=[self._to_response(r) for r in paged],
@@ -134,13 +136,13 @@ class KnowledgeDocumentService:
         doc = await self._require_active_document(base_id, doc_id)
         doc.title = title.strip()
         doc.updated_at = TimeConfig.utc_now()
-        await self._document_mapper.update_entity(doc)
+        await self._document_repository.update_entity(doc)
         return self._to_response(doc)
 
     async def delete_document(self, owner_id: str, base_id: str, doc_id: str) -> None:
         await self._knowledge_service.require_manageable_base(owner_id, base_id)
         await self._require_active_document(base_id, doc_id)
-        deleted = await self._document_mapper.soft_delete(doc_id, TimeConfig.utc_now())
+        deleted = await self._document_repository.soft_delete(doc_id, TimeConfig.utc_now())
         if not deleted:
             raise DomainException(404, "document_not_found")
 
@@ -149,7 +151,7 @@ class KnowledgeDocumentService:
     ) -> KnowledgeVersionListResponse:
         await self._knowledge_service.require_readable_base(owner_id, base_id)
         await self._require_active_document(base_id, doc_id)
-        versions = await self._version_mapper.list_by_document(doc_id)
+        versions = await self._version_repository.list_by_document(doc_id)
         return KnowledgeVersionListResponse(items=[self._to_version_response(v) for v in versions])
 
     async def add_text_version(
@@ -191,7 +193,7 @@ class KnowledgeDocumentService:
         """重新入队失败的文档版本解析任务。"""
         await self._knowledge_service.require_manageable_base(owner_id, base_id)
         doc = await self._require_active_document(base_id, doc_id)
-        ver = await self._version_mapper.select_by_id(version_id)
+        ver = await self._version_repository.select_by_id(version_id)
         if ver is None or ver.document_id != doc.id:
             raise DomainException(404, "document_version_not_found")
         if ver.state not in {"failed", "queued"}:
@@ -200,11 +202,11 @@ class KnowledgeDocumentService:
         now = TimeConfig.utc_now()
         ver.state = "queued"
         ver.error_code = None
-        await self._version_mapper.update_entity(ver)
+        await self._version_repository.update_entity(ver)
         doc.pending_version_id = ver.id
         doc.updated_at = now
-        await self._document_mapper.update_entity(doc)
-        await self._job_mapper.insert(self._build_ingestion_job(owner_id, doc.id, ver.id, now))
+        await self._document_repository.update_entity(doc)
+        await self._job_repository.insert(self._build_ingestion_job(owner_id, doc.id, ver.id, now))
         return self._to_version_response(ver)
 
     async def download_source(
@@ -213,10 +215,10 @@ class KnowledgeDocumentService:
         """下载指定历史版本的原文或原件二进制内容。"""
         await self._knowledge_service.require_readable_base(owner_id, base_id)
         doc = await self._require_active_document(base_id, doc_id)
-        ver = await self._version_mapper.select_by_id(version_id)
+        ver = await self._version_repository.select_by_id(version_id)
         if ver is None or ver.document_id != doc.id:
             raise DomainException(404, "document_version_not_found")
-        source = await self._source_mapper.select_by_id(ver.source_id)
+        source = await self._source_repository.select_by_id(ver.source_id)
         if source is None:
             raise DomainException(404, "document_source_not_found")
         if source.source_kind == "text":
@@ -267,7 +269,7 @@ class KnowledgeDocumentService:
             sha256=Hashes.sha256_hex(content_bytes),
             created_at=now,
         )
-        await self._source_mapper.insert(src)
+        await self._source_repository.insert(src)
         return src
 
     async def _create_upload_source(
@@ -299,7 +301,7 @@ class KnowledgeDocumentService:
             sha256=Hashes.sha256_hex(content),
             created_at=now,
         )
-        await self._source_mapper.insert(src)
+        await self._source_repository.insert(src)
         return src
 
     async def _enqueue_version(
@@ -320,11 +322,11 @@ class KnowledgeDocumentService:
             profile_id=self._embedding_client.profile_id,
             created_at=now,
         )
-        await self._version_mapper.insert(ver)
+        await self._version_repository.insert(ver)
         doc.pending_version_id = ver.id
         doc.updated_at = now
-        await self._document_mapper.update_entity(doc)
-        await self._job_mapper.insert(self._build_ingestion_job(owner_id, doc.id, ver.id, now))
+        await self._document_repository.update_entity(doc)
+        await self._job_repository.insert(self._build_ingestion_job(owner_id, doc.id, ver.id, now))
         return ver
 
     @staticmethod
@@ -346,7 +348,7 @@ class KnowledgeDocumentService:
         )
 
     async def _require_active_document(self, base_id: str, doc_id: str) -> KnowledgeDocumentEntity:
-        doc = await self._document_mapper.select_by_id(doc_id)
+        doc = await self._document_repository.select_by_id(doc_id)
         if doc is None or doc.deleted_time is not None or doc.knowledge_base_id != base_id:
             raise DomainException(404, "document_not_found")
         return doc

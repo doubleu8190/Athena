@@ -239,15 +239,17 @@ async def test_knowledge_worker_scheduler_success_failure_and_owner_limit() -> N
     )
     src = SimpleNamespace(id="ksrc_1", text_content=None, storage_key="k/1.md", filename="1.md")
 
-    job_mapper = SimpleNamespace(claim_next=AsyncMock(return_value=job), update_entity=AsyncMock())
-    doc_mapper = SimpleNamespace(
+    job_repository = SimpleNamespace(
+        claim_next=AsyncMock(return_value=job), update_entity=AsyncMock()
+    )
+    doc_repository = SimpleNamespace(
         select_by_id=AsyncMock(return_value=doc), update_entity=AsyncMock()
     )
-    ver_mapper = SimpleNamespace(
+    ver_repository = SimpleNamespace(
         select_by_id=AsyncMock(return_value=ver), update_entity=AsyncMock()
     )
-    src_mapper = SimpleNamespace(select_by_id=AsyncMock(return_value=src))
-    chunk_mapper = SimpleNamespace(insert_batch=AsyncMock())
+    src_repository = SimpleNamespace(select_by_id=AsyncMock(return_value=src))
+    chunk_repository = SimpleNamespace(insert_batch=AsyncMock())
     embedding_client = SimpleNamespace(
         is_configured=True,
         profile_id="remote:text-embedding-3-small:1536",
@@ -257,11 +259,11 @@ async def test_knowledge_worker_scheduler_success_failure_and_owner_limit() -> N
     storage = SimpleNamespace(get_bytes=AsyncMock(return_value=b"# Title\n\nContent line"))
 
     scheduler = KnowledgeWorkerScheduler(
-        job_mapper=job_mapper,  # type: ignore[arg-type]
-        document_mapper=doc_mapper,  # type: ignore[arg-type]
-        version_mapper=ver_mapper,  # type: ignore[arg-type]
-        source_mapper=src_mapper,  # type: ignore[arg-type]
-        chunk_mapper=chunk_mapper,  # type: ignore[arg-type]
+        job_repository=job_repository,  # type: ignore[arg-type]
+        document_repository=doc_repository,  # type: ignore[arg-type]
+        version_repository=ver_repository,  # type: ignore[arg-type]
+        source_repository=src_repository,  # type: ignore[arg-type]
+        chunk_repository=chunk_repository,  # type: ignore[arg-type]
         parser=DocumentParserService(),
         tokenizer=ChineseTokenizer(),
         embedding_client=embedding_client,  # type: ignore[arg-type]
@@ -274,7 +276,7 @@ async def test_knowledge_worker_scheduler_success_failure_and_owner_limit() -> N
     assert ver.state == "ready"
     assert doc.active_version_id == "kver_1"
     assert doc.pending_version_id is None
-    assert chunk_mapper.insert_batch.await_count == 1
+    assert chunk_repository.insert_batch.await_count == 1
 
     # 失败场景：解析损坏 PDF 时，应标记 job/version 为 failed 并清理 pending_version_id
     bad_job = SimpleNamespace(
@@ -308,10 +310,10 @@ async def test_knowledge_worker_scheduler_success_failure_and_owner_limit() -> N
     bad_src = SimpleNamespace(
         id="ksrc_2", text_content=None, storage_key="k/bad.pdf", filename="bad.pdf"
     )
-    job_mapper.claim_next = AsyncMock(return_value=bad_job)
-    doc_mapper.select_by_id = AsyncMock(return_value=bad_doc)
-    ver_mapper.select_by_id = AsyncMock(return_value=bad_ver)
-    src_mapper.select_by_id = AsyncMock(return_value=bad_src)
+    job_repository.claim_next = AsyncMock(return_value=bad_job)
+    doc_repository.select_by_id = AsyncMock(return_value=bad_doc)
+    ver_repository.select_by_id = AsyncMock(return_value=bad_ver)
+    src_repository.select_by_id = AsyncMock(return_value=bad_src)
     storage.get_bytes = AsyncMock(return_value=b"NOT_A_PDF")
 
     assert await scheduler.process_one() is True
@@ -399,12 +401,12 @@ async def test_skill_service_idempotency_and_revision_conflict() -> None:
     async def list_vers(skill_id: str) -> list[Any]:
         return list(versions.get(skill_id, []))
 
-    skill_mapper = SimpleNamespace(
+    skill_repository = SimpleNamespace(
         insert=insert_skill,
         select_by_id=select_skill,
         update_entity=update_skill,
     )
-    ver_mapper = SimpleNamespace(
+    ver_repository = SimpleNamespace(
         insert=insert_ver,
         list_by_skill=list_vers,
         select_by_id=AsyncMock(return_value=None),
@@ -414,7 +416,7 @@ async def test_skill_service_idempotency_and_revision_conflict() -> None:
         can_read=AsyncMock(return_value=True),
         can_manage=AsyncMock(return_value=True),
     )
-    svc = SkillService(skill_mapper, ver_mapper, access_policy)  # type: ignore[arg-type]
+    svc = SkillService(skill_repository, ver_repository, access_policy)  # type: ignore[arg-type]
     ctx: Any = SimpleNamespace(user=SimpleNamespace(id="admin_1", role="super_admin"))
 
     req1 = CreateMarkdownSkillRequest(
@@ -466,8 +468,8 @@ async def test_skill_script_executor_uploads_log_and_updates_record() -> None:
         uploaded[key] = data
 
     ver = SimpleNamespace(id="skv_1", package_object_key="skills/sk_1/skv_1/package.zip")
-    version_mapper = SimpleNamespace(select_by_id=AsyncMock(return_value=ver))
-    execution_mapper = SimpleNamespace(
+    version_repository = SimpleNamespace(select_by_id=AsyncMock(return_value=ver))
+    execution_repository = SimpleNamespace(
         insert=AsyncMock(side_effect=lambda r: records.setdefault(r.id, r)),
         update_entity=AsyncMock(side_effect=lambda r: records.update({r.id: r})),
     )
@@ -489,8 +491,8 @@ async def test_skill_script_executor_uploads_log_and_updates_record() -> None:
     )
 
     executor = SkillScriptExecutor(
-        version_mapper=version_mapper,  # type: ignore[arg-type]
-        execution_mapper=execution_mapper,  # type: ignore[arg-type]
+        version_repository=version_repository,  # type: ignore[arg-type]
+        execution_repository=execution_repository,  # type: ignore[arg-type]
         storage=storage,  # type: ignore[arg-type]
         sandbox_client=sandbox_client,
         workspace_service=workspace_service,  # type: ignore[arg-type]

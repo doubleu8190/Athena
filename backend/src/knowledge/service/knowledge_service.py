@@ -12,25 +12,25 @@ from web.domain_exception import DomainException
 from common.ids import Ids
 from knowledge.entity.knowledge_base_entity import KnowledgeBaseEntity
 from knowledge.entity.project_knowledge_base_entity import ProjectKnowledgeBaseEntity
-from knowledge.mapper.knowledge_base_mapper import KnowledgeBaseMapper
-from knowledge.mapper.project_knowledge_base_mapper import ProjectKnowledgeBaseMapper
 from knowledge.model.knowledge_models import (
     CreateKnowledgeBaseRequest,
     KnowledgeBaseListResponse,
     KnowledgeBaseResponse,
     UpdateKnowledgeBaseRequest,
 )
+from knowledge.repository.knowledge_base_repository import KnowledgeBaseRepository
+from knowledge.repository.project_knowledge_base_repository import ProjectKnowledgeBaseRepository
 
 
 class KnowledgeService:
     def __init__(
         self,
-        base_mapper: KnowledgeBaseMapper,
-        project_kb_mapper: ProjectKnowledgeBaseMapper,
+        base_repository: KnowledgeBaseRepository,
+        project_kb_repository: ProjectKnowledgeBaseRepository,
         access_policy: AccessPolicyService,
     ) -> None:
-        self._base_mapper = base_mapper
-        self._project_kb_mapper = project_kb_mapper
+        self._base_repository = base_repository
+        self._project_kb_repository = project_kb_repository
         self._access_policy = access_policy
 
     async def create_base(
@@ -49,7 +49,7 @@ class KnowledgeService:
             created_at=now,
             updated_at=now,
         )
-        await self._base_mapper.insert(entity)
+        await self._base_repository.insert(entity)
         return self._to_response(entity)
 
     async def list_bases(
@@ -61,7 +61,7 @@ class KnowledgeService:
         visibility_scope: str | None = None,
         owner_department_id: str | None = None,
     ) -> KnowledgeBaseListResponse:
-        rows = await self._base_mapper.list_active()
+        rows = await self._base_repository.list_active()
         visible: list[KnowledgeBaseEntity] = []
         for r in rows:
             if visibility_scope is not None and r.visibility_scope != visibility_scope:
@@ -86,7 +86,7 @@ class KnowledgeService:
         return self._to_response(entity)
 
     async def require_readable_base(self, owner_id: str, base_id: str) -> KnowledgeBaseEntity:
-        entity = await self._base_mapper.select_by_id(base_id)
+        entity = await self._base_repository.select_by_id(base_id)
         if entity is None or entity.deleted_time is not None:
             raise DomainException(404, "knowledge_base_not_found")
         if not await self._access_policy.can_read(owner_id, self._target(entity)):
@@ -109,16 +109,16 @@ class KnowledgeService:
         if "description" in fields:
             entity.description = req.description.strip() if req.description else None
         entity.updated_at = TimeConfig.utc_now()
-        await self._base_mapper.update_entity(entity)
+        await self._base_repository.update_entity(entity)
         return self._to_response(entity)
 
     async def delete_base(self, owner_id: str, base_id: str) -> None:
         await self.require_manageable_base(owner_id, base_id)
-        await self._base_mapper.soft_delete(base_id, TimeConfig.utc_now())
+        await self._base_repository.soft_delete(base_id, TimeConfig.utc_now())
 
     async def attach_to_project(self, owner_id: str, project_id: str, base_id: str) -> None:
         await self.require_readable_base(owner_id, base_id)
-        await self._project_kb_mapper.attach(
+        await self._project_kb_repository.attach(
             ProjectKnowledgeBaseEntity(
                 project_id=project_id,
                 knowledge_base_id=base_id,
@@ -128,19 +128,19 @@ class KnowledgeService:
         )
 
     async def detach_from_project(self, project_id: str, base_id: str) -> None:
-        await self._project_kb_mapper.detach(project_id, base_id)
+        await self._project_kb_repository.detach(project_id, base_id)
 
     async def list_project_base_ids(self, project_id: str) -> list[str]:
-        return await self._project_kb_mapper.list_base_ids(project_id)
+        return await self._project_kb_repository.list_base_ids(project_id)
 
     async def list_project_bases(
         self, owner_id: str, project_id: str
     ) -> list[KnowledgeBaseResponse]:
         """返回项目关联且当前用户可读的未删除知识库对象列表。"""
-        base_ids = await self._project_kb_mapper.list_base_ids(project_id)
+        base_ids = await self._project_kb_repository.list_base_ids(project_id)
         items: list[KnowledgeBaseResponse] = []
         for base_id in base_ids:
-            entity = await self._base_mapper.select_by_id(base_id)
+            entity = await self._base_repository.select_by_id(base_id)
             if entity is None or entity.deleted_time is not None:
                 continue
             if await self._access_policy.can_read(owner_id, self._target(entity)):

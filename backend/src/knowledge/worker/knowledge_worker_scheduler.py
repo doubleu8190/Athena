@@ -17,14 +17,16 @@ from knowledge.entity.knowledge_chunk_entity import KnowledgeChunkEntity
 from knowledge.entity.knowledge_document_entity import KnowledgeDocumentEntity
 from knowledge.entity.knowledge_document_version_entity import KnowledgeDocumentVersionEntity
 from knowledge.entity.knowledge_job_entity import KnowledgeJobEntity
-from knowledge.mapper.knowledge_chunk_mapper import KnowledgeChunkMapper
-from knowledge.mapper.knowledge_document_mapper import KnowledgeDocumentMapper
-from knowledge.mapper.knowledge_document_version_mapper import KnowledgeDocumentVersionMapper
-from knowledge.mapper.knowledge_job_mapper import KnowledgeJobMapper
-from knowledge.mapper.knowledge_source_mapper import KnowledgeSourceMapper
 from knowledge.pipeline.chinese_tokenizer import ChineseTokenizer
 from knowledge.pipeline.document_parser_service import DocumentParserService, ParsedBlock
 from knowledge.pipeline.text_chunker import TextChunker
+from knowledge.repository.knowledge_chunk_repository import KnowledgeChunkRepository
+from knowledge.repository.knowledge_document_repository import KnowledgeDocumentRepository
+from knowledge.repository.knowledge_document_version_repository import (
+    KnowledgeDocumentVersionRepository,
+)
+from knowledge.repository.knowledge_job_repository import KnowledgeJobRepository
+from knowledge.repository.knowledge_source_repository import KnowledgeSourceRepository
 
 logger = logging.getLogger(__name__)
 
@@ -38,11 +40,11 @@ class KnowledgeWorkerScheduler:
 
     def __init__(
         self,
-        job_mapper: KnowledgeJobMapper,
-        document_mapper: KnowledgeDocumentMapper,
-        version_mapper: KnowledgeDocumentVersionMapper,
-        source_mapper: KnowledgeSourceMapper,
-        chunk_mapper: KnowledgeChunkMapper,
+        job_repository: KnowledgeJobRepository,
+        document_repository: KnowledgeDocumentRepository,
+        version_repository: KnowledgeDocumentVersionRepository,
+        source_repository: KnowledgeSourceRepository,
+        chunk_repository: KnowledgeChunkRepository,
         parser: DocumentParserService,
         tokenizer: ChineseTokenizer,
         embedding_client: RemoteEmbeddingClient,
@@ -53,11 +55,11 @@ class KnowledgeWorkerScheduler:
         owner_concurrency: int = DEFAULT_OWNER_CONCURRENCY,
         embed_batch_size: int = DEFAULT_EMBED_BATCH_SIZE,
     ) -> None:
-        self._job_mapper = job_mapper
-        self._document_mapper = document_mapper
-        self._version_mapper = version_mapper
-        self._source_mapper = source_mapper
-        self._chunk_mapper = chunk_mapper
+        self._job_repository = job_repository
+        self._document_repository = document_repository
+        self._version_repository = version_repository
+        self._source_repository = source_repository
+        self._chunk_repository = chunk_repository
         self._parser = parser
         self._tokenizer = tokenizer
         self._embedding_client = embedding_client
@@ -77,7 +79,7 @@ class KnowledgeWorkerScheduler:
             for owner_id, count in self._active_owners.items()
             if count >= self._owner_concurrency
         }
-        claim_fn = self._job_mapper.claim_next
+        claim_fn = self._job_repository.claim_next
         sig = inspect.signature(claim_fn)
         if "excluded_owners" in sig.parameters:
             return await claim_fn(excluded_owners=saturated or None)
@@ -108,11 +110,11 @@ class KnowledgeWorkerScheduler:
         try:
             if not job.document_id or not job.version_id:
                 raise DomainException(422, "job_target_missing")
-            doc = await self._document_mapper.select_by_id(job.document_id)
-            ver = await self._version_mapper.select_by_id(job.version_id)
+            doc = await self._document_repository.select_by_id(job.document_id)
+            ver = await self._version_repository.select_by_id(job.version_id)
             if doc is None or ver is None:
                 raise DomainException(404, "document_or_version_missing")
-            src = await self._source_mapper.select_by_id(ver.source_id)
+            src = await self._source_repository.select_by_id(ver.source_id)
             if src is None:
                 raise DomainException(404, "source_missing")
 
@@ -159,23 +161,23 @@ class KnowledgeWorkerScheduler:
                 )
                 for idx, piece in enumerate(pieces)
             ]
-            await self._chunk_mapper.insert_batch(chunk_entities)
+            await self._chunk_repository.insert_batch(chunk_entities)
 
             ver.state = "ready"
             ver.error_code = None
             ver.chunk_count = len(chunk_entities)
             ver.completed_at = now
-            await self._version_mapper.update_entity(ver)
+            await self._version_repository.update_entity(ver)
 
             doc.active_version_id = ver.id
             doc.pending_version_id = None
             doc.updated_at = now
-            await self._document_mapper.update_entity(doc)
+            await self._document_repository.update_entity(doc)
 
             job.status = "completed"
             job.error_code = None
             job.updated_at = now
-            await self._job_mapper.update_entity(job)
+            await self._job_repository.update_entity(job)
         except Exception as exc:
             error_code = exc.code if isinstance(exc, DomainException) else type(exc).__name__
             fail_now = TimeConfig.utc_now()
@@ -185,22 +187,22 @@ class KnowledgeWorkerScheduler:
             job.status = "failed"
             job.error_code = error_code
             job.updated_at = fail_now
-            await self._job_mapper.update_entity(job)
+            await self._job_repository.update_entity(job)
 
             if ver is None and job.version_id:
-                ver = await self._version_mapper.select_by_id(job.version_id)
+                ver = await self._version_repository.select_by_id(job.version_id)
             if ver is not None:
                 ver.state = "failed"
                 ver.error_code = error_code
                 ver.completed_at = fail_now
-                await self._version_mapper.update_entity(ver)
+                await self._version_repository.update_entity(ver)
 
             if doc is None and job.document_id:
-                doc = await self._document_mapper.select_by_id(job.document_id)
+                doc = await self._document_repository.select_by_id(job.document_id)
             if doc is not None and job.version_id and doc.pending_version_id == job.version_id:
                 doc.pending_version_id = None
                 doc.updated_at = fail_now
-                await self._document_mapper.update_entity(doc)
+                await self._document_repository.update_entity(doc)
         finally:
             remaining = self._active_owners.get(owner_id, 1) - 1
             if remaining <= 0:

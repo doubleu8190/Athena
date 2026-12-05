@@ -60,7 +60,7 @@ class _FakeModelProfileService:
         return "sk-fake"
 
 
-class _FakeProfileMapper:
+class _FakeProfileRepository:
     def __init__(self, profile: _FakeProfile | None = None) -> None:
         self._profile = profile or _FakeProfile()
 
@@ -71,7 +71,7 @@ class _FakeProfileMapper:
         return self._profile
 
 
-class _FakeDefaultProfileMapper:
+class _FakeDefaultProfileRepository:
     async def get_default(self) -> Any:
         @dataclass
         class _Def:
@@ -80,7 +80,7 @@ class _FakeDefaultProfileMapper:
         return _Def()
 
 
-class _FakeRunMapper:
+class _FakeRunRepository:
     def __init__(self, runs: list[RunEntity] | None = None) -> None:
         self.runs: dict[str, RunEntity] = {r.id: r for r in (runs or [])}
 
@@ -110,7 +110,7 @@ class _FakeRunMapper:
         return row
 
 
-class _FakeSessionMapper:
+class _FakeSessionRepository:
     def __init__(self, session: SessionEntity) -> None:
         self.sessions: dict[str, SessionEntity] = {session.id: session}
 
@@ -121,7 +121,7 @@ class _FakeSessionMapper:
         self.sessions[entity.id] = entity
 
 
-class _FakeConvMsgMapper:
+class _FakeConvMsgRepository:
     def __init__(self, initial: list[ConversationMessageEntity] | None = None) -> None:
         self.messages: list[ConversationMessageEntity] = list(initial or [])
 
@@ -144,7 +144,7 @@ class _FakeConvMsgMapper:
         ][:limit]
 
 
-class _FakeToolCallMapper:
+class _FakeToolCallRepository:
     def __init__(self) -> None:
         self.calls: dict[str, RunToolCallEntity] = {}
 
@@ -164,7 +164,7 @@ class _FakeToolCallMapper:
         self.calls[entity.id] = entity
 
 
-class _FakeInputRequestMapper:
+class _FakeInputRequestRepository:
     def __init__(self) -> None:
         self.requests: dict[str, RunInputRequestEntity] = {}
 
@@ -181,7 +181,7 @@ class _FakeInputRequestMapper:
         self.requests[entity.id] = entity
 
 
-class _FakeSummaryMapper:
+class _FakeSummaryRepository:
     def __init__(self) -> None:
         self.summaries: list[SessionContextSummaryEntity] = []
 
@@ -225,12 +225,12 @@ class _FakeSystemPromptService:
         return "你是企业助手。"
 
 
-class _FakeProjectMapper:
+class _FakeProjectRepository:
     async def select_visible(self, owner_id: str, project_id: str) -> Any:
         return None
 
 
-class _FakeUserMapper:
+class _FakeUserRepository:
     async def select_by_id(self, user_id: str) -> Any:
         return None
 
@@ -372,40 +372,40 @@ def _build_executor(
     auto_title: bool = False,
 ) -> tuple[
     RunExecutor,
-    _FakeRunMapper,
-    _FakeSessionMapper,
-    _FakeToolCallMapper,
-    _FakeInputRequestMapper,
+    _FakeRunRepository,
+    _FakeSessionRepository,
+    _FakeToolCallRepository,
+    _FakeInputRequestRepository,
     _FakeEventPublisher,
 ]:
-    run_mapper = _FakeRunMapper([run])
-    sess_mapper = _FakeSessionMapper(sess)
-    conv_mapper = _FakeConvMsgMapper([msg])
-    tc_mapper = _FakeToolCallMapper()
-    inp_mapper = _FakeInputRequestMapper()
-    summary_mapper = _FakeSummaryMapper()
+    run_repository = _FakeRunRepository([run])
+    sess_repository = _FakeSessionRepository(sess)
+    conv_repository = _FakeConvMsgRepository([msg])
+    tc_repository = _FakeToolCallRepository()
+    inp_repository = _FakeInputRequestRepository()
+    summary_repository = _FakeSummaryRepository()
     pub = _FakeEventPublisher()
     reasoning = _FakeReasoningService()
     profile_service = _FakeModelProfileService()
-    profile_mapper = _FakeProfileMapper()
-    default_mapper = _FakeDefaultProfileMapper()
+    profile_repository = _FakeProfileRepository()
+    default_repository = _FakeDefaultProfileRepository()
 
     assembler = RunContextAssembler(
         _FakeSystemPromptService(),  # type: ignore[arg-type]
-        _FakeProjectMapper(),  # type: ignore[arg-type]
-        _FakeUserMapper(),  # type: ignore[arg-type]
+        _FakeProjectRepository(),  # type: ignore[arg-type]
+        _FakeUserRepository(),  # type: ignore[arg-type]
         _FakePreferenceService(),  # type: ignore[arg-type]
-        conv_mapper,  # type: ignore[arg-type]
-        summary_mapper,  # type: ignore[arg-type]
-        tool_call_mapper=tc_mapper,  # type: ignore[arg-type]
-        input_request_mapper=inp_mapper,  # type: ignore[arg-type]
+        conv_repository,  # type: ignore[arg-type]
+        summary_repository,  # type: ignore[arg-type]
+        tool_call_repository=tc_repository,  # type: ignore[arg-type]
+        input_request_repository=inp_repository,  # type: ignore[arg-type]
     )
     auto_title_svc = (
         AutoTitleService(
-            sess_mapper,  # type: ignore[arg-type]
+            sess_repository,  # type: ignore[arg-type]
             profile_service,  # type: ignore[arg-type]
-            profile_mapper,  # type: ignore[arg-type]
-            default_mapper,  # type: ignore[arg-type]
+            profile_repository,  # type: ignore[arg-type]
+            default_repository,  # type: ignore[arg-type]
             llm_client,  # type: ignore[arg-type]
             event_publisher=pub,  # type: ignore[arg-type]
         )
@@ -413,23 +413,23 @@ def _build_executor(
         else None
     )
     executor = RunExecutor(
-        run_mapper,  # type: ignore[arg-type]
-        sess_mapper,  # type: ignore[arg-type]
-        conv_mapper,  # type: ignore[arg-type]
+        run_repository,  # type: ignore[arg-type]
+        sess_repository,  # type: ignore[arg-type]
+        conv_repository,  # type: ignore[arg-type]
         assembler,
         llm_client,  # type: ignore[arg-type]
         profile_service,  # type: ignore[arg-type]
-        profile_mapper,  # type: ignore[arg-type]
-        default_mapper,  # type: ignore[arg-type]
+        profile_repository,  # type: ignore[arg-type]
+        default_repository,  # type: ignore[arg-type]
         pub,  # type: ignore[arg-type]
         reasoning,  # type: ignore[arg-type]
         tool_bridge=tool_bridge,  # type: ignore[arg-type]
-        tool_call_mapper=tc_mapper,  # type: ignore[arg-type]
-        input_request_mapper=inp_mapper,  # type: ignore[arg-type]
+        tool_call_repository=tc_repository,  # type: ignore[arg-type]
+        input_request_repository=inp_repository,  # type: ignore[arg-type]
         auto_title_service=auto_title_svc,
         projection_helper=ToolCallProjectionHelper(),
     )
-    return executor, run_mapper, sess_mapper, tc_mapper, inp_mapper, pub
+    return executor, run_repository, sess_repository, tc_repository, inp_repository, pub
 
 
 # ---------------------------------------------------------------------------
@@ -458,7 +458,7 @@ def test_1_multi_round_tool_calling_and_auto_title() -> None:
             complete_response=StreamResult(content="差旅报销标准", reasoning_content=""),
         )
         bridge = _FakeToolBridge()
-        executor, _, sess_mapper, _, _, pub = _build_executor(
+        executor, _, sess_repository, _, _, pub = _build_executor(
             run=run, sess=sess, msg=msg, llm_client=llm, tool_bridge=bridge, auto_title=True
         )
         await executor.execute(run)
@@ -471,8 +471,8 @@ def test_1_multi_round_tool_calling_and_auto_title() -> None:
         assert "tool_call_started" in event_types
         assert "tool_call_completed" in event_types
         assert "run_completed" in event_types
-        assert sess_mapper.sessions["sess_1"].title == "差旅报销标准"
-        assert sess_mapper.sessions["sess_1"].title_source == "auto"
+        assert sess_repository.sessions["sess_1"].title == "差旅报销标准"
+        assert sess_repository.sessions["sess_1"].title_source == "auto"
 
     asyncio.run(_run())
 
@@ -497,7 +497,7 @@ def test_2_approval_suspend_sha256_verify_and_tamper_rejection() -> None:
             ]
         )
         bridge = _FakeToolBridge(sandbox_requires_approval=True)
-        executor, _, _, tc_mapper, _, pub = _build_executor(
+        executor, _, _, tc_repository, _, pub = _build_executor(
             run=run, sess=sess, msg=msg, llm_client=llm, tool_bridge=bridge
         )
 
@@ -505,7 +505,7 @@ def test_2_approval_suspend_sha256_verify_and_tamper_rejection() -> None:
         await executor.execute(run)
         assert run.status == "waiting_for_approval"
         assert any(e[0] == "approval_required" for e in pub.persisted)
-        tc = next(iter(tc_mapper.calls.values()))
+        tc = next(iter(tc_repository.calls.values()))
         assert tc.approved_payload_sha256 is not None and len(tc.approved_payload_sha256) == 64
 
         # 模拟用户审批通过并恢复排队
@@ -535,11 +535,11 @@ def test_2_approval_suspend_sha256_verify_and_tamper_rejection() -> None:
             ]
         )
         bridge2 = _FakeToolBridge(sandbox_requires_approval=True)
-        executor2, _, _, tc_mapper2, _, _ = _build_executor(
+        executor2, _, _, tc_repository2, _, _ = _build_executor(
             run=run2, sess=sess2, msg=msg2, llm_client=llm2, tool_bridge=bridge2
         )
         await executor2.execute(run2)
-        tc2 = next(iter(tc_mapper2.calls.values()))
+        tc2 = next(iter(tc_repository2.calls.values()))
         tc2.status = "approved"
         tc2.approved_payload_sha256 = "0" * 64  # 篡改摘要
         run2.status = "running"
@@ -574,13 +574,13 @@ def test_3_approval_rejected_model_gives_alternative_answer() -> None:
             ]
         )
         bridge = _FakeToolBridge(sandbox_requires_approval=True)
-        executor, _, _, tc_mapper, _, _ = _build_executor(
+        executor, _, _, tc_repository, _, _ = _build_executor(
             run=run, sess=sess, msg=msg, llm_client=llm, tool_bridge=bridge
         )
         await executor.execute(run)
         assert run.status == "waiting_for_approval"
 
-        tc = next(iter(tc_mapper.calls.values()))
+        tc = next(iter(tc_repository.calls.values()))
         tc.status = "cancelled"
         tc.approval_decision = "reject"
         run.status = "running"
@@ -618,14 +618,14 @@ def test_4_request_user_input_suspend_and_resume() -> None:
             ]
         )
         bridge = _FakeToolBridge()
-        executor, _, _, _, inp_mapper, pub = _build_executor(
+        executor, _, _, _, inp_repository, pub = _build_executor(
             run=run, sess=sess, msg=msg, llm_client=llm, tool_bridge=bridge
         )
         await executor.execute(run)
         assert run.status == "waiting_for_input"
         assert any(e[0] == "input_required" for e in pub.persisted)
 
-        inp = next(iter(inp_mapper.requests.values()))
+        inp = next(iter(inp_repository.requests.values()))
         inp.status = "answered"
         inp.answer_text = "上海"
         run.status = "running"
@@ -668,18 +668,18 @@ def test_6_subagent_coordinator_dispatch_and_no_nested_recursion() -> None:
         owner_id: str = "admin"
         owner_department_id: str | None = None
 
-    class _FakeSubagentMapper:
+    class _FakeSubagentRepository:
         async def list_active(self, *, enabled_only: bool = False):
             return [_Subagent()]
 
     async def _run() -> None:
         run, _, _ = _make_run_and_session()
-        run_mapper = _FakeRunMapper([run])
-        conv_mapper = _FakeConvMsgMapper()
+        run_repository = _FakeRunRepository([run])
+        conv_repository = _FakeConvMsgRepository()
         coord = SubagentRunCoordinator(
-            run_mapper,  # type: ignore[arg-type]
-            _FakeSubagentMapper(),  # type: ignore[arg-type]
-            conv_mapper,  # type: ignore[arg-type]
+            run_repository,  # type: ignore[arg-type]
+            _FakeSubagentRepository(),  # type: ignore[arg-type]
+            conv_repository,  # type: ignore[arg-type]
         )
 
         # 1. 禁止子 Run 嵌套派发
@@ -705,7 +705,7 @@ def test_6_subagent_coordinator_dispatch_and_no_nested_recursion() -> None:
         # 2. 主 Run 正常派发并汇聚完成
         async def _complete_child() -> None:
             await asyncio.sleep(0.05)
-            children = await run_mapper.list_by_parent_run_id(run.id)
+            children = await run_repository.list_by_parent_run_id(run.id)
             assert len(children) == 1
             child = children[0]
             assert child.depth == 1
@@ -717,10 +717,10 @@ def test_6_subagent_coordinator_dispatch_and_no_nested_recursion() -> None:
                 parts=[{"type": "text", "text": "分析完成：增长 20%"}],
                 created_at=TimeConfig.utc_now(),
             )
-            await conv_mapper.insert(ans)
+            await conv_repository.insert(ans)
             child.status = "completed"
             child.assistant_message_id = "cmsg_child"
-            await run_mapper.update_entity(child)
+            await run_repository.update_entity(child)
 
         t = asyncio.create_task(_complete_child())
         res = await coord.dispatch_subagent(
@@ -777,26 +777,26 @@ def test_8_tool_arguments_validator_external_ref_and_context_compression() -> No
             )
             for i in range(1, 11)
         ]
-        conv_mapper = _FakeConvMsgMapper(msgs)
-        summary_mapper = _FakeSummaryMapper()
+        conv_repository = _FakeConvMsgRepository(msgs)
+        summary_repository = _FakeSummaryRepository()
         llm = _FakeLlmClient(
             [], complete_response=StreamResult(content="压缩摘要", reasoning_content="")
         )
         assembler = RunContextAssembler(
             _FakeSystemPromptService(),  # type: ignore[arg-type]
-            _FakeProjectMapper(),  # type: ignore[arg-type]
-            _FakeUserMapper(),  # type: ignore[arg-type]
+            _FakeProjectRepository(),  # type: ignore[arg-type]
+            _FakeUserRepository(),  # type: ignore[arg-type]
             _FakePreferenceService(),  # type: ignore[arg-type]
-            conv_mapper,  # type: ignore[arg-type]
-            summary_mapper,  # type: ignore[arg-type]
+            conv_repository,  # type: ignore[arg-type]
+            summary_repository,  # type: ignore[arg-type]
             streaming_client=llm,  # type: ignore[arg-type]
             model_profile_service=_FakeModelProfileService(),  # type: ignore[arg-type]
-            profile_mapper=_FakeProfileMapper(),  # type: ignore[arg-type]
-            default_profile_mapper=_FakeDefaultProfileMapper(),  # type: ignore[arg-type]
+            profile_repository=_FakeProfileRepository(),  # type: ignore[arg-type]
+            default_profile_repository=_FakeDefaultProfileRepository(),  # type: ignore[arg-type]
         )
         assembled = await assembler.assemble_messages(run, sess, max_context_tokens=100)
-        assert len(summary_mapper.summaries) == 1
-        assert summary_mapper.summaries[0].text == "压缩摘要"
+        assert len(summary_repository.summaries) == 1
+        assert summary_repository.summaries[0].text == "压缩摘要"
         assert any("压缩摘要" in str(m.get("content", "")) for m in assembled)
 
     asyncio.run(_run())
@@ -819,7 +819,7 @@ def test_9_worker_scheduler_concurrent_subagent_and_max_rounds_and_mcp_card() ->
         owner_id: str = "admin"
         owner_department_id: str | None = None
 
-    class _FakeSubagentMapper:
+    class _FakeSubagentRepository:
         async def list_active(self, *, enabled_only: bool = False):
             return [_Subagent()]
 
@@ -886,38 +886,38 @@ def test_9_worker_scheduler_concurrent_subagent_and_max_rounds_and_mcp_card() ->
                 StreamResult(content="最终结论：营收同比增长 15%", reasoning_content=""),
             ]
         )
-        run_mapper = _FakeRunMapper([run])
-        sess_mapper = _FakeSessionMapper(sess)
-        conv_mapper = _FakeConvMsgMapper([msg])
-        tc_mapper = _FakeToolCallMapper()
-        inp_mapper = _FakeInputRequestMapper()
+        run_repository = _FakeRunRepository([run])
+        sess_repository = _FakeSessionRepository(sess)
+        conv_repository = _FakeConvMsgRepository([msg])
+        tc_repository = _FakeToolCallRepository()
+        inp_repository = _FakeInputRequestRepository()
         pub = _FakeEventPublisher()
         coord = SubagentRunCoordinator(
-            run_mapper,  # type: ignore[arg-type]
-            _FakeSubagentMapper(),  # type: ignore[arg-type]
-            conv_mapper,  # type: ignore[arg-type]
+            run_repository,  # type: ignore[arg-type]
+            _FakeSubagentRepository(),  # type: ignore[arg-type]
+            conv_repository,  # type: ignore[arg-type]
         )
         executor = RunExecutor(
-            run_mapper,  # type: ignore[arg-type]
-            sess_mapper,  # type: ignore[arg-type]
-            conv_mapper,  # type: ignore[arg-type]
+            run_repository,  # type: ignore[arg-type]
+            sess_repository,  # type: ignore[arg-type]
+            conv_repository,  # type: ignore[arg-type]
             RunContextAssembler(
                 _FakeSystemPromptService(),  # type: ignore[arg-type]
-                _FakeProjectMapper(),  # type: ignore[arg-type]
-                _FakeUserMapper(),  # type: ignore[arg-type]
+                _FakeProjectRepository(),  # type: ignore[arg-type]
+                _FakeUserRepository(),  # type: ignore[arg-type]
                 _FakePreferenceService(),  # type: ignore[arg-type]
-                conv_mapper,  # type: ignore[arg-type]
-                _FakeSummaryMapper(),  # type: ignore[arg-type]
+                conv_repository,  # type: ignore[arg-type]
+                _FakeSummaryRepository(),  # type: ignore[arg-type]
             ),
             llm,  # type: ignore[arg-type]
             _FakeModelProfileService(),  # type: ignore[arg-type]
-            _FakeProfileMapper(),  # type: ignore[arg-type]
-            _FakeDefaultProfileMapper(),  # type: ignore[arg-type]
+            _FakeProfileRepository(),  # type: ignore[arg-type]
+            _FakeDefaultProfileRepository(),  # type: ignore[arg-type]
             pub,  # type: ignore[arg-type]
             _FakeReasoningService(),  # type: ignore[arg-type]
             tool_bridge=_ConcurrentBridge(),  # type: ignore[arg-type]
-            tool_call_mapper=tc_mapper,  # type: ignore[arg-type]
-            input_request_mapper=inp_mapper,  # type: ignore[arg-type]
+            tool_call_repository=tc_repository,  # type: ignore[arg-type]
+            input_request_repository=inp_repository,  # type: ignore[arg-type]
             subagent_coordinator=coord,
         )
         props = AthenaProperties(
@@ -925,7 +925,7 @@ def test_9_worker_scheduler_concurrent_subagent_and_max_rounds_and_mcp_card() ->
                 run=RunWorkerProperties(enabled=True, concurrency=2, queue_poll_seconds=1)
             )
         )
-        scheduler = RunWorkerScheduler(props, run_mapper, executor)  # type: ignore[arg-type]
+        scheduler = RunWorkerScheduler(props, run_repository, executor)  # type: ignore[arg-type]
         scheduler.start()
         try:
             for _ in range(60):
@@ -936,7 +936,7 @@ def test_9_worker_scheduler_concurrent_subagent_and_max_rounds_and_mcp_card() ->
             await scheduler.stop()
 
         assert run.status == "completed"
-        children = await run_mapper.list_by_parent_run_id(run.id)
+        children = await run_repository.list_by_parent_run_id(run.id)
         assert len(children) == 1
         assert children[0].status == "completed"
 

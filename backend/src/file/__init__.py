@@ -2,12 +2,12 @@
 
 from file.controller.session_file_controller import build_session_file_router
 from file.entity.session_file_entity import SessionFileEntity
-from file.mapper.session_file_mapper import SessionFileMapper
+from file.repository.session_file_repository import SessionFileRepository
 from file.service.session_file_service import SessionFileService
 
 __all__ = [
     "SessionFileEntity",
-    "SessionFileMapper",
+    "SessionFileRepository",
     "SessionFileService",
     "build_session_file_router",
 ]

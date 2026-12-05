@@ -18,11 +18,11 @@ from run.service.subagent_projection_service import SubagentProjectionService
 
 if TYPE_CHECKING:
     from access.service.access_policy_service import AccessPolicyService
-    from message.mapper.conversation_message_mapper import ConversationMessageMapper
+    from message.repository.conversation_message_repository import ConversationMessageRepository
     from subagent.entity.subagent_entity import SubagentEntity
-    from subagent.mapper.subagent_mapper import SubagentMapper
+    from subagent.repository.subagent_repository import SubagentRepository
 
-    from run.mapper.run_mapper import RunMapper
+    from run.repository.run_repository import RunRepository
     from run.service.run_event_publisher import RunEventPublisher
 
 _TERMINAL_STATUSES = frozenset({"completed", "failed", "cancelled"})
@@ -39,19 +39,19 @@ class SubagentRunCoordinator:
 
     def __init__(
         self,
-        run_mapper: RunMapper,
-        subagent_mapper: SubagentMapper,
-        conversation_message_mapper: ConversationMessageMapper | None = None,
+        run_repository: RunRepository,
+        subagent_repository: SubagentRepository,
+        conversation_message_repository: ConversationMessageRepository | None = None,
         access_policy_service: AccessPolicyService | None = None,
         event_publisher: RunEventPublisher | None = None,
         projection_service: SubagentProjectionService | None = None,
     ) -> None:
-        self._run_mapper = run_mapper
-        self._subagent_mapper = subagent_mapper
-        self._conv_msg_mapper = conversation_message_mapper
+        self._run_repository = run_repository
+        self._subagent_repository = subagent_repository
+        self._conv_msg_repository = conversation_message_repository
         self._access_policy = access_policy_service
         self._event_publisher = event_publisher
-        self._projection = projection_service or SubagentProjectionService(run_mapper)
+        self._projection = projection_service or SubagentProjectionService(run_repository)
 
     async def dispatch_subagent(
         self,
@@ -83,8 +83,8 @@ class SubagentRunCoordinator:
             }
 
         existing_total = total_dispatches
-        if existing_total is None and hasattr(self._run_mapper, "list_by_parent_run_id"):
-            existing_children = await self._run_mapper.list_by_parent_run_id(parent_run.id)
+        if existing_total is None and hasattr(self._run_repository, "list_by_parent_run_id"):
+            existing_children = await self._run_repository.list_by_parent_run_id(parent_run.id)
             existing_total = len(existing_children)
         if (existing_total or 0) >= self.MAX_TOTAL_DISPATCHES:
             return {
@@ -137,7 +137,7 @@ class SubagentRunCoordinator:
         if hasattr(child_run, "subagent_system_prompt"):
             child_run.subagent_system_prompt = subagent.system_prompt
 
-        await self._run_mapper.insert(child_run)
+        await self._run_repository.insert(child_run)
 
         if self._event_publisher is not None:
             await self._event_publisher.publish_persisted(
@@ -177,7 +177,7 @@ class SubagentRunCoordinator:
                     "child_run_id": child_run.id,
                 }
 
-            latest = await self._run_mapper.select_by_id(child_run.id)
+            latest = await self._run_repository.select_by_id(child_run.id)
             if latest is None:
                 return {
                     "status": "error",
@@ -210,7 +210,7 @@ class SubagentRunCoordinator:
                 latest.safe_error_code = "subagent_timeout"
                 latest.finished_at = TimeConfig.utc_now()
                 latest.updated_at = latest.finished_at
-                await self._run_mapper.update_entity(latest)
+                await self._run_repository.update_entity(latest)
                 return {
                     "status": "error",
                     "code": "subagent_timeout",
@@ -228,7 +228,7 @@ class SubagentRunCoordinator:
         parent_run.worker_id = None
         parent_run.lease_expires_at = None
         parent_run.updated_at = now
-        await self._run_mapper.update_entity(parent_run)
+        await self._run_repository.update_entity(parent_run)
         if self._event_publisher is not None:
             await self._event_publisher.publish_persisted(
                 parent_run.id,
@@ -257,12 +257,12 @@ class SubagentRunCoordinator:
 
     async def reconcile_waiting_parent(self, parent_run_id: str) -> bool:
         """检查 waiting_for_subagents 状态的父 Run，若全部子 Run 均达终态则重新入队唤醒。"""
-        parent = await self._run_mapper.select_by_id(parent_run_id)
+        parent = await self._run_repository.select_by_id(parent_run_id)
         if parent is None or parent.status != "waiting_for_subagents":
             return False
-        if not hasattr(self._run_mapper, "list_by_parent_run_id"):
+        if not hasattr(self._run_repository, "list_by_parent_run_id"):
             return False
-        children = await self._run_mapper.list_by_parent_run_id(parent_run_id)
+        children = await self._run_repository.list_by_parent_run_id(parent_run_id)
         if not children or any(c.status not in _TERMINAL_STATUSES for c in children):
             return False
 
@@ -272,7 +272,7 @@ class SubagentRunCoordinator:
         parent.lease_expires_at = None
         parent.queued_at = now
         parent.updated_at = now
-        await self._run_mapper.update_entity(parent)
+        await self._run_repository.update_entity(parent)
         if self._event_publisher is not None:
             await self._event_publisher.publish_persisted(
                 parent.id,
@@ -284,9 +284,9 @@ class SubagentRunCoordinator:
 
     async def cascade_cancel_children(self, parent_run_id: str) -> int:
         """父 Run 取消时级联取消全部未终态子 Run。"""
-        if not hasattr(self._run_mapper, "list_by_parent_run_id"):
+        if not hasattr(self._run_repository, "list_by_parent_run_id"):
             return 0
-        children = await self._run_mapper.list_by_parent_run_id(parent_run_id)
+        children = await self._run_repository.list_by_parent_run_id(parent_run_id)
         cancelled = 0
         for child in children:
             if child.status not in _TERMINAL_STATUSES:
@@ -295,7 +295,7 @@ class SubagentRunCoordinator:
         return cancelled
 
     async def _find_visible_subagent(self, owner_id: str, slug: str) -> SubagentEntity | None:
-        candidates = await self._subagent_mapper.list_active(enabled_only=True)
+        candidates = await self._subagent_repository.list_active(enabled_only=True)
         for sa in candidates:
             if sa.slug != slug:
                 continue
@@ -319,7 +319,7 @@ class SubagentRunCoordinator:
         return None
 
     async def _cancel_child_run(self, child_run_id: str) -> None:
-        latest = await self._run_mapper.select_by_id(child_run_id)
+        latest = await self._run_repository.select_by_id(child_run_id)
         if latest is None or latest.status in _TERMINAL_STATUSES:
             return
         now = TimeConfig.utc_now()
@@ -328,15 +328,15 @@ class SubagentRunCoordinator:
         latest.safe_error_code = "run_cancelled"
         latest.finished_at = now
         latest.updated_at = now
-        await self._run_mapper.update_entity(latest)
+        await self._run_repository.update_entity(latest)
 
     async def _extract_child_answer(self, child_run: RunEntity) -> str:
         msg_id = getattr(child_run, "assistant_message_id", None) or getattr(
             child_run, "report_message_id", None
         )
-        if self._conv_msg_mapper is None or not msg_id:
+        if self._conv_msg_repository is None or not msg_id:
             return ""
-        msg = await self._conv_msg_mapper.select_by_id(msg_id)
+        msg = await self._conv_msg_repository.select_by_id(msg_id)
         if msg is None:
             return ""
         return "".join(

@@ -2,22 +2,23 @@
 
 from __future__ import annotations
 
-from common.ids import Ids
 from config.time_config import TimeConfig
+from web.domain_exception import DomainException
+
+from common.ids import Ids
 from project.entity.project_entity import ProjectEntity
-from project.mapper.project_mapper import ProjectMapper
 from project.model.project_models import (
     CreateProjectRequest,
     ProjectListResponse,
     ProjectResponse,
     UpdateProjectRequest,
 )
-from web.domain_exception import DomainException
+from project.repository.project_repository import ProjectRepository
 
 
 class ProjectService:
-    def __init__(self, project_mapper: ProjectMapper) -> None:
-        self._project_mapper = project_mapper
+    def __init__(self, project_repository: ProjectRepository) -> None:
+        self._project_repository = project_repository
 
     async def create_project(self, owner_id: str, req: CreateProjectRequest) -> ProjectResponse:
         now = TimeConfig.utc_now()
@@ -31,19 +32,19 @@ class ProjectService:
             created_at=now,
             updated_at=now,
         )
-        await self._project_mapper.insert(entity)
+        await self._project_repository.insert(entity)
         return self._to_response(entity)
 
     async def list_projects(
         self, owner_id: str, *, page: int = 1, page_size: int = 50
     ) -> ProjectListResponse:
         bounded_size = max(1, min(100, page_size))
-        rows = await self._project_mapper.list_by_owner(
+        rows = await self._project_repository.list_by_owner(
             owner_id, offset=max(0, (page - 1) * bounded_size), limit=bounded_size
         )
         total = (
-            await self._project_mapper.count_by_owner(owner_id)
-            if hasattr(self._project_mapper, "count_by_owner")
+            await self._project_repository.count_by_owner(owner_id)
+            if hasattr(self._project_repository, "count_by_owner")
             else len(rows)
         )
         return ProjectListResponse(
@@ -54,7 +55,7 @@ class ProjectService:
         )
 
     async def get_project(self, owner_id: str, project_id: str) -> ProjectResponse:
-        entity = await self._project_mapper.select_visible(owner_id, project_id)
+        entity = await self._project_repository.select_visible(owner_id, project_id)
         if entity is None:
             raise DomainException(404, "project_not_found")
         return self._to_response(entity)
@@ -62,7 +63,7 @@ class ProjectService:
     async def update_project(
         self, owner_id: str, project_id: str, req: UpdateProjectRequest
     ) -> ProjectResponse:
-        entity = await self._project_mapper.select_visible(owner_id, project_id)
+        entity = await self._project_repository.select_visible(owner_id, project_id)
         if entity is None:
             raise DomainException(404, "project_not_found")
         fields = req.model_fields_set
@@ -75,11 +76,11 @@ class ProjectService:
         if "default_skill_ids" in fields:
             entity.default_skill_ids = list(req.default_skill_ids or [])
         entity.updated_at = TimeConfig.utc_now()
-        await self._project_mapper.update_entity(entity)
+        await self._project_repository.update_entity(entity)
         return self._to_response(entity)
 
     async def delete_project(self, owner_id: str, project_id: str) -> None:
-        deleted = await self._project_mapper.soft_delete(owner_id, project_id, TimeConfig.utc_now())
+        deleted = await self._project_repository.soft_delete(owner_id, project_id, TimeConfig.utc_now())
         if not deleted:
             raise DomainException(404, "project_not_found")
 

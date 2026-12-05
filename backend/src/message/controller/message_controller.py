@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Query, Request
+from security.filter.auth_precheck_filter import require_auth
 
 from message.model.message_models import ConversationMessageListResponse
 from message.service.message_service import MessageService
-from security.filter.auth_precheck_filter import require_auth
 
 
 def build_message_router(message_service: MessageService) -> APIRouter:

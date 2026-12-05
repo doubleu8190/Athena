@@ -4,10 +4,9 @@ from __future__ import annotations
 
 from datetime import datetime
 
+from config.database import Base
 from sqlalchemy import DateTime, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
-
-from config.database import Base
 
 
 class KnowledgeBaseEntity(Base):

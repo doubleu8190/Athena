@@ -2,7 +2,7 @@
 
 from auth.controller.auth_controller import build_auth_router
 from auth.entity.auth_session_entity import AuthSessionEntity
-from auth.mapper.auth_session_mapper import AuthSessionMapper
+from auth.repository.auth_session_repository import AuthSessionRepository
 from auth.service.auth_service import AuthService
 from auth.service.login_rate_limiter import LoginRateLimiter
 from auth.service.oauth_state_store import OAuthStateStore
@@ -10,7 +10,7 @@ from auth.service.oauth_state_store import OAuthStateStore
 __all__ = [
     "AuthService",
     "AuthSessionEntity",
-    "AuthSessionMapper",
+    "AuthSessionRepository",
     "LoginRateLimiter",
     "OAuthStateStore",
     "build_auth_router",

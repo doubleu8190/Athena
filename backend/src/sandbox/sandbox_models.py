@@ -6,8 +6,9 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from common.hashes import Hashes
 from web.domain_exception import DomainException
+
+from common.hashes import Hashes
 
 
 @dataclass(frozen=True, slots=True)

@@ -9,10 +9,10 @@ from typing import TYPE_CHECKING, Any
 
 from config.time_config import TimeConfig
 from llm.client.open_ai_streaming_client import ChatCompletionRequest, OpenAiStreamingClient
-from llm.mapper.llm_default_model_profile_mapper import LlmDefaultModelProfileMapper
-from llm.mapper.llm_model_profile_version_mapper import LlmModelProfileVersionMapper
+from llm.repository.llm_default_model_profile_repository import LlmDefaultModelProfileRepository
+from llm.repository.llm_model_profile_version_repository import LlmModelProfileVersionRepository
 from llm.service.model_profile_service import ModelProfileService
-from session.mapper.session_mapper import SessionMapper
+from session.repository.session_repository import SessionRepository
 
 from common.prompt_boundary_sanitizer import PromptBoundarySanitizer
 
@@ -42,17 +42,17 @@ class AutoTitleService:
 
     def __init__(
         self,
-        session_mapper: SessionMapper,
+        session_repository: SessionRepository,
         model_profile_service: ModelProfileService,
-        profile_mapper: LlmModelProfileVersionMapper,
-        default_profile_mapper: LlmDefaultModelProfileMapper,
+        profile_repository: LlmModelProfileVersionRepository,
+        default_profile_repository: LlmDefaultModelProfileRepository,
         streaming_client: OpenAiStreamingClient,
         event_publisher: RunEventPublisher | None = None,
     ) -> None:
-        self._session_mapper = session_mapper
+        self._session_repository = session_repository
         self._model_profile_service = model_profile_service
-        self._profile_mapper = profile_mapper
-        self._default_profile_mapper = default_profile_mapper
+        self._profile_repository = profile_repository
+        self._default_profile_repository = default_profile_repository
         self._streaming_client = streaming_client
         self._event_publisher = event_publisher
         self._tasks: set[asyncio.Task[Any]] = set()
@@ -94,7 +94,7 @@ class AutoTitleService:
         if not owner_id or not session_id or not user_text or not user_text.strip():
             return None
 
-        session = await self._session_mapper.select_by_id(session_id)
+        session = await self._session_repository.select_by_id(session_id)
         if (
             session is None
             or session.owner_id != owner_id
@@ -111,11 +111,11 @@ class AutoTitleService:
         try:
             profile = None
             if model_profile_id:
-                profile = await self._profile_mapper.select_by_id(model_profile_id)
+                profile = await self._profile_repository.select_by_id(model_profile_id)
             if profile is None:
-                default_row = await self._default_profile_mapper.get_default()
+                default_row = await self._default_profile_repository.get_default()
                 if default_row is not None:
-                    profile = await self._profile_mapper.select_latest_by_profile_id(
+                    profile = await self._profile_repository.select_latest_by_profile_id(
                         default_row.profile_id
                     )
             if profile is not None:
@@ -151,7 +151,7 @@ class AutoTitleService:
             return None
 
         # 再次确认未被并发手工修改
-        latest = await self._session_mapper.select_by_id(session_id)
+        latest = await self._session_repository.select_by_id(session_id)
         if latest is None or latest.deleted_time is not None:
             return None
         if (
@@ -164,7 +164,7 @@ class AutoTitleService:
         latest.title = title
         latest.title_source = "auto"
         latest.updated_at = TimeConfig.utc_now()
-        await self._session_mapper.update_entity(latest)
+        await self._session_repository.update_entity(latest)
 
         if run_id and self._event_publisher is not None:
             await self._event_publisher.publish_persisted(

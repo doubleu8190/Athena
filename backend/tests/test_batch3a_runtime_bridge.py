@@ -297,7 +297,7 @@ def test_athena_tool_execution_bridge_resolve_and_execute() -> None:
         requires_approval: bool = True
         enabled: bool = True
 
-    class _ServerMapper:
+    class _ServerRepository:
         async def list_active(self, *, enabled_only: bool = False):
             return [
                 _Server(id="srv_all", visibility_scope="company", owner_id="u2"),
@@ -307,7 +307,7 @@ def test_athena_tool_execution_bridge_resolve_and_execute() -> None:
         async def select_by_id(self, server_id: str):
             return _Server(id=server_id)
 
-    class _ToolMapper:
+    class _ToolRepository:
         async def list_enabled_by_servers(self, server_ids):
             assert server_ids == ["srv_all"]
             return [_McpTool(id="tool_erp", server_id="srv_all", remote_name="erp_query")]
@@ -332,8 +332,8 @@ def test_athena_tool_execution_bridge_resolve_and_execute() -> None:
     bridge = AthenaToolExecutionBridge(
         builtin_executor=_BuiltinExecutor(),  # type: ignore[arg-type]
         mcp_service=object(),  # type: ignore[arg-type]
-        mcp_server_mapper=_ServerMapper(),  # type: ignore[arg-type]
-        mcp_tool_mapper=_ToolMapper(),  # type: ignore[arg-type]
+        mcp_server_repository=_ServerRepository(),  # type: ignore[arg-type]
+        mcp_tool_repository=_ToolRepository(),  # type: ignore[arg-type]
         mcp_transport_client=object(),  # type: ignore[arg-type]
         identity_binder=_IdentityBinder(),  # type: ignore[arg-type]
     )

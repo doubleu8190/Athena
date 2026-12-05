@@ -2,7 +2,7 @@
 
 from subagent.controller.subagent_controller import build_subagent_router
 from subagent.entity.subagent_entity import SubagentEntity
-from subagent.mapper.subagent_mapper import SubagentMapper
+from subagent.repository.subagent_repository import SubagentRepository
 from subagent.service.subagent_service import SubagentService
 
-__all__ = ["SubagentEntity", "SubagentMapper", "SubagentService", "build_subagent_router"]
+__all__ = ["SubagentEntity", "SubagentRepository", "SubagentService", "build_subagent_router"]

@@ -12,13 +12,13 @@ from datetime import timedelta
 from config.athena_properties import AthenaProperties
 from config.database import DatabaseManager
 from config.time_config import TimeConfig
-from file.mapper.session_file_mapper import SessionFileMapper
+from file.repository.session_file_repository import SessionFileRepository
 from org.client.feishu_client import FeishuClient
 from org.entity.user_entity import UserEntity
-from org.mapper.department_mapper import DepartmentMapper
-from org.mapper.dept_admin_scope_mapper import DeptAdminScopeMapper
-from org.mapper.user_department_mapper import UserDepartmentMapper
-from org.mapper.user_mapper import UserMapper
+from org.repository.department_repository import DepartmentRepository
+from org.repository.dept_admin_scope_repository import DeptAdminScopeRepository
+from org.repository.user_department_repository import UserDepartmentRepository
+from org.repository.user_repository import UserRepository
 from org.service.org_service import OrgService
 from security.crypto.argon2_password_hasher import Argon2PasswordHasher
 from storage.object_storage_service import ObjectStorageService
@@ -68,10 +68,10 @@ class OpsCliRunner:
             return 1
         db = DatabaseManager(self._properties.database)
         try:
-            user_mapper = UserMapper(db.session_factory)
+            user_repository = UserRepository(db.session_factory)
             hasher = Argon2PasswordHasher()
             now = TimeConfig.utc_now()
-            existing = await user_mapper.select_by_email(norm_email)
+            existing = await user_repository.select_by_email(norm_email)
             if existing is not None:
                 if existing.auth_provider != "local":
                     print("admin_promotion_unavailable: non-local user", file=sys.stderr)
@@ -82,7 +82,7 @@ class OpsCliRunner:
                 if display_name.strip():
                     existing.display_name = display_name.strip()
                 existing.updated_at = now
-                await user_mapper.upsert(existing)
+                await user_repository.upsert(existing)
                 print(f"super_admin_reset user_id={existing.id} email={existing.email}")
             else:
                 entity = UserEntity(
@@ -96,7 +96,7 @@ class OpsCliRunner:
                     created_at=now,
                     updated_at=now,
                 )
-                await user_mapper.upsert(entity)
+                await user_repository.upsert(entity)
                 print(f"super_admin_created user_id={entity.id} email={entity.email}")
             return 0
         finally:
@@ -110,18 +110,18 @@ class OpsCliRunner:
             return 2
         db = DatabaseManager(self._properties.database)
         try:
-            user_mapper = UserMapper(db.session_factory)
+            user_repository = UserRepository(db.session_factory)
             user = (
-                await user_mapper.select_by_id(norm_uid)
+                await user_repository.select_by_id(norm_uid)
                 if norm_uid
-                else await user_mapper.select_by_email(norm_email)
+                else await user_repository.select_by_email(norm_email)
             )
             if user is None or user.deleted_time is not None or user.status != "active":
                 print(f"active user not found: {norm_uid or norm_email}", file=sys.stderr)
                 return 1
             user.role = "super_admin"
             user.updated_at = TimeConfig.utc_now()
-            await user_mapper.upsert(user)
+            await user_repository.upsert(user)
             print(f"admin_promoted user_id={user.id} email={user.email}")
             return 0
         finally:
@@ -133,10 +133,10 @@ class OpsCliRunner:
         try:
             sessions = db.session_factory
             org_service = OrgService(
-                DepartmentMapper(sessions),
-                UserMapper(sessions),
-                UserDepartmentMapper(sessions),
-                DeptAdminScopeMapper(sessions),
+                DepartmentRepository(sessions),
+                UserRepository(sessions),
+                UserDepartmentRepository(sessions),
+                DeptAdminScopeRepository(sessions),
                 FeishuClient(self._properties),
             )
             try:
@@ -181,14 +181,14 @@ class OpsCliRunner:
 
         db = DatabaseManager(self._properties.database)
         try:
-            file_mapper = SessionFileMapper(db.session_factory)
+            file_repository = SessionFileRepository(db.session_factory)
             storage = ObjectStorageService(self._properties)
             if not storage.is_configured:
                 print("storage not configured", file=sys.stderr)
                 return 1
 
             cutoff = TimeConfig.utc_now() - timedelta(seconds=retention_seconds)
-            referenced = await file_mapper.list_all_object_keys()
+            referenced = await file_repository.list_all_object_keys()
             counters = {
                 "examined": 0,
                 "candidates": 0,

@@ -2,33 +2,34 @@
 
 from __future__ import annotations
 
-from common.ids import Ids
 from config.time_config import TimeConfig
-from project.mapper.project_mapper import ProjectMapper
+from project.repository.project_repository import ProjectRepository
+from web.domain_exception import DomainException
+
+from common.ids import Ids
 from session.entity.session_entity import SessionEntity
-from session.mapper.session_mapper import SessionMapper
 from session.model.session_models import (
     CreateSessionRequest,
     SessionListResponse,
     SessionResponse,
     UpdateSessionRequest,
 )
-from web.domain_exception import DomainException
+from session.repository.session_repository import SessionRepository
 
 
 class SessionService:
     def __init__(
         self,
-        session_mapper: SessionMapper,
-        project_mapper: ProjectMapper | None = None,
+        session_repository: SessionRepository,
+        project_repository: ProjectRepository | None = None,
     ) -> None:
-        self._session_mapper = session_mapper
-        self._project_mapper = project_mapper
+        self._session_repository = session_repository
+        self._project_repository = project_repository
 
     async def create_session(self, owner_id: str, req: CreateSessionRequest) -> SessionResponse:
         project_id = req.project_id.strip() if req.project_id else None
-        if project_id and self._project_mapper is not None:
-            if await self._project_mapper.select_visible(owner_id, project_id) is None:
+        if project_id and self._project_repository is not None:
+            if await self._project_repository.select_visible(owner_id, project_id) is None:
                 raise DomainException(404, "project_not_found")
         now = TimeConfig.utc_now()
         title = req.title.strip() if req.title and req.title.strip() else "新对话"
@@ -43,7 +44,7 @@ class SessionService:
             created_at=now,
             updated_at=now,
         )
-        await self._session_mapper.insert(entity)
+        await self._session_repository.insert(entity)
         return self._to_response(entity)
 
     async def list_sessions(
@@ -58,7 +59,7 @@ class SessionService:
     ) -> SessionListResponse:
         bounded_size = max(1, min(100, page_size))
         normalized_q = q.strip() if q and q.strip() else None
-        rows = await self._session_mapper.list_by_owner(
+        rows = await self._session_repository.list_by_owner(
             owner_id,
             project_id=project_id,
             unbound=unbound,
@@ -67,13 +68,13 @@ class SessionService:
             limit=bounded_size,
         )
         total = (
-            await self._session_mapper.count_by_owner(
+            await self._session_repository.count_by_owner(
                 owner_id,
                 project_id=project_id,
                 unbound=unbound,
                 q=normalized_q,
             )
-            if hasattr(self._session_mapper, "count_by_owner")
+            if hasattr(self._session_repository, "count_by_owner")
             else len(rows)
         )
         return SessionListResponse(
@@ -84,7 +85,7 @@ class SessionService:
         )
 
     async def get_session(self, owner_id: str, session_id: str) -> SessionResponse:
-        entity = await self._session_mapper.select_visible(owner_id, session_id)
+        entity = await self._session_repository.select_visible(owner_id, session_id)
         if entity is None:
             raise DomainException(404, "session_not_found")
         return self._to_response(entity)
@@ -92,7 +93,7 @@ class SessionService:
     async def update_session(
         self, owner_id: str, session_id: str, req: UpdateSessionRequest
     ) -> SessionResponse:
-        entity = await self._session_mapper.select_visible(owner_id, session_id)
+        entity = await self._session_repository.select_visible(owner_id, session_id)
         if entity is None:
             raise DomainException(404, "session_not_found")
         fields = req.model_fields_set
@@ -101,16 +102,16 @@ class SessionService:
             entity.title_source = "user"
         if "project_id" in fields:
             pid = req.project_id.strip() if req.project_id else None
-            if pid and self._project_mapper is not None:
-                if await self._project_mapper.select_visible(owner_id, pid) is None:
+            if pid and self._project_repository is not None:
+                if await self._project_repository.select_visible(owner_id, pid) is None:
                     raise DomainException(404, "project_not_found")
             entity.project_id = pid
         entity.updated_at = TimeConfig.utc_now()
-        await self._session_mapper.update_entity(entity)
+        await self._session_repository.update_entity(entity)
         return self._to_response(entity)
 
     async def delete_session(self, owner_id: str, session_id: str) -> None:
-        deleted = await self._session_mapper.soft_delete(owner_id, session_id, TimeConfig.utc_now())
+        deleted = await self._session_repository.soft_delete(owner_id, session_id, TimeConfig.utc_now())
         if not deleted:
             raise DomainException(404, "session_not_found")
 

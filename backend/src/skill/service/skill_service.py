@@ -22,9 +22,6 @@ from common.hashes import Hashes
 from common.ids import Ids
 from skill.entity.skill_entity import SkillEntity
 from skill.entity.skill_version_entity import SkillVersionEntity
-from skill.mapper.skill_execution_mapper import SkillExecutionMapper
-from skill.mapper.skill_mapper import SkillMapper
-from skill.mapper.skill_version_mapper import SkillVersionMapper
 from skill.model.skill_models import (
     AdminSkillMarkdownVersionRequest,
     CreateMarkdownSkillRequest,
@@ -37,6 +34,9 @@ from skill.model.skill_models import (
     SkillVersionListResponse,
     SkillVersionResponse,
 )
+from skill.repository.skill_execution_repository import SkillExecutionRepository
+from skill.repository.skill_repository import SkillRepository
+from skill.repository.skill_version_repository import SkillVersionRepository
 from skill.runtime.markdown_skill_parser import MarkdownSkillParser
 from skill.runtime.skill_package_service import SkillPackageService
 
@@ -47,16 +47,16 @@ class SkillService:
 
     def __init__(
         self,
-        skill_mapper: SkillMapper,
-        version_mapper: SkillVersionMapper,
+        skill_repository: SkillRepository,
+        version_repository: SkillVersionRepository,
         access_policy: AccessPolicyService,
-        execution_mapper: SkillExecutionMapper | None = None,
+        execution_repository: SkillExecutionRepository | None = None,
         storage: ObjectStorageService | None = None,
     ) -> None:
-        self._skill_mapper = skill_mapper
-        self._version_mapper = version_mapper
+        self._skill_repository = skill_repository
+        self._version_repository = version_repository
         self._access_policy = access_policy
-        self._execution_mapper = execution_mapper
+        self._execution_repository = execution_repository
         self._storage = storage
         # 记录 (user_id, operation, idempotency_key) -> (request_fingerprint, skill_id)
         # 仅进程内有效、重启失效；带 TTL 与容量上限，不能替代持久化幂等
@@ -248,16 +248,16 @@ class SkillService:
     async def _persist_skill_with_initial_version(
         self, skill: SkillEntity, version: SkillVersionEntity
     ) -> None:
-        """兼容真实 Mapper（同事务防外键环死锁）与测试替身 Mapper。"""
-        if hasattr(self._skill_mapper, "insert_with_initial_version"):
-            await self._skill_mapper.insert_with_initial_version(skill, version)
+        """兼容真实 Repository（同事务防外键环死锁）与测试替身 Repository。"""
+        if hasattr(self._skill_repository, "insert_with_initial_version"):
+            await self._skill_repository.insert_with_initial_version(skill, version)
             return
         target_ver_id = skill.active_version_id or version.id
         skill.active_version_id = None
-        await self._skill_mapper.insert(skill)
-        await self._version_mapper.insert(version)
+        await self._skill_repository.insert(skill)
+        await self._version_repository.insert(version)
         skill.active_version_id = target_ver_id
-        await self._skill_mapper.update_entity(skill)
+        await self._skill_repository.update_entity(skill)
 
     def parse_markdown(self, raw_markdown: str) -> SkillMarkdownParseResponse:
         """解析 SKILL.md 文本并返回前端表单所需的 name/description/guide。"""
@@ -269,7 +269,7 @@ class SkillService:
         )
 
     async def list_readable_skills(self, user_id: str) -> SkillListResponse:
-        rows = await self._skill_mapper.list_active(enabled_only=True)
+        rows = await self._skill_repository.list_active(enabled_only=True)
         visible = [r for r in rows if await self._access_policy.can_read(user_id, self._target(r))]
         return SkillListResponse(
             items=[self._to_response(r) for r in visible],
@@ -280,7 +280,7 @@ class SkillService:
 
     async def list_personal_skills(self, user_id: str) -> SkillListResponse:
         # 个人技能管理页需要展示用户自己已停用的技能，以便查看与重新启用
-        rows = await self._skill_mapper.list_active(enabled_only=False)
+        rows = await self._skill_repository.list_active(enabled_only=False)
         owned = [
             r
             for r in rows
@@ -297,7 +297,7 @@ class SkillService:
         self, ctx: AuthContext, *, page: int = 1, page_size: int = 20
     ) -> SkillListResponse:
         self._require_admin(ctx)
-        rows = await self._skill_mapper.list_active(enabled_only=False)
+        rows = await self._skill_repository.list_active(enabled_only=False)
         visible = [
             r for r in rows if await self._access_policy.can_read(ctx.user.id, self._target(r))
         ]
@@ -315,7 +315,7 @@ class SkillService:
         entity = await self._require_active_skill(skill_id)
         if not await self._access_policy.can_read(ctx.user.id, self._target(entity)):
             raise DomainException(403, "permission_denied")
-        versions = await self._version_mapper.list_by_skill(skill_id)
+        versions = await self._version_repository.list_by_skill(skill_id)
         return self._to_admin_details(entity, versions)
 
     async def configure_skill(
@@ -359,12 +359,12 @@ class SkillService:
             else None
         )
         if target_ver_id is not None:
-            ver = await self._version_mapper.select_by_id(target_ver_id)
+            ver = await self._version_repository.select_by_id(target_ver_id)
             if ver is None or ver.skill_id != entity.id:
                 raise DomainException(404, "skill_version_not_found")
             entity.active_version_id = ver.id
         entity.updated_at = TimeConfig.utc_now()
-        await self._skill_mapper.update_entity(entity)
+        await self._skill_repository.update_entity(entity)
         return await self.get_admin_skill(ctx, skill_id)
 
     async def add_admin_zip_version(
@@ -425,11 +425,11 @@ class SkillService:
             created_by=ctx.user.id,
             created_at=now,
         )
-        await self._version_mapper.insert(version)
+        await self._version_repository.insert(version)
         if activate:
             entity.active_version_id = ver_id
             entity.updated_at = now
-            await self._skill_mapper.update_entity(entity)
+            await self._skill_repository.update_entity(entity)
         self._record_idempotency(
             ctx.user.id, "add_admin_zip_version", norm_key, fingerprint, skill_id
         )
@@ -487,7 +487,7 @@ class SkillService:
             created_by=ctx.user.id,
             created_at=now,
         )
-        await self._version_mapper.insert(version)
+        await self._version_repository.insert(version)
         if req.name is not None:
             entity.name = req.name.strip()
         if req.description is not None:
@@ -495,7 +495,7 @@ class SkillService:
         if req.activate:
             entity.active_version_id = ver_id
         entity.updated_at = now
-        await self._skill_mapper.update_entity(entity)
+        await self._skill_repository.update_entity(entity)
         self._record_idempotency(
             ctx.user.id, "add_admin_markdown_version", norm_key, fingerprint, skill_id
         )
@@ -508,7 +508,7 @@ class SkillService:
         entity = await self._require_active_skill(skill_id)
         if not await self._access_policy.can_read(ctx.user.id, self._target(entity)):
             raise DomainException(403, "permission_denied")
-        all_versions = await self._version_mapper.list_by_skill(skill_id)
+        all_versions = await self._version_repository.list_by_skill(skill_id)
         total = len(all_versions)
         start = max(page - 1, 0) * page_size
         paged = all_versions[start : start + page_size]
@@ -529,16 +529,16 @@ class SkillService:
         entity = await self._require_active_skill(skill_id)
         if not await self._access_policy.can_read(ctx.user.id, self._target(entity)):
             raise DomainException(403, "permission_denied")
-        ver = await self._version_mapper.select_by_id(version_id)
+        ver = await self._version_repository.select_by_id(version_id)
         if ver is None or ver.skill_id != skill_id:
             raise DomainException(404, "skill_version_not_found")
         return self._to_version_response(ver, entity, ordinal=1)
 
     async def get_execution(self, ctx: AuthContext, call_id: str) -> SkillExecutionResponse:
         self._require_admin(ctx)
-        if self._execution_mapper is None:
+        if self._execution_repository is None:
             raise DomainException(404, "skill_execution_not_found")
-        exe = await self._execution_mapper.select_by_call_id(call_id)
+        exe = await self._execution_repository.select_by_call_id(call_id)
         if exe is None:
             raise DomainException(404, "skill_execution_not_found")
         status_val = (
@@ -568,9 +568,9 @@ class SkillService:
 
     async def read_execution_log(self, ctx: AuthContext, call_id: str) -> str:
         self._require_admin(ctx)
-        if self._execution_mapper is None:
+        if self._execution_repository is None:
             raise DomainException(404, "skill_execution_not_found")
-        exe = await self._execution_mapper.select_by_call_id(call_id)
+        exe = await self._execution_repository.select_by_call_id(call_id)
         if exe is None:
             raise DomainException(404, "skill_execution_not_found")
         if not exe.log_object_key or self._storage is None or not self._storage.is_configured:
@@ -582,11 +582,11 @@ class SkillService:
         """管理员软删除受管 Skill（强制校验管理员角色与管理权限）。"""
         self._require_admin(ctx)
         await self._require_manageable_skill(ctx, skill_id)
-        await self._skill_mapper.soft_delete(skill_id, TimeConfig.utc_now())
+        await self._skill_repository.soft_delete(skill_id, TimeConfig.utc_now())
 
     async def delete_skill(self, ctx: AuthContext, skill_id: str) -> None:
         await self._require_manageable_skill(ctx, skill_id)
-        await self._skill_mapper.soft_delete(skill_id, TimeConfig.utc_now())
+        await self._skill_repository.soft_delete(skill_id, TimeConfig.utc_now())
 
     async def require_personal_skill(self, user_id: str, skill_id: str) -> SkillEntity:
         entity = await self._require_active_skill(skill_id)
@@ -595,7 +595,7 @@ class SkillService:
         return entity
 
     async def get_skill_details_for_owner(self, skill: SkillEntity) -> SkillAdminDetailsResponse:
-        versions = await self._version_mapper.list_by_skill(skill.id)
+        versions = await self._version_repository.list_by_skill(skill.id)
         return self._to_admin_details(skill, versions)
 
     async def add_personal_version_entity(
@@ -621,7 +621,7 @@ class SkillService:
             created_by=user_id,
             created_at=now,
         )
-        await self._version_mapper.insert(version)
+        await self._version_repository.insert(version)
         if name is not None:
             skill.name = name.strip()
         if description is not None:
@@ -629,7 +629,7 @@ class SkillService:
         if activate:
             skill.active_version_id = ver_id
         skill.updated_at = now
-        await self._skill_mapper.update_entity(skill)
+        await self._skill_repository.update_entity(skill)
         return await self.get_skill_details_for_owner(skill)
 
     async def update_personal_entity(
@@ -647,11 +647,11 @@ class SkillService:
         if enabled is not None:
             skill.enabled = enabled
         skill.updated_at = TimeConfig.utc_now()
-        await self._skill_mapper.update_entity(skill)
+        await self._skill_repository.update_entity(skill)
         return await self.get_skill_details_for_owner(skill)
 
     async def _require_active_skill(self, skill_id: str) -> SkillEntity:
-        entity = await self._skill_mapper.select_by_id(skill_id)
+        entity = await self._skill_repository.select_by_id(skill_id)
         if entity is None or entity.deleted_time is not None:
             raise DomainException(404, "skill_not_found")
         return entity
@@ -666,7 +666,7 @@ class SkillService:
         """乐观锁版本冲突校验：若传入 expected_revision 与当前修订号不一致则返回 409。"""
         if expected_revision is None:
             return
-        versions = await self._version_mapper.list_by_skill(skill_id)
+        versions = await self._version_repository.list_by_skill(skill_id)
         current_revision = max(len(versions), 1)
         if expected_revision != current_revision:
             raise DomainException(409, "skill_revision_conflict")

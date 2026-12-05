@@ -4,25 +4,26 @@ from __future__ import annotations
 
 from typing import Any
 
-from message.mapper.conversation_message_mapper import ConversationMessageMapper
+from session.repository.session_repository import SessionRepository
+from web.domain_exception import DomainException
+
 from message.model.message_models import (
     ConversationMessageListResponse,
     ConversationMessageResponse,
 )
-from session.mapper.session_mapper import SessionMapper
-from web.domain_exception import DomainException
+from message.repository.conversation_message_repository import ConversationMessageRepository
 
 
 class MessageService:
     def __init__(
         self,
-        session_mapper: SessionMapper,
-        conversation_message_mapper: ConversationMessageMapper,
-        reasoning_mapper: Any = None,
+        session_repository: SessionRepository,
+        conversation_message_repository: ConversationMessageRepository,
+        reasoning_repository: Any = None,
     ) -> None:
-        self._session_mapper = session_mapper
-        self._conversation_message_mapper = conversation_message_mapper
-        self._reasoning_mapper = reasoning_mapper
+        self._session_repository = session_repository
+        self._conversation_message_repository = conversation_message_repository
+        self._reasoning_repository = reasoning_repository
 
     async def list_messages(
         self,
@@ -32,19 +33,19 @@ class MessageService:
         after_sequence: int = 0,
         limit: int = 50,
     ) -> ConversationMessageListResponse:
-        sess = await self._session_mapper.select_visible(owner_id, session_id)
+        sess = await self._session_repository.select_visible(owner_id, session_id)
         if sess is None:
             raise DomainException(404, "session_not_found")
-        rows = await self._conversation_message_mapper.list_by_session(
+        rows = await self._conversation_message_repository.list_by_session(
             session_id, after_sequence=after_sequence, limit=limit + 1
         )
         has_more = len(rows) > limit
         page = rows[:limit]
         run_ids_with_reasoning: set[str] = set()
-        if self._reasoning_mapper is not None:
+        if self._reasoning_repository is not None:
             run_ids = [r.run_id for r in page if r.run_id and r.role == "assistant"]
             if run_ids:
-                run_ids_with_reasoning = await self._reasoning_mapper.find_run_ids_with_reasoning(
+                run_ids_with_reasoning = await self._reasoning_repository.find_run_ids_with_reasoning(
                     run_ids
                 )
         items = [

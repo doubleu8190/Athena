@@ -11,10 +11,10 @@ from web.domain_exception import DomainException
 
 from knowledge.client.remote_embedding_client import RemoteEmbeddingClient
 from knowledge.client.remote_rerank_client import RemoteRerankClient
-from knowledge.mapper.knowledge_chunk_mapper import KnowledgeChunkMapper
 from knowledge.model.knowledge_models import SearchHitResponse, SearchResultResponse
 from knowledge.pipeline.chinese_tokenizer import ChineseTokenizer
 from knowledge.pipeline.text_chunker import TextChunker
+from knowledge.repository.knowledge_chunk_repository import KnowledgeChunkRepository
 from knowledge.service.knowledge_service import KnowledgeService
 
 logger = logging.getLogger(__name__)
@@ -26,7 +26,7 @@ class KnowledgeSearchService:
     def __init__(
         self,
         knowledge_service: KnowledgeService,
-        chunk_mapper: KnowledgeChunkMapper,
+        chunk_repository: KnowledgeChunkRepository,
         tokenizer: ChineseTokenizer,
         embedding_client: RemoteEmbeddingClient,
         rerank_client: RemoteRerankClient | None,
@@ -34,7 +34,7 @@ class KnowledgeSearchService:
         properties: AthenaProperties,
     ) -> None:
         self._knowledge_service = knowledge_service
-        self._chunk_mapper = chunk_mapper
+        self._chunk_repository = chunk_repository
         self._tokenizer = tokenizer
         self._embedding_client = embedding_client
         self._rerank_client = rerank_client
@@ -61,7 +61,7 @@ class KnowledgeSearchService:
         # 1. 全文关键词检索通道
         tokens = self._tokenizer.tokenize(query)
         if tokens:
-            kw_rows = await self._chunk_mapper.search_keyword(base_ids, tokens, limit=40)
+            kw_rows = await self._chunk_repository.search_keyword(base_ids, tokens, limit=40)
             channels.append("keyword")
             for pos, (chunk, title) in enumerate(kw_rows, start=1):
                 hits_by_id.setdefault(
@@ -84,7 +84,7 @@ class KnowledgeSearchService:
         if self._embedding_client.is_configured:
             try:
                 vectors = await self._embedding_client.embed([query])
-                sem_rows = await self._chunk_mapper.search_semantic(
+                sem_rows = await self._chunk_repository.search_semantic(
                     base_ids, vectors[0], limit=40, min_score=self._semantic_min_score
                 )
                 channels.append("semantic")
@@ -113,7 +113,7 @@ class KnowledgeSearchService:
             key=lambda h: (-rrf_scores.get(h.chunk_id, 0.0), h.document_id, h.chunk_ordinal),
         )
         if ordered:
-            active_ids = await self._chunk_mapper.filter_active_chunk_ids(
+            active_ids = await self._chunk_repository.filter_active_chunk_ids(
                 [h.chunk_id for h in ordered]
             )
             ordered = [h for h in ordered if h.chunk_id in active_ids]
@@ -173,7 +173,7 @@ class KnowledgeSearchService:
     async def get_chunk(self, owner_id: str, base_id: str, chunk_id: str) -> SearchHitResponse:
         """读取单个知识切片详情（校验知识库可读权限）。"""
         await self._knowledge_service.require_readable_base(owner_id, base_id)
-        row = await self._chunk_mapper.select_chunk_detail(base_id, chunk_id)
+        row = await self._chunk_repository.select_chunk_detail(base_id, chunk_id)
         if row is None:
             raise DomainException(404, "knowledge_chunk_not_found")
         chunk, title = row

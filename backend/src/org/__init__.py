@@ -6,24 +6,24 @@ from org.entity.department_entity import DepartmentEntity
 from org.entity.dept_admin_scope_entity import DeptAdminScopeEntity
 from org.entity.user_department_entity import UserDepartmentEntity
 from org.entity.user_entity import UserEntity
-from org.mapper.department_mapper import DepartmentMapper
-from org.mapper.dept_admin_scope_mapper import DeptAdminScopeMapper
-from org.mapper.user_department_mapper import UserDepartmentMapper
-from org.mapper.user_mapper import UserMapper
+from org.repository.department_repository import DepartmentRepository
+from org.repository.dept_admin_scope_repository import DeptAdminScopeRepository
+from org.repository.user_department_repository import UserDepartmentRepository
+from org.repository.user_repository import UserRepository
 from org.service.mock_org_seeder import MockOrgSeeder
 from org.service.org_service import OrgService
 
 __all__ = [
     "DepartmentEntity",
-    "DepartmentMapper",
+    "DepartmentRepository",
     "DeptAdminScopeEntity",
-    "DeptAdminScopeMapper",
+    "DeptAdminScopeRepository",
     "FeishuClient",
     "MockOrgSeeder",
     "OrgService",
     "UserDepartmentEntity",
-    "UserDepartmentMapper",
+    "UserDepartmentRepository",
     "UserEntity",
-    "UserMapper",
+    "UserRepository",
     "build_org_router",
 ]

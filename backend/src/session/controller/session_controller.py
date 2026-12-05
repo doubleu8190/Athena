@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Query, Request
-
 from security.filter.auth_precheck_filter import require_auth
+
 from session.model.session_models import (
     CreateSessionRequest,
     SessionListResponse,

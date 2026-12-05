@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Request
+from security.filter.auth_precheck_filter import require_auth
 
 from preference.model.preference_models import (
     CreateMemoryRequest,
@@ -13,7 +14,6 @@ from preference.model.preference_models import (
     UserWorkProfileResponse,
 )
 from preference.service.preference_service import PreferenceService
-from security.filter.auth_precheck_filter import require_auth
 
 
 def build_preference_router(preference_service: PreferenceService) -> APIRouter:

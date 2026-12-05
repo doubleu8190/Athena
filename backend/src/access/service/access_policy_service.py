@@ -5,15 +5,14 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from config.time_config import TimeConfig
-from org.mapper.department_mapper import DepartmentMapper
-from org.mapper.dept_admin_scope_mapper import DeptAdminScopeMapper
-from org.mapper.user_department_mapper import UserDepartmentMapper
-from org.mapper.user_mapper import UserMapper
+from org.repository.department_repository import DepartmentRepository
+from org.repository.dept_admin_scope_repository import DeptAdminScopeRepository
+from org.repository.user_department_repository import UserDepartmentRepository
+from org.repository.user_repository import UserRepository
 from security.model.user_role import UserRole
 from web.domain_exception import DomainException
 
 from access.entity.resource_visibility_grant_entity import ResourceVisibilityGrantEntity
-from access.mapper.resource_visibility_grant_mapper import ResourceVisibilityGrantMapper
 from access.model.access_models import (
     GrantTargetType,
     ResourceAccessTarget,
@@ -22,6 +21,7 @@ from access.model.access_models import (
 )
 from access.model.resource_type import ResourceType
 from access.model.visibility_scope import VisibilityScope
+from access.repository.resource_visibility_grant_repository import ResourceVisibilityGrantRepository
 from access.service.access_policy_evaluator import AccessPolicyEvaluator
 from common.ids import Ids
 
@@ -31,27 +31,27 @@ class AccessPolicyService:
 
     def __init__(
         self,
-        user_mapper: UserMapper,
-        department_mapper: DepartmentMapper,
-        user_department_mapper: UserDepartmentMapper,
-        dept_admin_scope_mapper: DeptAdminScopeMapper,
-        grant_mapper: ResourceVisibilityGrantMapper,
+        user_repository: UserRepository,
+        department_repository: DepartmentRepository,
+        user_department_repository: UserDepartmentRepository,
+        dept_admin_scope_repository: DeptAdminScopeRepository,
+        grant_repository: ResourceVisibilityGrantRepository,
     ) -> None:
-        self._user_mapper = user_mapper
-        self._department_mapper = department_mapper
-        self._user_department_mapper = user_department_mapper
-        self._dept_admin_scope_mapper = dept_admin_scope_mapper
-        self._grant_mapper = grant_mapper
+        self._user_repository = user_repository
+        self._department_repository = department_repository
+        self._user_department_repository = user_department_repository
+        self._dept_admin_scope_repository = dept_admin_scope_repository
+        self._grant_repository = grant_repository
 
     async def get_user_snapshot(self, user_id: str) -> UserAccessSnapshot | None:
-        user = await self._user_mapper.select_by_id(user_id)
+        user = await self._user_repository.select_by_id(user_id)
         if user is None or user.deleted_time is not None:
             return None
         is_active = user.status == "active"
         role = UserRole.from_value(user.role)
-        user_depts = await self._user_department_mapper.list_by_user_id(user_id)
+        user_depts = await self._user_department_repository.list_by_user_id(user_id)
         dept_ids = {ud.department_id for ud in user_depts}
-        all_depts = await self._department_mapper.list_active()
+        all_depts = await self._department_repository.list_active()
         by_id = {d.id: d for d in all_depts}
 
         ancestors: set[str] = set()
@@ -65,7 +65,7 @@ class AccessPolicyService:
         if role is UserRole.SUPER_ADMIN:
             managed = set(by_id.keys())
         elif role is UserRole.DEPT_ADMIN:
-            scopes = await self._dept_admin_scope_mapper.list_by_user_id(user_id)
+            scopes = await self._dept_admin_scope_repository.list_by_user_id(user_id)
             for scope in scopes:
                 managed.add(scope.department_id)
                 if scope.include_subdepartments:
@@ -87,7 +87,7 @@ class AccessPolicyService:
 
     async def can_read(self, user_id: str, target: ResourceAccessTarget) -> bool:
         snapshot = await self.get_user_snapshot(user_id)
-        grants = await self._grant_mapper.list_by_resource(
+        grants = await self._grant_repository.list_by_resource(
             target.resource_type.value, target.resource_id
         )
         return AccessPolicyEvaluator.can_read(snapshot, target, grants)
@@ -113,11 +113,11 @@ class AccessPolicyService:
             existing = deduped.get(key)
             if existing is None:
                 if item.target_type is GrantTargetType.USER:
-                    user = await self._user_mapper.select_by_id(target_id)
+                    user = await self._user_repository.select_by_id(target_id)
                     if user is None or user.deleted_time is not None or user.status != "active":
                         raise DomainException(422, "grant_target_invalid")
                 elif item.target_type is GrantTargetType.DEPARTMENT:
-                    dept = await self._department_mapper.select_by_id(target_id)
+                    dept = await self._department_repository.select_by_id(target_id)
                     if dept is None or dept.status != "active":
                         raise DomainException(422, "grant_target_invalid")
                 deduped[key] = VisibilityGrantInput(
@@ -148,7 +148,7 @@ class AccessPolicyService:
             )
             for item in deduped.values()
         ]
-        await self._grant_mapper.replace_grants(resource_type.value, resource_id, entities)
+        await self._grant_repository.replace_grants(resource_type.value, resource_id, entities)
 
     async def require_manage_scope(
         self,
@@ -167,7 +167,7 @@ class AccessPolicyService:
         if visibility_scope is VisibilityScope.DEPARTMENT:
             if not owner_department_id or not owner_department_id.strip():
                 raise DomainException(422, "owner_department_id_required")
-            dept = await self._department_mapper.select_by_id(owner_department_id.strip())
+            dept = await self._department_repository.select_by_id(owner_department_id.strip())
             if dept is None or dept.status != "active":
                 raise DomainException(422, "department_not_found")
             if (

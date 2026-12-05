@@ -15,8 +15,8 @@ from web.domain_exception import DomainException
 
 from common.ids import Ids
 from skill.entity.skill_execution_entity import SkillExecutionEntity
-from skill.mapper.skill_execution_mapper import SkillExecutionMapper
-from skill.mapper.skill_version_mapper import SkillVersionMapper
+from skill.repository.skill_execution_repository import SkillExecutionRepository
+from skill.repository.skill_version_repository import SkillVersionRepository
 
 logger = logging.getLogger(__name__)
 
@@ -26,14 +26,14 @@ class SkillScriptExecutor:
 
     def __init__(
         self,
-        version_mapper: SkillVersionMapper,
-        execution_mapper: SkillExecutionMapper,
+        version_repository: SkillVersionRepository,
+        execution_repository: SkillExecutionRepository,
         storage: ObjectStorageService,
         sandbox_client: SandboxExecutionClient,
         workspace_service: SandboxWorkspaceService,
     ) -> None:
-        self._version_mapper = version_mapper
-        self._execution_mapper = execution_mapper
+        self._version_repository = version_repository
+        self._execution_repository = execution_repository
         self._storage = storage
         self._sandbox_client = sandbox_client
         self._workspace_service = workspace_service
@@ -51,7 +51,7 @@ class SkillScriptExecutor:
         parameters: dict[str, Any],
         input_file_ids: list[str],
     ) -> dict[str, Any]:
-        version = await self._version_mapper.select_by_id(skill_version_id)
+        version = await self._version_repository.select_by_id(skill_version_id)
         if version is None or not version.package_object_key:
             raise DomainException(404, "skill_version_unavailable")
         if not SandboxModels.is_supported_script_path(script_path):
@@ -73,7 +73,7 @@ class SkillScriptExecutor:
             status="running",
             created_at=started_at,
         )
-        await self._execution_mapper.insert(record)
+        await self._execution_repository.insert(record)
 
         captured_output = ""
         truncated = False
@@ -146,7 +146,7 @@ class SkillScriptExecutor:
             record_any.duration_ms = duration_ms
         if hasattr(record_any, "result_artifacts"):
             record_any.result_artifacts = saved_artifacts
-        await self._execution_mapper.update_entity(record)
+        await self._execution_repository.update_entity(record)
 
         return {
             "execution_id": exec_id,

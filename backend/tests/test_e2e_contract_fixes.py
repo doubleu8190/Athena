@@ -23,7 +23,7 @@ from security.model.auth_context import AuthContext
 from security.model.auth_user import AuthUser
 from security.model.user_role import UserRole
 from session.entity.session_entity import SessionEntity
-from session.mapper.session_mapper import _escape_like_pattern
+from session.repository.session_repository import _escape_like_pattern
 from session.service.session_service import SessionService
 from systemprompt.entity.system_prompt_setting_entity import SystemPromptSettingEntity
 from systemprompt.entity.system_prompt_version_entity import SystemPromptVersionEntity
@@ -80,35 +80,35 @@ async def test_auth_providers_and_user_org_fields() -> None:
         created_at=now,
         updated_at=now,
     )
-    user_mapper = SimpleNamespace(
+    user_repository = SimpleNamespace(
         select_by_id=AsyncMock(return_value=user_entity),
         list_users=AsyncMock(return_value=[user_entity]),
         upsert=AsyncMock(),
     )
-    user_dept_mapper = SimpleNamespace(
+    user_dept_repository = SimpleNamespace(
         list_by_user_id=AsyncMock(
             return_value=[SimpleNamespace(department_id="dept_1", is_primary=True)]
         )
     )
-    dept_mapper = SimpleNamespace(
+    dept_repository = SimpleNamespace(
         select_by_id=AsyncMock(
             return_value=SimpleNamespace(id="dept_1", name="研发部", path="/root/dept_1")
         )
     )
-    dept_admin_mapper = SimpleNamespace(
+    dept_admin_repository = SimpleNamespace(
         list_by_user_id=AsyncMock(return_value=[SimpleNamespace(department_id="dept_1")])
     )
     props = AthenaProperties(env="development", auth_mock_enabled=True)
     svc = AuthService(
         props,
-        user_mapper,  # type: ignore[arg-type]
+        user_repository,  # type: ignore[arg-type]
         SimpleNamespace(),  # type: ignore[arg-type]
         SimpleNamespace(),  # type: ignore[arg-type]
         SimpleNamespace(),  # type: ignore[arg-type]
         SimpleNamespace(),  # type: ignore[arg-type]
-        user_department_mapper=user_dept_mapper,  # type: ignore[arg-type]
-        department_mapper=dept_mapper,  # type: ignore[arg-type]
-        dept_admin_scope_mapper=dept_admin_mapper,  # type: ignore[arg-type]
+        user_department_repository=user_dept_repository,  # type: ignore[arg-type]
+        department_repository=dept_repository,  # type: ignore[arg-type]
+        dept_admin_scope_repository=dept_admin_repository,  # type: ignore[arg-type]
     )
 
     providers = svc.providers()
@@ -152,14 +152,14 @@ async def test_project_default_skill_ids_and_pagination() -> None:
     async def _update_entity(entity: ProjectEntity) -> None:
         store[entity.id] = entity
 
-    mapper = SimpleNamespace(
+    repository = SimpleNamespace(
         insert=_insert,
         select_visible=_select_visible,
         list_by_owner=_list_by_owner,
         count_by_owner=_count_by_owner,
         update_entity=_update_entity,
     )
-    svc = ProjectService(mapper)  # type: ignore[arg-type]
+    svc = ProjectService(repository)  # type: ignore[arg-type]
 
     created = await svc.create_project(
         "usr_1",
@@ -190,14 +190,14 @@ async def test_preference_custom_instructions_and_memory_quota() -> None:
         profile_row.clear()
         profile_row.append(entity)
 
-    profile_mapper = SimpleNamespace(
+    profile_repository = SimpleNamespace(
         select_by_user_id=_select_profile,
         upsert=_upsert_profile,
     )
-    memory_mapper = SimpleNamespace(
+    memory_repository = SimpleNamespace(
         list_by_user_id=AsyncMock(return_value=[]),
     )
-    svc = PreferenceService(profile_mapper, memory_mapper)  # type: ignore[arg-type]
+    svc = PreferenceService(profile_repository, memory_repository)  # type: ignore[arg-type]
 
     empty_profile = await svc.get_profile("usr_1")
     assert empty_profile.custom_instructions == ""
@@ -252,11 +252,11 @@ async def test_run_response_model_snapshot_and_executor_error_code() -> None:
             select_visible=AsyncMock(return_value=sess), update_entity=AsyncMock()
         ),  # type: ignore[arg-type]
         SimpleNamespace(insert=AsyncMock()),  # type: ignore[arg-type]
-        profile_mapper=SimpleNamespace(
+        profile_repository=SimpleNamespace(
             select_by_id=AsyncMock(return_value=None),
             select_latest_by_profile_id=AsyncMock(return_value=profile_entity),
         ),  # type: ignore[arg-type]
-        default_profile_mapper=SimpleNamespace(
+        default_profile_repository=SimpleNamespace(
             get_default=AsyncMock(return_value=SimpleNamespace(profile_id="llm_1"))
         ),  # type: ignore[arg-type]
     )

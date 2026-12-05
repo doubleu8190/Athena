@@ -1,9 +1,9 @@
 """知识库管理、文档解析分块、远程 Embedding/Rerank 混合检索与 Worker 模块（对应 com.athena.knowledge.*）。"""
 
+from knowledge.api.knowledge_api import build_knowledge_router
+from knowledge.api.project_knowledge_api import build_project_knowledge_router
 from knowledge.client.remote_embedding_client import RemoteEmbeddingClient
 from knowledge.client.remote_rerank_client import RemoteRerankClient, RerankError, RerankItem
-from knowledge.controller.knowledge_controller import build_knowledge_router
-from knowledge.controller.project_knowledge_controller import build_project_knowledge_router
 from knowledge.entity.knowledge_base_entity import KnowledgeBaseEntity
 from knowledge.entity.knowledge_chunk_entity import KnowledgeChunkEntity
 from knowledge.entity.knowledge_document_entity import KnowledgeDocumentEntity

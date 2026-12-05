@@ -1,6 +1,6 @@
 """对话与执行双轨消息管理模块（对应 com.athena.message.*）。"""
 
-from message.controller.message_controller import build_message_router
+from message.api.message_api import build_message_router
 from message.entity.conversation_message_entity import ConversationMessageEntity
 from message.entity.execution_message_entity import ExecutionMessageEntity
 from message.repository.conversation_message_repository import ConversationMessageRepository

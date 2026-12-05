@@ -1,6 +1,6 @@
 """企业与个人 Skill 打包解析、版本管理与脚本执行模块（对应 com.athena.skill.*）。"""
 
-from skill.controller.skill_controller import build_skill_router
+from skill.api.skill_api import build_skill_router
 from skill.entity.skill_entity import SkillEntity
 from skill.entity.skill_execution_entity import SkillExecutionEntity
 from skill.entity.skill_version_entity import SkillVersionEntity

@@ -1,7 +1,7 @@
 """企业组织架构、飞书通讯录同步与 Mock 种子模块（对应 com.athena.org.*）。"""
 
+from org.api.org_api import build_org_router
 from org.client.feishu_client import FeishuClient
-from org.controller.org_controller import build_org_router
 from org.entity.department_entity import DepartmentEntity
 from org.entity.dept_admin_scope_entity import DeptAdminScopeEntity
 from org.entity.user_department_entity import UserDepartmentEntity

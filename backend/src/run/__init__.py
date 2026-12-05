@@ -1,6 +1,6 @@
 """Run 异步执行、推理轮次持久化、SSE 流传输与控制器模块（对应 com.athena.run.*）。"""
 
-from run.controller.run_controller import build_run_router
+from run.api.run_api import build_run_router
 from run.entity.run_entity import RunEntity
 from run.entity.run_event_entity import RunEventEntity
 from run.entity.run_reasoning_round_entity import (

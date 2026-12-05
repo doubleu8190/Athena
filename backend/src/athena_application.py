@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 
 from access.repository.resource_visibility_grant_repository import ResourceVisibilityGrantRepository
 from access.service.access_policy_service import AccessPolicyService
-from auth.controller.auth_controller import build_auth_router
+from auth.api.auth_api import build_auth_router
 from auth.repository.auth_session_repository import AuthSessionRepository
 from auth.service.auth_service import AuthService
 from auth.service.login_rate_limiter import LoginRateLimiter
@@ -17,13 +17,13 @@ from config.athena_properties import AthenaProperties
 from config.database import DatabaseManager
 from config.redis_pub_sub_config import RedisPubSubConfig
 from fastapi import FastAPI
-from file.controller.session_file_controller import build_session_file_router
+from file.api.session_file_api import build_session_file_router
 from file.repository.session_file_repository import SessionFileRepository
 from file.service.session_file_service import SessionFileService
+from knowledge.api.knowledge_api import build_knowledge_router
+from knowledge.api.project_knowledge_api import build_project_knowledge_router
 from knowledge.client.remote_embedding_client import RemoteEmbeddingClient
 from knowledge.client.remote_rerank_client import RemoteRerankClient
-from knowledge.controller.knowledge_controller import build_knowledge_router
-from knowledge.controller.project_knowledge_controller import build_project_knowledge_router
 from knowledge.pipeline.chinese_tokenizer import ChineseTokenizer
 from knowledge.pipeline.document_parser_service import DocumentParserService
 from knowledge.repository.knowledge_base_repository import KnowledgeBaseRepository
@@ -40,9 +40,9 @@ from knowledge.service.knowledge_search_service import KnowledgeSearchService
 from knowledge.service.knowledge_service import KnowledgeService
 from knowledge.worker.knowledge_search_hook_impl import KnowledgeSearchHookImpl
 from knowledge.worker.knowledge_worker_scheduler import KnowledgeWorkerScheduler
+from llm.api.llm_api import build_llm_router
 from llm.client.open_ai_streaming_client import OpenAiStreamingClient
 from llm.client.token_counter import TokenCounter
-from llm.controller.llm_controller import build_llm_router
 from llm.repository.llm_compression_policy_version_repository import (
     LlmCompressionPolicyVersionRepository,
 )
@@ -52,32 +52,32 @@ from llm.repository.llm_current_compression_policy_repository import (
 from llm.repository.llm_default_model_profile_repository import LlmDefaultModelProfileRepository
 from llm.repository.llm_model_profile_version_repository import LlmModelProfileVersionRepository
 from llm.service.model_profile_service import ModelProfileService
+from mcp.api.mcp_api import build_mcp_router
 from mcp.client.mcp_transport_client import McpTransportClient
-from mcp.controller.mcp_controller import build_mcp_router
 from mcp.repository.mcp_server_repository import McpServerRepository
 from mcp.repository.mcp_tool_repository import McpToolRepository
 from mcp.service.mcp_service import McpService
-from message.controller.message_controller import build_message_router
+from message.api.message_api import build_message_router
 from message.repository.conversation_message_repository import ConversationMessageRepository
 from message.repository.execution_message_repository import ExecutionMessageRepository
 from message.service.execution_message_writer import ExecutionMessageWriter
 from message.service.message_service import MessageService
+from org.api.org_api import build_org_router
 from org.client.feishu_client import FeishuClient
-from org.controller.org_controller import build_org_router
 from org.repository.department_repository import DepartmentRepository
 from org.repository.dept_admin_scope_repository import DeptAdminScopeRepository
 from org.repository.user_department_repository import UserDepartmentRepository
 from org.repository.user_repository import UserRepository
 from org.service.mock_org_seeder import MockOrgSeeder
 from org.service.org_service import OrgService
-from preference.controller.preference_controller import build_preference_router
+from preference.api.preference_api import build_preference_router
 from preference.repository.user_memory_repository import UserMemoryRepository
 from preference.repository.user_work_profile_repository import UserWorkProfileRepository
 from preference.service.preference_service import PreferenceService
-from project.controller.project_controller import build_project_router
+from project.api.project_api import build_project_router
 from project.repository.project_repository import ProjectRepository
 from project.service.project_service import ProjectService
-from run.controller.run_controller import build_run_router
+from run.api.run_api import build_run_router
 from run.repository.run_repository import (
     RunEventRepository,
     RunInputRequestRepository,
@@ -107,10 +107,10 @@ from security.crypto.secret_cipher import SecretCipher
 from security.filter.auth_precheck_filter import AuthPrecheckMiddleware
 from security.filter.origin_validator import OriginValidator
 from security.filter.upload_admission_filter import UploadAdmissionMiddleware
-from session.controller.session_controller import build_session_router
+from session.api.session_api import build_session_router
 from session.repository.session_repository import SessionRepository
 from session.service.session_service import SessionService
-from skill.controller.skill_controller import build_skill_router
+from skill.api.skill_api import build_skill_router
 from skill.repository.skill_execution_repository import SkillExecutionRepository
 from skill.repository.skill_repository import SkillRepository
 from skill.repository.skill_version_repository import SkillVersionRepository
@@ -118,20 +118,20 @@ from skill.runtime.skill_script_executor import SkillScriptExecutor
 from skill.service.personal_skill_service import PersonalSkillService
 from skill.service.skill_service import SkillService
 from storage.object_storage_service import ObjectStorageService
-from subagent.controller.subagent_controller import build_subagent_router
+from subagent.api.subagent_api import build_subagent_router
 from subagent.repository.subagent_repository import SubagentRepository
 from subagent.service.subagent_service import SubagentService
-from systemprompt.controller.system_prompt_controller import build_system_prompt_router
+from systemprompt.api.system_prompt_api import build_system_prompt_router
 from systemprompt.repository.system_prompt_setting_repository import SystemPromptSettingRepository
 from systemprompt.repository.system_prompt_version_repository import SystemPromptVersionRepository
 from systemprompt.service.system_prompt_service import SystemPromptService
-from tool.controller.tool_controller import build_tool_router
+from tool.api.tool_api import build_tool_router
 from tool.runtime.athena_tool_execution_bridge import AthenaToolExecutionBridge
 from tool.runtime.builtin_tool_executor import BuiltinToolExecutor
 from tool.runtime.mcp_identity_argument_binder import McpIdentityArgumentBinder
 from tool.service.tool_governance_service import ToolGovernanceService
 from web.global_exception_handler import register_exception_handlers
-from web.health_controller import router as health_router
+from web.health_api import router as health_router
 
 
 def create_app(

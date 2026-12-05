@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock
 import pytest
 from fastapi import FastAPI, Request, Response
 from fastapi.testclient import TestClient
-from knowledge.controller.project_knowledge_controller import build_project_knowledge_router
+from knowledge.api.project_knowledge_api import build_project_knowledge_router
 from knowledge.entity.knowledge_base_entity import KnowledgeBaseEntity
 from knowledge.entity.knowledge_document_version_entity import KnowledgeDocumentVersionEntity
 from knowledge.entity.knowledge_job_entity import KnowledgeJobEntity

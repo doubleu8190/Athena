@@ -113,7 +113,7 @@ def test_openapi_routes_match_all_129_java_endpoints() -> None:
     if java_root.exists():
         java_routes: set[tuple[str, str]] = set()
         mapping_re = re.compile(r"@(Get|Post|Put|Patch|Delete)Mapping(?:\(([^)]*)\))?")
-        for ctrl_file in java_root.rglob("*Controller.java"):
+        for ctrl_file in java_root.rglob("*Api.java"):
             txt = ctrl_file.read_text(encoding="utf-8")
             cls_match = re.search(r'@RequestMapping\("([^"]+)"\)', txt)
             prefix = cls_match.group(1) if cls_match else ""

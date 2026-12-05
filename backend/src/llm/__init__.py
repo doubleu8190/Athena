@@ -1,8 +1,8 @@
 """LLM 模型配置、压缩策略、Token 计数与流式客户端模块（对应 com.athena.llm.*）。"""
 
+from llm.api.llm_api import build_llm_router
 from llm.client.open_ai_streaming_client import OpenAiStreamingClient
 from llm.client.token_counter import TokenCounter
-from llm.controller.llm_controller import build_llm_router
 from llm.entity.llm_compression_policy_version_entity import LlmCompressionPolicyVersionEntity
 from llm.entity.llm_current_compression_policy_entity import LlmCurrentCompressionPolicyEntity
 from llm.entity.llm_default_model_profile_entity import LlmDefaultModelProfileEntity

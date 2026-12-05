@@ -15,7 +15,7 @@ from access.model.access_models import GrantTargetType, VisibilityGrantInput
 from access.model.resource_type import ResourceType
 from access.model.visibility_scope import VisibilityScope
 from access.service.access_policy_service import AccessPolicyService
-from auth.controller.auth_controller import build_auth_router
+from auth.api.auth_api import build_auth_router
 from auth.model.auth_models import LoginRequest
 from auth.service.auth_service import AuthService
 from auth.service.login_rate_limiter import LoginRateLimiter

@@ -3,6 +3,7 @@ package config
 import (
 	"context"
 	"math"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -121,6 +122,10 @@ func TestHTTPTimeJSON(t *testing.T) {
 	c3 := NewStreamingHTTPClient()
 	if c3.Timeout != 0 {
 		t.Fatalf("expected 0 streaming timeout")
+	}
+	tr, ok := c3.Transport.(*http.Transport)
+	if !ok || tr == nil || tr.DialContext == nil || tr.TLSHandshakeTimeout != 10*time.Second || tr.ExpectContinueTimeout != time.Second {
+		t.Fatalf("unexpected streaming transport timeouts: %+v", tr)
 	}
 	now := NowUTC()
 	if now.Location() != time.UTC {

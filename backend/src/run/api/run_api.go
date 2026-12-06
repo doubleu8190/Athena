@@ -140,10 +140,11 @@ func (ctl *RunAPI) StreamEvents(c *gin.Context) {
 			afterSeq = parsed
 		}
 	}
-
+	// 设置 SSE 必需的响应头
 	c.Header("Content-Type", "text/event-stream")
 	c.Header("Cache-Control", "no-cache")
 	c.Header("Connection", "keep-alive")
+	// 如果经过 Nginx 代理，禁用缓冲防止流式数据被攒在一起返回
 	c.Header("X-Accel-Buffering", "no")
 	c.Status(http.StatusOK)
 	flusher, _ := c.Writer.(http.Flusher)

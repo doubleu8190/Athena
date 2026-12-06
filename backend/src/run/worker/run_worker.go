@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log"
 	"strings"
 	"sync"
@@ -416,6 +417,11 @@ func (w *RunWorkerScheduler) executeRun(ctx context.Context, run *runentity.RunE
 			return c
 		})
 		if err != nil {
+			var llmErr *llmclient.LlmClientError
+			if errors.As(err, &llmErr) && llmErr.ErrorCode != "" {
+				failRun(llmErr.ErrorCode)
+				return
+			}
 			failRun("llm_provider_error")
 			return
 		}

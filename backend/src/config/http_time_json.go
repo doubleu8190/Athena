@@ -2,6 +2,7 @@ package config
 
 import (
 	"encoding/json"
+	"net"
 	"net/http"
 	"time"
 )
@@ -21,14 +22,20 @@ func NewDefaultHTTPClient(timeout time.Duration) *http.Client {
 	}
 }
 
-// NewStreamingHTTPClient 对应流式 LLM SSE / MCP 客户端（无全局总超时，靠 context 控制）。
+// NewStreamingHTTPClient 对应流式 LLM SSE / MCP 客户端（无全局总超时，靠 context 控制；配置建连与 TLS 握手超时）。
 func NewStreamingHTTPClient() *http.Client {
 	return &http.Client{
 		Timeout: 0,
 		Transport: &http.Transport{
-			MaxIdleConns:        100,
-			MaxIdleConnsPerHost: 20,
-			IdleConnTimeout:     90 * time.Second,
+			DialContext: (&net.Dialer{
+				Timeout:   15 * time.Second,
+				KeepAlive: 30 * time.Second,
+			}).DialContext,
+			TLSHandshakeTimeout:   10 * time.Second,
+			ExpectContinueTimeout: 1 * time.Second,
+			MaxIdleConns:          100,
+			MaxIdleConnsPerHost:   20,
+			IdleConnTimeout:       90 * time.Second,
 		},
 	}
 }

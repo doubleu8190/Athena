@@ -11,6 +11,8 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"athena-golang/src/config"
@@ -52,6 +54,7 @@ type ChatCompletionRequest struct {
 	Temperature         *float64
 	TimeoutSeconds      *int
 	TotalTimeoutSeconds *int
+	IdleTimeout         time.Duration
 }
 
 type UsageInfo struct {
@@ -184,17 +187,24 @@ func (c *OpenAIStreamingClient) Stream(
 		return nil, &LlmClientError{ErrorCode: "llm_cancelled", Message: "LLM stream cancelled"}
 	}
 
-	profileTotalCap := max(runtime.RequestTimeoutSeconds, runtime.ExecutionTimeoutSeconds)
-	totalTimeoutSec := profileTotalCap
-	if req.TotalTimeoutSeconds != nil && *req.TotalTimeoutSeconds > 0 {
-		totalTimeoutSec = min(*req.TotalTimeoutSeconds, profileTotalCap)
-	} else if req.TimeoutSeconds != nil && *req.TimeoutSeconds > 0 {
-		totalTimeoutSec = min(*req.TimeoutSeconds, profileTotalCap)
-	}
-	totalTimeoutSec = max(1, totalTimeoutSec)
+	totalTimeout, idleTimeout := resolveStreamTimeouts(runtime, req)
 
-	streamCtx, cancel := context.WithTimeout(ctx, time.Duration(totalTimeoutSec)*time.Second)
+	streamCtx, cancel := context.WithTimeout(ctx, totalTimeout)
 	defer cancel()
+
+	var idleTimedOut atomic.Bool
+	var bodyMu sync.Mutex
+	var activeBody io.Closer
+	idleTimer := time.AfterFunc(idleTimeout, func() {
+		idleTimedOut.Store(true)
+		cancel()
+		bodyMu.Lock()
+		if activeBody != nil {
+			_ = activeBody.Close()
+		}
+		bodyMu.Unlock()
+	})
+	defer idleTimer.Stop()
 
 	httpReq, err := buildPostRequest(streamCtx, runtime, req, true, "text/event-stream")
 	if err != nil {
@@ -202,18 +212,30 @@ func (c *OpenAIStreamingClient) Stream(
 	}
 	resp, err := c.httpClient.Do(httpReq)
 	if err != nil {
-		if errors.Is(err, context.Canceled) {
-			return nil, &LlmClientError{ErrorCode: "llm_cancelled", Message: "LLM stream cancelled", Cause: err}
-		}
-		if errors.Is(err, context.DeadlineExceeded) {
+		if idleTimedOut.Load() || errors.Is(err, context.DeadlineExceeded) || errors.Is(streamCtx.Err(), context.DeadlineExceeded) {
 			return nil, &LlmClientError{ErrorCode: "llm_timeout", Message: "LLM stream timed out", Cause: err}
+		}
+		if errors.Is(err, context.Canceled) || errors.Is(streamCtx.Err(), context.Canceled) {
+			return nil, &LlmClientError{ErrorCode: "llm_cancelled", Message: "LLM stream cancelled", Cause: err}
 		}
 		return nil, &LlmClientError{ErrorCode: "llm_provider_error", Message: "LLM stream transport error", Cause: err}
 	}
-	defer resp.Body.Close()
+	bodyMu.Lock()
+	activeBody = resp.Body
+	bodyMu.Unlock()
+	defer func() {
+		bodyMu.Lock()
+		activeBody = nil
+		bodyMu.Unlock()
+		_ = resp.Body.Close()
+	}()
+	if idleTimedOut.Load() {
+		return nil, &LlmClientError{ErrorCode: "llm_timeout", Message: "LLM stream timed out", Cause: context.DeadlineExceeded}
+	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, mapHTTPError(resp.StatusCode)
 	}
+	idleTimer.Reset(idleTimeout)
 
 	var contentBuf, reasoningBuf strings.Builder
 	type toolAcc struct {
@@ -230,6 +252,7 @@ func (c *OpenAIStreamingClient) Stream(
 	scanner := bufio.NewScanner(resp.Body)
 	scanner.Buffer(make([]byte, 64*1024), MaxEventBytes+1024)
 	for scanner.Scan() {
+		idleTimer.Reset(idleTimeout)
 		if cancelCheck != nil && cancelCheck() {
 			return nil, &LlmClientError{ErrorCode: "llm_cancelled", Message: "LLM stream cancelled"}
 		}
@@ -337,13 +360,16 @@ func (c *OpenAIStreamingClient) Stream(
 		}
 	}
 	if err := scanner.Err(); err != nil {
-		if errors.Is(streamCtx.Err(), context.DeadlineExceeded) {
+		if idleTimedOut.Load() || errors.Is(streamCtx.Err(), context.DeadlineExceeded) {
 			return nil, &LlmClientError{ErrorCode: "llm_timeout", Message: "LLM stream timed out", Cause: err}
 		}
 		if errors.Is(streamCtx.Err(), context.Canceled) {
 			return nil, &LlmClientError{ErrorCode: "llm_cancelled", Message: "LLM stream cancelled", Cause: err}
 		}
 		return nil, &LlmClientError{ErrorCode: "llm_provider_error", Message: "LLM stream read error", Cause: err}
+	}
+	if idleTimedOut.Load() {
+		return nil, &LlmClientError{ErrorCode: "llm_timeout", Message: "LLM stream timed out", Cause: context.DeadlineExceeded}
 	}
 
 	indices := make([]int, 0, len(toolMap))
@@ -435,6 +461,32 @@ func resolveCompleteTimeoutSeconds(runtime *llmmodel.RuntimeModelProfile, req *C
 		return capSec
 	}
 	return max(1, min(*req.TimeoutSeconds, capSec))
+}
+
+func resolveStreamTimeouts(runtime *llmmodel.RuntimeModelProfile, req *ChatCompletionRequest) (time.Duration, time.Duration) {
+	profileTotalCap := max(runtime.RequestTimeoutSeconds, runtime.ExecutionTimeoutSeconds)
+	totalTimeoutSec := profileTotalCap
+	if req.TotalTimeoutSeconds != nil && *req.TotalTimeoutSeconds > 0 {
+		totalTimeoutSec = min(*req.TotalTimeoutSeconds, profileTotalCap)
+	} else if req.TimeoutSeconds != nil && *req.TimeoutSeconds > 0 {
+		totalTimeoutSec = min(*req.TimeoutSeconds, profileTotalCap)
+	}
+	totalTimeoutSec = max(1, totalTimeoutSec)
+	totalTimeout := time.Duration(totalTimeoutSec) * time.Second
+
+	idleTimeoutSec := totalTimeoutSec
+	if runtime.RequestTimeoutSeconds > 0 {
+		idleTimeoutSec = min(runtime.RequestTimeoutSeconds, totalTimeoutSec)
+	}
+	if req.TimeoutSeconds != nil && *req.TimeoutSeconds > 0 {
+		idleTimeoutSec = min(*req.TimeoutSeconds, idleTimeoutSec)
+	}
+	idleTimeoutSec = max(1, idleTimeoutSec)
+	idleTimeout := time.Duration(idleTimeoutSec) * time.Second
+	if req.IdleTimeout > 0 && req.IdleTimeout < totalTimeout {
+		idleTimeout = req.IdleTimeout
+	}
+	return totalTimeout, idleTimeout
 }
 
 func mapHTTPError(status int) *LlmClientError {

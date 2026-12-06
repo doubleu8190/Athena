@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	llmmodel "athena-golang/src/llm/model"
 )
@@ -126,5 +127,79 @@ func TestOpenAIStreamingClientFinalBranches(t *testing.T) {
 		if _, err := cliBad.Stream(context.Background(), prof, &ChatCompletionRequest{}, nil, nil); err == nil {
 			t.Fatalf("expected error for SSE body %q", body)
 		}
+	}
+}
+
+func TestOpenAIStreamingClientIdleTimeouts(t *testing.T) {
+	prof := &llmmodel.RuntimeModelProfile{
+		Model:                   "gpt-4o",
+		BaseURL:                 "https://api.local/v1",
+		APIKey:                  "tok",
+		SupportsStream:          true,
+		MaxOutputTokens:         1024,
+		RequestTimeoutSeconds:   5,
+		ExecutionTimeoutSeconds: 10,
+	}
+
+	// 1. First-byte / response-header idle timeout
+	cliHangHeader := NewOpenAIStreamingClient(&http.Client{Transport: llmFinalRT(func(r *http.Request) (*http.Response, error) {
+		<-r.Context().Done()
+		return nil, r.Context().Err()
+	})})
+	_, err := cliHangHeader.Stream(context.Background(), prof, &ChatCompletionRequest{
+		Messages:    []ChatMessage{TextMessage("user", "hi")},
+		IdleTimeout: 50 * time.Millisecond,
+	}, nil, nil)
+	var le *LlmClientError
+	if !errors.As(err, &le) || le.ErrorCode != "llm_timeout" {
+		t.Fatalf("expected llm_timeout on hung header, got %v", err)
+	}
+
+	// 2. Mid-stream chunk idle timeout
+	pr, pw := io.Pipe()
+	defer pw.Close()
+	go func() {
+		_, _ = pw.Write([]byte(`data: {"choices":[{"delta":{"content":"part1"}}]}` + "\n\n"))
+		// Stall without closing or sending [DONE]
+	}()
+	cliStallStream := NewOpenAIStreamingClient(&http.Client{Transport: llmFinalRT(func(*http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: 200,
+			Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+			Body:       pr,
+		}, nil
+	})})
+	_, err = cliStallStream.Stream(context.Background(), prof, &ChatCompletionRequest{
+		Messages:    []ChatMessage{TextMessage("user", "hi")},
+		IdleTimeout: 60 * time.Millisecond,
+	}, nil, nil)
+	le = nil
+	if !errors.As(err, &le) || le.ErrorCode != "llm_timeout" {
+		t.Fatalf("expected llm_timeout on stalled stream, got %v", err)
+	}
+
+	// 3. Stream succeeds when chunks keep resetting the idle timer
+	pr2, pw2 := io.Pipe()
+	go func() {
+		defer pw2.Close()
+		for _, chunk := range []string{"a", "b", "c"} {
+			time.Sleep(30 * time.Millisecond)
+			_, _ = pw2.Write([]byte(`data: {"choices":[{"delta":{"content":"` + chunk + `"}}]}` + "\n\n"))
+		}
+		_, _ = pw2.Write([]byte("data: [DONE]\n\n"))
+	}()
+	cliHealthy := NewOpenAIStreamingClient(&http.Client{Transport: llmFinalRT(func(*http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: 200,
+			Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+			Body:       pr2,
+		}, nil
+	})})
+	res, err := cliHealthy.Stream(context.Background(), prof, &ChatCompletionRequest{
+		Messages:    []ChatMessage{TextMessage("user", "hi")},
+		IdleTimeout: 80 * time.Millisecond,
+	}, nil, nil)
+	if err != nil || res.Content != "abc" {
+		t.Fatalf("expected healthy stream abc, got %+v %v", res, err)
 	}
 }

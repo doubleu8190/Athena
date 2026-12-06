@@ -23,6 +23,7 @@ public class AthenaProperties {
     private StorageProperties storage = new StorageProperties();
     private EmbeddingProperties embedding = new EmbeddingProperties();
     private RerankProperties rerank = new RerankProperties();
+    private OcrProperties ocr = new OcrProperties();
     private WorkersProperties workers = new WorkersProperties();
     private GuardrailsProperties guardrails = new GuardrailsProperties();
     private SecurityProperties security = new SecurityProperties();
@@ -125,6 +126,14 @@ public class AthenaProperties {
 
     public void setRerank(RerankProperties rerank) {
         this.rerank = rerank;
+    }
+
+    public OcrProperties getOcr() {
+        return ocr;
+    }
+
+    public void setOcr(OcrProperties ocr) {
+        this.ocr = ocr != null ? ocr : new OcrProperties();
     }
 
     public WorkersProperties getWorkers() {
@@ -529,6 +538,54 @@ public class AthenaProperties {
 
         public void setMaxRetries(int maxRetries) {
             this.maxRetries = maxRetries;
+        }
+    }
+
+    public static class OcrProperties {
+        private String baseUrl;
+        private String apiKey;
+        private double timeoutSeconds = 120.0;
+        private int maxPagesPerBatch = 20;
+        private int minTextChars = 20;
+
+        public String getBaseUrl() {
+            return baseUrl;
+        }
+
+        public void setBaseUrl(String baseUrl) {
+            this.baseUrl = baseUrl;
+        }
+
+        public String getApiKey() {
+            return apiKey;
+        }
+
+        public void setApiKey(String apiKey) {
+            this.apiKey = apiKey;
+        }
+
+        public double getTimeoutSeconds() {
+            return timeoutSeconds;
+        }
+
+        public void setTimeoutSeconds(double timeoutSeconds) {
+            this.timeoutSeconds = timeoutSeconds;
+        }
+
+        public int getMaxPagesPerBatch() {
+            return maxPagesPerBatch;
+        }
+
+        public void setMaxPagesPerBatch(int maxPagesPerBatch) {
+            this.maxPagesPerBatch = Math.max(1, maxPagesPerBatch);
+        }
+
+        public int getMinTextChars() {
+            return minTextChars;
+        }
+
+        public void setMinTextChars(int minTextChars) {
+            this.minTextChars = Math.max(0, minTextChars);
         }
     }
 

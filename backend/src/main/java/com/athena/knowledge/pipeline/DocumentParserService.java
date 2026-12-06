@@ -1,5 +1,7 @@
 package com.athena.knowledge.pipeline;
 
+import com.athena.config.AthenaProperties;
+import com.athena.knowledge.model.KnowledgeModels;
 import com.athena.knowledge.model.KnowledgeModels.ChunkLocator;
 import com.athena.knowledge.model.KnowledgeModels.ParsedDocument;
 import com.athena.knowledge.model.KnowledgeModels.TextBlock;
@@ -90,25 +92,57 @@ public class DocumentParserService {
                             "application/vnd.openxmlformats-officedocument.presentationml.presentation"),
                     Map.entry(".png", "image/png"),
                     Map.entry(".jpg", "image/jpeg"),
-                    Map.entry(".jpeg", "image/jpeg"));
+                    Map.entry(".jpeg", "image/jpeg"),
+                    Map.entry(".webp", "image/webp"),
+                    Map.entry(".gif", "image/gif"),
+                    Map.entry(".bmp", "image/bmp"),
+                    Map.entry(".tif", "image/tiff"),
+                    Map.entry(".tiff", "image/tiff"));
 
     /**
-     * 可选图片 OCR 扩展点（默认未配置时仅输出图片元数据或跳过）。
+     * 可选图片/PDF OCR 扩展点（默认未配置或未启用时仅输出图片元数据或跳过）。
      */
     @FunctionalInterface
     public interface OcrEngine {
         List<TextBlock> recognize(byte[] imageBytes, String mediaType);
+
+        /**
+         * 是否已启用远程 OCR 服务（未配置 BASE_URL 时返回 false 以保持降级元数据行为）。
+         */
+        default boolean isEnabled() {
+            return true;
+        }
+
+        /**
+         * 针对混合型 PDF 的稀疏页执行按页分批 OCR 识别，返回页码（1-based）到识别文本的映射。
+         */
+        default Map<Integer, String> recognizePdfPages(
+                byte[] pdfBytes, String filename, List<Integer> pages) {
+            return Map.of();
+        }
     }
 
     private final OcrEngine ocrEngine;
+    private final int minTextChars;
 
     @Autowired
-    public DocumentParserService(Optional<OcrEngine> ocrEngine) {
+    public DocumentParserService(
+            Optional<OcrEngine> ocrEngine, Optional<AthenaProperties> properties) {
         this.ocrEngine = ocrEngine != null ? ocrEngine.orElse(null) : null;
+        int configuredMinChars = 20;
+        if (properties != null && properties.isPresent() && properties.get().getOcr() != null) {
+            configuredMinChars = Math.max(0, properties.get().getOcr().getMinTextChars());
+        }
+        this.minTextChars = configuredMinChars;
+    }
+
+    public DocumentParserService(Optional<OcrEngine> ocrEngine) {
+        this(ocrEngine, Optional.empty());
     }
 
     public DocumentParserService() {
         this.ocrEngine = null;
+        this.minTextChars = 20;
     }
 
     /**
@@ -146,7 +180,8 @@ public class DocumentParserService {
             }
             case ".pdf" -> validatePdf(content);
             case ".docx", ".xlsx", ".pptx" -> validateOfficeArchive(content, ext);
-            case ".png", ".jpg", ".jpeg" -> validateImage(content, ext);
+            case ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".tif", ".tiff" ->
+                    validateImage(content, ext);
             default -> throw new DomainException(
                     HttpStatus.UNSUPPORTED_MEDIA_TYPE, "knowledge_file_type_unsupported");
         }
@@ -173,11 +208,12 @@ public class DocumentParserService {
                 switch (ext) {
                     case ".txt", ".csv", ".json" -> parsePlainText(decodeUtf8(content), ext);
                     case ".md" -> parseMarkdown(decodeUtf8(content));
-                    case ".pdf" -> parsePdf(content);
+                    case ".pdf" -> parsePdf(filename, content);
                     case ".docx" -> parseDocx(content);
                     case ".xlsx" -> parseXlsx(content);
                     case ".pptx" -> parsePptx(content);
-                    case ".png", ".jpg", ".jpeg" -> parseImage(content, MEDIA_TYPES.get(ext));
+                    case ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".tif", ".tiff" ->
+                            parseImage(content, MEDIA_TYPES.get(ext));
                     default -> throw new DomainException(
                             HttpStatus.UNSUPPORTED_MEDIA_TYPE, "knowledge_file_type_unsupported");
                 };
@@ -316,7 +352,7 @@ public class DocumentParserService {
         }
     }
 
-    private ParsedDocument parsePdf(byte[] content) {
+    private ParsedDocument parsePdf(String filename, byte[] content) {
         try (PDDocument doc = Loader.loadPDF(content)) {
             int pages = doc.getNumberOfPages();
             if (pages > MAX_PDF_PAGES) {
@@ -329,6 +365,30 @@ public class DocumentParserService {
                 stripper.setStartPage(p);
                 stripper.setEndPage(p);
                 rawPages.add(cleanExtractedText(stripper.getText(doc)));
+            }
+            // 混合型 PDF 按页检测文本稀疏页，交由已启用的远程 OCR 服务分批补齐
+            if (ocrEngine != null && ocrEngine.isEnabled()) {
+                List<Integer> sparsePages = new ArrayList<>();
+                for (int i = 0; i < rawPages.size(); i++) {
+                    if (rawPages.get(i).length() < minTextChars) {
+                        sparsePages.add(i + 1);
+                    }
+                }
+                if (!sparsePages.isEmpty()) {
+                    Map<Integer, String> ocrPages =
+                            ocrEngine.recognizePdfPages(content, filename, sparsePages);
+                    if (ocrPages != null) {
+                        for (Map.Entry<Integer, String> entry : ocrPages.entrySet()) {
+                            int pageNo = entry.getKey() != null ? entry.getKey() : 0;
+                            if (pageNo >= 1 && pageNo <= rawPages.size() && entry.getValue() != null) {
+                                String cleanedOcr = cleanExtractedText(entry.getValue());
+                                if (!cleanedOcr.isEmpty()) {
+                                    rawPages.set(pageNo - 1, cleanedOcr);
+                                }
+                            }
+                        }
+                    }
+                }
             }
             List<String> cleanedPages = stripRepeatedHeadersFooters(rawPages);
             List<TextBlock> blocks = new ArrayList<>();
@@ -598,9 +658,9 @@ public class DocumentParserService {
     }
 
     private ParsedDocument parseImage(byte[] content, String mediaType) {
-        String ext = "image/png".equals(mediaType) ? ".png" : ".jpg";
+        String ext = extensionFromMediaType(mediaType);
         validateImage(content, ext);
-        if (ocrEngine != null) {
+        if (ocrEngine != null && ocrEngine.isEnabled()) {
             List<TextBlock> ocrBlocks = ocrEngine.recognize(content, mediaType);
             if (ocrBlocks != null && !ocrBlocks.isEmpty()) {
                 return new ParsedDocument(ocrBlocks);
@@ -609,6 +669,10 @@ public class DocumentParserService {
         // 无 OCR 引擎时提取基础图片尺寸元数据块
         try (InputStream is = new ByteArrayInputStream(content)) {
             BufferedImage img = ImageIO.read(is);
+            if (img == null) {
+                return new ParsedDocument(
+                        List.of(new TextBlock("Image (" + mediaType + ")", ChunkLocator.ocr(null, "image"))));
+            }
             String meta =
                     String.format(
                             "Image (%s, %dx%d)",
@@ -618,6 +682,20 @@ public class DocumentParserService {
         } catch (IOException e) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "knowledge_image_invalid");
         }
+    }
+
+    private static String extensionFromMediaType(String mediaType) {
+        if (mediaType == null) {
+            return ".png";
+        }
+        return switch (mediaType) {
+            case "image/jpeg" -> ".jpg";
+            case "image/webp" -> ".webp";
+            case "image/gif" -> ".gif";
+            case "image/bmp" -> ".bmp";
+            case "image/tiff" -> ".tiff";
+            default -> ".png";
+        };
     }
 
     private static String decodeUtf8(byte[] content) {

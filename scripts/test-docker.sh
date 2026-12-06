@@ -3,7 +3,7 @@
 # Athena (Java) Docker 容器化测试环境启动与运维脚本
 # ==============================================================================
 # 业务功能：
-#   一键管理基于 Docker 容器化的 Athena 全栈测试环境（frontend + 一体化 backend）。
+#   一键管理基于 Docker 容器化的 Athena 后端测试环境（一体化 backend）。
 #   自动检测并拉起底层外部中间件依赖（PostgreSQL, Redis, MinIO），并执行健康探活。
 #
 # 支持命令：
@@ -188,15 +188,15 @@ ensure_dependencies() {
 
 read_health_port() {
   local endpoint port
-  if ! endpoint="$(business_compose port frontend 80 | awk 'NF { print; exit }')"; then
-    fail "无法读取 frontend 的 Compose 端口映射。"
+  if ! endpoint="$(business_compose port backend 8000 | awk 'NF { print; exit }')"; then
+    fail "无法读取 backend 的 Compose 端口映射。"
   fi
   if [[ -z "$endpoint" ]]; then
-    fail "frontend 尚未建立宿主机端口映射。"
+    fail "backend 尚未建立宿主机端口映射。"
   fi
   port="${endpoint##*:}"
   if [[ ! "$port" =~ ^[0-9]+$ ]]; then
-    fail "frontend 端口映射格式无效：$endpoint"
+    fail "backend 端口映射格式无效：$endpoint"
   fi
   printf '%s' "$port"
 }
@@ -219,13 +219,13 @@ cmd_up() {
   info "构建沙盒运行时基础镜像 (athena-sandbox-runtime:latest)..."
   business_compose --profile sandbox-image build sandbox-runtime
 
-  info "构建并启动 Athena 业务测试容器 (frontend + 一体化 backend + sandbox-gateway，Flyway 将自动完成数据库迁移)..."
+  info "构建并启动 Athena 业务测试容器 (一体化 backend + sandbox-gateway，Flyway 将自动完成数据库迁移)..."
   business_compose up -d --build --remove-orphans
 
   local port
   port="$(read_health_port)"
 
-  info "等待 Athena 前端网关与健康探针就绪 (http://127.0.0.1:${port}/health)..."
+  info "等待 Athena 后端健康探针就绪 (http://127.0.0.1:${port}/health)..."
   local attempt=0
   local max_attempts=60
   local is_healthy=false
@@ -243,7 +243,7 @@ cmd_up() {
     printf '\n'
     success "================================================================="
     success " Athena (Java) Docker 测试环境启动成功！"
-    success " Web 访问入口: http://localhost:${port}"
+    success " 后端 API 地址: http://localhost:${port}"
     success " 健康检查接口: http://localhost:${port}/health"
     success "================================================================="
     printf '\n'

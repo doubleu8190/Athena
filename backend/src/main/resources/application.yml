@@ -49,6 +49,10 @@ athena:
     min-score: 0.2
     timeout-seconds: 15.0
     max-retries: 1
+  ocr:
+    timeout-seconds: 120.0
+    max-pages-per-batch: 20
+    min-text-chars: 20
   guardrails:
     enabled: true
 

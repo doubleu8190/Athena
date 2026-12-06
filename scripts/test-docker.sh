@@ -3,7 +3,7 @@
 # Athena v2 Docker 容器化测试环境启动与运维脚本
 # ==============================================================================
 # 业务功能：
-#   一键管理基于 Docker 容器化的 Athena 全栈测试环境（frontend、API、Run Worker、Knowledge Worker）。
+#   一键管理基于 Docker 容器化的 Athena 后端测试环境（API、Run Worker、Knowledge Worker）。
 #   自动检测并拉起底层外部中间件依赖（PostgreSQL, Redis, MinIO），执行数据库迁移并健康探活。
 #   后端使用单 Dockerfile 分层缓存（docker/Dockerfile.backend），直接通过 docker compose build 构建。
 #
@@ -194,15 +194,15 @@ ensure_dependencies() {
 
 read_health_port() {
   local endpoint port
-  if ! endpoint="$(business_compose port frontend 80 | awk 'NF { print; exit }')"; then
-    fail "无法读取 frontend 的 Compose 端口映射。"
+  if ! endpoint="$(business_compose port backend-api 8000 | awk 'NF { print; exit }')"; then
+    fail "无法读取 backend-api 的 Compose 端口映射。"
   fi
   if [[ -z "$endpoint" ]]; then
-    fail "frontend 尚未建立宿主机端口映射。"
+    fail "backend-api 尚未建立宿主机端口映射。"
   fi
   port="${endpoint##*:}"
   if [[ ! "$port" =~ ^[0-9]+$ ]]; then
-    fail "frontend 端口映射格式无效：$endpoint"
+    fail "backend-api 端口映射格式无效：$endpoint"
   fi
   printf '%s' "$port"
 }
@@ -234,13 +234,13 @@ cmd_up() {
   info "执行测试数据库结构自动迁移 (Alembic migration)..."
   business_compose --profile migration run --rm backend-migration
 
-  info "构建并启动 Athena 业务测试容器 (frontend、API、Run Worker、Knowledge Worker)..."
+  info "构建并启动 Athena 业务测试容器 (API、Run Worker、Knowledge Worker)..."
   business_compose up -d --build
 
   local port
   port="$(read_health_port)"
 
-  info "等待 Athena 前端网关与健康探针就绪 (http://127.0.0.1:${port}/health)..."
+  info "等待 Athena 后端健康探针就绪 (http://127.0.0.1:${port}/health)..."
   local attempt=0
   local max_attempts=40
   local is_healthy=false
@@ -258,7 +258,7 @@ cmd_up() {
     printf '\n'
     success "================================================================="
     success " Athena v2 Docker 测试环境启动成功！"
-    success " Web 访问入口: http://localhost:${port}"
+    success " 后端 API 地址: http://localhost:${port}"
     success " 健康检查接口: http://localhost:${port}/health"
     success "================================================================="
     printf '\n'

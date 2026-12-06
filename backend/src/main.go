@@ -185,6 +185,12 @@ func runKnowledgeWorker() error {
 
 	objStorage := storage.NewObjectStorageService(props.Storage)
 	embClient := kbclient.NewRemoteEmbeddingClient(props.Embedding)
+	var docParser *kbpipe.DocumentParserService
+	if ocrClient := kbclient.NewRemoteOCRClient(props.OCR); ocrClient.IsConfigured() {
+		docParser = kbpipe.NewDocumentParserServiceWithOCRConfig(ocrClient, props.OCR.MinTextChars)
+	} else {
+		docParser = kbpipe.NewDocumentParserService()
+	}
 	kw := kbworker.NewKnowledgeWorkerScheduler(
 		kbrepository.NewKnowledgeJobRepository(dbBundle.Gorm),
 		kbrepository.NewKnowledgeDocumentVersionRepository(dbBundle.Gorm),
@@ -192,7 +198,7 @@ func runKnowledgeWorker() error {
 		kbrepository.NewKnowledgeSourceRepository(dbBundle.Gorm),
 		kbrepository.NewKnowledgeChunkRepository(dbBundle.Gorm),
 		objStorage,
-		kbpipe.NewDocumentParserService(),
+		docParser,
 		kbpipe.NewTokenTextChunker(llmclient.NewTokenCounter().CountTokensDefault),
 		kbpipe.NewChineseTokenizer(),
 		embClient,

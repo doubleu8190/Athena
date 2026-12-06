@@ -1,7 +1,7 @@
 # ==============================================================================
 # Athena v2 生产环境容器编排配置 (Docker Compose)
 # ------------------------------------------------------------------------------
-# 业务范围：编排 Athena 自身的前端、API、Run Worker 与知识库解析 Worker。
+# 业务范围：编排 Athena 自身的后端 API、Run Worker 与知识库解析 Worker。
 # 外部依赖（PostgreSQL、Redis、MinIO、远程 Embedding）均由外部基础设施提供，并通过环境变量或 .env 注入连接
 # ==============================================================================
 
@@ -84,26 +84,7 @@ x-backend-environment: &backend-environment
 
 services:
   # ============================================================================
-  # 1. 前端静态托管与反向代理服务 (Frontend & Gateway)
-  # ============================================================================
-  frontend:
-    build:
-      context: .
-      dockerfile: docker/Dockerfile.frontend
-    image: athena-golang-frontend:latest
-    container_name: athena-golang-frontend
-    ports:
-      # 对外暴露 Web 统一访问端口，默认 80 端口，可通过宿主机环境变量 PORT 覆盖
-      - "${PORT:-80}:80"
-    depends_on:
-      backend-api:
-        condition: service_healthy
-    restart: unless-stopped
-    networks:
-      - athena-network
-
-  # ============================================================================
-  # 2. 后端 API 核心服务 (Backend API)
+  # 1. 后端 API 核心服务 (Backend API)
   # ============================================================================
   backend-api:
     build:
@@ -116,9 +97,9 @@ services:
     command: ["api"]
     expose:
       - "8000"
-    # 可选：如需从宿主机直接调试后端端口，可按需开启以下端口映射：
-    # ports:
-    #   - "${BACKEND_PORT:-8000}:8000"
+    ports:
+      # 对外暴露后端 API 端口，默认 8000 端口，可通过宿主机环境变量 BACKEND_PORT 覆盖
+      - "${BACKEND_PORT:-8000}:8000"
     extra_hosts:
       # Linux Docker 宿主机网络穿透，支持通过 host.docker.internal 访问宿主机服务
       - "host.docker.internal:host-gateway"
@@ -128,7 +109,7 @@ services:
       # 挂载工作运行时临时目录以持久化临时脚本输出
       - athena-var:/app/var
     healthcheck:
-      # 检查存活端点 /health，确保进程就绪后前端再接入流量
+      # 检查存活端点 /health，确保后端 API 进程就绪
       test: ["CMD", "curl", "-f", "http://127.0.0.1:8000/health"]
       interval: 10s
       timeout: 5s
@@ -192,7 +173,11 @@ services:
       <<: *backend-environment
       ATHENA_KNOWLEDGE_WORKER_CONCURRENCY: ${ATHENA_KNOWLEDGE_WORKER_CONCURRENCY:-2}
       ATHENA_KNOWLEDGE_OWNER_CONCURRENCY: ${ATHENA_KNOWLEDGE_OWNER_CONCURRENCY:-2}
-      ATHENA_KNOWLEDGE_OCR_CACHE_ROOT: ${ATHENA_KNOWLEDGE_OCR_CACHE_ROOT:-}
+      ATHENA_OCR_BASE_URL: ${ATHENA_OCR_BASE_URL:-}
+      ATHENA_OCR_API_KEY: ${ATHENA_OCR_API_KEY:-}
+      ATHENA_OCR_TIMEOUT_SECONDS: ${ATHENA_OCR_TIMEOUT_SECONDS:-120}
+      ATHENA_OCR_MAX_PAGES_PER_BATCH: ${ATHENA_OCR_MAX_PAGES_PER_BATCH:-20}
+      ATHENA_OCR_MIN_TEXT_CHARS: ${ATHENA_OCR_MIN_TEXT_CHARS:-20}
     volumes:
       - athena-var:/app/var
     depends_on:

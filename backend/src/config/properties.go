@@ -26,6 +26,7 @@ type AthenaProperties struct {
 	Storage          StorageProperties
 	Embedding        EmbeddingProperties
 	Rerank           RerankProperties
+	OCR              OCRProperties
 	Workers          WorkersProperties
 	Guardrails       GuardrailsProperties
 	Security         SecurityProperties
@@ -101,6 +102,14 @@ type RerankProperties struct {
 	MinScore       *float64
 	TimeoutSeconds float64
 	MaxRetries     int
+}
+
+type OCRProperties struct {
+	BaseURL          string
+	APIKey           string
+	TimeoutSeconds   float64
+	MaxPagesPerBatch int
+	MinTextChars     int
 }
 
 type WorkersProperties struct {
@@ -228,6 +237,13 @@ func LoadFromEnv() *AthenaProperties {
 			MinScore:       &defaultRerankMin,
 			TimeoutSeconds: envFloat("ATHENA_RERANK_TIMEOUT_SECONDS", 15.0),
 			MaxRetries:     envInt("ATHENA_RERANK_MAX_RETRIES", 1),
+		},
+		OCR: OCRProperties{
+			BaseURL:          strings.TrimSpace(os.Getenv("ATHENA_OCR_BASE_URL")),
+			APIKey:           strings.TrimSpace(os.Getenv("ATHENA_OCR_API_KEY")),
+			TimeoutSeconds:   envFloat("ATHENA_OCR_TIMEOUT_SECONDS", 120.0),
+			MaxPagesPerBatch: max(1, envInt("ATHENA_OCR_MAX_PAGES_PER_BATCH", 20)),
+			MinTextChars:     max(0, envInt("ATHENA_OCR_MIN_TEXT_CHARS", 20)),
 		},
 		Workers: WorkersProperties{
 			Run: RunWorkerProperties{

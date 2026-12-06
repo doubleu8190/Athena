@@ -27,6 +27,12 @@ type OCRProvider interface {
 	ExtractText(ctx context.Context, filename string, data []byte) (string, error)
 }
 
+// PageOCRProvider 可选按页 OCR 接口，用于混合型 PDF 仅对稀疏页执行分批 OCR 兜底。
+type PageOCRProvider interface {
+	OCRProvider
+	ExtractPDFPages(ctx context.Context, filename string, data []byte, pages []int) (map[int]string, error)
+}
+
 var (
 	identifierRe   = regexp.MustCompile(`[A-Za-z][A-Za-z0-9_.:/+-]*|\d+(?:\.\d+)+`)
 	headingRe      = regexp.MustCompile(`^#{1,6}[ 	]+(.+)$`)
@@ -192,15 +198,23 @@ func (c *TextChunker) SplitSections(text string) []Chunk {
 
 // DocumentParserService 对应 DocumentParserService.java，纯 Go 解析 TXT/MD/CSV/JSON/PDF/DOCX/XLSX/PPTX，并支持可插拔 OCRProvider。
 type DocumentParserService struct {
-	ocrProvider OCRProvider
+	ocrProvider  OCRProvider
+	minTextChars int
 }
 
 func NewDocumentParserService() *DocumentParserService {
-	return &DocumentParserService{}
+	return &DocumentParserService{minTextChars: 20}
 }
 
 func NewDocumentParserServiceWithOCR(provider OCRProvider) *DocumentParserService {
-	return &DocumentParserService{ocrProvider: provider}
+	return &DocumentParserService{ocrProvider: provider, minTextChars: 20}
+}
+
+func NewDocumentParserServiceWithOCRConfig(provider OCRProvider, minTextChars int) *DocumentParserService {
+	if minTextChars < 0 {
+		minTextChars = 20
+	}
+	return &DocumentParserService{ocrProvider: provider, minTextChars: minTextChars}
 }
 
 func (p *DocumentParserService) ExtractText(filename string, data []byte) (string, error) {
@@ -215,11 +229,19 @@ func (p *DocumentParserService) ExtractText(filename string, data []byte) (strin
 		if !bytes.HasPrefix(data, []byte("%PDF-")) {
 			return "", web.ErrUnprocessable("knowledge_pdf_invalid")
 		}
-		txt, err := extractPDFText(data)
+		pages, err := extractPDFPagesRaw(data)
 		if err != nil {
 			return "", err
 		}
-		cleaned := CleanExtractedText(txt)
+		if p.ocrProvider != nil {
+			if pageOCR, ok := p.ocrProvider.(PageOCRProvider); ok {
+				if err := p.fillSparsePDFPages(context.Background(), pageOCR, filename, data, pages); err != nil {
+					return "", err
+				}
+				return CleanExtractedText(strings.Join(cleanPDFPages(pages), "\n\n")), nil
+			}
+		}
+		cleaned := CleanExtractedText(strings.Join(cleanPDFPages(pages), "\n\n"))
 		if cleaned == "" && p.ocrProvider != nil {
 			ocrText, ocrErr := p.ocrProvider.ExtractText(context.Background(), filename, data)
 			if ocrErr != nil {
@@ -403,6 +425,14 @@ func extractPDFText(data []byte) (string, error) {
 }
 
 func extractPDFPages(data []byte) ([]string, error) {
+	pages, err := extractPDFPagesRaw(data)
+	if err != nil {
+		return nil, err
+	}
+	return cleanPDFPages(pages), nil
+}
+
+func extractPDFPagesRaw(data []byte) ([]string, error) {
 	if !bytes.HasPrefix(data, []byte("%PDF-")) {
 		return nil, web.ErrUnprocessable("knowledge_pdf_invalid")
 	}
@@ -430,17 +460,49 @@ func extractPDFPages(data []byte) ([]string, error) {
 			return nil, web.ErrUnprocessable("knowledge_extracted_text_limit")
 		}
 	}
-	return cleanPDFPages(pages), nil
+	return pages, nil
+}
+
+func (p *DocumentParserService) fillSparsePDFPages(ctx context.Context, pageOCR PageOCRProvider, filename string, data []byte, pages []string) error {
+	var sparsePages []int
+	for i, pageText := range pages {
+		if len([]rune(strings.TrimSpace(pageText))) < p.minTextChars {
+			sparsePages = append(sparsePages, i+1)
+		}
+	}
+	if len(sparsePages) == 0 {
+		return nil
+	}
+	ocrMap, err := pageOCR.ExtractPDFPages(ctx, filename, data, sparsePages)
+	if err != nil {
+		return err
+	}
+	for pageNo, ocrText := range ocrMap {
+		if pageNo >= 1 && pageNo <= len(pages) {
+			if cleaned := CleanExtractedText(ocrText); cleaned != "" {
+				pages[pageNo-1] = cleaned
+			}
+		}
+	}
+	return nil
 }
 
 // ExtractChunks preserves the source region of each chunk for retrieval.
 func (p *DocumentParserService) ExtractChunks(filename string, data []byte, chunker *TextChunker) ([]Chunk, error) {
 	ext := strings.ToLower(filepath.Ext(filename))
 	if ext == ".pdf" && len(data) > 0 {
-		pages, err := extractPDFPages(data)
+		rawPages, err := extractPDFPagesRaw(data)
 		if err != nil {
 			return nil, err
 		}
+		if p.ocrProvider != nil {
+			if pageOCR, ok := p.ocrProvider.(PageOCRProvider); ok {
+				if err := p.fillSparsePDFPages(context.Background(), pageOCR, filename, data, rawPages); err != nil {
+					return nil, err
+				}
+			}
+		}
+		pages := cleanPDFPages(rawPages)
 		var chunks []Chunk
 		for i, page := range pages {
 			for _, text := range chunker.Split(page) {
@@ -448,6 +510,9 @@ func (p *DocumentParserService) ExtractChunks(filename string, data []byte, chun
 			}
 		}
 		if len(chunks) > 0 || p.ocrProvider == nil {
+			return chunks, nil
+		}
+		if _, isPageOCR := p.ocrProvider.(PageOCRProvider); isPageOCR {
 			return chunks, nil
 		}
 		text, err := p.ocrProvider.ExtractText(context.Background(), filename, data)

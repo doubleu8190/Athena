@@ -1,0 +1,15 @@
+name: athena-frontend
+
+services:
+  frontend:
+    build: .
+    image: athena-frontend:latest
+    container_name: athena-frontend
+    ports:
+      - "${PORT:-80}:80"
+    environment:
+      # 后端上游地址（host:port），可对接 Python / Go / Java 等独立后端服务
+      ATHENA_BACKEND_UPSTREAM: ${ATHENA_BACKEND_UPSTREAM:-host.docker.internal:8000}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped

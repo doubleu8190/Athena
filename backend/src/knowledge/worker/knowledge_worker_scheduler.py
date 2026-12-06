@@ -129,7 +129,10 @@ class KnowledgeWorkerScheduler:
                 blocks = [ParsedBlock(text=src.text_content, locator={"kind": "text"})]
             elif src.storage_key:
                 raw_bytes = await self._storage.get_bytes(src.storage_key)
-                blocks = self._parser.parse_blocks(src.filename or "doc.txt", raw_bytes)
+                # parse_blocks 可能触发同步远程 OCR，卸载到线程池避免阻塞 Worker 事件循环
+                blocks = await asyncio.to_thread(
+                    self._parser.parse_blocks, src.filename or "doc.txt", raw_bytes
+                )
             else:
                 blocks = []
 

@@ -23,6 +23,7 @@ from file.service.session_file_service import SessionFileService
 from knowledge.api.knowledge_api import build_knowledge_router
 from knowledge.api.project_knowledge_api import build_project_knowledge_router
 from knowledge.client.remote_embedding_client import RemoteEmbeddingClient
+from knowledge.client.remote_ocr_client import RemoteOcrClient
 from knowledge.client.remote_rerank_client import RemoteRerankClient
 from knowledge.pipeline.chinese_tokenizer import ChineseTokenizer
 from knowledge.pipeline.document_parser_service import DocumentParserService
@@ -199,7 +200,17 @@ def create_app(
     )
 
     # 3. File / Knowledge / LLM / MCP / Skill / Subagent
-    session_file_service = SessionFileService(SessionFileRepository(sessions), session_repository, storage)
+    ocr_client = RemoteOcrClient(props)
+    document_parser = DocumentParserService(
+        ocr_client=ocr_client,
+        min_text_chars=props.ocr.min_text_chars,
+    )
+    session_file_service = SessionFileService(
+        SessionFileRepository(sessions),
+        session_repository,
+        storage,
+        document_parser=document_parser,
+    )
     token_counter = TokenCounter()
     embedding_client = RemoteEmbeddingClient(props)
     rerank_client = RemoteRerankClient(props)
@@ -236,7 +247,7 @@ def create_app(
         kb_ver_repository,
         kb_src_repository,
         kb_chunk_repository,
-        DocumentParserService(),
+        document_parser,
         tokenizer,
         embedding_client,
         token_counter,

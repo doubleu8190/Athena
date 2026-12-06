@@ -6,7 +6,7 @@ import io
 import re
 from dataclasses import dataclass
 from pathlib import PurePath
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import docx
 import openpyxl
@@ -18,6 +18,9 @@ from docx.text.paragraph import Paragraph
 from pptx import Presentation
 from web.domain_exception import DomainException
 
+if TYPE_CHECKING:
+    from knowledge.client.remote_ocr_client import RemoteOcrClient
+
 MAX_EXTRACTED_CHARS = 10_000_000
 MAX_PDF_PAGES = 500
 
@@ -28,6 +31,7 @@ _MD_HEADING = re.compile(r"^(#{1,6})\s+(.+?)(?:\s+#+)?\s*$")
 _MD_FENCE_OPEN = re.compile(r"^\s*(?:(`{3,})[^`]*|(~{3,}).*)$")
 
 _TEXT_EXTENSIONS = {".txt", ".csv", ".json", ".log"}
+_IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".tif", ".tiff"}
 
 
 @dataclass(frozen=True, slots=True)
@@ -131,8 +135,34 @@ def _col_index_to_letter(col_idx: int) -> str:
     return "".join(reversed(letters)) if letters else "A"
 
 
+def _is_valid_image_magic(ext: str, content: bytes) -> bool:
+    if len(content) < 4:
+        return False
+    if ext == ".png":
+        return len(content) >= 8 and content[:8] == b"\x89PNG\r\n\x1a\n"
+    if ext in {".jpg", ".jpeg"}:
+        return content[:3] == b"\xff\xd8\xff"
+    if ext == ".gif":
+        return content[:6] in {b"GIF87a", b"GIF89a"}
+    if ext == ".webp":
+        return len(content) >= 12 and content[:4] == b"RIFF" and content[8:12] == b"WEBP"
+    if ext == ".bmp":
+        return content[:2] == b"BM"
+    if ext in {".tif", ".tiff"}:
+        return content[:4] in {b"II*\x00", b"MM\x00*"}
+    return False
+
+
 class DocumentParserService:
     """按文件后缀提取结构化文本块或纯文本内容用于知识切片。"""
+
+    def __init__(
+        self,
+        ocr_client: RemoteOcrClient | None = None,
+        min_text_chars: int = 20,
+    ) -> None:
+        self._ocr_client = ocr_client
+        self._min_text_chars = max(0, min_text_chars)
 
     def parse(self, filename: str, content: bytes) -> str:
         """兼容入口：返回拼接后的纯文本。"""
@@ -152,13 +182,15 @@ class DocumentParserService:
         elif ext == ".md":
             blocks = self._parse_markdown(self._decode_utf8(content))
         elif ext == ".pdf":
-            blocks = self._parse_pdf(content)
+            blocks = self._parse_pdf(filename, content)
         elif ext == ".docx":
             blocks = self._parse_docx(content)
         elif ext == ".xlsx":
             blocks = self._parse_xlsx(content)
         elif ext == ".pptx":
             blocks = self._parse_pptx(content)
+        elif ext in _IMAGE_EXTENSIONS:
+            blocks = self._parse_image(filename, ext, content)
         else:
             # 未知文本后缀兜底按 UTF-8 纯文本解析，保持历史兼容
             blocks = self._parse_plain_text(content.decode("utf-8", errors="replace"), ".txt")
@@ -283,8 +315,22 @@ class DocumentParserService:
             )
         return blocks
 
-    @staticmethod
-    def _parse_pdf(content: bytes) -> list[ParsedBlock]:
+    def _parse_image(self, filename: str, ext: str, content: bytes) -> list[ParsedBlock]:
+        if not _is_valid_image_magic(ext, content):
+            raise DomainException(422, "knowledge_image_invalid")
+        if self._ocr_client is None or not self._ocr_client.is_configured:
+            raise DomainException(422, "knowledge_ocr_unavailable")
+        recognized = _clean_extracted_text(self._ocr_client.recognize_image(filename, content))
+        if not recognized:
+            return []
+        return [
+            ParsedBlock(
+                text=recognized,
+                locator={"kind": "image", "page": 1},
+            )
+        ]
+
+    def _parse_pdf(self, filename: str, content: bytes) -> list[ParsedBlock]:
         if len(content) < 5 or content[:5] != b"%PDF-":
             raise DomainException(422, "knowledge_file_signature_invalid")
 
@@ -312,6 +358,20 @@ class DocumentParserService:
         finally:
             if pdf is not None:
                 pdf.close()
+
+        # 混合型 PDF 按页检测文本稀疏页，交由独立 OCR 服务分批补齐后回填对应页码
+        if self._ocr_client is not None and self._ocr_client.is_configured:
+            sparse_pages = [
+                idx + 1
+                for idx, page_text in enumerate(raw_pages)
+                if len(page_text) < self._min_text_chars
+            ]
+            if sparse_pages:
+                ocr_texts = self._ocr_client.recognize_pdf_pages(filename, content, sparse_pages)
+                for page_no, ocr_text in ocr_texts.items():
+                    cleaned_ocr = _clean_extracted_text(ocr_text)
+                    if cleaned_ocr and 1 <= page_no <= len(raw_pages):
+                        raw_pages[page_no - 1] = cleaned_ocr
 
         cleaned_pages = _strip_repeated_headers_footers(raw_pages)
         blocks: list[ParsedBlock] = []

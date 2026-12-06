@@ -92,6 +92,14 @@ class RerankProperties(BaseModel):
     max_retries: int = 1
 
 
+class OcrProperties(BaseModel):
+    base_url: str = ""
+    api_key: str = ""
+    timeout_seconds: float = 120.0
+    max_pages_per_batch: int = 20
+    min_text_chars: int = 20
+
+
 class SandboxProperties(BaseModel):
     mode: str = "local"
     endpoint: str = ""
@@ -161,6 +169,7 @@ class AthenaProperties(BaseModel):
     storage: StorageProperties = Field(default_factory=StorageProperties)
     embedding: EmbeddingProperties = Field(default_factory=EmbeddingProperties)
     rerank: RerankProperties = Field(default_factory=RerankProperties)
+    ocr: OcrProperties = Field(default_factory=OcrProperties)
     sandbox: SandboxProperties = Field(default_factory=SandboxProperties)
     workers: WorkersProperties = Field(default_factory=WorkersProperties)
     guardrails: GuardrailsProperties = Field(default_factory=GuardrailsProperties)
@@ -230,6 +239,13 @@ class AthenaProperties(BaseModel):
                 min_score=rerank_min_score,
                 timeout_seconds=_env_float(src, "ATHENA_RERANK_TIMEOUT_SECONDS", 15.0),
                 max_retries=_env_int(src, "ATHENA_RERANK_MAX_RETRIES", 1),
+            ),
+            ocr=OcrProperties(
+                base_url=_env(src, "ATHENA_OCR_BASE_URL", ""),
+                api_key=_env(src, "ATHENA_OCR_API_KEY", ""),
+                timeout_seconds=_env_float(src, "ATHENA_OCR_TIMEOUT_SECONDS", 120.0),
+                max_pages_per_batch=max(1, _env_int(src, "ATHENA_OCR_MAX_PAGES_PER_BATCH", 20)),
+                min_text_chars=max(0, _env_int(src, "ATHENA_OCR_MIN_TEXT_CHARS", 20)),
             ),
             sandbox=SandboxProperties(
                 mode=_env(src, "ATHENA_SANDBOX_MODE", "local"),

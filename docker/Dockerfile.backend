@@ -24,9 +24,6 @@ ENV PYTHONUNBUFFERED=1 \
 ARG PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple
 ENV PIP_INDEX_URL=${PIP_INDEX_URL}
 
-# 构建参数：是否安装重量级知识库可选依赖（如 PaddleOCR 与 PaddlePaddle）
-ARG INSTALL_KNOWLEDGE=false
-
 # 步骤 1：安装编译与运行基础系统工具
 # curl 用于容器探活；ca-certificates 用于 TLS 证书校验；build-essential 提供编译工具
 RUN set -eux; \
@@ -39,7 +36,7 @@ RUN set -eux; \
 
 # 步骤 2：仅拷贝 pyproject.toml 并使用 Python 3.12 内置 tomllib 解析生成 requirements.txt
 COPY pyproject.toml ./
-RUN python3 -c 'import os, tomllib; cfg = tomllib.load(open("pyproject.toml", "rb")); deps = list(cfg.get("project", {}).get("dependencies", [])); (deps.extend(cfg.get("project", {}).get("optional-dependencies", {}).get("knowledge", [])) if os.getenv("INSTALL_KNOWLEDGE") == "true" else None); open("/tmp/requirements.txt", "w").write("\n".join(deps) + "\n")'
+RUN python3 -c 'import tomllib; cfg = tomllib.load(open("pyproject.toml", "rb")); deps = list(cfg.get("project", {}).get("dependencies", [])); open("/tmp/requirements.txt", "w").write("\n".join(deps) + "\n")'
 
 # 步骤 3：结合 BuildKit 缓存加速预装全量第三方依赖包，随后清理编译工具保持镜像精简
 RUN --mount=type=cache,target=/root/.cache/pip \

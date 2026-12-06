@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import mimetypes
 from pathlib import PurePath
 from typing import Literal
@@ -124,8 +125,8 @@ class SessionFileService:
             return "none", None, None, None
         try:
             if ext in {".pdf", ".docx", ".xlsx", ".pptx", ".html", ".htm"}:
-                # DocumentParserService.parse(filename, content) 直接返回提取后的纯文本
-                text = self._document_parser.parse(filename, content)
+                # DocumentParserService.parse 可能触发同步远程 OCR，卸载到线程池避免阻塞事件循环
+                text = await asyncio.to_thread(self._document_parser.parse, filename, content)
             else:
                 text = content.decode("utf-8", errors="replace")
             encoded = text.encode("utf-8")

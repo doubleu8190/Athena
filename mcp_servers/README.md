@@ -1,6 +1,6 @@
 # 本地 stdio MCP Server
 
-此目录用于存放本地联调与测试/演示用的管理员维护 stdio MCP Server 源码（例如 `payroll/` 薪资闭环示例与 `hroa/` 企业 HR/OA 联调 Server）。生产后端镜像 `athena-backend:latest` 默认**不打包**本目录；在本地 Docker 测试栈中由 `docker/compose.test-mcp.override.yml` 以只读卷方式挂载到容器内 `/app/mcp_servers:ro`。删除或修改文件前应先核对测试环境中已注册的 MCP 配置。
+此目录用于存放本地联调与测试/演示用的管理员维护 stdio MCP Server 源码（例如 `payroll/` 薪资闭环示例与 `hroa/` 企业 HR/OA 联调 Server）。后端生产镜像默认**不打包**本目录，以保持镜像干净最小化。删除或修改文件前应先核对环境中已注册的 MCP 配置。
 
 ## 约定
 
@@ -28,27 +28,12 @@
 
 脚本依赖同一目录中的模块时，建议设置绝对 `cwd`，或由 Server 自行基于 `__file__` 解析资源路径。Athena 不会通过 shell 展开变量、执行管道或拼接命令。
 
-## 测试栈挂载与部署
+## 容器内挂载与部署
 
-`docker/Dockerfile.backend` **不再将** `mcp_servers/` 打包进生产镜像 `athena-backend:latest`，以保持生产镜像干净最小化。通过 `scripts/test-docker.sh` 启动本地测试栈时，会自动叠加 `docker/compose.test-mcp.override.yml`，将仓库根目录的 `./mcp_servers` 以只读方式挂载到 `backend-api` 与 `backend-worker` 的 `/app/mcp_servers:ro`：
-
-```sh
-# 方式一：通过测试栈脚本自动加载 compose.test-mcp.override.yml
-scripts/test-docker.sh up
-
-# 方式二：手动叠加测试栈只读挂载扩展文件
-docker compose --env-file docker/test.env \
-  -f compose.yml -f docker/compose.test-mcp.override.yml \
-  up -d backend-api backend-worker
-```
-
-使用只读挂载后，宿主机修改 `mcp_servers/` 源码会即时反映到容器内 `/app/mcp_servers`（无需重建后端镜像），但新增或修改目标 Server 前仍需确认其依赖已包含在 `athena-backend:latest` 镜像内。注册前可在运行中的容器内检查文件与解释器：
+`Dockerfile` **不再将** `mcp_servers/` 打包进后端镜像。启动容器前，请先确保外部基础设施已启动：
 
 ```sh
-docker compose --env-file docker/test.env \
-  -f compose.yml -f docker/compose.test-mcp.override.yml \
-  exec -T backend-api \
-  /usr/local/bin/python -c "from pathlib import Path; assert Path('/app/mcp_servers/example/server.py').is_file()"
+cd ../Athena_Infra && ./scripts/infra.sh up
 ```
 
-若需在生产环境部署企业自研 stdio MCP Server，建议在独立部署配置中以只读卷挂载受控目录，或在企业定制镜像中显式拷贝经审核的 Server 文件；完成后通过管理 API 注册并确认 `tools/list` 发现成功。
+随后在本仓库直接执行 `docker compose up -d --build`（默认复用 `application.yml` 中的测试环境配置）。若需在容器内运行 `mcp_servers/` 中的 stdio Server，请在独立部署配置中以只读卷挂载 `./mcp_servers:/app/mcp_servers:ro`，或在企业定制镜像中显式拷贝经审核的 Server 文件；完成后通过管理 API 注册并确认 `tools/list` 发现成功。

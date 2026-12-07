@@ -4,6 +4,15 @@ server:
 spring:
   application:
     name: athena-backend
+  datasource:
+    url: ${ATHENA_DATABASE_URL:jdbc:postgresql://${ATHENA_HOST:127.0.0.1}:5432/athena}
+    username: ${ATHENA_DATABASE_USERNAME:athena_dev}
+    password: ${ATHENA_DATABASE_PASSWORD:U8YYdE7qEHPnrsLDrVgpjqme_XzQQ3r7o_OYH2KGvEE}
+    hikari:
+      maximum-pool-size: ${ATHENA_DATABASE_POOL_SIZE:5}
+  data:
+    redis:
+      url: ${ATHENA_REDIS_URL:redis://${ATHENA_HOST:127.0.0.1}:6379/0}
   threads:
     virtual:
       enabled: true
@@ -28,36 +37,104 @@ mybatis-plus:
       id-type: INPUT
 
 athena:
-  env: development
-  cookie-secure: false
-  auth-mock-enabled: false
+  env: ${ATHENA_ENV:development}
+  cookie-secure: ${ATHENA_COOKIE_SECURE:false}
+  public-origin: ${ATHENA_PUBLIC_ORIGIN:}
+  auth-mock-enabled: ${ATHENA_AUTH_MOCK_ENABLED:false}
+  redis:
+    url: ${ATHENA_REDIS_URL:redis://${ATHENA_HOST:127.0.0.1}:6379/0}
   feishu:
-    enabled: false
+    enabled: ${ATHENA_FEISHU_ENABLED:false}
+    app-id: ${ATHENA_FEISHU_APP_ID:}
+    app-secret: ${ATHENA_FEISHU_APP_SECRET:}
+    redirect-uri: ${ATHENA_FEISHU_REDIRECT_URI:}
   mcp:
-    secret-key-version: 1
+    secret-key: ${ATHENA_MCP_SECRET_KEY:ckgccszE8YW/Rlgghn+30a+WcbWRoEo6AVDsmq6nyHk=}
+    secret-key-version: ${ATHENA_MCP_SECRET_KEY_VERSION:1}
+    stdio-base-env-names: ${ATHENA_MCP_STDIO_BASE_ENV_NAMES:}
+  skill:
+    python-executable: ${ATHENA_SKILL_PYTHON_EXECUTABLE:}
+    temp-root: ${ATHENA_SKILL_TEMP_ROOT:}
+  sandbox:
+    mode: ${ATHENA_SANDBOX_MODE:local}
+    endpoint: ${ATHENA_SANDBOX_ENDPOINT:http://${ATHENA_HOST:127.0.0.1}:8090}
+    auth-token: ${ATHENA_SANDBOX_AUTH_TOKEN:t8ky83nDhey2fkzrgKW_wv1IWQm4AHySkQg3RTtlsJs}
+    tool-enabled: ${ATHENA_SANDBOX_TOOL_ENABLED:true}
+    tool-requires-approval: ${ATHENA_SANDBOX_TOOL_REQUIRES_APPROVAL:true}
+    timeout-seconds: ${ATHENA_SANDBOX_TIMEOUT_SECONDS:60}
+    max-timeout-seconds: ${ATHENA_SANDBOX_MAX_TIMEOUT_SECONDS:180}
+    max-input-total-bytes: ${ATHENA_SANDBOX_MAX_INPUT_TOTAL_BYTES:31457280}
+    max-artifact-bytes: ${ATHENA_SANDBOX_MAX_ARTIFACT_BYTES:20971520}
+    max-artifacts-total-bytes: ${ATHENA_SANDBOX_MAX_ARTIFACTS_TOTAL_BYTES:52428800}
+    max-artifacts: ${ATHENA_SANDBOX_MAX_ARTIFACTS:10}
+  storage:
+    endpoint: ${ATHENA_STORAGE_ENDPOINT:${ATHENA_HOST:127.0.0.1}:9000}
+    access-key: ${ATHENA_STORAGE_ACCESS_KEY:athena_minio}
+    secret-key: ${ATHENA_STORAGE_SECRET_KEY:HTHG1kdUKzPhb4stReZBCowDqVUluDqDbpzLaa5LSUQ}
+    bucket: ${ATHENA_STORAGE_BUCKET:athena-storage-dev}
+    secure: ${ATHENA_STORAGE_SECURE:false}
+  embedding:
+    base-url: ${ATHENA_EMBEDDING_BASE_URL:http://${ATHENA_HOST:127.0.0.1}:11435/v1}
+    api-key: ${ATHENA_EMBEDDING_API_KEY:}
+    model: ${ATHENA_EMBEDDING_MODEL:bge-m3}
+    dimensions: ${ATHENA_EMBEDDING_DIMENSIONS:1024}
+    send-dimensions: ${ATHENA_EMBEDDING_SEND_DIMENSIONS:true}
+    timeout-seconds: ${ATHENA_EMBEDDING_TIMEOUT_SECONDS:30.0}
+    batch-size: ${ATHENA_EMBEDDING_BATCH_SIZE:32}
+  rerank:
+    base-url: ${ATHENA_RERANK_BASE_URL:http://${ATHENA_HOST:127.0.0.1}:11436/v1}
+    api-key: ${ATHENA_RERANK_API_KEY:}
+    model: ${ATHENA_RERANK_MODEL:qllama/bge-reranker-v2-m3}
+    candidate-limit: ${ATHENA_RERANK_CANDIDATE_LIMIT:32}
+    min-score: ${ATHENA_RERANK_MIN_SCORE:0.2}
+    timeout-seconds: ${ATHENA_RERANK_TIMEOUT_SECONDS:15.0}
+    max-retries: ${ATHENA_RERANK_MAX_RETRIES:1}
+  ocr:
+    base-url: ${ATHENA_OCR_BASE_URL:http://${ATHENA_HOST:127.0.0.1}:8095}
+    api-key: ${ATHENA_OCR_API_KEY:Yj-P7-XfGoa68ESbESbyvv1v-5syquKsyyNYHLiU8iM}
+    timeout-seconds: ${ATHENA_OCR_TIMEOUT_SECONDS:120.0}
+    max-pages-per-batch: ${ATHENA_OCR_MAX_PAGES_PER_BATCH:20}
+    min-text-chars: ${ATHENA_OCR_MIN_TEXT_CHARS:20}
   workers:
     run:
-      enabled: true
+      enabled: ${ATHENA_RUN_WORKER_ENABLED:true}
+      worker-concurrency: ${ATHENA_RUN_WORKER_CONCURRENCY:4}
+      lease-seconds: ${ATHENA_RUN_LEASE_SECONDS:30}
+      heartbeat-seconds: ${ATHENA_RUN_HEARTBEAT_SECONDS:5}
+      execution-seconds: ${ATHENA_RUN_EXECUTION_SECONDS:300}
+      cancel-poll-seconds: ${ATHENA_RUN_CANCEL_POLL_SECONDS:1.0}
+      queue-poll-seconds: ${ATHENA_RUN_QUEUE_POLL_SECONDS:1.0}
+      reclaim-seconds: ${ATHENA_RUN_RECLAIM_SECONDS:5.0}
+      tool-timeout-seconds: ${ATHENA_RUN_TOOL_TIMEOUT_SECONDS:30.0}
+      tool-concurrency: ${ATHENA_RUN_TOOL_CONCURRENCY:4}
     knowledge:
-      enabled: true
-      semantic-min-score: 0.35
-      owner-concurrency: 2
-      worker-concurrency: 2
-  rerank:
-    model: BAAI/bge-reranker-v2-m3
-    candidate-limit: 32
-    min-score: 0.2
-    timeout-seconds: 15.0
-    max-retries: 1
-  ocr:
-    timeout-seconds: 120.0
-    max-pages-per-batch: 20
-    min-text-chars: 20
+      enabled: ${ATHENA_KNOWLEDGE_WORKER_ENABLED:true}
+      semantic-min-score: ${ATHENA_KNOWLEDGE_SEMANTIC_MIN_SCORE:0.35}
+      ocr-cache-root: ${ATHENA_KNOWLEDGE_OCR_CACHE_ROOT:}
+      owner-concurrency: ${ATHENA_KNOWLEDGE_OWNER_CONCURRENCY:2}
+      worker-concurrency: ${ATHENA_KNOWLEDGE_WORKER_CONCURRENCY:2}
   guardrails:
-    enabled: true
+    enabled: ${ATHENA_GUARDRAILS_ENABLED:true}
+  http-client:
+    max-requests: ${ATHENA_HTTP_CLIENT_MAX_REQUESTS:128}
+    max-requests-per-host: ${ATHENA_HTTP_CLIENT_MAX_REQUESTS_PER_HOST:64}
+    max-idle-connections: ${ATHENA_HTTP_CLIENT_MAX_IDLE_CONNECTIONS:64}
+    keep-alive-duration-minutes: ${ATHENA_HTTP_CLIENT_KEEP_ALIVE_DURATION_MINUTES:5}
+    connect-timeout-seconds: ${ATHENA_HTTP_CLIENT_CONNECT_TIMEOUT_SECONDS:15}
+    write-timeout-seconds: ${ATHENA_HTTP_CLIENT_WRITE_TIMEOUT_SECONDS:30}
+    read-timeout-seconds: ${ATHENA_HTTP_CLIENT_READ_TIMEOUT_SECONDS:60}
+    retry-on-connection-failure: ${ATHENA_HTTP_CLIENT_RETRY_ON_CONNECTION_FAILURE:true}
+  security:
+    identity-spoofing-policy: ${ATHENA_SECURITY_IDENTITY_SPOOFING_POLICY:override}
+    identity-bound-params:
+      operator_no: employee_no
+      auditor_no: employee_no
+      applicant_no: employee_no
+      requester_no: employee_no
 
 logging:
   level:
+    com.athena: ${ATHENA_LOG_LEVEL:INFO}
     # 后台 Worker 高频轮询 Mapper 固定为 INFO，避免开启 DEBUG 时每秒刷屏 SQL 日志
     com.athena.run.mapper: INFO
     com.athena.knowledge.mapper: INFO

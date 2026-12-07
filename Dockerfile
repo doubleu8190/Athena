@@ -41,7 +41,7 @@ RUN groupadd -r athena && useradd -r -g athena -d /app -s /sbin/nologin athena
 
 # 拷贝编译产物 Fat JAR 与容器入口脚本，预建运行时可写目录并授权给非 root 用户 athena
 COPY --from=builder /build/app.jar /app/app.jar
-COPY docker/entrypoint.sh /app/entrypoint.sh
+COPY entrypoint.sh /app/entrypoint.sh
 RUN mkdir -p /app/var /app/var/skill-executions && chmod +x /app/entrypoint.sh && chown -R athena:athena /app
 
 # 暴露 Spring Boot HTTP 服务端口

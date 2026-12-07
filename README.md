@@ -17,11 +17,10 @@ Athena 是一个企业级 Agent 对话、工作流、工具治理与知识库平
 
 ## 本地开发
 
-### 1. 启动基础设施依赖 (PostgreSQL + Redis + MinIO)
+### 1. 启动基础设施依赖 (PostgreSQL + Redis + MinIO + 沙盒网关)
 
 ```bash
-python3 scripts/bootstrap-test-secrets.py
-docker compose -f compose.test.yml up -d
+cd ../Athena_Infra && ./scripts/infra.sh up
 ```
 
 ### 2. 后端编译与运行
@@ -32,7 +31,7 @@ mvn test
 mvn spring-boot:run
 ```
 
-后端默认监听 `http://127.0.0.1:8000`，存活探针为 `GET /health`。环境变量兼容 `ATHENA_*`（由 `AthenaEnvironmentPostProcessor` 自动映射为 Spring Boot 属性与 JDBC 连接串）。
+后端默认监听 `http://127.0.0.1:8000`，存活探针为 `GET /health`。所有环境变量均在 `application.yml` 中通过 `${ATHENA_*:默认值}` 占位符声明并支持覆盖。
 
 ### 3. 前端本地开发
 
@@ -42,38 +41,31 @@ npm ci
 npm run dev
 ```
 
-## Docker Compose 全栈启动
+## Docker Compose 启动
 
-### 一键测试环境
+### 本地容器化开发与联调
+
+先启动统一基础设施 `../Athena_Infra`，再在本仓库直接基于 `application.yml` 默认测试配置构建启动（如需覆盖配置，可通过环境变量或独立 Spring Profile 传入）：
 
 ```bash
-cp docker/test.env.example docker/test.env
-# 在 docker/test.env 中配置 ATHENA_EMBEDDING_BASE_URL
-python3 scripts/bootstrap-test-secrets.py
-scripts/test-docker.sh up
+cd ../Athena_Infra && ./scripts/infra.sh up
+cd ../Athena_Java
+docker compose up -d --build
 ```
 
 ### 生产环境部署
 
-```bash
-cp .env.example .env.prod
-# 填写生产数据库、Redis、MinIO、Embedding、ATHENA_MCP_SECRET_KEY 与 ATHENA_SANDBOX_AUTH_TOKEN
-docker compose --profile sandbox-image build sandbox-runtime
-docker compose --env-file .env.prod up -d
-```
-
-若线上将沙盒部署在独立宿主机/节点（推荐），可在沙盒节点运行 [compose.sandbox.yml](compose.sandbox.yml)：
+生产环境请勿使用 `application.yml` 中的本地测试环境默认凭据，需通过容器平台环境变量或外部挂载的 Spring Profile（如 `application-prod.yml`）覆盖数据库、Redis、MinIO、Sandbox、OCR 及 `ATHENA_MCP_SECRET_KEY` 等配置后启动：
 
 ```bash
-docker compose -f compose.sandbox.yml --profile sandbox-image build sandbox-runtime
-ATHENA_SANDBOX_AUTH_TOKEN=<shared-token> ATHENA_SANDBOX_BIND_ADDR=<private-ip> docker compose -f compose.sandbox.yml up -d --build
+docker compose up -d --build
 ```
 
-业务端将 `ATHENA_SANDBOX_ENDPOINT` 指向独立沙盒节点地址（如 `http://<private-ip>:8090`）即可。
+若线上将沙盒部署在独立宿主机/节点，业务端将 `ATHENA_SANDBOX_ENDPOINT` 指向独立沙盒节点地址（如 `http://<private-ip>:8090`）即可。
 
-## 隔离沙盒执行架构 (`sandbox/`)
+## 隔离沙盒执行架构
 
-- **架构拓扑**：`backend` 通过 `ATHENA_SANDBOX_ENDPOINT`（测试混部时走内部网络 `sandbox-control-net`，线上分部署时直连独立沙盒节点）调用 Go 编写的无业务密钥网关 `sandbox-gateway`；网关直连宿主机 `/var/run/docker.sock`，为每次脚本执行拉起一次性断网短命容器 (`athena-sandbox-runtime:latest`)。
+- **架构拓扑**：`sandbox-gateway` 与 `sandbox-runtime` 由 `../Athena_Infra` 统一托管（线上分部署时直连独立沙盒节点）。`backend` 通过 `ATHENA_SANDBOX_ENDPOINT`（默认 `http://host.docker.internal:8090`）调用 Go 编写的无业务密钥网关 `sandbox-gateway`；网关直连宿主机 `/var/run/docker.sock`，为每次脚本执行拉起一次性断网短命容器 (`athena-sandbox-runtime:latest`)。
 - **沙盒安全性**：执行容器强制 `--network=none`、`--read-only`、`--cap-drop=ALL`、`no-new-privileges`、非 root (`1000:1000`)、内存/CPU/PID/文件大小硬限额，并将 `/workspace` 挂载于限额 `tmpfs`（默认 256 MiB）避免耗尽宿主机磁盘；Linux 宿主机安装 gVisor 后可设置 `ATHENA_SANDBOX_OCI_RUNTIME=runsc` 启用用户态内核强隔离。
 - **运行时与能力**：预装 Python 3.12 数据分析与文档栈（`numpy`/`pandas`/`scipy`/`matplotlib`/`seaborn`/`openpyxl`/`pypdf`/`python-docx` 等）、Bash 与 Node.js，同时支持 Skill 多语言脚本 (`skill_execute`) 与 Agent 即时代码执行 (`sandbox_execute`)，输入文件挂载至 `/workspace/inputs/`，写入 `/workspace/outputs/` 的产物自动持久化至会话文件。
 - **核心配置 (`ATHENA_SANDBOX_*`)**：`ATHENA_SANDBOX_MODE=remote`（生产护栏强制；本地 `mode=local` 时自动关闭 `sandbox_execute` 防止在宿主机 JVM 进程内运行模型即时脚本）、`ATHENA_SANDBOX_ENDPOINT`、`ATHENA_SANDBOX_AUTH_TOKEN`、`ATHENA_SANDBOX_TOOL_ENABLED`、`ATHENA_SANDBOX_TOOL_REQUIRES_APPROVAL`、`ATHENA_SANDBOX_TIMEOUT_SECONDS`、`ATHENA_SANDBOX_MAX_TIMEOUT_SECONDS`。

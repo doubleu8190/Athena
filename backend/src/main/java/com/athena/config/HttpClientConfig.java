@@ -58,23 +58,29 @@ public class HttpClientConfig {
      * 复用同一个连接池与调度线程池，避免重复创建线程与句柄泄漏。
      */
     @Bean
-    public OkHttpClient athenaOkHttpClient() {
+    public OkHttpClient athenaOkHttpClient(AthenaProperties properties) {
+        AthenaProperties.HttpClientProperties httpProps =
+                properties != null ? properties.getHttpClient() : new AthenaProperties.HttpClientProperties();
         Dispatcher dispatcher = new Dispatcher();
         // 放开每主机默认 5 并发限制，避免多路 LLM / Subagent 流式请求互相排队阻塞
-        dispatcher.setMaxRequests(128);
-        dispatcher.setMaxRequestsPerHost(64);
+        dispatcher.setMaxRequests(httpProps.getMaxRequests());
+        dispatcher.setMaxRequestsPerHost(httpProps.getMaxRequestsPerHost());
 
         this.sharedClient =
                 new OkHttpClient.Builder()
                         .dispatcher(dispatcher)
-                        .connectionPool(new ConnectionPool(64, 5, TimeUnit.MINUTES))
+                        .connectionPool(
+                                new ConnectionPool(
+                                        httpProps.getMaxIdleConnections(),
+                                        httpProps.getKeepAliveDurationMinutes(),
+                                        TimeUnit.MINUTES))
                         // 安全基线：禁止自动跟随 3xx 重定向与 HTTPS->HTTP 降级，防止凭据泄露或 SSRF 绕过
                         .followRedirects(false)
                         .followSslRedirects(false)
-                        .connectTimeout(Duration.ofSeconds(15))
-                        .writeTimeout(Duration.ofSeconds(30))
-                        .readTimeout(Duration.ofSeconds(60))
-                        .retryOnConnectionFailure(true)
+                        .connectTimeout(Duration.ofSeconds(httpProps.getConnectTimeoutSeconds()))
+                        .writeTimeout(Duration.ofSeconds(httpProps.getWriteTimeoutSeconds()))
+                        .readTimeout(Duration.ofSeconds(httpProps.getReadTimeoutSeconds()))
+                        .retryOnConnectionFailure(httpProps.isRetryOnConnectionFailure())
                         .build();
         return this.sharedClient;
     }

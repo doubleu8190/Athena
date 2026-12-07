@@ -21,11 +21,42 @@ class HttpClientConfigTest {
     @Test
     void athenaOkHttpClient_buildsConfiguredClientAndDestroysCleanly() {
         HttpClientConfig config = new HttpClientConfig();
-        OkHttpClient client = config.athenaOkHttpClient();
+        OkHttpClient client = config.athenaOkHttpClient(new AthenaProperties());
         assertThat(client.followRedirects()).isFalse();
         assertThat(client.followSslRedirects()).isFalse();
         assertThat(client.dispatcher().getMaxRequests()).isEqualTo(128);
         assertThat(client.dispatcher().getMaxRequestsPerHost()).isEqualTo(64);
+        assertThat(client.connectTimeoutMillis()).isEqualTo(15_000);
+        assertThat(client.writeTimeoutMillis()).isEqualTo(30_000);
+        assertThat(client.readTimeoutMillis()).isEqualTo(60_000);
+        assertThat(client.retryOnConnectionFailure()).isTrue();
+        config.destroy();
+    }
+
+    @Test
+    void athenaOkHttpClient_appliesCustomHttpClientPropertiesWhileKeepingRedirectBaseline() {
+        AthenaProperties props = new AthenaProperties();
+        AthenaProperties.HttpClientProperties httpProps = new AthenaProperties.HttpClientProperties();
+        httpProps.setMaxRequests(256);
+        httpProps.setMaxRequestsPerHost(96);
+        httpProps.setMaxIdleConnections(32);
+        httpProps.setKeepAliveDurationMinutes(3);
+        httpProps.setConnectTimeoutSeconds(8);
+        httpProps.setWriteTimeoutSeconds(12);
+        httpProps.setReadTimeoutSeconds(24);
+        httpProps.setRetryOnConnectionFailure(false);
+        props.setHttpClient(httpProps);
+
+        HttpClientConfig config = new HttpClientConfig();
+        OkHttpClient client = config.athenaOkHttpClient(props);
+        assertThat(client.dispatcher().getMaxRequests()).isEqualTo(256);
+        assertThat(client.dispatcher().getMaxRequestsPerHost()).isEqualTo(96);
+        assertThat(client.connectTimeoutMillis()).isEqualTo(8_000);
+        assertThat(client.writeTimeoutMillis()).isEqualTo(12_000);
+        assertThat(client.readTimeoutMillis()).isEqualTo(24_000);
+        assertThat(client.retryOnConnectionFailure()).isFalse();
+        assertThat(client.followRedirects()).isFalse();
+        assertThat(client.followSslRedirects()).isFalse();
         config.destroy();
     }
 

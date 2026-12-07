@@ -1,11 +1,11 @@
 # ==============================================================================
 # Athena (Java) 生产环境容器编排配置 (Docker Compose)
 # ------------------------------------------------------------------------------
-# 业务范围：编排 Athena 一体化后端容器（Web API + Flyway + RunWorker + KnowledgeWorker）。
-# 外部依赖（PostgreSQL + pgvector、Redis、MinIO、远程 Embedding）由外部基础设施提供。
+# 业务范围：编排 Athena (Java) 一体化后端容器（Web API + Flyway + RunWorker + KnowledgeWorker）。
+# 外部依赖（PostgreSQL + pgvector、Redis、MinIO、沙盒网关、远程 Embedding）由 Athena_Infra 统一托管。
 # ==============================================================================
 
-name: athena
+name: athena-java
 
 services:
   # ============================================================================
@@ -14,9 +14,9 @@ services:
   backend:
     build:
       context: .
-      dockerfile: docker/Dockerfile.backend
-    image: athena-backend:latest
-    container_name: athena-backend
+      dockerfile: Dockerfile
+    image: athena-java-backend:latest
+    container_name: athena-java-backend
     command: ["api"]
     expose:
       - "8000"
@@ -27,96 +27,14 @@ services:
       # Linux Docker 宿主机网络穿透，支持通过 host.docker.internal 访问宿主机服务
       - "host.docker.internal:host-gateway"
     environment:
-      # 核心数据库连接：支持 postgresql://，由 AthenaEnvironmentPostProcessor 自动转为 JDBC
-      ATHENA_DATABASE_URL: ${ATHENA_DATABASE_URL:-postgresql://postgres:postgres@host.docker.internal:5432/athena}
-      ATHENA_DATABASE_POOL_SIZE: ${ATHENA_DATABASE_POOL_SIZE:-5}
-
-      # Redis 事件传输、Pub/Sub 与分布式限流
-      ATHENA_REDIS_URL: ${ATHENA_REDIS_URL:-redis://host.docker.internal:6379/0}
-
-      # MCP 协议凭据加密主密钥（32 字节 Base64 编码字符串）
-      ATHENA_MCP_SECRET_KEY: ${ATHENA_MCP_SECRET_KEY:-}
-      ATHENA_MCP_SECRET_KEY_VERSION: ${ATHENA_MCP_SECRET_KEY_VERSION:-1}
-      ATHENA_MCP_STDIO_BASE_ENV_NAMES: ${ATHENA_MCP_STDIO_BASE_ENV_NAMES:-}
-
-      # 运行环境标识与安全护栏
-      ATHENA_ENV: ${ATHENA_ENV:-development}
-      ATHENA_COOKIE_SECURE: ${ATHENA_COOKIE_SECURE:-false}
-      ATHENA_PUBLIC_ORIGIN: ${ATHENA_PUBLIC_ORIGIN:-http://localhost}
-      ATHENA_AUTH_MOCK_ENABLED: ${ATHENA_AUTH_MOCK_ENABLED:-false}
-
-      # 飞书原生 SSO 与通讯录同步
-      ATHENA_FEISHU_ENABLED: ${ATHENA_FEISHU_ENABLED:-false}
-      ATHENA_FEISHU_APP_ID: ${ATHENA_FEISHU_APP_ID:-}
-      ATHENA_FEISHU_APP_SECRET: ${ATHENA_FEISHU_APP_SECRET:-}
-      ATHENA_FEISHU_REDIRECT_URI: ${ATHENA_FEISHU_REDIRECT_URI:-}
-      ATHENA_FEISHU_BASE_URL: ${ATHENA_FEISHU_BASE_URL:-https://open.feishu.cn}
-
-      # 技能脚本运行时解释器与可写目录
-      ATHENA_SKILL_PYTHON_EXECUTABLE: ${ATHENA_SKILL_PYTHON_EXECUTABLE:-python3}
-      ATHENA_SKILL_TEMP_ROOT: ${ATHENA_SKILL_TEMP_ROOT:-/app/var/skill-executions}
-
-      # 隔离沙盒执行网关（Docker 断网短命容器沙盒）
-      ATHENA_SANDBOX_MODE: ${ATHENA_SANDBOX_MODE:-remote}
-      ATHENA_SANDBOX_ENDPOINT: ${ATHENA_SANDBOX_ENDPOINT:-http://sandbox-gateway:8090}
-      ATHENA_SANDBOX_AUTH_TOKEN: ${ATHENA_SANDBOX_AUTH_TOKEN:-}
-      ATHENA_SANDBOX_TOOL_ENABLED: ${ATHENA_SANDBOX_TOOL_ENABLED:-true}
-      ATHENA_SANDBOX_TOOL_REQUIRES_APPROVAL: ${ATHENA_SANDBOX_TOOL_REQUIRES_APPROVAL:-true}
-      ATHENA_SANDBOX_TIMEOUT_SECONDS: ${ATHENA_SANDBOX_TIMEOUT_SECONDS:-60}
-      ATHENA_SANDBOX_MAX_TIMEOUT_SECONDS: ${ATHENA_SANDBOX_MAX_TIMEOUT_SECONDS:-180}
-      ATHENA_SANDBOX_MAX_ARTIFACTS_TOTAL_BYTES: ${ATHENA_SANDBOX_MAX_ARTIFACTS_TOTAL_BYTES:-52428800}
-
-      # 统一单私有桶对象存储（MinIO / S3）
-      ATHENA_STORAGE_ENDPOINT: ${ATHENA_STORAGE_ENDPOINT:-}
-      ATHENA_STORAGE_ACCESS_KEY: ${ATHENA_STORAGE_ACCESS_KEY:-}
-      ATHENA_STORAGE_SECRET_KEY: ${ATHENA_STORAGE_SECRET_KEY:-}
-      ATHENA_STORAGE_BUCKET: ${ATHENA_STORAGE_BUCKET:-}
-      ATHENA_STORAGE_SECURE: ${ATHENA_STORAGE_SECURE:-false}
-
-      # 知识库检索与远程 OpenAI 兼容 Embedding 服务
-      ATHENA_KNOWLEDGE_SEMANTIC_MIN_SCORE: ${ATHENA_KNOWLEDGE_SEMANTIC_MIN_SCORE:-0.35}
-      ATHENA_EMBEDDING_BASE_URL: ${ATHENA_EMBEDDING_BASE_URL:-}
-      ATHENA_EMBEDDING_API_KEY: ${ATHENA_EMBEDDING_API_KEY:-}
-      ATHENA_EMBEDDING_MODEL: ${ATHENA_EMBEDDING_MODEL:-BAAI/bge-m3}
-      ATHENA_EMBEDDING_DIMENSIONS: ${ATHENA_EMBEDDING_DIMENSIONS:-1024}
-      ATHENA_EMBEDDING_SEND_DIMENSIONS: ${ATHENA_EMBEDDING_SEND_DIMENSIONS:-true}
-      ATHENA_EMBEDDING_TIMEOUT_SECONDS: ${ATHENA_EMBEDDING_TIMEOUT_SECONDS:-30.0}
-      ATHENA_EMBEDDING_BATCH_SIZE: ${ATHENA_EMBEDDING_BATCH_SIZE:-32}
-      ATHENA_RERANK_BASE_URL: ${ATHENA_RERANK_BASE_URL:-}
-      ATHENA_RERANK_API_KEY: ${ATHENA_RERANK_API_KEY:-}
-      ATHENA_RERANK_MODEL: ${ATHENA_RERANK_MODEL:-BAAI/bge-reranker-v2-m3}
-      ATHENA_RERANK_CANDIDATE_LIMIT: ${ATHENA_RERANK_CANDIDATE_LIMIT:-32}
-      ATHENA_RERANK_MIN_SCORE: ${ATHENA_RERANK_MIN_SCORE:-0.2}
-      ATHENA_RERANK_TIMEOUT_SECONDS: ${ATHENA_RERANK_TIMEOUT_SECONDS:-15.0}
-      ATHENA_RERANK_MAX_RETRIES: ${ATHENA_RERANK_MAX_RETRIES:-1}
-      ATHENA_KNOWLEDGE_WORKER_CONCURRENCY: ${ATHENA_KNOWLEDGE_WORKER_CONCURRENCY:-2}
-      ATHENA_KNOWLEDGE_OWNER_CONCURRENCY: ${ATHENA_KNOWLEDGE_OWNER_CONCURRENCY:-2}
-      ATHENA_OCR_BASE_URL: ${ATHENA_OCR_BASE_URL:-}
-      ATHENA_OCR_API_KEY: ${ATHENA_OCR_API_KEY:-}
-      ATHENA_OCR_TIMEOUT_SECONDS: ${ATHENA_OCR_TIMEOUT_SECONDS:-120}
-      ATHENA_OCR_MAX_PAGES_PER_BATCH: ${ATHENA_OCR_MAX_PAGES_PER_BATCH:-20}
-      ATHENA_OCR_MIN_TEXT_CHARS: ${ATHENA_OCR_MIN_TEXT_CHARS:-20}
-
-      # Run Worker 并发与执行租约参数
-      ATHENA_RUN_WORKER_CONCURRENCY: ${ATHENA_RUN_WORKER_CONCURRENCY:-4}
-      ATHENA_RUN_LEASE_SECONDS: ${ATHENA_RUN_LEASE_SECONDS:-30}
-      ATHENA_RUN_HEARTBEAT_SECONDS: ${ATHENA_RUN_HEARTBEAT_SECONDS:-5}
-      ATHENA_RUN_EXECUTION_SECONDS: ${ATHENA_RUN_EXECUTION_SECONDS:-300}
-      ATHENA_RUN_CANCEL_POLL_SECONDS: ${ATHENA_RUN_CANCEL_POLL_SECONDS:-1}
-      ATHENA_RUN_QUEUE_POLL_SECONDS: ${ATHENA_RUN_QUEUE_POLL_SECONDS:-1}
-      ATHENA_RUN_RECLAIM_SECONDS: ${ATHENA_RUN_RECLAIM_SECONDS:-5}
-      ATHENA_RUN_TOOL_TIMEOUT_SECONDS: ${ATHENA_RUN_TOOL_TIMEOUT_SECONDS:-30.0}
-      ATHENA_RUN_TOOL_CONCURRENCY: ${ATHENA_RUN_TOOL_CONCURRENCY:-4}
-
+      # 容器内访问宿主机依赖（PostgreSQL/Redis/MinIO/Sandbox/llama.cpp/OCR）的默认主机名
+      ATHENA_HOST: ${ATHENA_HOST:-host.docker.internal}
       # 应用日志级别与可选 JVM 参数
       ATHENA_LOG_LEVEL: ${ATHENA_LOG_LEVEL:-INFO}
       JAVA_OPTS: ${JAVA_OPTS:-}
     volumes:
       # 挂载工作运行时临时目录以持久化临时脚本输出
       - athena-var:/app/var
-    depends_on:
-      sandbox-gateway:
-        condition: service_healthy
     healthcheck:
       # 检查存活端点 /health，确保 JVM 与 Spring 上下文就绪后前端再接入流量
       test: ["CMD", "curl", "-f", "http://127.0.0.1:8000/health"]
@@ -127,63 +45,10 @@ services:
     restart: unless-stopped
     networks:
       - athena-network
-      - sandbox-control-net
-
-  # ============================================================================
-  # 3. 沙盒编排网关 (Go，无业务密钥，直连 Docker Socket 为每次脚本执行拉起断网短命容器)
-  # ============================================================================
-  sandbox-gateway:
-    build:
-      context: ./sandbox/gateway
-    image: athena-sandbox-gateway:latest
-    container_name: athena-sandbox-gateway
-    read_only: true
-    cap_drop:
-      - ALL
-    security_opt:
-      - no-new-privileges:true
-    environment:
-      LISTEN_ADDR: ":8090"
-      DOCKER_HOST: ${ATHENA_SANDBOX_DOCKER_HOST:-unix:///var/run/docker.sock}
-      SANDBOX_AUTH_TOKEN: ${ATHENA_SANDBOX_AUTH_TOKEN:-}
-      SANDBOX_RUNTIME_IMAGE: ${ATHENA_SANDBOX_IMAGE:-athena-sandbox-runtime:latest}
-      SANDBOX_OCI_RUNTIME: ${ATHENA_SANDBOX_OCI_RUNTIME:-}
-      SANDBOX_MEMORY_MB: ${ATHENA_SANDBOX_MEMORY_MB:-768}
-      SANDBOX_WORKSPACE_MB: ${ATHENA_SANDBOX_WORKSPACE_MB:-256}
-      SANDBOX_CPUS: ${ATHENA_SANDBOX_CPUS:-1.0}
-      SANDBOX_PIDS_LIMIT: ${ATHENA_SANDBOX_PIDS_LIMIT:-64}
-      SANDBOX_DEFAULT_TIMEOUT_SECONDS: ${ATHENA_SANDBOX_TIMEOUT_SECONDS:-60}
-      SANDBOX_MAX_TIMEOUT_SECONDS: ${ATHENA_SANDBOX_MAX_TIMEOUT_SECONDS:-180}
-      SANDBOX_MAX_ARTIFACTS_TOTAL_BYTES: ${ATHENA_SANDBOX_MAX_ARTIFACTS_TOTAL_BYTES:-52428800}
-      SANDBOX_MAX_CONCURRENCY: ${ATHENA_SANDBOX_MAX_CONCURRENCY:-4}
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
-    healthcheck:
-      test: ["CMD", "/usr/local/bin/sandbox-gateway", "-healthcheck"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-      start_period: 5s
-    networks:
-      - sandbox-control-net
-    restart: unless-stopped
-
-  # ============================================================================
-  # 4. 沙盒运行时基础镜像（仅用于构建 athena-sandbox-runtime:latest，不常驻运行）
-  # ============================================================================
-  sandbox-runtime:
-    build:
-      context: ./sandbox/runtime
-    image: athena-sandbox-runtime:latest
-    profiles:
-      - sandbox-image
 
 networks:
   athena-network:
     driver: bridge
-  sandbox-control-net:
-    driver: bridge
-    internal: true
 
 volumes:
   athena-var:

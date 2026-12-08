@@ -1,6 +1,7 @@
 import type { KnowledgeLocator } from "./model";
 
 const CHANNEL_LABELS: Record<string, string> = {
+  hybrid: "混合检索",
   keyword: "关键词",
   semantic: "语义",
   rerank: "重排",
@@ -11,6 +12,7 @@ const DEGRADED_REASON_LABELS: Record<string, string> = {
   keyword_search_unavailable: "关键词检索暂不可用",
   semantic_search_unavailable: "语义检索暂不可用",
   semantic_profile_incompatible: "语义模型 Profile 不兼容",
+  embedding_profile_mismatch: "向量模型维度不匹配",
   semantic_unavailable: "语义检索暂不可用",
   rerank_unavailable: "重排暂不可用",
 };

@@ -73,6 +73,7 @@ describe("知识库输入边界", () => {
   });
 
   it("格式化知识库检索通道与重排降级原因标签", () => {
+    expect(formatChannels(["hybrid"])).toBe("混合检索");
     expect(formatChannels(["keyword", "semantic", "rerank"])).toBe(
       "关键词 + 语义 + 重排",
     );

@@ -330,6 +330,7 @@ def create_app(
     run_reasoning_service = RunReasoningService(
         run_repository, reasoning_repository, session_repository, run_event_publisher
     )
+    projection_helper = ToolCallProjectionHelper(identity_binder=identity_binder)
     run_service = RunService(
         run_repository,
         RunRequestRepository(sessions),
@@ -342,6 +343,7 @@ def create_app(
         profile_repository=llm_profile_repository,
         default_profile_repository=llm_default_repository,
         system_prompt_service=system_prompt_service,
+        projection_helper=projection_helper,
     )
     subagent_projection_service = SubagentProjectionService(
         run_repository,
@@ -372,7 +374,6 @@ def create_app(
         run_event_publisher,
         subagent_projection_service,
     )
-    projection_helper = ToolCallProjectionHelper(identity_binder=identity_binder)
     run_executor = RunExecutor(
         run_repository,
         session_repository,

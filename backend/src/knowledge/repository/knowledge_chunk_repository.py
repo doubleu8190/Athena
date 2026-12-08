@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import delete, func, insert, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from knowledge.entity.knowledge_chunk_entity import KnowledgeChunkEntity
@@ -18,9 +18,36 @@ class KnowledgeChunkRepository:
     async def insert_batch(self, chunks: Sequence[KnowledgeChunkEntity]) -> None:
         if not chunks:
             return
+        # 单事务批量写入切片，使用 simple 分词器填充非空 search_document 以匹配 search_keyword
+        rows = [
+            {
+                "id": chunk.id,
+                "document_id": chunk.document_id,
+                "version_id": chunk.version_id,
+                "ordinal": chunk.ordinal,
+                "content": chunk.content,
+                "token_count": chunk.token_count,
+                "locator": chunk.locator if chunk.locator is not None else {},
+                "search_document": (
+                    chunk.search_document
+                    if chunk.search_document is not None
+                    else func.to_tsvector("simple", chunk.tokens_text or chunk.content or "")
+                ),
+                "embedding": chunk.embedding,
+            }
+            for chunk in chunks
+        ]
+        version_ids = list({chunk.version_id for chunk in chunks if chunk.version_id})
         async with self._sessions() as session:
             async with session.begin():
-                session.add_all(list(chunks))
+                # 失败版本重试时先清理已有切片，保证 (version_id, ordinal) 幂等写入
+                if version_ids:
+                    await session.execute(
+                        delete(KnowledgeChunkEntity).where(
+                            KnowledgeChunkEntity.version_id.in_(version_ids)
+                        )
+                    )
+                await session.execute(insert(KnowledgeChunkEntity).values(rows))
 
     async def search_keyword(
         self, base_ids: Sequence[str], tokens: Sequence[str], limit: int = 40

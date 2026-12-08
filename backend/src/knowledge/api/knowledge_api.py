@@ -17,7 +17,6 @@ from knowledge.model.knowledge_models import (
     KnowledgeDocumentPatchRequest,
     KnowledgeDocumentResponse,
     KnowledgeImportResponse,
-    KnowledgeVersionListResponse,
     KnowledgeVersionResponse,
     SearchHitResponse,
     SearchKnowledgeRequest,
@@ -138,14 +137,15 @@ def build_knowledge_router(
 
     @router.get(
         "/{base_id}/documents/{document_id}/versions",
-        response_model=KnowledgeVersionListResponse,
+        response_model=list[KnowledgeVersionResponse],
     )
     async def list_versions(
         request: Request, base_id: str, document_id: str
-    ) -> KnowledgeVersionListResponse:
-        return await document_service.list_versions(
+    ) -> list[KnowledgeVersionResponse]:
+        result = await document_service.list_versions(
             require_auth(request).user.id, base_id, document_id
         )
+        return result.items
 
     @router.post(
         "/{base_id}/documents/{document_id}/versions/text",

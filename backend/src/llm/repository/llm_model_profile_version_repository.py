@@ -19,6 +19,12 @@ class LlmModelProfileVersionRepository:
             async with session.begin():
                 session.add(entity)
 
+    async def update_entity(self, entity: LlmModelProfileVersionEntity) -> None:
+        """原地合并更新模型配置版本，避免单主键 llm_model_profile_versions_pkey 冲突。"""
+        async with self._sessions() as session:
+            async with session.begin():
+                await session.merge(entity)
+
     async def select_by_id(self, version_id: str) -> LlmModelProfileVersionEntity | None:
         async with self._sessions() as session:
             return await session.get(LlmModelProfileVersionEntity, version_id)

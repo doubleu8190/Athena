@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import json
 import platform
 import re
@@ -81,8 +82,6 @@ class SkillService:
         skill = SkillEntity(
             id=skill_id,
             slug=slug,
-            name=req.name.strip(),
-            description=req.description.strip(),
             visibility_scope=scope.value,
             owner_id=ctx.user.id,
             owner_department_id=req.owner_department_id,
@@ -98,7 +97,13 @@ class SkillService:
             skill_id=skill_id,
             version_label=req.resolved_label(),
             guide_markdown=guide,
-            manifest={"files": [{"path": "SKILL.md", "text": True}], "scripts": []},
+            # 与 Athena_Java 对齐：name/description 存放在 SkillVersionEntity.manifest JSONB 中
+            manifest={
+                "name": req.name.strip(),
+                "description": req.description.strip(),
+                "files": [{"path": "SKILL.md", "text": True}],
+                "scripts": [],
+            },
             package_sha256=guide_sha,
             dependency_requirements={},
             dependency_check={},
@@ -205,6 +210,8 @@ class SkillService:
             await self._storage.put_bytes(package_key, zip_bytes, "application/zip")
 
         manifest = {
+            "name": resolved_name,
+            "description": resolved_desc,
             "files": [
                 {"path": p, "size": len(b), "text": p.endswith(".md")}
                 for p, b in sorted(entries.items())
@@ -214,8 +221,6 @@ class SkillService:
         skill = SkillEntity(
             id=skill_id,
             slug=resolved_slug,
-            name=resolved_name,
-            description=resolved_desc,
             visibility_scope=scope.value,
             owner_id=ctx.user.id,
             owner_department_id=owner_department_id,
@@ -271,8 +276,9 @@ class SkillService:
     async def list_readable_skills(self, user_id: str) -> SkillListResponse:
         rows = await self._skill_repository.list_active(enabled_only=True)
         visible = [r for r in rows if await self._access_policy.can_read(user_id, self._target(r))]
+        items = [self._to_response(r, await self._get_active_or_latest_version(r)) for r in visible]
         return SkillListResponse(
-            items=[self._to_response(r) for r in visible],
+            items=items,
             total=len(visible),
             page=1,
             page_size=max(len(visible), 20),
@@ -286,8 +292,9 @@ class SkillService:
             for r in rows
             if r.visibility_scope == VisibilityScope.PERSONAL.value and r.owner_id == user_id
         ]
+        items = [self._to_response(r, await self._get_active_or_latest_version(r)) for r in owned]
         return SkillListResponse(
-            items=[self._to_response(r) for r in owned],
+            items=items,
             total=len(owned),
             page=1,
             page_size=max(len(owned), 20),
@@ -303,8 +310,9 @@ class SkillService:
         ]
         start = max(page - 1, 0) * page_size
         paged = visible[start : start + page_size]
+        items = [self._to_response(r, await self._get_active_or_latest_version(r)) for r in paged]
         return SkillListResponse(
-            items=[self._to_response(r) for r in paged],
+            items=items,
             total=len(visible),
             page=page,
             page_size=page_size,
@@ -335,10 +343,12 @@ class SkillService:
             await self._access_policy.require_manage_scope(ctx.user.id, scope, dept_id)
             entity.visibility_scope = scope.value
             entity.owner_department_id = dept_id
-        if "name" in fields and req.name is not None:
-            entity.name = req.name.strip()
-        if "description" in fields and req.description is not None:
-            entity.description = req.description.strip()
+        updated_name = req.name.strip() if "name" in fields and req.name is not None else None
+        updated_desc = (
+            req.description.strip()
+            if "description" in fields and req.description is not None
+            else None
+        )
         if "enabled" in fields and req.enabled is not None:
             entity.enabled = req.enabled
         approval_flag = (
@@ -363,6 +373,10 @@ class SkillService:
             if ver is None or ver.skill_id != entity.id:
                 raise DomainException(404, "skill_version_not_found")
             entity.active_version_id = ver.id
+        if updated_name is not None or updated_desc is not None:
+            await self._update_active_version_metadata(
+                entity, name=updated_name, description=updated_desc
+            )
         entity.updated_at = TimeConfig.utc_now()
         await self._skill_repository.update_entity(entity)
         return await self.get_admin_skill(ctx, skill_id)
@@ -384,7 +398,11 @@ class SkillService:
         pkg = SkillPackageService.inspect_package(zip_bytes)
         entries = pkg.entries
         raw_md = pkg.guide_markdown
-        MarkdownSkillParser.parse(raw_md)
+        meta, _ = MarkdownSkillParser.parse(raw_md)
+        current_ver = await self._get_active_or_latest_version(entity)
+        fallback_name, fallback_desc = self._resolve_name_and_description(entity, current_ver)
+        resolved_name = str(meta.get("name") or "").strip() or fallback_name
+        resolved_desc = str(meta.get("description") or "").strip() or fallback_desc
 
         fingerprint = self._compute_fingerprint(
             {
@@ -414,6 +432,8 @@ class SkillService:
             version_label=version_label.strip() or "v1",
             guide_markdown=raw_md,
             manifest={
+                "name": resolved_name,
+                "description": resolved_desc,
                 "files": [
                     {"path": p, "size": len(b), "text": p.endswith(".md")}
                     for p, b in sorted(entries.items())
@@ -449,7 +469,19 @@ class SkillService:
         guide = req.resolved_guide()
         if not guide:
             raise DomainException(422, "skill_markdown_empty")
-        MarkdownSkillParser.parse(guide)
+        meta, _ = MarkdownSkillParser.parse(guide)
+        current_ver = await self._get_active_or_latest_version(entity)
+        fallback_name, fallback_desc = self._resolve_name_and_description(entity, current_ver)
+        resolved_name = (
+            req.name.strip()
+            if req.name is not None
+            else (str(meta.get("name") or "").strip() or fallback_name)
+        )
+        resolved_desc = (
+            req.description.strip()
+            if req.description is not None
+            else (str(meta.get("description") or "").strip() or fallback_desc)
+        )
 
         fingerprint = self._compute_fingerprint(
             {
@@ -477,7 +509,12 @@ class SkillService:
             skill_id=skill_id,
             version_label=req.resolved_label(),
             guide_markdown=guide,
-            manifest={"files": [{"path": "SKILL.md", "text": True}], "scripts": []},
+            manifest={
+                "name": resolved_name,
+                "description": resolved_desc,
+                "files": [{"path": "SKILL.md", "text": True}],
+                "scripts": [],
+            },
             package_sha256=guide_sha,
             dependency_requirements={},
             dependency_check={},
@@ -488,10 +525,6 @@ class SkillService:
             created_at=now,
         )
         await self._version_repository.insert(version)
-        if req.name is not None:
-            entity.name = req.name.strip()
-        if req.description is not None:
-            entity.description = req.description.strip()
         if req.activate:
             entity.active_version_id = ver_id
         entity.updated_at = now
@@ -609,7 +642,19 @@ class SkillService:
         name: str | None = None,
         description: str | None = None,
     ) -> SkillAdminDetailsResponse:
-        MarkdownSkillParser.parse(guide)
+        meta, _ = MarkdownSkillParser.parse(guide)
+        current_ver = await self._get_active_or_latest_version(skill)
+        fallback_name, fallback_desc = self._resolve_name_and_description(skill, current_ver)
+        resolved_name = (
+            name.strip()
+            if name is not None
+            else (str(meta.get("name") or "").strip() or fallback_name)
+        )
+        resolved_desc = (
+            description.strip()
+            if description is not None
+            else (str(meta.get("description") or "").strip() or fallback_desc)
+        )
         now = TimeConfig.utc_now()
         ver_id = Ids.new_id("skv")
         version = SkillVersionEntity(
@@ -617,15 +662,16 @@ class SkillService:
             skill_id=skill.id,
             version_label=version_label.strip(),
             guide_markdown=guide,
-            manifest={"files": [{"path": "SKILL.md", "text": True}], "scripts": []},
+            manifest={
+                "name": resolved_name,
+                "description": resolved_desc,
+                "files": [{"path": "SKILL.md", "text": True}],
+                "scripts": [],
+            },
             created_by=user_id,
             created_at=now,
         )
         await self._version_repository.insert(version)
-        if name is not None:
-            skill.name = name.strip()
-        if description is not None:
-            skill.description = description.strip()
         if activate:
             skill.active_version_id = ver_id
         skill.updated_at = now
@@ -640,10 +686,12 @@ class SkillService:
         description: str | None = None,
         enabled: bool | None = None,
     ) -> SkillAdminDetailsResponse:
-        if name is not None:
-            skill.name = name.strip()
-        if description is not None:
-            skill.description = description.strip()
+        if name is not None or description is not None:
+            await self._update_active_version_metadata(
+                skill,
+                name=name.strip() if name is not None else None,
+                description=description.strip() if description is not None else None,
+            )
         if enabled is not None:
             skill.enabled = enabled
         skill.updated_at = TimeConfig.utc_now()
@@ -750,15 +798,59 @@ class SkillService:
         except ValueError as exc:
             raise DomainException(422, "skill_request_invalid") from exc
 
+    async def _get_active_or_latest_version(
+        self, skill: SkillEntity
+    ) -> SkillVersionEntity | None:
+        versions = await self._version_repository.list_by_skill(skill.id)
+        if not versions:
+            return None
+        if skill.active_version_id:
+            active = next((v for v in versions if v.id == skill.active_version_id), None)
+            if active is not None:
+                return active
+        return versions[0]
+
+    async def _update_active_version_metadata(
+        self,
+        skill: SkillEntity,
+        *,
+        name: str | None = None,
+        description: str | None = None,
+    ) -> None:
+        target = await self._get_active_or_latest_version(skill)
+        if target is None:
+            return
+        manifest = dict(target.manifest or {})
+        if name is not None:
+            manifest["name"] = name
+        if description is not None:
+            manifest["description"] = description
+        target.manifest = manifest
+        update_fn = getattr(self._version_repository, "update_entity", None)
+        if callable(update_fn):
+            result = update_fn(target)
+            if inspect.isawaitable(result):
+                await result
+
     @staticmethod
+    def _resolve_name_and_description(
+        skill: SkillEntity, version: SkillVersionEntity | None
+    ) -> tuple[str, str]:
+        manifest = dict(version.manifest or {}) if version is not None else {}
+        name = str(manifest.get("name") or "").strip() or skill.slug
+        description = str(manifest.get("description") or "").strip()
+        return name, description
+
+    @classmethod
     def _to_response(
-        entity: SkillEntity, active_version: SkillVersionEntity | None = None
+        cls, entity: SkillEntity, active_version: SkillVersionEntity | None = None
     ) -> SkillResponse:
         scope_val = (
             entity.visibility_scope
             if entity.visibility_scope in {"company", "department", "personal"}
             else "company"
         )
+        name, description = cls._resolve_name_and_description(entity, active_version)
         has_scripts = bool(active_version and (active_version.manifest or {}).get("scripts"))
         fmt: Literal["markdown", "package"] = (
             "package" if active_version and active_version.package_object_key else "markdown"
@@ -766,8 +858,8 @@ class SkillService:
         return SkillResponse(
             id=entity.id,
             slug=entity.slug,
-            name=entity.name,
-            description=entity.description,
+            name=name,
+            description=description,
             scope=cast(Literal["company", "department", "personal"], scope_val),
             visibility_scope=entity.visibility_scope,
             owner_department_id=entity.owner_department_id,
@@ -791,7 +883,10 @@ class SkillService:
     def _to_admin_details(
         cls, entity: SkillEntity, versions: list[SkillVersionEntity]
     ) -> SkillAdminDetailsResponse:
-        active = next((v for v in versions if v.id == entity.active_version_id), None)
+        active = next((v for v in versions if v.id == entity.active_version_id), None) or (
+            versions[0] if versions else None
+        )
+        name, description = cls._resolve_name_and_description(entity, active)
         total = len(versions)
         scope_val = (
             entity.visibility_scope
@@ -805,8 +900,8 @@ class SkillService:
         return SkillAdminDetailsResponse(
             id=entity.id,
             slug=entity.slug,
-            name=entity.name,
-            description=entity.description,
+            name=name,
+            description=description,
             scope=cast(Literal["company", "department", "personal"], scope_val),
             owner_department_id=entity.owner_department_id,
             current_version_id=entity.active_version_id,
@@ -827,11 +922,12 @@ class SkillService:
             ],
         )
 
-    @staticmethod
+    @classmethod
     def _to_version_response(
-        entity: SkillVersionEntity, skill: SkillEntity, *, ordinal: int
+        cls, entity: SkillVersionEntity, skill: SkillEntity, *, ordinal: int
     ) -> SkillVersionResponse:
         manifest = dict(entity.manifest or {})
+        name, description = cls._resolve_name_and_description(skill, entity)
         raw_files_val = manifest.get("files")
         raw_scripts_val = manifest.get("scripts")
         raw_files = raw_files_val if isinstance(raw_files_val, list) else []
@@ -840,8 +936,8 @@ class SkillService:
             id=entity.id,
             skill_id=entity.skill_id,
             slug=skill.slug,
-            name=skill.name,
-            description=skill.description,
+            name=name,
+            description=description,
             label=entity.version_label,
             guide=entity.guide_markdown,
             ordinal=ordinal,

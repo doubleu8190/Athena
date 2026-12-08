@@ -20,6 +20,7 @@ class RunSubmitRequest(BaseModel):
 class RunToolApprovalRequest(BaseModel):
     request_id: str = Field(min_length=1, max_length=128)
     decision: Literal["approve", "reject"]
+    expected_script_sha256: str | None = None
 
 
 class RunAnswerRequest(BaseModel):

@@ -83,7 +83,7 @@ class SecretCipher:
         if len(plaintext) > self.MAX_SECRET_BYTES:
             raise SecretCipherException("mcp_secret_payload_invalid")
         nonce = secrets.token_bytes(self.NONCE_BYTES)
-        aad = self._associated_data(owner_id, purpose)
+        aad = self._associated_data(owner_id, purpose, self._key_version)
         try:
             ciphertext = self._aesgcm.encrypt(nonce, plaintext, aad)
         except Exception as exc:
@@ -107,7 +107,7 @@ class SecretCipher:
             or len(nonce) != self.NONCE_BYTES
         ):
             raise SecretCipherException("mcp_secret_decrypt_failed")
-        aad = self._associated_data(owner_id, purpose)
+        aad = self._associated_data(owner_id, purpose, key_version)
         try:
             plaintext = self._aesgcm.decrypt(nonce, ciphertext, aad)
             if len(plaintext) > self.MAX_SECRET_BYTES:
@@ -124,5 +124,5 @@ class SecretCipher:
         return dict(parsed)
 
     @staticmethod
-    def _associated_data(owner_id: str, purpose: SecretPurpose) -> bytes:
-        return f"athena:secret:v1:{owner_id}:{purpose.value}".encode()
+    def _associated_data(owner_id: str, purpose: SecretPurpose, key_version: int) -> bytes:
+        return f"athena:mcp-secret:{owner_id}:{purpose.value}:{key_version}".encode()

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 from collections.abc import Mapping
 from typing import Any
 
@@ -49,6 +50,7 @@ class BuiltinToolExecutor:
         session_id: str,
         owner_id: str,
         tool_call_id: str,
+        project_id: str | None = None,
         knowledge_base_ids: list[str] | None = None,
         run_input_file_ids: list[str] | None = None,
         approved_payload_sha256: str | None = None,
@@ -62,19 +64,51 @@ class BuiltinToolExecutor:
         key = (tool_name or "").strip()
 
         if key in {self.KNOWLEDGE_SEARCH_TOOL_ID, "knowledge_search"}:
-            if self._knowledge_hook is None or not knowledge_base_ids:
+            # hook 未装配或显式传 [] 关闭检索时直接返回；None 时交由 hook 推导范围
+            if self._knowledge_hook is None or (
+                knowledge_base_ids is not None and len(knowledge_base_ids) == 0
+            ):
                 return {
                     "status": "error",
                     "code": "knowledge_unavailable",
                     "message": "当前无可用知识库。",
                 }
-            res = await self._knowledge_hook.search(
-                owner_id,
-                knowledge_base_ids,
-                str(arguments.get("query", "")),
-                limit=int(arguments.get("limit", 5)),
+            search_fn = self._knowledge_hook.search
+            params = inspect.signature(search_fn).parameters
+            supports_project_id = "project_id" in params or any(
+                p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
             )
-            return {"status": "ok", "code": "knowledge_search_ok", "data": res.model_dump()}
+            try:
+                if supports_project_id:
+                    res = await search_fn(
+                        owner_id,
+                        knowledge_base_ids,
+                        str(arguments.get("query", "")),
+                        limit=int(arguments.get("limit", 5)),
+                        project_id=project_id,
+                    )
+                else:
+                    res = await search_fn(
+                        owner_id,
+                        knowledge_base_ids or [],
+                        str(arguments.get("query", "")),
+                        limit=int(arguments.get("limit", 5)),
+                    )
+            except DomainException as exc:
+                if exc.code == "knowledge_unavailable":
+                    return {
+                        "status": "error",
+                        "code": "knowledge_unavailable",
+                        "message": "当前无可用知识库。",
+                    }
+                raise
+            return {
+                "status": "ok",
+                "code": "knowledge_search_ok",
+                "message": "已完成知识库检索。",
+                "summary": "已完成知识库检索。",
+                "data": res.model_dump(),
+            }
 
         if key in {self.SAVE_USER_MEMORY_TOOL_ID, "save_user_memory"}:
             return await self._execute_save_user_memory(owner_id, arguments)

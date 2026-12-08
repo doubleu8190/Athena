@@ -19,6 +19,11 @@ class SkillVersionRepository:
             async with session.begin():
                 session.add(entity)
 
+    async def update_entity(self, entity: SkillVersionEntity) -> None:
+        async with self._sessions() as session:
+            async with session.begin():
+                await session.merge(entity)
+
     async def select_by_id(self, version_id: str) -> SkillVersionEntity | None:
         async with self._sessions() as session:
             return await session.get(SkillVersionEntity, version_id)

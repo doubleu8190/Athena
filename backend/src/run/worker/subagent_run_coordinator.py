@@ -107,7 +107,22 @@ class SubagentRunCoordinator:
             session_id=parent_run.session_id,
             owner_id=parent_run.owner_id,
             status="queued",
+            # 继承父 Run 的 trigger_message_id 与 context_cutoff_sequence，满足 runs 表非空约束
+            trigger_message_id=parent_run.trigger_message_id,
+            context_cutoff_sequence=parent_run.context_cutoff_sequence,
+            execution_epoch=1,
+            event_sequence=0,
+            llm_request_count=0,
             model_config_version_id=subagent.model_profile_id or parent_run.model_config_version_id,
+            # 继承父 Run 的模型快照与提示词/压缩策略版本，满足 runs 表非空与版本一致性约束
+            model_snapshot_json=(
+                dict(parent_run.model_snapshot_json)
+                if isinstance(parent_run.model_snapshot_json, dict)
+                else {}
+            ),
+            main_prompt_version_id=parent_run.main_prompt_version_id,
+            compression_policy_version_id=parent_run.compression_policy_version_id,
+            compression_prompt_version_id=parent_run.compression_prompt_version_id,
             depth=parent_depth + 1,
             parent_run_id=parent_run.id,
             root_run_id=parent_run.root_run_id or parent_run.id,

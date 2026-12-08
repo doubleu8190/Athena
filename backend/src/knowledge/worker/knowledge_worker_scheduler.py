@@ -108,11 +108,15 @@ class KnowledgeWorkerScheduler:
         ver: KnowledgeDocumentVersionEntity | None = None
         now = TimeConfig.utc_now()
         try:
-            if not job.document_id or not job.version_id:
+            # knowledge_jobs 表仅持久化 target_id（即 version_id），document_id 为非持久化属性
+            if not job.version_id:
                 raise DomainException(422, "job_target_missing")
-            doc = await self._document_repository.select_by_id(job.document_id)
             ver = await self._version_repository.select_by_id(job.version_id)
-            if doc is None or ver is None:
+            if ver is None:
+                raise DomainException(404, "document_or_version_missing")
+            doc_id = job.document_id or ver.document_id
+            doc = await self._document_repository.select_by_id(doc_id)
+            if doc is None:
                 raise DomainException(404, "document_or_version_missing")
             src = await self._source_repository.select_by_id(ver.source_id)
             if src is None:
@@ -177,7 +181,8 @@ class KnowledgeWorkerScheduler:
             doc.updated_at = now
             await self._document_repository.update_entity(doc)
 
-            job.status = "completed"
+            # ck_knowledge_jobs_state 约束要求终态为 done（非 completed）
+            job.status = "done"
             job.error_code = None
             job.updated_at = now
             await self._job_repository.update_entity(job)

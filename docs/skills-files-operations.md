@@ -174,7 +174,8 @@ JSON 只能作为排查线索；无法确认状态时必须保留并人工处理
 以下真实集成测试要求隔离的 PostgreSQL 与文件 MinIO 配置：
 
 ```sh
-source scripts/load-test-env.sh
+# 参考 .env.example 配置 .env 并加载环境变量（set -a && source .env && set +a）
+set -a && source .env && set +a
 .venv/bin/python -m pytest -q \
   backend/tests/integration/test_skills_files_e2e_postgres_minio.py
 .venv/bin/python -m pytest -q -m integration \

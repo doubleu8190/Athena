@@ -27,7 +27,8 @@ class ExecutionMessageWriter:
         thread_id: str | None = None,
         metadata: dict[str, Any] | None = None,
     ) -> ExecutionMessageEntity:
-        seq = await self._repository.next_sequence(run_id)
+        # 数据库唯一约束为 (session_id, sequence)，必须按 session_id 分配序号
+        seq = await self._repository.next_sequence(session_id)
         entity = ExecutionMessageEntity(
             id=Ids.new_id("emsg"),
             run_id=run_id,

@@ -155,10 +155,29 @@ class SecurityProperties(BaseModel):
     identity_spoofing_policy: str = "override"
 
 
+class SkillProperties(BaseModel):
+    """技能脚本宿主执行配置。"""
+
+    python_executable: str = ""
+    temp_root: str = ""
+
+
+class HttpClientProperties(BaseModel):
+    """共享 HTTP 客户端连接池与超时配置。"""
+
+    max_connections: int = 64
+    max_keepalive_connections: int = 32
+    connect_timeout_seconds: float = 15.0
+    read_timeout_seconds: float = 60.0
+    write_timeout_seconds: float = 30.0
+    pool_timeout_seconds: float = 15.0
+
+
 class AthenaProperties(BaseModel):
     """汇总全部 ATHENA_* 环境变量的根配置对象。"""
 
     env: str = "development"
+    log_level: str = "INFO"
     cookie_secure: bool = False
     public_origin: str = ""
     auth_mock_enabled: bool = False
@@ -171,6 +190,8 @@ class AthenaProperties(BaseModel):
     rerank: RerankProperties = Field(default_factory=RerankProperties)
     ocr: OcrProperties = Field(default_factory=OcrProperties)
     sandbox: SandboxProperties = Field(default_factory=SandboxProperties)
+    skill: SkillProperties = Field(default_factory=SkillProperties)
+    http_client: HttpClientProperties = Field(default_factory=HttpClientProperties)
     workers: WorkersProperties = Field(default_factory=WorkersProperties)
     guardrails: GuardrailsProperties = Field(default_factory=GuardrailsProperties)
     security: SecurityProperties = Field(default_factory=SecurityProperties)
@@ -182,6 +203,37 @@ class AthenaProperties(BaseModel):
     @classmethod
     def from_environment(cls, environ: Mapping[str, str] | None = None) -> AthenaProperties:
         src = os.environ if environ is None else environ
+        env = _env(src, "ATHENA_ENV", "development")
+        is_prod = env.strip().lower() == "production"
+        # 统一基础设施主机名：默认 127.0.0.1，容器内可通过 ATHENA_HOST=host.docker.internal 切换
+        host = _env(src, "ATHENA_HOST", "127.0.0.1")
+
+        # 生产强隔离：仅非生产环境自动推导 Athena_Infra 本地开发默认端点与凭据，
+        # 生产环境未显式配置时保持空值，确保 AthenaGuardrailValidator 启动期 Fail-Fast 阻断。
+        default_database_url = (
+            ""
+            if is_prod
+            else f"postgresql+asyncpg://athena_dev:U8YYdE7qEHPnrsLDrVgpjqme_XzQQ3r7o_OYH2KGvEE@{host}:5432/athena_v2"
+        )
+        default_redis_url = "" if is_prod else f"redis://{host}:6379/0"
+        default_mcp_secret_key = "" if is_prod else "ckgccszE8YW/Rlgghn+30a+WcbWRoEo6AVDsmq6nyHk="
+        default_storage_endpoint = "" if is_prod else f"{host}:9000"
+        default_storage_access_key = "" if is_prod else "athena_minio"
+        default_storage_secret_key = (
+            "" if is_prod else "HTHG1kdUKzPhb4stReZBCowDqVUluDqDbpzLaa5LSUQ"
+        )
+        default_storage_bucket = "" if is_prod else "athena-storage-dev"
+        default_sandbox_endpoint = "" if is_prod else f"http://{host}:8090"
+        default_sandbox_auth_token = (
+            "" if is_prod else "t8ky83nDhey2fkzrgKW_wv1IWQm4AHySkQg3RTtlsJs"
+        )
+        default_embedding_base_url = "" if is_prod else f"http://{host}:11435/v1"
+        default_embedding_model = "BAAI/bge-m3" if is_prod else "bge-m3"
+        default_rerank_base_url = "" if is_prod else f"http://{host}:11436/v1"
+        default_rerank_model = "BAAI/bge-reranker-v2-m3" if is_prod else "qllama/bge-reranker-v2-m3"
+        default_ocr_base_url = "" if is_prod else f"http://{host}:8095"
+        default_ocr_api_key = "" if is_prod else "Yj-P7-XfGoa68ESbESbyvv1v-5syquKsyyNYHLiU8iM"
+
         raw_min_score = src.get("ATHENA_RERANK_MIN_SCORE")
         rerank_min_score: float | None = (
             None
@@ -189,20 +241,17 @@ class AthenaProperties(BaseModel):
             else _env_float(src, "ATHENA_RERANK_MIN_SCORE", 0.2)
         )
         return cls(
-            env=_env(src, "ATHENA_ENV", "development"),
+            env=env,
+            log_level=_env(src, "ATHENA_LOG_LEVEL", "INFO"),
             cookie_secure=_env_bool(src, "ATHENA_COOKIE_SECURE", False),
             public_origin=_env(src, "ATHENA_PUBLIC_ORIGIN", ""),
             auth_mock_enabled=_env_bool(src, "ATHENA_AUTH_MOCK_ENABLED", False),
             database=DatabaseProperties(
-                url=_env(
-                    src,
-                    "ATHENA_DATABASE_URL",
-                    "postgresql+asyncpg://user:password@127.0.0.1:5432/athena",
-                ),
+                url=_env(src, "ATHENA_DATABASE_URL", default_database_url),
                 pool_size=_env_int(src, "ATHENA_DATABASE_POOL_SIZE", 5),
                 max_overflow=_env_int(src, "ATHENA_DATABASE_MAX_OVERFLOW", 10),
             ),
-            redis=RedisProperties(url=_env(src, "ATHENA_REDIS_URL", "")),
+            redis=RedisProperties(url=_env(src, "ATHENA_REDIS_URL", default_redis_url)),
             feishu=FeishuProperties(
                 enabled=_env_bool(src, "ATHENA_FEISHU_ENABLED", False),
                 app_id=_env(src, "ATHENA_FEISHU_APP_ID", ""),
@@ -211,46 +260,46 @@ class AthenaProperties(BaseModel):
                 base_url=_env(src, "ATHENA_FEISHU_BASE_URL", "https://open.feishu.cn"),
             ),
             mcp=McpProperties(
-                secret_key=_env(src, "ATHENA_MCP_SECRET_KEY", ""),
+                secret_key=_env(src, "ATHENA_MCP_SECRET_KEY", default_mcp_secret_key),
                 secret_key_version=_env_int(src, "ATHENA_MCP_SECRET_KEY_VERSION", 1),
                 stdio_base_env_names=_env(src, "ATHENA_MCP_STDIO_BASE_ENV_NAMES", ""),
             ),
             storage=StorageProperties(
-                endpoint=_env(src, "ATHENA_STORAGE_ENDPOINT", ""),
-                access_key=_env(src, "ATHENA_STORAGE_ACCESS_KEY", ""),
-                secret_key=_env(src, "ATHENA_STORAGE_SECRET_KEY", ""),
-                bucket=_env(src, "ATHENA_STORAGE_BUCKET", ""),
-                secure=_env_bool(src, "ATHENA_STORAGE_SECURE", True),
+                endpoint=_env(src, "ATHENA_STORAGE_ENDPOINT", default_storage_endpoint),
+                access_key=_env(src, "ATHENA_STORAGE_ACCESS_KEY", default_storage_access_key),
+                secret_key=_env(src, "ATHENA_STORAGE_SECRET_KEY", default_storage_secret_key),
+                bucket=_env(src, "ATHENA_STORAGE_BUCKET", default_storage_bucket),
+                secure=_env_bool(src, "ATHENA_STORAGE_SECURE", is_prod),
             ),
             embedding=EmbeddingProperties(
-                base_url=_env(src, "ATHENA_EMBEDDING_BASE_URL", ""),
+                base_url=_env(src, "ATHENA_EMBEDDING_BASE_URL", default_embedding_base_url),
                 api_key=_env(src, "ATHENA_EMBEDDING_API_KEY", ""),
-                model=_env(src, "ATHENA_EMBEDDING_MODEL", "BAAI/bge-m3"),
+                model=_env(src, "ATHENA_EMBEDDING_MODEL", default_embedding_model),
                 dimensions=_env_int(src, "ATHENA_EMBEDDING_DIMENSIONS", 1024),
                 send_dimensions=_env_bool(src, "ATHENA_EMBEDDING_SEND_DIMENSIONS", True),
                 timeout_seconds=_env_float(src, "ATHENA_EMBEDDING_TIMEOUT_SECONDS", 30.0),
                 batch_size=_env_int(src, "ATHENA_EMBEDDING_BATCH_SIZE", 32),
             ),
             rerank=RerankProperties(
-                base_url=_env(src, "ATHENA_RERANK_BASE_URL", ""),
+                base_url=_env(src, "ATHENA_RERANK_BASE_URL", default_rerank_base_url),
                 api_key=_env(src, "ATHENA_RERANK_API_KEY", ""),
-                model=_env(src, "ATHENA_RERANK_MODEL", "BAAI/bge-reranker-v2-m3"),
+                model=_env(src, "ATHENA_RERANK_MODEL", default_rerank_model),
                 candidate_limit=_env_int(src, "ATHENA_RERANK_CANDIDATE_LIMIT", 32),
                 min_score=rerank_min_score,
                 timeout_seconds=_env_float(src, "ATHENA_RERANK_TIMEOUT_SECONDS", 15.0),
                 max_retries=_env_int(src, "ATHENA_RERANK_MAX_RETRIES", 1),
             ),
             ocr=OcrProperties(
-                base_url=_env(src, "ATHENA_OCR_BASE_URL", ""),
-                api_key=_env(src, "ATHENA_OCR_API_KEY", ""),
+                base_url=_env(src, "ATHENA_OCR_BASE_URL", default_ocr_base_url),
+                api_key=_env(src, "ATHENA_OCR_API_KEY", default_ocr_api_key),
                 timeout_seconds=_env_float(src, "ATHENA_OCR_TIMEOUT_SECONDS", 120.0),
                 max_pages_per_batch=max(1, _env_int(src, "ATHENA_OCR_MAX_PAGES_PER_BATCH", 20)),
                 min_text_chars=max(0, _env_int(src, "ATHENA_OCR_MIN_TEXT_CHARS", 20)),
             ),
             sandbox=SandboxProperties(
                 mode=_env(src, "ATHENA_SANDBOX_MODE", "local"),
-                endpoint=_env(src, "ATHENA_SANDBOX_ENDPOINT", ""),
-                auth_token=_env(src, "ATHENA_SANDBOX_AUTH_TOKEN", ""),
+                endpoint=_env(src, "ATHENA_SANDBOX_ENDPOINT", default_sandbox_endpoint),
+                auth_token=_env(src, "ATHENA_SANDBOX_AUTH_TOKEN", default_sandbox_auth_token),
                 tool_enabled=_env_bool(src, "ATHENA_SANDBOX_TOOL_ENABLED", True),
                 tool_requires_approval=_env_bool(
                     src, "ATHENA_SANDBOX_TOOL_REQUIRES_APPROVAL", True
@@ -266,6 +315,28 @@ class AthenaProperties(BaseModel):
                 ),
                 max_artifacts_total_bytes=_env_int(
                     src, "ATHENA_SANDBOX_MAX_ARTIFACTS_TOTAL_BYTES", 50 * 1024 * 1024
+                ),
+            ),
+            skill=SkillProperties(
+                python_executable=_env(src, "ATHENA_SKILL_PYTHON_EXECUTABLE", ""),
+                temp_root=_env(src, "ATHENA_SKILL_TEMP_ROOT", ""),
+            ),
+            http_client=HttpClientProperties(
+                max_connections=_env_int(src, "ATHENA_HTTP_CLIENT_MAX_CONNECTIONS", 64),
+                max_keepalive_connections=_env_int(
+                    src, "ATHENA_HTTP_CLIENT_MAX_KEEPALIVE_CONNECTIONS", 32
+                ),
+                connect_timeout_seconds=_env_float(
+                    src, "ATHENA_HTTP_CLIENT_CONNECT_TIMEOUT_SECONDS", 15.0
+                ),
+                read_timeout_seconds=_env_float(
+                    src, "ATHENA_HTTP_CLIENT_READ_TIMEOUT_SECONDS", 60.0
+                ),
+                write_timeout_seconds=_env_float(
+                    src, "ATHENA_HTTP_CLIENT_WRITE_TIMEOUT_SECONDS", 30.0
+                ),
+                pool_timeout_seconds=_env_float(
+                    src, "ATHENA_HTTP_CLIENT_POOL_TIMEOUT_SECONDS", 15.0
                 ),
             ),
             workers=WorkersProperties(

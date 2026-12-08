@@ -501,8 +501,6 @@ async def test_skill_repository_two_phase_insert_avoids_fk_cycle() -> None:
     skill = SkillEntity(
         id="sk_1",
         slug="test-skill",
-        name="Test",
-        description="desc",
         visibility_scope="personal",
         owner_id="u_1",
         owner_department_id=None,
@@ -517,7 +515,7 @@ async def test_skill_repository_two_phase_insert_avoids_fk_cycle() -> None:
         skill_id="sk_1",
         version_label="v1",
         guide_markdown="# Test\nbody",
-        manifest={},
+        manifest={"name": "Test", "description": "desc"},
         created_by="u_1",
         created_at=now,
     )
@@ -644,3 +642,298 @@ def test_project_knowledge_bases_endpoint_returns_list_of_objects() -> None:
     assert len(data) == 1
     assert data[0]["id"] == "kb_1"
     assert data[0]["name"] == "KB One"
+
+
+@pytest.mark.anyio
+async def test_subagent_run_coordinator_inherits_parent_trigger_message_id() -> None:
+    """SubagentRunCoordinator 创建的子 Run 应继承父 Run 的 trigger_message_id 等非空列。"""
+    from run.entity.run_entity import RunEntity
+    from run.worker.subagent_run_coordinator import SubagentRunCoordinator
+
+    now = datetime.now(UTC)
+    parent_run = RunEntity(
+        id="run_parent",
+        session_id="sess_1",
+        owner_id="u_1",
+        status="running",
+        trigger_message_id="msg_trigger_1",
+        context_cutoff_sequence=12,
+        model_snapshot_json={
+            "id": "llm_1",
+            "model": "gpt-4o",
+            "name": "GPT-4o",
+            "scenario_label": "general",
+            "supports_vision": True,
+            "version": 1,
+        },
+        main_prompt_version_id="spv_main_1",
+        compression_policy_version_id="cpv_1",
+        compression_prompt_version_id="spv_comp_1",
+        execution_epoch=1,
+        event_sequence=0,
+        llm_request_count=1,
+        depth=0,
+        queued_at=now,
+        created_at=now,
+        updated_at=now,
+    )
+    subagent = SimpleNamespace(
+        id="sub_1",
+        slug="analyst",
+        name="数据分析助手",
+        system_prompt="You are an analyst.",
+        model_profile_id=None,
+        allowed_tool_ids=[],
+        max_rounds=3,
+        visibility_scope="company",
+        owner_id="u_1",
+        owner_department_id=None,
+        enabled=True,
+        deleted_time=None,
+    )
+
+    inserted_runs: list[RunEntity] = []
+
+    async def _insert_run(run: RunEntity) -> None:
+        run.status = "completed"
+        run.report_message_id = "msg_report_1"
+        inserted_runs.append(run)
+
+    run_repo = SimpleNamespace(
+        insert=AsyncMock(side_effect=_insert_run),
+        select_by_id=AsyncMock(side_effect=lambda rid: inserted_runs[0] if inserted_runs else None),
+    )
+    subagent_repo = SimpleNamespace(list_active=AsyncMock(return_value=[subagent]))
+    access_policy = SimpleNamespace(can_read=AsyncMock(return_value=True))
+    report_msg = SimpleNamespace(parts=[{"type": "text", "text": "done"}])
+    msg_repo = SimpleNamespace(select_by_id=AsyncMock(return_value=report_msg))
+
+    coordinator = SubagentRunCoordinator(
+        run_repository=run_repo,  # type: ignore[arg-type]
+        subagent_repository=subagent_repo,  # type: ignore[arg-type]
+        conversation_message_repository=msg_repo,  # type: ignore[arg-type]
+        access_policy_service=access_policy,  # type: ignore[arg-type]
+    )
+
+    outcome = await coordinator.dispatch_subagent(
+        parent_run=parent_run,
+        tool_call_id="tc_sub_1",
+        slug="analyst",
+        task="分析Q3数据",
+        should_cancel=AsyncMock(return_value=False),
+    )
+
+    assert outcome["status"] == "ok"
+    assert len(inserted_runs) == 1
+    child = inserted_runs[0]
+    assert child.depth == 1
+    assert child.parent_run_id == "run_parent"
+    assert child.trigger_message_id == "msg_trigger_1"
+    assert child.context_cutoff_sequence == 12
+    assert child.execution_epoch == 1
+    assert child.model_snapshot_json == parent_run.model_snapshot_json
+    assert child.main_prompt_version_id == "spv_main_1"
+    assert child.compression_policy_version_id == "cpv_1"
+    assert child.compression_prompt_version_id == "spv_comp_1"
+
+
+@pytest.mark.anyio
+async def test_run_service_pending_approvals_projection_and_decide_by_tool_call_id() -> None:
+    """验证 get_run 返回 pending_approvals 且 decide_tool_approval 支持按 tool_call_id 审批。"""
+    from run.entity.run_tool_call_entity import RunToolCallEntity
+    from run.model.run_models import RunToolApprovalRequest
+    from run.service.tool_call_projection_helper import ToolCallProjectionHelper
+
+    now = datetime.now(UTC)
+    run = RunEntity(
+        id="run_app_1",
+        session_id="sess_1",
+        owner_id="u_1",
+        status="waiting_for_approval",
+        trigger_message_id="msg_1",
+        context_cutoff_sequence=1,
+        execution_epoch=1,
+        event_sequence=0,
+        llm_request_count=1,
+        input_file_ids=["file_1"],
+        queued_at=now,
+        created_at=now,
+        updated_at=now,
+    )
+    tc = RunToolCallEntity(
+        id="tc_pk_1",
+        run_id=run.id,
+        session_id="sess_1",
+        tool_call_id="call_llm_sandbox_1",
+        call_message_id="msg_call_1",
+        ordinal=1,
+        round=1,
+        tool_id="builtin_sandbox_execute",
+        tool_kind="builtin",
+        model_name="sandbox_execute",
+        execution_epoch=1,
+        status="pending_approval",
+        requires_approval=True,
+        outcome={
+            "arguments": {
+                "runtime": "python",
+                "purpose": "统计销售数据",
+                "script": "print('hello')",
+                "timeout_seconds": 30,
+            }
+        },
+        started_at=now,
+    )
+
+    run_repo = SimpleNamespace(
+        select_by_id_session_owner=AsyncMock(return_value=run),
+        update_entity=AsyncMock(),
+    )
+    tc_repo = SimpleNamespace(
+        list_by_run=AsyncMock(return_value=[tc]),
+        select_by_id=AsyncMock(return_value=None),
+        update_entity=AsyncMock(),
+    )
+    reason_repo = SimpleNamespace(find_run_ids_with_reasoning=AsyncMock(return_value=set()))
+
+    svc = RunService(
+        run_repo,  # type: ignore[arg-type]
+        SimpleNamespace(),  # type: ignore[arg-type]
+        SimpleNamespace(),  # type: ignore[arg-type]
+        tc_repo,  # type: ignore[arg-type]
+        SimpleNamespace(),  # type: ignore[arg-type]
+        reason_repo,  # type: ignore[arg-type]
+        SimpleNamespace(),  # type: ignore[arg-type]
+        SimpleNamespace(),  # type: ignore[arg-type]
+        projection_helper=ToolCallProjectionHelper(),
+    )
+
+    # 1. get_run 返回 pending_approvals 含 safe_sandbox_projection
+    detail = await svc.get_run("sess_1", "u_1", run.id)
+    assert detail.status == "waiting_for_approval"
+    assert len(detail.pending_approvals) == 1
+    card = detail.pending_approvals[0]
+    assert card["call_id"] == "call_llm_sandbox_1"
+    assert card["batch_message_id"] == "msg_call_1"
+    assert card["display_name"] == "沙盒执行脚本"
+    assert card["safe_sandbox_projection"] is not None
+    assert card["safe_sandbox_projection"]["can_approve"] is True
+    assert card["safe_sandbox_projection"]["script"] == "print('hello')"
+    expected_sha = card["safe_sandbox_projection"]["payload_sha256"]
+    assert isinstance(expected_sha, str) and len(expected_sha) == 64
+
+    # 2. 若带了不匹配的 expected_script_sha256，应抛 409 sandbox_approval_hash_mismatch
+    with pytest.raises(DomainException) as exc:
+        await svc.decide_tool_approval(
+            "sess_1",
+            "u_1",
+            run.id,
+            "call_llm_sandbox_1",
+            RunToolApprovalRequest(
+                request_id="req_bad_sha",
+                decision="approve",
+                expected_script_sha256="0" * 64,
+            ),
+        )
+    assert exc.value.status_code == 409
+    assert exc.value.code == "sandbox_approval_hash_mismatch"
+
+    # 3. 按 tool_call_id 审批 pending_approval，写入 approved_payload_sha256 并恢复 queued
+    resumed = await svc.decide_tool_approval(
+        "sess_1",
+        "u_1",
+        run.id,
+        "call_llm_sandbox_1",
+        RunToolApprovalRequest(
+            request_id="req_ok",
+            decision="approve",
+            expected_script_sha256=expected_sha,
+        ),
+    )
+    assert tc.status == "approved"
+    assert tc.approved_payload_sha256 == expected_sha
+    assert resumed.status == "queued"
+    assert resumed.pending_approvals == []
+
+
+@pytest.mark.anyio
+async def test_process_resumed_tool_calls_uses_executing_status() -> None:
+    """_process_resumed_tool_calls 恢复执行已审批工具调用时应置为 executing。"""
+    from run.entity.run_tool_call_entity import RunToolCallEntity
+    from run.service.tool_call_projection_helper import ToolCallProjectionHelper
+    from run.worker.run_executor import RunExecutor
+    from tool.runtime.athena_tool_execution_bridge import ResolvedRunTools
+
+    now = datetime.now(UTC)
+    run = RunEntity(
+        id="run_exec_1",
+        session_id="sess_1",
+        owner_id="u_1",
+        status="running",
+        trigger_message_id="msg_1",
+        context_cutoff_sequence=1,
+        execution_epoch=1,
+        event_sequence=0,
+        llm_request_count=0,
+        input_file_ids=[],
+        queued_at=now,
+        created_at=now,
+        updated_at=now,
+    )
+    args = {"runtime": "python", "script": "print(1)"}
+    approved_sha = ToolCallProjectionHelper.compute_expected_sandbox_approval_hash(args, [])
+    tc = RunToolCallEntity(
+        id="tc_1",
+        run_id=run.id,
+        session_id="sess_1",
+        tool_call_id="call_1",
+        ordinal=1,
+        round=1,
+        tool_id="builtin_sandbox_execute",
+        tool_kind="builtin",
+        model_name="sandbox_execute",
+        execution_epoch=1,
+        status="approved",
+        requires_approval=True,
+        approved_payload_sha256=approved_sha,
+        outcome={"arguments": args},
+        started_at=now,
+    )
+
+    observed_statuses: list[str] = []
+
+    async def _update_tc(entity: RunToolCallEntity) -> None:
+        observed_statuses.append(entity.status)
+
+    tc_repo = SimpleNamespace(
+        list_by_run=AsyncMock(return_value=[tc]),
+        update_entity=AsyncMock(side_effect=_update_tc),
+    )
+    event_pub = SimpleNamespace(publish_persisted=AsyncMock())
+    tool_bridge = SimpleNamespace(
+        execute_tool=AsyncMock(return_value={"status": "ok", "summary": "done"}),
+    )
+
+    session_repo = SimpleNamespace(select_by_id=AsyncMock(return_value=None))
+    executor = RunExecutor(
+        SimpleNamespace(),  # type: ignore[arg-type]
+        session_repo,  # type: ignore[arg-type]
+        SimpleNamespace(),  # type: ignore[arg-type]
+        SimpleNamespace(),  # type: ignore[arg-type]
+        SimpleNamespace(),  # type: ignore[arg-type]
+        SimpleNamespace(),  # type: ignore[arg-type]
+        SimpleNamespace(),  # type: ignore[arg-type]
+        SimpleNamespace(),  # type: ignore[arg-type]
+        event_pub,  # type: ignore[arg-type]
+        SimpleNamespace(),  # type: ignore[arg-type]
+        tool_bridge=tool_bridge,  # type: ignore[arg-type]
+        tool_call_repository=tc_repo,  # type: ignore[arg-type]
+    )
+
+    await executor._process_resumed_tool_calls(run, ResolvedRunTools())
+
+    assert observed_statuses == ["executing", "completed"]
+    assert "running" not in observed_statuses
+    # 验证传给 tool_bridge.execute_tool 的 tool_call_id 为 run_tool_calls.id 主键
+    assert tool_bridge.execute_tool.await_args is not None
+    assert tool_bridge.execute_tool.await_args.kwargs["tool_call_id"] == tc.id

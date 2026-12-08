@@ -14,8 +14,6 @@ class SkillEntity(Base):
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     slug: Mapped[str] = mapped_column(String(128), nullable=False)
-    name: Mapped[str] = mapped_column(String(120), nullable=False, default="")
-    description: Mapped[str] = mapped_column(String(2000), nullable=False, default="")
     scope: Mapped[str] = mapped_column(String(32), nullable=False, default="personal")
     format: Mapped[str] = mapped_column(String(32), nullable=False, default="markdown")
     owner_id: Mapped[str | None] = mapped_column(String(64), nullable=True)

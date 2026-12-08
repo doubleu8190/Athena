@@ -287,7 +287,7 @@ def test_secret_cipher_validation_and_roundtrip(monkeypatch: pytest.MonkeyPatch)
 
     # open non-dict JSON or non-str values or oversized plaintext
     nonce = b"\x01" * 12
-    aad = cipher._associated_data("owner-1", SecretPurpose.LLM_API_KEY)
+    aad = cipher._associated_data("owner-1", SecretPurpose.LLM_API_KEY, 3)
     ct_list = cipher._aesgcm.encrypt(nonce, b"[1,2,3]", aad)
     with pytest.raises(SecretCipherException):
         cipher.open("owner-1", SecretPurpose.LLM_API_KEY, ct_list, nonce, 3)

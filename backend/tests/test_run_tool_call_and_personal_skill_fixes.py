@@ -230,3 +230,77 @@ async def test_personal_skill_chinese_name_and_disabled_listing() -> None:
     # 全局可读技能列表仍应过滤已停用技能
     readable_list = await skill_service.list_readable_skills(ctx.user.id)
     assert readable_list.total == 0
+
+
+def test_to_tool_call_response_normalizes_missing_summary_and_safe_error_code() -> None:
+    """历史或新落库 outcome 缺少 summary 时应规范化为 str，避免前端调用 .trim() 抛 TypeError。"""
+    from run.entity.run_tool_call_entity import RunToolCallEntity
+    from run.service.run_service import RunService
+
+    now = datetime.now(UTC)
+
+    def _make_tc(
+        outcome: dict[str, object] | None, *, status: str = "completed"
+    ) -> RunToolCallEntity:
+        return RunToolCallEntity(
+            id="rtc_1",
+            run_id="run_1",
+            session_id="sess_1",
+            tool_call_id="tc_1",
+            ordinal=1,
+            tool_id="builtin_knowledge_search",
+            tool_kind="builtin",
+            model_name="builtin_knowledge_search",
+            status=status,
+            execution_epoch=1,
+            requires_approval=False,
+            outcome=outcome,
+            round=1,
+            started_at=now,
+            finished_at=now,
+        )
+
+    # 1. knowledge_search_ok 带命中片段但缺 summary
+    resp_hits = RunService._to_tool_call_response(
+        _make_tc(
+            {
+                "status": "ok",
+                "code": "knowledge_search_ok",
+                "data": {"hits": [{"id": 1}, {"id": 2}]},
+            }
+        )
+    )
+    assert resp_hits.outcome is not None
+    assert resp_hits.outcome["summary"] == "已完成知识库检索（命中 2 条片段）。"
+    assert resp_hits.outcome["formatted_results"] == []
+    assert resp_hits.business_summary == "已完成知识库检索（命中 2 条片段）。"
+
+    # 2. knowledge_search_ok 无 hits 列表
+    resp_no_hits = RunService._to_tool_call_response(
+        _make_tc({"status": "ok", "code": "knowledge_search_ok", "data": {}})
+    )
+    assert resp_no_hits.outcome is not None
+    assert resp_no_hits.outcome["summary"] == "已完成知识库检索。"
+
+    # 3. 错误场景：从 message 回退 summary，并填充 safe_error_code
+    resp_err = RunService._to_tool_call_response(
+        _make_tc(
+            {
+                "status": "error",
+                "code": "knowledge_unavailable",
+                "message": "当前无可用知识库。",
+                "safe_error_code": "knowledge_unavailable",
+            },
+            status="failed",
+        )
+    )
+    assert resp_err.outcome is not None
+    assert resp_err.outcome["summary"] == "当前无可用知识库。"
+    assert resp_err.safe_error_code == "knowledge_unavailable"
+
+    # 4. 既无 summary 又无 message 时回退为空字符串
+    resp_empty = RunService._to_tool_call_response(_make_tc({"status": "ok"}))
+    assert resp_empty.outcome is not None
+    assert resp_empty.outcome["summary"] == ""
+    assert isinstance(resp_empty.outcome["summary"], str)
+    assert resp_empty.business_summary is None

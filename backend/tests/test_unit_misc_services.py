@@ -42,6 +42,7 @@ def test_execution_message_writer_and_run_event_publisher() -> None:
         )
     )
     assert msg.sequence == 3
+    repo.next_sequence.assert_awaited_once_with("s1")
     repo.insert.assert_awaited_once()
 
     # RunEventPublisher

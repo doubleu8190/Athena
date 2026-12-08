@@ -41,10 +41,10 @@ def _isolate_unit_test_runtime_env(
     request: pytest.FixtureRequest,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """隔离非集成单元测试与 load-test-env.sh 注入的开发服运行时环境变量。
+    """隔离非集成单元测试与 .env / 外部环境注入的开发服运行时环境变量。
 
-    本地运行 PostgreSQL 单元测试前需 ``source scripts/load-test-env.sh`` 以注入
-    ``ATHENA_TEST_DATABASE_URL``，但该脚本同时导出 ``ATHENA_DATABASE_URL``、
+    本地运行 PostgreSQL 单元测试前需通过 `.env` 或环境变量导出
+    ``ATHENA_TEST_DATABASE_URL``，但同一套环境通常也会导出 ``ATHENA_DATABASE_URL``、
     ``ATHENA_AUTH_MOCK_ENABLED``、``ATHENA_PUBLIC_ORIGIN`` 等开发服配置。
     此处仅清理非集成/非浏览器且未标记 ``integration`` / ``llm_live`` / ``real_ocr``
     的单元测试环境变量，使本地环境与 CI 保持一致，且完全不触碰网络连接或数据库。

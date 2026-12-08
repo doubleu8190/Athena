@@ -41,6 +41,52 @@ class KnowledgeSearchService:
         self._token_counter = token_counter
         self._semantic_min_score = properties.workers.knowledge.semantic_min_score
 
+    async def resolve_searchable_base_ids(
+        self,
+        owner_id: str,
+        project_id: str | None,
+        requested_base_ids: list[str] | None,
+    ) -> list[str]:
+        """解析实际可检索的知识库 ID 列表（[] 关闭；None 按项目库 > 部门库 > 公司库推导）。"""
+        ordered: list[str] = []
+        seen: set[str] = set()
+
+        if requested_base_ids is not None:
+            if not requested_base_ids:
+                return []
+            for bid in requested_base_ids:
+                if not bid or bid in seen:
+                    continue
+                try:
+                    await self._knowledge_service.require_readable_base(owner_id, bid)
+                except DomainException:
+                    continue
+                seen.add(bid)
+                ordered.append(bid)
+            return ordered
+
+        # 未显式指定知识库时：优先项目关联库（含项目绑定的个人库）
+        if project_id:
+            try:
+                project_bases = await self._knowledge_service.list_project_bases(
+                    owner_id, project_id
+                )
+            except DomainException:
+                project_bases = []
+            for base in project_bases:
+                if base.id not in seen:
+                    seen.add(base.id)
+                    ordered.append(base.id)
+
+        # 追加当前用户可读的部门库与公司公共库，不自动混入未绑项目的个人库
+        readable = (await self._knowledge_service.list_bases(owner_id, page=1, page_size=500)).items
+        for scope in ("department", "company"):
+            for base in readable:
+                if base.visibility_scope == scope and base.id not in seen:
+                    seen.add(base.id)
+                    ordered.append(base.id)
+        return ordered
+
     async def search(
         self,
         owner_id: str,

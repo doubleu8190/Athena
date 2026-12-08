@@ -60,8 +60,17 @@ RUN sed -i 's|%(here)s/|%(here)s/backend/|g' ./alembic.ini
 RUN pip install --no-deps .
 
 # 步骤 6：拷贝通用容器入口调度脚本并赋予可执行权限
-COPY docker/entrypoint.sh /app/entrypoint.sh
+COPY entrypoint.sh /app/entrypoint.sh
 RUN chmod +x /app/entrypoint.sh
+
+# 步骤 7：加固容器运行时，创建非 root 系统用户并预建可写工作目录
+RUN groupadd -r athena && \
+    useradd -r -g athena -d /app -s /sbin/nologin athena && \
+    mkdir -p /app/var /app/var/skill-executions && \
+    chown -R athena:athena /app
+
+# 切换为非 root 用户运行服务
+USER athena
 
 # 暴露 FastAPI HTTP 监听端口
 EXPOSE 8000

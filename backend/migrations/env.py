@@ -7,6 +7,7 @@ import os
 from logging.config import fileConfig
 
 from alembic import context
+from config.athena_properties import AthenaProperties
 from config.database import Base
 from sqlalchemy import pool
 from sqlalchemy.engine import Connection
@@ -22,8 +23,10 @@ target_metadata = Base.metadata
 
 
 def _database_url() -> str:
-    """读取迁移目标数据库 URL。"""
+    """读取迁移目标数据库 URL；未显式配置时在非生产模式下自动推导 Athena_Infra 默认库。"""
     value = config.get_main_option("sqlalchemy.url") or os.getenv("ATHENA_DATABASE_URL")
+    if not value:
+        value = AthenaProperties.from_environment().database.url
     if not value:
         raise RuntimeError("ATHENA_DATABASE_URL is required")
     return value

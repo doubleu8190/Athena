@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from config.time_config import TimeConfig
 from llm.repository.llm_default_model_profile_repository import LlmDefaultModelProfileRepository
@@ -42,6 +42,9 @@ from run.repository.run_repository import (
     RunRequestRepository,
     RunToolCallRepository,
 )
+from run.service.tool_call_projection_helper import ToolCallProjectionHelper
+
+_PENDING_APPROVAL_STATUSES = frozenset({"pending_approval", "waiting_for_approval"})
 
 
 class RunService:
@@ -61,6 +64,7 @@ class RunService:
         profile_repository: LlmModelProfileVersionRepository | None = None,
         default_profile_repository: LlmDefaultModelProfileRepository | None = None,
         system_prompt_service: SystemPromptService | None = None,
+        projection_helper: ToolCallProjectionHelper | None = None,
     ) -> None:
         self._run_repository = run_repository
         self._run_request_repository = run_request_repository
@@ -73,6 +77,7 @@ class RunService:
         self._profile_repository = profile_repository
         self._default_profile_repository = default_profile_repository
         self._system_prompt_service = system_prompt_service
+        self._projection_helper = projection_helper or ToolCallProjectionHelper()
 
     async def _resolve_model_snapshot(
         self, requested_profile_id: str | None
@@ -198,6 +203,46 @@ class RunService:
             await self._run_request_repository.insert(run_req)
         return self._to_response(run, has_reasoning=False)
 
+    async def _build_pending_approvals(self, run: RunEntity) -> list[dict[str, Any]]:
+        """当 Run 处于 waiting_for_approval 时，为前端构建待审批工具卡片投影列表。"""
+        if run.status != "waiting_for_approval":
+            return []
+        calls = await self._tool_call_repository.list_by_run(run.id)
+        pending: list[dict[str, Any]] = []
+        for tc in calls:
+            if tc.status not in _PENDING_APPROVAL_STATUSES:
+                continue
+            arguments = (
+                dict(tc.outcome["arguments"])
+                if isinstance(tc.outcome, dict) and isinstance(tc.outcome.get("arguments"), dict)
+                else {}
+            )
+            card = self._projection_helper.build_projection_for_call(
+                tc, arguments=arguments, run=run
+            )
+            requested_dt = tc.started_at or getattr(tc, "created_at", None)
+            pending.append(
+                {
+                    "call_id": tc.tool_call_id,
+                    "batch_message_id": tc.call_message_id or "",
+                    "ordinal": tc.ordinal,
+                    "model_name": tc.model_name,
+                    "tool_kind": tc.tool_kind or "builtin",
+                    "requested_at": requested_dt.isoformat() if requested_dt is not None else None,
+                    "safe_skill_projection": (
+                        dict(tc.safe_skill_projection)
+                        if isinstance(tc.safe_skill_projection, dict)
+                        else None
+                    ),
+                    "safe_sandbox_projection": card.safe_sandbox_projection,
+                    "display_name": card.display_name or tc.model_name,
+                    "approval_summary": card.business_summary,
+                    "formatted_arguments": [a.model_dump() for a in card.formatted_arguments],
+                    "hidden_argument_count": card.hidden_argument_count,
+                }
+            )
+        return pending
+
     async def list_runs(
         self, session_id: str, owner_id: str, *, limit: int = 20
     ) -> RunListResponse:
@@ -207,16 +252,29 @@ class RunService:
         with_reasoning = await self._reasoning_repository.find_run_ids_with_reasoning(
             [r.id for r in rows]
         )
-        return RunListResponse(
-            items=[self._to_response(r, has_reasoning=(r.id in with_reasoning)) for r in rows]
-        )
+        items: list[RunResponse] = []
+        for r in rows:
+            pending_approvals = await self._build_pending_approvals(r)
+            items.append(
+                self._to_response(
+                    r,
+                    has_reasoning=(r.id in with_reasoning),
+                    pending_approvals=pending_approvals,
+                )
+            )
+        return RunListResponse(items=items)
 
     async def get_run(self, session_id: str, owner_id: str, run_id: str) -> RunResponse:
         run = await self._run_repository.select_by_id_session_owner(run_id, session_id, owner_id)
         if run is None:
             raise DomainException(404, "run_not_found")
         with_reasoning = await self._reasoning_repository.find_run_ids_with_reasoning([run.id])
-        return self._to_response(run, has_reasoning=(run.id in with_reasoning))
+        pending_approvals = await self._build_pending_approvals(run)
+        return self._to_response(
+            run,
+            has_reasoning=(run.id in with_reasoning),
+            pending_approvals=pending_approvals,
+        )
 
     async def cancel_run(self, session_id: str, owner_id: str, run_id: str) -> RunResponse:
         run = await self._run_repository.select_by_id_session_owner(run_id, session_id, owner_id)
@@ -316,7 +374,12 @@ class RunService:
         has_more = len(rows) > limit
         page = rows[:limit]
         return RunToolCallListResponse(
-            items=[self._to_tool_call_response(tc) for tc in page],
+            items=[
+                self._to_tool_call_response(
+                    tc, projection_helper=self._projection_helper, run=run
+                )
+                for tc in page
+            ],
             next_after_ordinal=page[-1].ordinal if has_more and page else None,
         )
 
@@ -330,7 +393,7 @@ class RunService:
         tc = await self._tool_call_repository.select_by_id(call_id)
         if tc is None or tc.run_id != run_id:
             raise DomainException(404, "run_tool_call_not_found")
-        return self._to_tool_call_response(tc)
+        return self._to_tool_call_response(tc, projection_helper=self._projection_helper, run=run)
 
     async def list_events(
         self,
@@ -375,21 +438,57 @@ class RunService:
         run = await self._run_repository.select_by_id_session_owner(run_id, session_id, owner_id)
         if run is None:
             raise DomainException(404, "run_not_found")
+        # 优先按主键 id 查找；前端审批卡片传入的是 tool_call_id，未命中时回退按 tool_call_id 匹配
         tc = await self._tool_call_repository.select_by_id(call_id)
+        if tc is not None and tc.run_id != run_id:
+            tc = None
+        if tc is None:
+            for candidate in await self._tool_call_repository.list_by_run(run_id):
+                if candidate.tool_call_id == call_id:
+                    tc = candidate
+                    break
         if tc is None or tc.run_id != run_id:
             raise DomainException(404, "run_tool_call_not_found")
-        if tc.status != "waiting_for_approval":
+        if tc.status not in _PENDING_APPROVAL_STATUSES:
             raise DomainException(409, "tool_call_not_waiting_for_approval")
+
         now = TimeConfig.utc_now()
+        if req.decision == "approve" and ToolCallProjectionHelper.is_sandbox_execute_call(
+            tc.tool_id, tc.model_name
+        ):
+            # 沙盒执行审批时计算并固化脚本/文件/超时哈希，防止执行前被篡改
+            arguments = (
+                dict(tc.outcome["arguments"])
+                if isinstance(tc.outcome, dict) and isinstance(tc.outcome.get("arguments"), dict)
+                else {}
+            )
+            expected_hash = ToolCallProjectionHelper.compute_expected_sandbox_approval_hash(
+                arguments, run.input_file_ids
+            )
+            if not expected_hash:
+                raise DomainException(409, "sandbox_approval_hash_mismatch")
+            req_sha = getattr(req, "expected_script_sha256", None)
+            if req_sha is not None:
+                normalized_req_sha = req_sha.strip().lower()
+                if not normalized_req_sha or normalized_req_sha != expected_hash.lower():
+                    raise DomainException(409, "sandbox_approval_hash_mismatch")
+            tc.approved_payload_sha256 = expected_hash
+
         tc.approval_decision = req.decision
         tc.approval_decided_at = now
+        # 状态与 RunExecutor._process_resumed_tool_calls 对齐（approved / cancelled）
         tc.status = "approved" if req.decision == "approve" else "cancelled"
         await self._tool_call_repository.update_entity(tc)
-        if run.status == "waiting_for_approval":
+
+        # 仅当该 Run 下已无待审批工具调用时，才恢复 Run 为 queued 重新入队
+        remaining_calls = await self._tool_call_repository.list_by_run(run_id)
+        has_pending = any(c.status in _PENDING_APPROVAL_STATUSES for c in remaining_calls)
+        if run.status == "waiting_for_approval" and not has_pending:
             run.status = "queued"
             run.updated_at = now
             await self._run_repository.update_entity(run)
-        return self._to_response(run, has_reasoning=False)
+        pending_approvals = await self._build_pending_approvals(run)
+        return self._to_response(run, has_reasoning=False, pending_approvals=pending_approvals)
 
     async def answer_input(
         self,
@@ -460,7 +559,12 @@ class RunService:
 
     @classmethod
     def _to_response(
-        cls, run: RunEntity, *, has_reasoning: bool, replayed: bool = False
+        cls,
+        run: RunEntity,
+        *,
+        has_reasoning: bool,
+        replayed: bool = False,
+        pending_approvals: list[dict[str, Any]] | None = None,
     ) -> RunResponse:
         return RunResponse(
             id=run.id,
@@ -470,6 +574,7 @@ class RunService:
             assistant_message_id=run.assistant_message_id,
             report_message_id=run.report_message_id,
             retry_of_run_id=run.retry_of_run_id,
+            retry_warning=None,
             root_run_id=run.root_run_id,
             parent_run_id=run.parent_run_id,
             parent_tool_call_id=run.parent_tool_call_id,
@@ -492,6 +597,7 @@ class RunService:
             subagent_name=run.subagent_name,
             subagent_profile_id=run.subagent_profile_id,
             subagent_slug=run.subagent_slug,
+            pending_approvals=list(pending_approvals or []),
             usage=cls._build_usage(run),
             cancel_requested_at=run.cancel_requested_at,
             queued_at=run.queued_at,
@@ -502,11 +608,49 @@ class RunService:
         )
 
     @staticmethod
-    def _to_tool_call_response(tc: RunToolCallEntity) -> RunToolCallDetailResponse:
+    def _to_tool_call_response(
+        tc: RunToolCallEntity,
+        *,
+        projection_helper: ToolCallProjectionHelper | None = None,
+        run: RunEntity | None = None,
+    ) -> RunToolCallDetailResponse:
         duration_ms: int | None = None
         if tc.started_at is not None and tc.finished_at is not None:
             duration_ms = max(0, int((tc.finished_at - tc.started_at).total_seconds() * 1000))
         outcome_dict = dict(tc.outcome) if tc.outcome is not None else None
+        if outcome_dict is not None:
+            # 规范化历史/新落库 outcome，确保 summary 恒为 str，避免前端 .trim() 报 TypeError
+            if not isinstance(outcome_dict.get("summary"), str):
+                raw_msg = outcome_dict.get("message")
+                if isinstance(raw_msg, str):
+                    outcome_dict["summary"] = raw_msg
+                elif outcome_dict.get("code") == "knowledge_search_ok":
+                    data = outcome_dict.get("data")
+                    hits = data.get("hits") if isinstance(data, dict) else None
+                    if isinstance(hits, list):
+                        outcome_dict["summary"] = f"已完成知识库检索（命中 {len(hits)} 条片段）。"
+                    else:
+                        outcome_dict["summary"] = "已完成知识库检索。"
+                else:
+                    outcome_dict["summary"] = ""
+            outcome_dict.setdefault("formatted_results", [])
+
+        raw_safe_error = getattr(tc, "safe_error_code", None)
+        if not raw_safe_error and outcome_dict is not None:
+            raw_safe_error = outcome_dict.get("safe_error_code")
+        safe_error_code = str(raw_safe_error) if raw_safe_error else None
+
+        helper = projection_helper or ToolCallProjectionHelper()
+        arguments = (
+            dict(outcome_dict["arguments"])
+            if outcome_dict is not None and isinstance(outcome_dict.get("arguments"), dict)
+            else {}
+        )
+        card = helper.build_projection_for_call(tc, arguments=arguments, run=run)
+        fallback_summary = (
+            outcome_dict["summary"] if outcome_dict and outcome_dict["summary"] else None
+        )
+
         return RunToolCallDetailResponse(
             id=tc.id,
             run_id=tc.run_id,
@@ -517,14 +661,10 @@ class RunService:
             tool_id=tc.tool_id,
             tool_kind=tc.tool_kind,
             model_name=tc.model_name,
-            display_name=tc.model_name,
-            business_summary=(
-                str(outcome_dict.get("summary"))
-                if outcome_dict and outcome_dict.get("summary") is not None
-                else None
-            ),
-            formatted_arguments=[],
-            hidden_argument_count=0,
+            display_name=card.display_name or tc.model_name,
+            business_summary=card.business_summary or fallback_summary,
+            formatted_arguments=[a.model_dump() for a in card.formatted_arguments],
+            hidden_argument_count=card.hidden_argument_count,
             artifacts=[],
             execution_epoch=tc.execution_epoch,
             status=tc.status,
@@ -532,11 +672,11 @@ class RunService:
             approval_decision=tc.approval_decision,
             approval_decided_at=tc.approval_decided_at,
             outcome=outcome_dict,
-            safe_sandbox_projection=None,
+            safe_sandbox_projection=card.safe_sandbox_projection,
             safe_skill_projection=(
                 dict(tc.safe_skill_projection) if tc.safe_skill_projection is not None else None
             ),
-            safe_error_code=None,
+            safe_error_code=safe_error_code,
             duration_ms=duration_ms,
             truncated=bool(outcome_dict.get("truncated", False)) if outcome_dict else False,
             round=tc.round,

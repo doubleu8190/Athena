@@ -361,11 +361,13 @@ def test_model_profile_service_lifecycle_and_compression_policy() -> None:
                 base_url="https://api.example.com/v1",
                 api_key="sk-secret-1",
                 scenario_label="  general  ",
+                scenario_description="  通用对话模型  ",
             ),
         )
     )
     assert p1.name == "GPT-4o"
     assert p1.scenario_label == "general"
+    assert p1.scenario_description == "通用对话模型"
 
     # resolve_runtime_api_key
     assert asyncio.run(svc.resolve_runtime_api_key(versions[-1])) == "sk-secret-1"
@@ -429,9 +431,31 @@ def test_model_profile_service_lifecycle_and_compression_policy() -> None:
             ),
         )
     )
+    assert p1_v2.id == p1.id
+    assert p1_v2.profile_id == p1.profile_id
     assert p1_v2.version == 2
     assert p1_v2.scenario_label is None
+    assert p1_v2.scenario_description == "通用对话模型"
+    assert versions[-1].id == p1.id
     assert asyncio.run(svc.resolve_runtime_api_key(versions[-1])) == "sk-secret-2"
+
+    # 更新 scenario_description 并支持空串归一化为 None
+    p1_v3 = asyncio.run(
+        svc.update_profile(
+            admin,
+            p1.profile_id,
+            UpdateModelProfileRequest(scenario_description="  深度推理场景  ", expected_version=2),
+        )
+    )
+    assert p1_v3.scenario_description == "深度推理场景"
+    p1_v4 = asyncio.run(
+        svc.update_profile(
+            admin,
+            p1.profile_id,
+            UpdateModelProfileRequest(scenario_description="   ", expected_version=3),
+        )
+    )
+    assert p1_v4.scenario_description is None
 
     # set_enabled & delete_profile on default rejected
     with pytest.raises(DomainException) as exc:

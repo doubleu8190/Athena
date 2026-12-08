@@ -13,8 +13,10 @@ import pytest
 from config.athena_properties import AthenaProperties, EmbeddingProperties
 from knowledge.client.remote_embedding_client import RemoteEmbeddingClient
 from knowledge.entity.knowledge_base_entity import KnowledgeBaseEntity
+from knowledge.entity.knowledge_chunk_entity import KnowledgeChunkEntity
 from knowledge.entity.knowledge_document_entity import KnowledgeDocumentEntity
 from knowledge.entity.knowledge_document_version_entity import KnowledgeDocumentVersionEntity
+from knowledge.entity.knowledge_job_entity import KnowledgeJobEntity
 from knowledge.entity.knowledge_source_entity import KnowledgeSourceEntity
 from knowledge.model.knowledge_models import (
     CreateKnowledgeBaseRequest,
@@ -22,12 +24,14 @@ from knowledge.model.knowledge_models import (
     UpdateKnowledgeBaseRequest,
 )
 from knowledge.pipeline.chinese_tokenizer import ChineseTokenizer
+from knowledge.repository.knowledge_chunk_repository import KnowledgeChunkRepository
 from knowledge.service.knowledge_document_service import (
     MAX_KNOWLEDGE_UPLOAD_BYTES,
     KnowledgeDocumentService,
 )
 from knowledge.service.knowledge_search_service import KnowledgeSearchService
 from knowledge.service.knowledge_service import KnowledgeService
+from knowledge.worker.knowledge_worker_scheduler import KnowledgeWorkerScheduler
 from llm.client.token_counter import TokenCounter
 from web.domain_exception import DomainException
 
@@ -467,3 +471,180 @@ def test_remote_embedding_client_all_branches() -> None:
         with pytest.raises(DomainException) as exc:
             asyncio.run(client.embed(["a", "b"]))
         assert exc.value.code == "embedding_response_invalid"
+
+
+def test_knowledge_worker_process_one_resolves_document_from_version_when_job_document_id_is_none() -> (
+    None
+):
+    """从 PostgreSQL 重载的 KnowledgeJobEntity 仅含 target_id(version_id)，document_id 为 None 时应正常完成分块入库。"""
+    now = _now()
+    job = KnowledgeJobEntity(
+        id="kbj_1",
+        version_id="kdv_1",
+        document_id=None,
+        owner_id="u1",
+        state="running",
+        created_at=now,
+        updated_at=now,
+    )
+    doc = KnowledgeDocumentEntity(
+        id="doc_1",
+        owner_id="u1",
+        knowledge_base_id="kb_1",
+        title="Guide",
+        created_at=now,
+        updated_at=now,
+    )
+    ver = KnowledgeDocumentVersionEntity(
+        id="kdv_1",
+        owner_id="u1",
+        document_id="doc_1",
+        source_id="src_1",
+        profile_id="remote:text-emb:3",
+        state="queued",
+        chunk_count=0,
+        created_at=now,
+    )
+    src = KnowledgeSourceEntity(
+        id="src_1",
+        owner_id="u1",
+        storage_key=None,
+        size_bytes=41,
+        sha256="a" * 64,
+        created_at=now,
+    )
+    src._text_content = "Athena knowledge worker regression content."  # type: ignore[attr-defined]
+
+    job_repo = MagicMock()
+    job_repo.claim_next = AsyncMock(return_value=job)
+    job_repo.update_entity = AsyncMock()
+
+    doc_repo = MagicMock()
+    doc_repo.select_by_id = AsyncMock(side_effect=lambda did: doc if did == "doc_1" else None)
+    doc_repo.update_entity = AsyncMock()
+
+    ver_repo = MagicMock()
+    ver_repo.select_by_id = AsyncMock(side_effect=lambda vid: ver if vid == "kdv_1" else None)
+    ver_repo.update_entity = AsyncMock()
+
+    src_repo = MagicMock()
+    src_repo.select_by_id = AsyncMock(side_effect=lambda sid: src if sid == "src_1" else None)
+
+    chunk_repo = MagicMock()
+    chunk_repo.insert_batch = AsyncMock()
+
+    emb = MagicMock()
+    emb.is_configured = True
+    emb.profile_id = "remote:text-emb:3"
+    emb.embed = AsyncMock(return_value=[[0.1, 0.2, 0.3]])
+
+    scheduler = KnowledgeWorkerScheduler(
+        job_repo,
+        doc_repo,
+        ver_repo,
+        src_repo,
+        chunk_repo,
+        MagicMock(),
+        ChineseTokenizer(),
+        emb,
+        TokenCounter(),
+        MagicMock(),
+    )
+
+    processed = asyncio.run(scheduler.process_one())
+    assert processed is True
+    job_repo.update_entity.assert_awaited_once()
+    chunk_repo.insert_batch.assert_awaited_once()
+    assert job.status == "done"
+    assert ver.state == "ready"
+    assert doc.active_version_id == "kdv_1"
+
+
+def test_knowledge_chunk_repository_insert_batch_populates_search_document() -> None:
+    """insert_batch 应通过 to_tsvector('simple', ...) 填充 search_document 列。"""
+    executed: list[Any] = []
+
+    class _FakeBegin:
+        async def __aenter__(self) -> None:
+            return None
+
+        async def __aexit__(self, *args: Any) -> None:
+            return None
+
+    class _FakeSession:
+        def begin(self) -> _FakeBegin:
+            return _FakeBegin()
+
+        async def execute(self, stmt: Any) -> None:
+            executed.append(stmt)
+
+    class _FakeSessionCtx:
+        async def __aenter__(self) -> _FakeSession:
+            return _FakeSession()
+
+        async def __aexit__(self, *args: Any) -> None:
+            return None
+
+    repo = KnowledgeChunkRepository(lambda: _FakeSessionCtx())  # type: ignore[arg-type,return-value]
+    chunk = KnowledgeChunkEntity(
+        id="kchk_1",
+        document_id="doc_1",
+        version_id="kdv_1",
+        ordinal=0,
+        content="原始文本",
+        token_count=4,
+        locator={"kind": "text"},
+        embedding=None,
+    )
+    chunk.tokens_text = "原始 文本"
+
+    asyncio.run(repo.insert_batch([chunk]))
+
+    assert len(executed) == 2
+    from sqlalchemy.dialects import postgresql
+
+    delete_sql = str(executed[0].compile(dialect=postgresql.dialect()))
+    assert "DELETE FROM knowledge_chunks" in delete_sql
+
+    compiled = executed[1].compile(dialect=postgresql.dialect())
+    sql = str(compiled)
+    assert "INSERT INTO knowledge_chunks" in sql
+    assert "search_document" in sql
+    assert "to_tsvector(" in sql
+    assert "simple" in compiled.params.values()
+    assert "原始 文本" in compiled.params.values()
+
+
+def test_resolve_searchable_base_ids_default_scope_and_explicit_empty() -> None:
+    """resolve_searchable_base_ids 应对 [] 返回 []，对 None 按项目库 > 部门库 > 公司库推导并排除未绑项目个人库。"""
+    kb_svc = MagicMock()
+    kb_svc.list_project_bases = AsyncMock(
+        return_value=[SimpleNamespace(id="kb_proj_personal", visibility_scope="personal")]
+    )
+    kb_svc.list_bases = AsyncMock(
+        return_value=SimpleNamespace(
+            items=[
+                SimpleNamespace(id="kb_personal_unbound", visibility_scope="personal"),
+                SimpleNamespace(id="kb_company", visibility_scope="company"),
+                SimpleNamespace(id="kb_dept", visibility_scope="department"),
+                SimpleNamespace(id="kb_proj_personal", visibility_scope="personal"),
+            ]
+        )
+    )
+
+    svc = KnowledgeSearchService(
+        kb_svc,
+        MagicMock(),
+        ChineseTokenizer(),
+        MagicMock(),
+        None,
+        TokenCounter(),
+        AthenaProperties(),
+    )
+
+    assert asyncio.run(svc.resolve_searchable_base_ids("u1", "prj_1", [])) == []
+    assert asyncio.run(svc.resolve_searchable_base_ids("u1", "prj_1", None)) == [
+        "kb_proj_personal",
+        "kb_dept",
+        "kb_company",
+    ]

@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <strong>基于模块化单体与异步 Worker 架构的企业内部 AI 智能工作台</strong>
+  <strong>基于单进程模块化单体与内嵌异步 Worker 架构的企业内部 AI 智能工作台</strong>
 </p>
 
 <p align="center">
@@ -21,7 +21,7 @@
 
 ## 📖 项目简介
 
-Athena v2 是一个面向企业内部使用的智能工作台，采用 **SPA 前端 + 模块化单体 API + 独立异步 Worker** 架构，以 PostgreSQL（`pgvector` HNSW）作为核心状态持久化与混合检索底座，搭配统一单桶对象存储（MinIO/S3）、无状态远程 Embedding 服务与可选 Redis 实时事件通道，支撑多部门协同办公、资产隔离与安全可控的 Agent 执行。
+Athena v2 是一个面向企业内部使用的智能工作台，采用 **SPA 前端 + 单进程一体化后端（FastAPI + 内嵌 RunWorker / KnowledgeWorker）** 架构，以 PostgreSQL（`pgvector` HNSW）作为核心状态持久化与混合检索底座，搭配统一单桶对象存储（MinIO/S3）、无状态远程 Embedding 服务与可选 Redis 实时事件通道，支撑多部门协同办公、资产隔离与安全可控的 Agent 执行。外部基础设施由 `../Athena_Infra` 统一托管。
 
 ### 核心设计理念
 
@@ -69,15 +69,12 @@ flowchart TB
         Proxy["Nginx 静态托管 / 开发期 Vite 代理"]
     end
 
-    subgraph Gateway["应用网关层 (backend-api / FastAPI)"]
+    subgraph Backend["单进程一体化后端 (athena_application:create_app)"]
         Middleware["前置鉴权、同源校验与上传准入中间件"]
         RestApi["REST API / 三层权限引擎 / 管理后台"]
         SseStream["SSE 实时事件流"]
-    end
-
-    subgraph Workers["异步执行层 (Async Workers)"]
-        RunWorker["run_worker (对话、工具、子智能体与自动标题)"]
-        KbWorker["knowledge_worker (文档解析与远程向量索引)"]
+        RunWorker["内嵌 RunWorker (对话、工具、子智能体与自动标题)"]
+        KbWorker["内嵌 KnowledgeWorker (文档解析与远程向量索引)"]
     end
 
     subgraph Ext["外部能力与企业集成层"]
@@ -125,7 +122,7 @@ flowchart TB
 
 ### 后端代码分层
 
-后端采用模块化单体与 DDD 分层架构：`api`（HTTP/SSE 路由、DTO 与前置鉴权/上传准入中间件）→ `app`（应用服务、三层权限策略与 Worker 消费逻辑）→ `domain`（纯领域实体、值对象、异常与必要端口）← `adapter`（SQLAlchemy ORM 仓储与外部适配）/ `infrastructure`（数据库、AES-GCM 凭据加密、飞书客户端、MCP 传输与解析/远程 Embedding 驱动），由 `bootstrap` 组合根按进程统一装配，辅以 `cli`（运维 CLI）与 `common`（共享基础工具）。
+后端采用基于业务包组织的模块化单体架构（`athena_application.py` 为单进程组合根）：各业务包（`access`、`auth`、`file`、`knowledge`、`llm`、`mcp`、`message`、`org`、`preference`、`project`、`run`、`session`、`skill`、`subagent`、`systemprompt`、`tool`）按职责内聚 `api` / `service` / `repository` / `model` / `client` / `worker`，配合横向基础设施包（`config`、`security`、`storage`、`sandbox`、`web`、`cli`、`common`）统一装配并由 `AthenaGuardrailValidator` 执行启动期安全门禁。
 
 ### 技术栈
 
@@ -151,28 +148,26 @@ Athena_v2/
 ├── backend/
 │   ├── alembic.ini             # Alembic 迁移配置
 │   ├── migrations/             # PostgreSQL 数据库迁移脚本（当前唯一 head: 0001_initial_schema）
-│   ├── src/                    # 后端源码（模块化单体）
-│   │   ├── api/                # HTTP/SSE 路由、DTO、转换器与前置鉴权/上传中间件
-│   │   ├── app/                # 应用服务（auth/org/access/preference/run/llm/tool/skill/knowledge/subagent）
-│   │   ├── domain/             # 纯领域实体、值对象、异常与仓储端口
-│   │   ├── adapter/            # SQLAlchemy 仓储与 LLM / Redis / MinIO 适配
-│   │   ├── infrastructure/     # 数据库连接、加密安全、飞书客户端、MCP 与解析/远程 Embedding 驱动
-│   │   ├── bootstrap/          # API 与各 Worker 进程的依赖装配组合根与生产安全护栏
-│   │   ├── cli/                # 运维 CLI（应急超管初始化、飞书同步、提权、文件离线维护）
-│   │   ├── common/             # 共享基础工具（ID、时间等）
-│   │   ├── main.py             # FastAPI 应用入口
-│   │   ├── run_worker.py       # Run 异步执行 Worker 入口
-│   │   └── knowledge_worker.py # 知识库解析与索引 Worker 入口
+│   ├── src/                    # 后端源码（单进程模块化单体）
+│   │   ├── athena_application.py # FastAPI + 内嵌 RunWorker/KnowledgeWorker 应用装配入口
+│   │   ├── config/             # AthenaProperties、安全护栏、数据库、Redis 与 HTTP 客户端工厂
+│   │   ├── access/ auth/ org/  # 身份认证、飞书 SSO、组织树与三层权限引擎
+│   │   ├── project/ session/ message/ run/ # 项目、会话、消息与异步 Run 编排
+│   │   ├── llm/ tool/ mcp/ skill/ subagent/ # 模型目录、工具治理、MCP、技能与子智能体
+│   │   ├── knowledge/ file/ preference/ systemprompt/ # 知识库 RAG、文件、偏好与系统提示词
+│   │   ├── sandbox/ security/ storage/ web/ # 沙盒网关、AES-GCM 加密、对象存储与异常/健康探针
+│   │   ├── cli/                # 运维 CLI（cli.ops_cli_runner）
+│   │   └── common/             # 共享基础工具与跨领域异常
 │   └── tests/                  # 单元测试、端到端验收测试与 PostgreSQL / Redis / MinIO 集成测试
 ├── frontend/
 │   ├── src/                    # React SPA 源码
 │   └── e2e/                    # Playwright 浏览器 E2E 测试
-├── mcp_servers/                # 本地测试/演示用 stdio MCP Server 源码（通过 docker/compose.test-mcp.override.yml 在测试栈只读挂载）
-├── docker/                     # Dockerfile、Nginx 网关配置、依赖镜像与测试模板
-├── scripts/                    # Docker 测试栈启停、凭据初始化与环境加载脚本
+├── mcp_servers/                # 本地测试/演示用 stdio MCP Server 源码
+├── scripts/                    # 企业演示数据初始化与评测脚本
 ├── docs/                       # 架构、第一期企业后端 API 契约与运维文档
-├── compose.yml                 # 生产环境 Docker Compose 编排配置
-├── compose.test.yml            # 本地测试依赖（PostgreSQL、Redis、MinIO）编排配置
+├── Dockerfile                  # 后端容器镜像构建文件
+├── entrypoint.sh               # 容器启动入口脚本
+├── compose.yml                 # Docker Compose 编排配置（共享基础设施位于 ../Athena_Infra）
 ├── pyproject.toml              # Python 依赖、打包元数据与 Ruff / Mypy / Pytest 配置
 └── .env.example                # 全量环境变量模板与生产上线安全自检清单
 ```
@@ -187,65 +182,61 @@ Athena_v2/
 - **Node.js**: `>= 20` 与 npm（见 [`frontend/README.md`](frontend/README.md)）
 - **Docker**: Docker Desktop 或 Docker Engine（用于本地测试容器栈或容器部署）
 
-### 方式一：Docker 一键启动本地测试栈
+### 方式一：Docker Compose 启动
 
-`docker/test.env` 与 `secrets/` 专用于 Docker 测试栈，与宿主机 `.env` 职责分离，不要互相复制。知识库与文件能力已默认无条件装配，启动前请在 `docker/test.env` 中填写容器可访问的 `ATHENA_EMBEDDING_BASE_URL`（如宿主机 Ollama/vLLM `http://host.docker.internal:11434/v1` 或外部 OpenAI 兼容服务地址）。`docker/test.env.example` 默认开启非生产 `ATHENA_AUTH_MOCK_ENABLED=true`，启动后默认拉起 `frontend`、`backend-api`、`backend-worker` 与 `backend-knowledge-worker`，访问 `http://localhost:8080` 即可使用预置的 6 个企业多角色 Mock 账号一键登录体验。
+外部基础设施（PostgreSQL + pgvector、Redis、MinIO、`sandbox-gateway`、Embedding / Rerank / OCR）由 `../Athena_Infra` 统一托管。非生产模式下，`compose.yml` 默认注入 `ATHENA_HOST=host.docker.internal`，`AthenaProperties.from_environment()` 会自动推导全部开发基础设施端点与凭据，**支持零配置直接启动**（如需覆写可复制 `.env.example` 为 `.env`）：
 
 ```bash
-# 1. 初始化本地测试配置与凭据
-[ -f docker/test.env ] || cp docker/test.env.example docker/test.env
-scripts/bootstrap-test-secrets.py --fresh  # 仅全新环境；已有旧数据或旧配置去掉 --fresh
+# 1. 启动统一基础设施
+cd ../Athena_Infra && ./scripts/infra.sh up
 
-# 2. scripts/test-docker.sh 常用命令
-scripts/test-docker.sh                     # 默认 up：拉起依赖、构建镜像、迁移并启动全栈
-scripts/test-docker.sh status              # 查看业务与基础设施容器状态
-scripts/test-docker.sh logs                # 实时跟踪业务容器日志
-scripts/test-docker.sh down --all          # 停止业务与基础设施容器（保留 data/ 持久化数据）
+# 2. 回到本仓库直接构建并启动单进程一体化后端（可选：cp .env.example .env）
+cd ../Athena_v2
+docker compose up -d --build
+
+# 3. 如需执行数据库迁移（可选 Profile）
+docker compose --profile migration run --rm backend-migration
 ```
 
 ### 方式二：宿主机本地开发
 
 以下命令在仓库根目录执行。
 
-#### 1. 安装依赖并初始化 `.env`
+#### 1. 安装依赖并初始化环境（可选 `.env`）
+
+非生产模式下未显式设置环境变量时，`AthenaProperties.from_environment()` 默认基于 `ATHENA_HOST=127.0.0.1` 自动推导 `../Athena_Infra` 的本地连接与开发凭据。如需自定义配置，可复制 `.env.example` 为 `.env`：
 
 ```bash
 python3 -m venv .venv
 .venv/bin/python -m pip install -e '.[dev]'       # 如需启用重量级本地 OCR 改为 '.[dev,knowledge]'
 npm --prefix frontend install
-cp .env.example .env && chmod 600 .env
 
-# 生成 32 字节 Base64 主密钥填入 .env 的 ATHENA_MCP_SECRET_KEY，
-# 并填写 ATHENA_DATABASE_URL、统一对象存储 ATHENA_STORAGE_* 与远程 ATHENA_EMBEDDING_BASE_URL
-python3 -c 'import base64,secrets; print(base64.b64encode(secrets.token_bytes(32)).decode())'
+# 可选：按需生成 .env 覆写默认推导
+cp .env.example .env && chmod 600 .env
 ```
 
-#### 2. 加载 `.env`、执行数据库迁移并准备登录账号
+#### 2. 执行数据库迁移并准备登录账号
 
 ```bash
-set -a && source .env && set +a
-.venv/bin/alembic -c backend/alembic.ini upgrade head
+# 如使用自定义 .env，请先加载：set -a && source .env && set +a
+PYTHONPATH=backend/src .venv/bin/alembic -c backend/alembic.ini upgrade head
 
-# 方案 A（推荐本地多部门联调）：在 .env 中设置 ATHENA_AUTH_MOCK_ENABLED=true，API 启动时自动幂等预置 5 部门与 6 角色账号
+# 方案 A（推荐本地多部门联调）：设置 ATHENA_AUTH_MOCK_ENABLED=true，启动时自动幂等预置 5 部门与 6 角色账号
 # 方案 B（本地应急超管账号）：已关闭开放注册，通过运维 CLI 创建或重置本地 super_admin
-printf '%s\n' '<至少12位强密码>' | .venv/bin/python -m cli.bootstrap_super_admin \
+printf '%s\n' '<至少12位强密码>' | PYTHONPATH=backend/src .venv/bin/python -m cli.ops_cli_runner bootstrap-super-admin \
   --email admin@example.com --password-stdin --display-name "系统超管"
 ```
 
-#### 3. 启动后端 API、前端与后台 Worker
+#### 3. 启动单进程一体化后端与前端
 
-后端与 Worker 进程不会自动读取 `.env`，新开终端需先执行 `set -a && source .env && set +a`：
+`athena_application:create_app` 已内嵌 `RunWorker` 与 `KnowledgeWorker`，本地开发只需启动单个后端进程与前端开发服务器：
 
 ```bash
-# 后端 API（终端 1）
-.venv/bin/python -m uvicorn main:create_app --factory
+# 后端单进程一体化服务（终端 1；如需加载自定义 .env 请先执行 set -a && source .env && set +a）
+.venv/bin/python -m uvicorn athena_application:create_app --factory --app-dir backend/src
 
 # 前端开发服务器（终端 2）
 cd frontend && npm run dev
-
-# 后台 Worker（另开终端启动）
-.venv/bin/python -m run_worker         # 对话 Run、工具执行、子智能体与自动标题
-.venv/bin/python -m knowledge_worker   # 知识库文档解析与远程向量索引
 ```
 
 - **前端界面**：`http://localhost:5173`（Vite 开发服务器自动代理 `/api` 到 `127.0.0.1:8000`，保持同源 Cookie 校验）
@@ -273,21 +264,21 @@ cd frontend && npm run dev
 
 ### 运维 CLI 速查
 
-以下命令均需先加载环境变量（`set -a && source .env && set +a`）并在仓库根目录执行：
+以下命令在仓库根目录执行（如使用自定义 `.env`，需先执行 `set -a && source .env && set +a`）：
 
 ```bash
 # 1. 幂等创建或重置本地应急 super_admin 账号（重置密码时自动撤销其全部历史会话）
-printf '%s\n' '<至少12位强密码>' | .venv/bin/python -m cli.bootstrap_super_admin \
+printf '%s\n' '<至少12位强密码>' | PYTHONPATH=backend/src .venv/bin/python -m cli.ops_cli_runner bootstrap-super-admin \
   --email admin@example.com --password-stdin --display-name "系统超管"
 
 # 2. 手动或定时任务触发飞书通讯录全量原子同步（更新部门物化 path、在职员工，并自动停用离职员工且吊销其全部会话）
-.venv/bin/python -m cli.sync_feishu_org
+PYTHONPATH=backend/src .venv/bin/python -m cli.ops_cli_runner sync-feishu-org
 
 # 3. 将已有且活跃的账号提升为 super_admin
-.venv/bin/python -m cli.promote_admin --email user@example.com
+PYTHONPATH=backend/src .venv/bin/python -m cli.ops_cli_runner promote-admin --email user@example.com
 
 # 4. Skills / 会话文件孤儿对象离线维护
-.venv/bin/python -m cli.file_maintenance
+PYTHONPATH=backend/src .venv/bin/python -m cli.ops_cli_runner file-maintenance
 ```
 
 ### 生产环境安全护栏（`ATHENA_ENV=production`）
@@ -323,8 +314,9 @@ printf '%s\n' '<至少12位强密码>' | .venv/bin/python -m cli.bootstrap_super
 ### 后端集成测试（真实 PostgreSQL / Redis / MinIO）
 
 ```bash
-docker compose --env-file docker/test.env -f compose.test.yml up -d
-source scripts/load-test-env.sh
+cd ../Athena_Infra && ./scripts/infra.sh up
+cd ../Athena_v2
+set -a && source .env && set +a
 .venv/bin/python -m pytest -m integration backend/tests/integration
 ```
 
@@ -385,17 +377,18 @@ npm run build
 参考 [`compose.yml`](compose.yml) 与 [`.env.example`](.env.example)，复制 `.env.example` 为 `.env.prod`（`chmod 600 .env.prod`）并填写外部 PostgreSQL、Redis、统一单桶对象存储（`ATHENA_STORAGE_*`）、远程 OpenAI 兼容 Embedding 服务（`ATHENA_EMBEDDING_BASE_URL`）及强随机主密钥。生产环境务必设置 `ATHENA_ENV=production`、`ATHENA_COOKIE_SECURE=true`、`ATHENA_AUTH_MOCK_ENABLED=false` 并配置规范公网 `ATHENA_PUBLIC_ORIGIN`。
 
 ```bash
-# 1. 构建后端镜像并执行数据库迁移（如需启用重量级本地扫描件/图片 OCR，在 .env.prod 设置 ATHENA_INSTALL_KNOWLEDGE=true）
-docker compose --env-file .env.prod build
-docker compose --env-file .env.prod run --rm backend-migration
+# 说明：--env-file 控制 Compose 变量插值，ATHENA_ENV_FILE 控制注入容器的 env 文件（默认 .env）
+# 1. 构建后端镜像并执行数据库迁移
+ATHENA_ENV_FILE=.env.prod docker compose --env-file .env.prod build
+ATHENA_ENV_FILE=.env.prod docker compose --env-file .env.prod --profile migration run --rm backend-migration
 
-# 2. 启动生产全栈服务（默认一并启动 frontend、backend-api、backend-worker 与 backend-knowledge-worker）
-docker compose --env-file .env.prod up -d
+# 2. 启动单进程一体化后端服务（API + 内嵌 RunWorker + KnowledgeWorker）
+ATHENA_ENV_FILE=.env.prod docker compose --env-file .env.prod up -d
 
 # 3. 初始化本地应急 super_admin 账号（开放自助注册已下线）
-printf '%s\n' '<至少12位强密码>' | docker compose --env-file .env.prod run --rm -T backend-api \
-  python -m cli.bootstrap_super_admin --email admin@example.com --password-stdin --display-name "系统超管"
+printf '%s\n' '<至少12位强密码>' | ATHENA_ENV_FILE=.env.prod docker compose --env-file .env.prod run --rm -T backend \
+  cli bootstrap-super-admin --email admin@example.com --password-stdin --display-name "系统超管"
 
 # 4. 若启用飞书原生 SSO，执行首次通讯录组织树同步
-docker compose --env-file .env.prod run --rm backend-api python -m cli.sync_feishu_org
+ATHENA_ENV_FILE=.env.prod docker compose --env-file .env.prod run --rm backend cli sync-feishu-org
 ```

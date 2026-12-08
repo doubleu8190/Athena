@@ -54,9 +54,8 @@ def require_pg_test_database_url() -> str:
     if not database_url:
         raise RuntimeError(
             "未配置 ATHENA_TEST_DATABASE_URL，无法运行依赖 PostgreSQL 的单元测试。\n"
-            "请先启动本地测试数据库并加载环境变量：\n"
-            "  docker compose -f compose.test.yml up -d postgres && "
-            "source scripts/load-test-env.sh\n"
+            "请先启动 ../Athena_Infra（./scripts/infra.sh up），\n"
+            "并在 .env 中配置或直接导出 ATHENA_TEST_DATABASE_URL。\n"
             "（不依赖数据库的纯内存单元测试可直接离线运行。）"
         )
     return database_url

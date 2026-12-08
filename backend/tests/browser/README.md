@@ -2,7 +2,8 @@
 
 启动隔离后端：
 
-source scripts/load-test-env.sh
+# 参考 .env.example 配置 .env 并加载环境变量（set -a && source .env && set +a）
+set -a && source .env && set +a
 PYTHONPATH=backend/src:backend/tests .venv/bin/python -m browser.harness
 
 前端 live Vite 服务由前端 agent 的 frontend/e2e/skills.live.vite.config.ts
@@ -14,7 +15,8 @@ manifest-contract.md。
 
 可选真实模型低调用验收：
 
-source scripts/load-test-env.sh
+# 参考 .env.example 配置 .env 并加载环境变量（set -a && source .env && set +a）
+set -a && source .env && set +a
 PYTHONPATH=backend/src:backend/tests .venv/bin/python -m browser.harness \
   --model-source configured-default
 

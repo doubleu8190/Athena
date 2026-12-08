@@ -1124,3 +1124,64 @@ def test_athena_tool_execution_bridge_resolve_and_execute() -> None:
         )
     )
     assert crashed["safe_error_code"] == "tool_execution_failed"
+
+
+def test_builtin_tool_executor_knowledge_search_with_none_base_ids_and_project_id() -> None:
+    """knowledge_base_ids 为 None 时应透传 project_id 给 knowledge_hook 并正常返回检索结果。"""
+
+    class _Hook:
+        def __init__(self) -> None:
+            self.calls: list[tuple[str, list[str] | None, str, int, str | None]] = []
+
+        async def search(
+            self,
+            owner_id: str,
+            base_ids: list[str] | None,
+            query: str,
+            limit: int = 5,
+            *,
+            project_id: str | None = None,
+        ) -> Any:
+            self.calls.append((owner_id, base_ids, query, limit, project_id))
+            return SimpleNamespace(model_dump=lambda: {"hits": [{"chunk_id": "chk_1"}]})
+
+    hook = _Hook()
+    executor = BuiltinToolExecutor(
+        knowledge_hook=hook,  # type: ignore[arg-type]
+        preference_service=MagicMock(),
+        session_file_service=MagicMock(),
+    )
+
+    res = asyncio.run(
+        executor.execute(
+            tool_name="builtin_knowledge_search",
+            arguments={"query": "报销制度", "limit": 3},
+            run_id="r1",
+            session_id="s1",
+            owner_id="u1",
+            tool_call_id="tc1",
+            project_id="prj_1",
+            knowledge_base_ids=None,
+        )
+    )
+    assert res["status"] == "ok"
+    assert res["code"] == "knowledge_search_ok"
+    assert res["message"] == "已完成知识库检索。"
+    assert res["summary"] == "已完成知识库检索。"
+    assert hook.calls == [("u1", None, "报销制度", 3, "prj_1")]
+
+    # 显式 [] 应直接返回 knowledge_unavailable 而不调用 hook
+    disabled_res = asyncio.run(
+        executor.execute(
+            tool_name="builtin_knowledge_search",
+            arguments={"query": "报销制度"},
+            run_id="r1",
+            session_id="s1",
+            owner_id="u1",
+            tool_call_id="tc2",
+            project_id="prj_1",
+            knowledge_base_ids=[],
+        )
+    )
+    assert disabled_res["code"] == "knowledge_unavailable"
+    assert len(hook.calls) == 1

@@ -26,10 +26,11 @@ class ExecutionMessageRepository:
             )
             return list((await session.execute(stmt)).scalars().all())
 
-    async def next_sequence(self, run_id: str) -> int:
+    async def next_sequence(self, session_id: str) -> int:
+        """按 session_id 查询最大序号，与唯一约束 uq_execution_messages_session_sequence 对齐。"""
         async with self._sessions() as session:
             stmt = select(func.coalesce(func.max(ExecutionMessageEntity.sequence), 0)).where(
-                ExecutionMessageEntity.run_id == run_id
+                ExecutionMessageEntity.session_id == session_id
             )
             val = (await session.execute(stmt)).scalar_one()
             return int(val) + 1

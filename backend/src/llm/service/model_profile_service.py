@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 from urllib.parse import urlparse
 
 from config.time_config import TimeConfig
@@ -81,6 +82,7 @@ class ModelProfileService:
             api_key_nonce=sealed.nonce,
             api_key_version=sealed.key_version,
             scenario_label=self._normalize_scenario_label(req.scenario_label),
+            scenario_description=self._normalize_scenario_label(req.scenario_description),
             tokenizer_encoding=req.tokenizer_encoding,
             context_window_tokens=req.context_window_tokens,
             max_output_tokens=req.max_output_tokens,
@@ -122,6 +124,7 @@ class ModelProfileService:
                 id=r.profile_id,
                 name=r.name,
                 scenario_label=r.scenario_label,
+                scenario_description=r.scenario_description,
                 is_default=(r.profile_id == visible_default_id),
                 supports_vision=r.supports_vision,
             )
@@ -156,6 +159,11 @@ class ModelProfileService:
             self._normalize_scenario_label(req.scenario_label)
             if "scenario_label" in fields
             else current.scenario_label
+        )
+        scenario_description = (
+            self._normalize_scenario_label(req.scenario_description)
+            if "scenario_description" in fields
+            else current.scenario_description
         )
         tokenizer_encoding = (
             req.tokenizer_encoding
@@ -238,11 +246,10 @@ class ModelProfileService:
             nonce = sealed.nonce
             key_version = sealed.key_version
 
-        # 插入不可变新版本记录，保持历史 Run 引用稳定
+        # 原地更新单主键行并递增版本号（与 Athena_Java 单主键 id 对齐）
         now = TimeConfig.utc_now()
         next_entity = LlmModelProfileVersionEntity(
-            id=Ids.new_id("llmv"),
-            profile_id=profile_id,
+            id=current.id,
             version=current.version + 1,
             name=name,
             protocol="chat_completions",
@@ -252,6 +259,7 @@ class ModelProfileService:
             api_key_nonce=nonce,
             api_key_version=key_version,
             scenario_label=scenario_label,
+            scenario_description=scenario_description,
             tokenizer_encoding=tokenizer_encoding,
             context_window_tokens=context_window_tokens,
             max_output_tokens=max_output_tokens,
@@ -263,10 +271,14 @@ class ModelProfileService:
             supports_parallel_tool_calls=supports_parallel_tool_calls,
             supports_vision=supports_vision,
             enabled=enabled,
-            created_at=now,
+            created_at=current.created_at,
             updated_at=now,
         )
-        await self._profile_repository.insert(next_entity)
+        update_fn = getattr(self._profile_repository, "update_entity", None)
+        if inspect.iscoroutinefunction(update_fn):
+            await update_fn(next_entity)
+        else:
+            await self._profile_repository.insert(next_entity)
         return self._to_response(next_entity, is_default=is_default)
 
     async def set_enabled(
@@ -295,6 +307,7 @@ class ModelProfileService:
             api_key_nonce=current.api_key_nonce,
             api_key_version=current.api_key_version,
             scenario_label=current.scenario_label,
+            scenario_description=current.scenario_description,
             tokenizer_encoding=current.tokenizer_encoding,
             context_window_tokens=current.context_window_tokens,
             max_output_tokens=current.max_output_tokens,
@@ -476,7 +489,7 @@ class ModelProfileService:
             model=entity.model,
             base_url=entity.base_url,
             scenario_label=entity.scenario_label,
-            scenario_description=None,
+            scenario_description=getattr(entity, "scenario_description", None),
             tokenizer_encoding=entity.tokenizer_encoding,
             context_window_tokens=entity.context_window_tokens,
             max_output_tokens=entity.max_output_tokens,

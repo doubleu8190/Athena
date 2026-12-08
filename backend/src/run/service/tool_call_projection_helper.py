@@ -105,6 +105,7 @@ class ToolCallProjectionHelper:
             "purpose": purpose,
             "line_count": line_count,
             "char_count": len(script),
+            "script": script,
             "preview": preview,
             "payload_sha256": payload_sha256,
             "script_sha256": payload_sha256,

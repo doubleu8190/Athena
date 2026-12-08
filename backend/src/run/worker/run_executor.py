@@ -517,7 +517,8 @@ class RunExecutor:
                         )
                         continue
 
-                tc.status = "running"
+                # 状态须符合 ck_run_tool_calls_status 约束（executing 而非 running）
+                tc.status = "executing"
                 await self._tool_call_repository.update_entity(tc)
                 await self._event_publisher.publish_persisted(
                     run.id,
@@ -533,6 +534,7 @@ class RunExecutor:
                 outcome = await self._dispatch_tool_execution(
                     run=run,
                     tool_call_id=tc.tool_call_id,
+                    call_entity_id=tc.id,
                     meta=meta,
                     model_name=tc.model_name,
                     args_dict=saved_args,
@@ -710,6 +712,7 @@ class RunExecutor:
         outcome = await self._dispatch_tool_execution(
             run=run,
             tool_call_id=tool_call_id,
+            call_entity_id=call_entity_id,
             meta=meta,
             model_name=model_name,
             args_dict=args_dict,
@@ -747,6 +750,7 @@ class RunExecutor:
         meta: ResolvedRunTool | None,
         model_name: str,
         args_dict: dict[str, Any],
+        call_entity_id: str | None = None,
         approved_payload_sha256: str | None = None,
     ) -> dict[str, Any]:
         if model_name == "dispatch_subagent" and self._subagent_coordinator is not None:
@@ -763,6 +767,12 @@ class RunExecutor:
                 "code": "tool_bridge_unavailable",
                 "message": "工具执行桥接器未配置。",
             }
+        # 透传会话关联项目 ID，供知识库默认范围解析（项目库 > 部门库 > 公司库）
+        sess = (
+            await self._session_repository.select_by_id(run.session_id)
+            if self._session_repository is not None and run.session_id
+            else None
+        )
         return await self._tool_bridge.execute_tool(
             tool_kind=meta.tool_kind if meta is not None else "builtin",
             tool_id=meta.tool_id if meta is not None else model_name,
@@ -772,7 +782,9 @@ class RunExecutor:
             run_id=run.id,
             session_id=run.session_id,
             owner_id=run.owner_id,
-            tool_call_id=tool_call_id,
+            # session_files.source_call_id 外键引用 run_tool_calls.id，须传主键 call_entity_id
+            tool_call_id=call_entity_id or tool_call_id,
+            project_id=sess.project_id if sess is not None else None,
             knowledge_base_ids=run.knowledge_base_ids,
             run_input_file_ids=run.input_file_ids,
             approved_payload_sha256=approved_payload_sha256,

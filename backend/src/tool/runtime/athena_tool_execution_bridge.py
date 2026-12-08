@@ -402,6 +402,7 @@ class AthenaToolExecutionBridge:
         session_id: str,
         owner_id: str,
         tool_call_id: str,
+        project_id: str | None = None,
         knowledge_base_ids: list[str] | None = None,
         run_input_file_ids: list[str] | None = None,
         approved_payload_sha256: str | None = None,
@@ -430,6 +431,7 @@ class AthenaToolExecutionBridge:
                     session_id=session_id,
                     owner_id=owner_id,
                     tool_call_id=tool_call_id,
+                    project_id=project_id,
                     knowledge_base_ids=knowledge_base_ids,
                     run_input_file_ids=run_input_file_ids,
                     approved_payload_sha256=approved_payload_sha256,
@@ -640,4 +642,8 @@ class AthenaToolExecutionBridge:
                 truncated = True
             result["data"] = data_dict
         result["truncated"] = truncated
+        # 确保 outcome 恒含字符串 summary，避免前端展开详情时触发 undefined.trim() 异常
+        if not isinstance(result.get("summary"), str):
+            raw_msg = result.get("message")
+            result["summary"] = raw_msg if isinstance(raw_msg, str) else ""
         return result

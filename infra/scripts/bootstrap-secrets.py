@@ -22,12 +22,12 @@ ALL_SECRET_NAMES = DATA_BOUND_SECRET_NAMES + RUNTIME_SECRET_NAMES
 
 
 def _resolve_data_root() -> Path:
-    """解析共享数据目录根路径（优先环境变量 ATHENA_DATA_DIR，默认 ../docker_volume/athena）。"""
+    """解析共享数据目录根路径（优先环境变量 ATHENA_DATA_DIR，默认 ../../docker_volume/athena）。"""
     raw = os.environ.get("ATHENA_DATA_DIR", "").strip()
     if raw:
         candidate = Path(raw).expanduser()
         return candidate if candidate.is_absolute() else (INFRA_ROOT / candidate).resolve()
-    return (INFRA_ROOT.parent / "docker_volume" / "athena").resolve()
+    return (INFRA_ROOT.parents[1] / "docker_volume" / "athena").resolve()
 
 
 def _generated_secret(name: str) -> str:

@@ -12,12 +12,17 @@ backend/target/
 # Frontend / Node
 node_modules/
 frontend/dist/
+frontend/coverage/
+frontend/.vite/
 frontend/playwright-report/
 frontend/test-results/
 
-# Python (MCP test servers / helper scripts)
+# Python (MCP test servers / helper scripts / OCR)
 __pycache__/
 *.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
 .venv/
 
 # Env & Secrets

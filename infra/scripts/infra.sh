@@ -28,7 +28,7 @@ EOF
 }
 
 resolve_data_dir() {
-  local raw="${ATHENA_DATA_DIR:-../docker_volume/athena}"
+  local raw="${ATHENA_DATA_DIR:-../../docker_volume/athena}"
   if [[ "$raw" == /* ]]; then
     printf '%s' "$raw"
   else
@@ -43,7 +43,7 @@ load_env() {
     source "$ENV_FILE"
     set +a
   fi
-  export ATHENA_DATA_DIR="${ATHENA_DATA_DIR:-../docker_volume/athena}"
+  export ATHENA_DATA_DIR="${ATHENA_DATA_DIR:-../../docker_volume/athena}"
 }
 
 compose_cmd() {

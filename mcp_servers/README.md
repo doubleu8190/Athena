@@ -30,10 +30,10 @@
 
 ## 容器内挂载与部署
 
-`Dockerfile` **不再将** `mcp_servers/` 打包进后端镜像。启动容器前，请先确保外部基础设施已启动：
+`backend/Dockerfile` **不再将** `mcp_servers/` 打包进后端镜像。启动容器前，请先确保外部基础设施已启动：
 
 ```sh
-cd ../Athena_Infra && ./scripts/infra.sh up
+cd infra && ./scripts/infra.sh up
 ```
 
-随后在本仓库直接执行 `docker compose up -d --build`（默认复用 `application.yml` 中的测试环境配置）。若需在容器内运行 `mcp_servers/` 中的 stdio Server，请在独立部署配置中以只读卷挂载 `./mcp_servers:/app/mcp_servers:ro`，或在企业定制镜像中显式拷贝经审核的 Server 文件；完成后通过管理 API 注册并确认 `tools/list` 发现成功。
+随后在 `backend/` 目录执行 `docker compose up -d --build`（默认复用 `application.yml` 中的测试环境配置）。若需在容器内运行 `mcp_servers/` 中的 stdio Server，请在独立部署配置中以只读卷挂载 `./mcp_servers:/app/mcp_servers:ro`，或在企业定制镜像中显式拷贝经审核的 Server 文件；完成后通过管理 API 注册并确认 `tools/list` 发现成功。

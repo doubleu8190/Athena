@@ -4,7 +4,7 @@
 
 ## 配置和索引
 
-- 在 Athena_Infra 执行 `docker compose up -d --build qdrant`。后端设置 `ATHENA_QDRANT_URL`、`ATHENA_QDRANT_COLLECTION`、`ATHENA_QDRANT_API_KEY`、`ATHENA_QDRANT_TIMEOUT_SECONDS`。开发、测试环境使用独立 collection，向量维度必须与当前 Embedding 配置一致。
+- 在 `infra/` 执行 `docker compose up -d --build qdrant`。后端设置 `ATHENA_QDRANT_URL`、`ATHENA_QDRANT_COLLECTION`、`ATHENA_QDRANT_API_KEY`、`ATHENA_QDRANT_TIMEOUT_SECONDS`。开发、测试环境使用独立 collection，向量维度必须与当前 Embedding 配置一致。
 - Collection 使用 `dense` 命名向量和 Cosine 距离；`index_text` 使用 whitespace tokenizer、保留长度为 1 的词元、启用 BM25 scoring。文档和查询都先经过现有 Jieba 分词；查询保留停用词过滤、标识符优先和 20 个词元上限。
 - Point ID 为 `UUID.nameUUIDFromBytes("athena:knowledge:" + chunkId)`；payload 保存原始切片 ID、知识库、文档、版本和 profile 标识，以及索引文本。索引文本包含标题/定位上下文，正文主存储仍为 PostgreSQL。
 - 文档词元保留每次出现，供 BM25 统计词频和长度；Jieba 与正则只对同一原文位置的相同词元合并。查询侧继续去重，并保留 20 个词元上限。

@@ -10,12 +10,12 @@ FROM maven:3.9-eclipse-temurin-21 AS builder
 WORKDIR /build
 
 # 优先拷贝 pom.xml 并预拉取 Maven 依赖，充分利用 Docker 层缓存
-COPY backend/pom.xml ./pom.xml
+COPY pom.xml ./pom.xml
 RUN --mount=type=cache,target=/root/.m2 \
     mvn -B -q dependency:go-offline
 
 # 拷贝后端源码与资源文件，编译打包可执行 JAR（跳过测试以加速镜像构建）
-COPY backend/src ./src
+COPY src ./src
 RUN --mount=type=cache,target=/root/.m2 \
     mvn -B -q package -DskipTests && \
     cp target/athena-backend-*.jar /build/app.jar

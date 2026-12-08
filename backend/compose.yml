@@ -2,7 +2,7 @@
 # Athena (Java) 生产环境容器编排配置 (Docker Compose)
 # ------------------------------------------------------------------------------
 # 业务范围：编排 Athena (Java) 一体化后端容器（Web API + Flyway + RunWorker + KnowledgeWorker）。
-# 外部依赖（PostgreSQL、Qdrant、Redis、MinIO、沙盒网关、远程 Embedding）由 Athena_Infra 统一托管。
+# 外部依赖（PostgreSQL、Qdrant、Redis、MinIO、沙盒网关、远程 Embedding）由 ../infra 统一托管。
 # ==============================================================================
 
 name: athena-java

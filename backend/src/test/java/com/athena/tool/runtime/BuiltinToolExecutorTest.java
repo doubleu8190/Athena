@@ -14,6 +14,7 @@ import com.athena.file.service.SessionFileService;
 import com.athena.preference.model.PreferenceModels.UserMemoryResponse;
 import com.athena.preference.service.PreferenceService;
 import com.athena.preference.model.UserMemorySource;
+import com.athena.run.service.SessionHistoryRecallService;
 import com.athena.tool.runtime.BuiltinToolExecutor.BuiltinExecutionContext;
 import com.athena.tool.runtime.BuiltinToolExecutor.BuiltinToolOutcome;
 import com.athena.web.DomainException;
@@ -141,5 +142,60 @@ class BuiltinToolExecutorTest {
         assertEquals("error", outcome.status());
         assertEquals("session_file_cursor_invalid", outcome.code());
         verifyNoInteractions(sessionFileService);
+    }
+
+    @Test
+    void dispatchesSessionHistoryRecallToolsAndValidatesArguments() {
+        SessionHistoryRecallService recallService = mock(SessionHistoryRecallService.class);
+        BuiltinToolExecutor withRecall =
+                new BuiltinToolExecutor(preferenceService, sessionFileService, null, recallService);
+        BuiltinExecutionContext ctx = new BuiltinExecutionContext("usr_1", "sess_1");
+
+        when(recallService.search("sess_1", "usr_1", "BATCH-01", "tool_calls", 5))
+                .thenReturn(Map.of("items", List.of(), "total_matched", 0, "truncated", false));
+        BuiltinToolOutcome searchOk =
+                withRecall.execute(
+                        "search_session_history",
+                        ctx,
+                        Map.of("query", "BATCH-01", "scope", "tool_calls", "limit", 5));
+        assertEquals("ok", searchOk.status());
+        assertEquals("session_history_searched", searchOk.code());
+
+        BuiltinToolOutcome invalidLimit =
+                withRecall.execute("search_session_history", ctx, Map.of("limit", 99));
+        assertEquals("error", invalidLimit.status());
+        assertEquals("session_history_limit_invalid", invalidLimit.code());
+
+        when(recallService.getToolCallResult("sess_1", "usr_1", "tc_1", "result", true, 0, 4000))
+                .thenReturn(Map.of("tool_call_id", "tc_1", "part", "result", "result", "{\"ok\":true}"));
+        BuiltinToolOutcome getOk =
+                withRecall.execute(
+                        "get_tool_call_result", ctx, Map.of("tool_call_id", "tc_1"));
+        assertEquals("ok", getOk.status());
+        assertEquals("tool_call_result_loaded", getOk.code());
+
+        when(recallService.getToolCallResult(
+                        "sess_1", "usr_1", "tc_1", "arguments", true, 8000, 4000))
+                .thenReturn(Map.of("tool_call_id", "tc_1", "part", "arguments", "arguments", "tail"));
+        BuiltinToolOutcome getArgsOk =
+                withRecall.execute(
+                        "get_tool_call_result",
+                        ctx,
+                        Map.of("tool_call_id", "tc_1", "part", "arguments", "offset", 8000));
+        assertEquals("ok", getArgsOk.status());
+        assertEquals("tool_call_result_loaded", getArgsOk.code());
+
+        BuiltinToolOutcome invalidPart =
+                withRecall.execute(
+                        "get_tool_call_result",
+                        ctx,
+                        Map.of("tool_call_id", "tc_1", "part", 123));
+        assertEquals("error", invalidPart.status());
+        assertEquals("tool_call_part_invalid", invalidPart.code());
+
+        BuiltinToolOutcome missingCallId =
+                withRecall.execute("get_tool_call_result", ctx, Map.of());
+        assertEquals("error", missingCallId.status());
+        assertEquals("tool_call_id_invalid", missingCallId.code());
     }
 }

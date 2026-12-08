@@ -277,6 +277,92 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
                     "additionalProperties",
                     false);
 
+    private static final Map<String, Object> SCHEMA_SEARCH_SESSION_HISTORY =
+            Map.of(
+                    "type",
+                    "object",
+                    "properties",
+                    Map.of(
+                            "query",
+                            Map.of(
+                                    "type",
+                                    "string",
+                                    "maxLength",
+                                    200,
+                                    "description",
+                                    "可选检索关键词（留空时倒序列出当前会话最近的工具调用清单）"),
+                            "scope",
+                            Map.of(
+                                    "type",
+                                    "string",
+                                    "enum",
+                                    List.of("all", "tool_calls", "messages"),
+                                    "description",
+                                    "检索范围：all（默认）、tool_calls 或 messages"),
+                            "limit",
+                            Map.of(
+                                    "type",
+                                    "integer",
+                                    "minimum",
+                                    1,
+                                    "maximum",
+                                    20,
+                                    "description",
+                                    "返回条数上限（1-20，默认 10）")),
+                    "additionalProperties",
+                    false);
+
+    private static final Map<String, Object> SCHEMA_GET_TOOL_CALL_RESULT =
+            Map.of(
+                    "type",
+                    "object",
+                    "properties",
+                    Map.of(
+                            "tool_call_id",
+                            Map.of(
+                                    "type",
+                                    "string",
+                                    "minLength",
+                                    1,
+                                    "description",
+                                    "历史工具调用的 tool_call_id"),
+                            "part",
+                            Map.of(
+                                    "type",
+                                    "string",
+                                    "enum",
+                                    List.of("result", "arguments"),
+                                    "description",
+                                    "分片读取的目标字段：result（默认，读取返回结果）或 arguments（当入参超长被截断时，配合 offset/length 分片读取完整原始入参）"),
+                            "include_arguments",
+                            Map.of(
+                                    "type",
+                                    "boolean",
+                                    "description",
+                                    "part=result 时是否同时返回原始入参 JSON（默认 true）"),
+                            "offset",
+                            Map.of(
+                                    "type",
+                                    "integer",
+                                    "minimum",
+                                    0,
+                                    "description",
+                                    "目标字段的字符起始偏移量（默认 0）"),
+                            "length",
+                            Map.of(
+                                    "type",
+                                    "integer",
+                                    "minimum",
+                                    1,
+                                    "maximum",
+                                    16000,
+                                    "description",
+                                    "本次读取的最大字符数（1-16000，默认 4000）")),
+                    "required",
+                    List.of("tool_call_id"),
+                    "additionalProperties",
+                    false);
+
     private static final Map<String, Object> SCHEMA_DISPATCH_SUBAGENTS =
             Map.of(
                     "type",
@@ -328,6 +414,20 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
                             "knowledge_search",
                             "检索当前会话关联的企业知识库文档片段",
                             SCHEMA_KNOWLEDGE_SEARCH,
+                            true,
+                            true),
+                    new BuiltinToolSpec(
+                            BuiltinToolExecutor.SESSION_HISTORY_SEARCH_TOOL_ID,
+                            "search_session_history",
+                            "检索当前会话早期对话与工具调用记录（含子智能体调用）；留空 query 时列出最近工具调用清单",
+                            SCHEMA_SEARCH_SESSION_HISTORY,
+                            true,
+                            true),
+                    new BuiltinToolSpec(
+                            BuiltinToolExecutor.TOOL_CALL_RESULT_GET_TOOL_ID,
+                            "get_tool_call_result",
+                            "按 tool_call_id 分片读取当前会话历史工具调用的原始入参与完整返回结果",
+                            SCHEMA_GET_TOOL_CALL_RESULT,
                             true,
                             true),
                     new BuiltinToolSpec(

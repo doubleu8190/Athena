@@ -7,6 +7,7 @@ import com.athena.file.service.SessionFileService;
 import com.athena.preference.model.PreferenceModels.UserMemoryResponse;
 import com.athena.preference.service.PreferenceService;
 import com.athena.preference.model.UserMemorySource;
+import com.athena.run.service.SessionHistoryRecallService;
 import com.athena.web.DomainException;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -25,6 +26,8 @@ public class BuiltinToolExecutor {
     public static final String SESSION_FILE_LIST_TOOL_ID = "builtin_session_file_list";
     public static final String SESSION_FILE_READ_TOOL_ID = "builtin_session_file_read";
     public static final String KNOWLEDGE_SEARCH_TOOL_ID = "builtin_knowledge_search";
+    public static final String SESSION_HISTORY_SEARCH_TOOL_ID = "builtin_session_history_search";
+    public static final String TOOL_CALL_RESULT_GET_TOOL_ID = "builtin_tool_call_result_get";
 
     /**
      * 内置工具执行上下文（Run 归属人、会话 ID 与可选项目 ID / 知识库范围）。
@@ -73,22 +76,48 @@ public class BuiltinToolExecutor {
     private final PreferenceService preferenceService;
     private final SessionFileService sessionFileService;
     private final KnowledgeSearchHook knowledgeSearchHook;
+    private final SessionHistoryRecallService sessionHistoryRecallService;
+
+    public BuiltinToolExecutor(
+            PreferenceService preferenceService,
+            SessionFileService sessionFileService,
+            Optional<KnowledgeSearchHook> knowledgeSearchHook) {
+        this(
+                preferenceService,
+                sessionFileService,
+                knowledgeSearchHook != null ? knowledgeSearchHook.orElse(null) : null,
+                null);
+    }
 
     @Autowired
     public BuiltinToolExecutor(
             PreferenceService preferenceService,
             SessionFileService sessionFileService,
-            Optional<KnowledgeSearchHook> knowledgeSearchHook) {
-        this(preferenceService, sessionFileService, knowledgeSearchHook.orElse(null));
+            Optional<KnowledgeSearchHook> knowledgeSearchHook,
+            Optional<SessionHistoryRecallService> sessionHistoryRecallService) {
+        this(
+                preferenceService,
+                sessionFileService,
+                knowledgeSearchHook != null ? knowledgeSearchHook.orElse(null) : null,
+                sessionHistoryRecallService != null ? sessionHistoryRecallService.orElse(null) : null);
     }
 
     BuiltinToolExecutor(
             PreferenceService preferenceService,
             SessionFileService sessionFileService,
             KnowledgeSearchHook knowledgeSearchHook) {
+        this(preferenceService, sessionFileService, knowledgeSearchHook, null);
+    }
+
+    BuiltinToolExecutor(
+            PreferenceService preferenceService,
+            SessionFileService sessionFileService,
+            KnowledgeSearchHook knowledgeSearchHook,
+            SessionHistoryRecallService sessionHistoryRecallService) {
         this.preferenceService = preferenceService;
         this.sessionFileService = sessionFileService;
         this.knowledgeSearchHook = knowledgeSearchHook;
+        this.sessionHistoryRecallService = sessionHistoryRecallService;
     }
 
     /**
@@ -113,6 +142,10 @@ public class BuiltinToolExecutor {
                     executeReadSessionFile(context, safeArgs);
             case KNOWLEDGE_SEARCH_TOOL_ID, "knowledge_search" ->
                     executeKnowledgeSearch(context, safeArgs);
+            case SESSION_HISTORY_SEARCH_TOOL_ID, "search_session_history" ->
+                    executeSearchSessionHistory(context, safeArgs);
+            case TOOL_CALL_RESULT_GET_TOOL_ID, "get_tool_call_result" ->
+                    executeGetToolCallResult(context, safeArgs);
             default -> BuiltinToolOutcome.error("tool_unavailable", "内置工具处理器不可用。");
         };
     }
@@ -247,6 +280,109 @@ public class BuiltinToolExecutor {
             return BuiltinToolOutcome.error("knowledge_unavailable", "知识库检索服务当前不可用。");
         }
         return knowledgeSearchHook.search(context, arguments);
+    }
+
+    private BuiltinToolOutcome executeSearchSessionHistory(
+            BuiltinExecutionContext context, Map<String, Object> arguments) {
+        if (sessionHistoryRecallService == null) {
+            return BuiltinToolOutcome.error("session_history_unavailable", "会话历史回查服务未启用。");
+        }
+        if (context.chatSessionId() == null || context.chatSessionId().isBlank()) {
+            return BuiltinToolOutcome.error("session_history_unavailable", "当前会话上下文不可用。");
+        }
+        Object rawQuery = arguments.get("query");
+        if (rawQuery != null && !(rawQuery instanceof String)) {
+            return BuiltinToolOutcome.error("session_history_query_invalid", "query 必须是字符串。");
+        }
+        Object rawScope = arguments.get("scope");
+        if (rawScope != null && !(rawScope instanceof String)) {
+            return BuiltinToolOutcome.error("session_history_scope_invalid", "scope 必须是字符串。");
+        }
+        try {
+            int limit =
+                    parseBoundedInt(
+                            arguments.get("limit"),
+                            SessionHistoryRecallService.DEFAULT_SEARCH_LIMIT,
+                            1,
+                            SessionHistoryRecallService.MAX_SEARCH_LIMIT);
+            Map<String, Object> data =
+                    sessionHistoryRecallService.search(
+                            context.chatSessionId(),
+                            context.ownerId(),
+                            rawQuery instanceof String q ? q : null,
+                            rawScope instanceof String s ? s : "all",
+                            limit);
+            return BuiltinToolOutcome.ok("session_history_searched", "已检索当前会话历史记录。", data);
+        } catch (DomainException e) {
+            return BuiltinToolOutcome.error(e.getCode(), sessionHistoryErrorMessage(e.getCode()));
+        } catch (IllegalArgumentException e) {
+            return BuiltinToolOutcome.error("session_history_limit_invalid", "检索数量限制参数不合法。");
+        } catch (Exception e) {
+            return BuiltinToolOutcome.error("session_history_unavailable", "会话历史回查暂时不可用。");
+        }
+    }
+
+    private BuiltinToolOutcome executeGetToolCallResult(
+            BuiltinExecutionContext context, Map<String, Object> arguments) {
+        if (sessionHistoryRecallService == null) {
+            return BuiltinToolOutcome.error("session_history_unavailable", "工具调用原值回查服务未启用。");
+        }
+        if (context.chatSessionId() == null || context.chatSessionId().isBlank()) {
+            return BuiltinToolOutcome.error("session_history_unavailable", "当前会话上下文不可用。");
+        }
+        Object rawToolCallId = arguments.get("tool_call_id");
+        if (!(rawToolCallId instanceof String toolCallId) || toolCallId.isBlank()) {
+            return BuiltinToolOutcome.error("tool_call_id_invalid", "tool_call_id 不能为空。");
+        }
+        Object rawIncludeArgs = arguments.get("include_arguments");
+        if (rawIncludeArgs != null && !(rawIncludeArgs instanceof Boolean)) {
+            return BuiltinToolOutcome.error(
+                    "tool_call_arguments_invalid", "include_arguments 必须是布尔值。");
+        }
+        Object rawPart = arguments.get("part");
+        if (rawPart != null && !(rawPart instanceof String)) {
+            return BuiltinToolOutcome.error(
+                    "tool_call_part_invalid", "part 参数仅支持 result 或 arguments。");
+        }
+        boolean includeArguments =
+                rawIncludeArgs instanceof Boolean b ? b : true;
+        String part = rawPart instanceof String p ? p : "result";
+        try {
+            int offset = parseNonNegativeInt(arguments.get("offset"), 0);
+            int length =
+                    parseBoundedInt(
+                            arguments.get("length"),
+                            SessionHistoryRecallService.DEFAULT_RESULT_LENGTH,
+                            1,
+                            SessionHistoryRecallService.MAX_RESULT_LENGTH);
+            Map<String, Object> data =
+                    sessionHistoryRecallService.getToolCallResult(
+                            context.chatSessionId(),
+                            context.ownerId(),
+                            toolCallId,
+                            part,
+                            includeArguments,
+                            offset,
+                            length);
+            return BuiltinToolOutcome.ok("tool_call_result_loaded", "已读取历史工具调用原值。", data);
+        } catch (DomainException e) {
+            return BuiltinToolOutcome.error(e.getCode(), sessionHistoryErrorMessage(e.getCode()));
+        } catch (IllegalArgumentException e) {
+            return BuiltinToolOutcome.error("tool_call_offset_invalid", "分片读取偏移量或长度参数不合法。");
+        } catch (Exception e) {
+            return BuiltinToolOutcome.error("session_history_unavailable", "工具调用原值回查暂时不可用。");
+        }
+    }
+
+    private static String sessionHistoryErrorMessage(String code) {
+        return switch (code) {
+            case "session_history_not_found" -> "当前会话不存在或无权访问。";
+            case "session_history_scope_invalid" -> "scope 参数仅支持 all、tool_calls 或 messages。";
+            case "tool_call_not_found" -> "当前会话中未找到指定的工具调用记录。";
+            case "tool_call_part_invalid" -> "part 参数仅支持 result 或 arguments。";
+            case "tool_call_offset_invalid" -> "读取偏移量超出结果总长度或参数不合法。";
+            default -> "会话历史或工具记录回查失败。";
+        };
     }
 
     private static Map<String, Object> sessionFileToMap(SessionFileResponse file) {

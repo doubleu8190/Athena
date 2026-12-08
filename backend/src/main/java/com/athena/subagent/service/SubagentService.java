@@ -89,6 +89,22 @@ public class SubagentService {
                             null,
                             null),
                     new AvailableToolItemResponse(
+                            BuiltinToolExecutor.SESSION_HISTORY_SEARCH_TOOL_ID,
+                            "search_session_history",
+                            "检索当前会话早期对话与工具调用记录",
+                            "builtin",
+                            false,
+                            null,
+                            null),
+                    new AvailableToolItemResponse(
+                            BuiltinToolExecutor.TOOL_CALL_RESULT_GET_TOOL_ID,
+                            "get_tool_call_result",
+                            "按 tool_call_id 读取当前会话历史工具调用的原始入参与返回结果",
+                            "builtin",
+                            false,
+                            null,
+                            null),
+                    new AvailableToolItemResponse(
                             SkillModels.SKILL_LOAD_TOOL_ID,
                             "skill_load",
                             "加载已启用技能的完整操作指南",

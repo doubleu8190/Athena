@@ -19,6 +19,7 @@ import com.athena.llm.entity.LlmCompressionPolicyVersionEntity;
 import com.athena.llm.model.LlmModels.RuntimeModelProfile;
 import com.athena.llm.service.ModelProfileService;
 import com.athena.message.entity.ConversationMessageEntity;
+import com.athena.message.entity.ExecutionMessageEntity;
 import com.athena.message.mapper.ConversationMessageMapper;
 import com.athena.message.mapper.ExecutionMessageMapper;
 import com.athena.org.entity.UserEntity;
@@ -28,6 +29,7 @@ import com.athena.preference.service.PreferenceService;
 import com.athena.project.entity.ProjectEntity;
 import com.athena.project.mapper.ProjectMapper;
 import com.athena.run.entity.RunEntity;
+import com.athena.run.entity.RunToolCallEntity;
 import com.athena.run.entity.SessionContextSummaryEntity;
 import com.athena.run.mapper.RunToolCallMapper;
 import com.athena.run.mapper.SessionContextSummaryMapper;
@@ -312,6 +314,122 @@ class RunContextAssemblerTest {
 
         assertEquals(1, messages.stream().filter(m -> "system".equals(m.role())).count());
         assertTrue(String.valueOf(messages.get(1).content()).contains("压缩后的安全摘要"));
+    }
+
+    @Test
+    void systemBoundaryNoticeIncludesAntiHallucinationAndToolIndexRules() {
+        when(systemPromptVersionMapper.selectByIdAndKind("sysp_main", "main")).thenReturn(null);
+        String sys = assembler.buildSystemPrompt(sampleRun(), null);
+        assertTrue(sys.contains("search_session_history"));
+        assertTrue(sys.contains("get_tool_call_result"));
+        assertTrue(sys.contains("<tool_call_index>"));
+    }
+
+    @Test
+    void historyMessagesAttachToolCallIndexAndCompressionIncludesToolPreview() {
+        ConversationMessageEntity m1 = new ConversationMessageEntity();
+        m1.setSequence(1L);
+        m1.setRole("user");
+        m1.setRunId("run_hist_1");
+        m1.setParts(List.of(Map.of("type", "text", "text", "核算 12 月薪资")));
+
+        ConversationMessageEntity m2 = new ConversationMessageEntity();
+        m2.setSequence(2L);
+        m2.setRole("assistant");
+        m2.setRunId("run_hist_1");
+        m2.setParts(List.of(Map.of("type", "text", "text", "已完成核算。")));
+
+        ConversationMessageEntity m3 = new ConversationMessageEntity();
+        m3.setSequence(3L);
+        m3.setRole("user");
+        m3.setRunId("run_2");
+        m3.setParts(List.of(Map.of("type", "text", "text", "继续处理")));
+
+        ConversationMessageEntity m4 = new ConversationMessageEntity();
+        m4.setSequence(4L);
+        m4.setRole("assistant");
+        m4.setRunId("run_2");
+        m4.setParts(List.of(Map.of("type", "text", "text", "好的，正在核对。")));
+
+        when(conversationMessageMapper.selectList(any())).thenReturn(List.of(m1, m2, m3, m4));
+
+        RunToolCallEntity recallSelf = new RunToolCallEntity();
+        recallSelf.setRunId("run_hist_1");
+        recallSelf.setToolCallId("tc_self");
+        recallSelf.setModelName("search_session_history");
+        recallSelf.setStatus("succeeded");
+
+        RunToolCallEntity payrollCall = new RunToolCallEntity();
+        payrollCall.setRunId("run_hist_1");
+        payrollCall.setToolCallId("tc_pay_99");
+        payrollCall.setModelName("payroll__calc");
+        payrollCall.setStatus("failed");
+        payrollCall.setSafeErrorCode("ERR_BATCH_99");
+        payrollCall.setCallMessageId("emsg_call_99");
+        payrollCall.setResultMessageId("emsg_res_99");
+        when(runToolCallMapper.selectList(any())).thenReturn(List.of(recallSelf, payrollCall));
+
+        // 1. 先验证未压缩场景下 assistant 消息末尾附带 <tool_call_index>，且排除回查工具自身
+        List<ChatMessage> uncompressed =
+                assembler.buildContextMessagesWithCompression(
+                        sampleRun(), sampleRuntime(), null, "system prompt");
+        String assistantContent = String.valueOf(uncompressed.get(2).content());
+        assertTrue(assistantContent.contains("<tool_call_index>"));
+        assertTrue(assistantContent.contains("tc_pay_99 | payroll__calc | failed | error=ERR_BATCH_99"));
+        assertFalse(assistantContent.contains("tc_self"));
+
+        // 2. 验证触发压缩时，压缩提示包含精确保留约束，transcript 包含工具调用短预览与 tool_call_id
+        LlmCompressionPolicyVersionEntity policy = new LlmCompressionPolicyVersionEntity();
+        policy.setId("cmp_pol_1");
+        policy.setTriggerTokens(5L);
+        policy.setSummaryTokenCap(200L);
+        policy.setCompressionModelProfileId("llmprof_comp");
+        when(modelProfileService.getCompressionPolicyEntity("cmp_pol_1")).thenReturn(policy);
+        when(modelProfileService.resolveRuntimeCredentials("llmprof_comp"))
+                .thenReturn(sampleRuntime());
+
+        ExecutionMessageEntity callMsg = new ExecutionMessageEntity();
+        callMsg.setId("emsg_call_99");
+        callMsg.setParts(
+                List.of(
+                        Map.of(
+                                "type",
+                                "tool_calls",
+                                "tool_calls",
+                                List.of(
+                                        Map.of(
+                                                "id",
+                                                "tc_pay_99",
+                                                "type",
+                                                "function",
+                                                "function",
+                                                Map.of(
+                                                        "name",
+                                                        "payroll__calc",
+                                                        "arguments",
+                                                        "{\"batch\":\"PAY-202612\"}"))))));
+        ExecutionMessageEntity resMsg = new ExecutionMessageEntity();
+        resMsg.setId("emsg_res_99");
+        resMsg.setParts(
+                List.of(Map.of("type", "text", "text", "error=ERR_BATCH_99 detail=locked")));
+        when(executionMessageMapper.selectList(any())).thenReturn(List.of(callMsg, resMsg));
+        when(llmClient.complete(any(), any()))
+                .thenReturn(new CompleteResult("摘要：PAY-202612 失败 (tc_pay_99)", null, null));
+
+        RunEntity run = sampleRun();
+        run.setCompressionPolicyVersionId("cmp_pol_1");
+        assembler.buildContextMessagesWithCompression(run, sampleRuntime(), null, "system prompt");
+
+        ArgumentCaptor<ChatCompletionRequest> reqCaptor =
+                ArgumentCaptor.forClass(ChatCompletionRequest.class);
+        verify(llmClient).complete(any(), reqCaptor.capture());
+        String compSys = String.valueOf(reqCaptor.getValue().messages().get(0).content());
+        String compTranscript = String.valueOf(reqCaptor.getValue().messages().get(1).content());
+        assertTrue(compSys.contains("事实保留要求"));
+        assertTrue(compSys.contains("tool_call_id"));
+        assertTrue(compTranscript.contains("[tool_call] tool_call_id=tc_pay_99"));
+        assertTrue(compTranscript.contains("PAY-202612"));
+        assertTrue(compTranscript.contains("ERR_BATCH_99"));
     }
 
     private static RunEntity sampleRun() {

@@ -495,6 +495,21 @@ class AthenaToolExecutionBridgeTest {
         assertTrue(
                 ((Map<?, ?>) schemaByName.get("knowledge_search").get("properties"))
                         .containsKey("limit"));
+        assertTrue(
+                ((Map<?, ?>) schemaByName.get("search_session_history").get("properties"))
+                        .containsKey("query"));
+        assertTrue(
+                ((Map<?, ?>) schemaByName.get("search_session_history").get("properties"))
+                        .containsKey("scope"));
+        assertTrue(
+                ((Map<?, ?>) schemaByName.get("get_tool_call_result").get("properties"))
+                        .containsKey("tool_call_id"));
+        assertTrue(
+                ((Map<?, ?>) schemaByName.get("get_tool_call_result").get("properties"))
+                        .containsKey("part"));
+        assertTrue(
+                ((Map<?, ?>) schemaByName.get("get_tool_call_result").get("properties"))
+                        .containsKey("offset"));
 
         when(builtinToolExecutor.execute(any(), any(), any()))
                 .thenReturn(BuiltinToolOutcome.ok("ok", "ok", Map.of()));

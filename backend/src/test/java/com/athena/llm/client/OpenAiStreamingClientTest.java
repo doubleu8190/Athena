@@ -616,6 +616,92 @@ class OpenAiStreamingClientTest {
                 "总超时应按 totalTimeoutSec=1s 严格触发而不应被放宽, elapsedMs=" + elapsedMs);
     }
 
+    @Test
+    void preHeaderCancellationThrowsLlmCancelledWithoutWaitingForHeaders() {
+        server.enqueue(
+                new MockResponse()
+                        .setHeadersDelay(2500, TimeUnit.MILLISECONDS)
+                        .setResponseCode(200)
+                        .addHeader("Content-Type", "text/event-stream")
+                        .setBody("data: {\"choices\":[{\"delta\":{\"content\":\"late\"}}]}\n\ndata: [DONE]\n\n"));
+
+        AtomicBoolean cancelled = new AtomicBoolean(false);
+        Thread canceller =
+                new Thread(
+                        () -> {
+                            try {
+                                Thread.sleep(100);
+                                cancelled.set(true);
+                            } catch (InterruptedException ignored) {
+                            }
+                        });
+        canceller.start();
+
+        long startNanos = System.nanoTime();
+        LlmClientException ex =
+                assertThrows(
+                        LlmClientException.class,
+                        () ->
+                                client.stream(
+                                        runtimeProfile(10, 10),
+                                        new ChatCompletionRequest(
+                                                List.of(ChatMessage.ofText("user", "slow-header")),
+                                                null,
+                                                null,
+                                                512,
+                                                null,
+                                                10,
+                                                10),
+                                        null,
+                                        cancelled::get,
+                                        Duration.ofMillis(25)));
+        long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
+
+        assertEquals("llm_cancelled", ex.getErrorCode());
+        assertTrue(
+                elapsedMs < 1500L,
+                "首包响应头返回前取消应立即中断请求而不等待 2.5s 响应头, elapsedMs=" + elapsedMs);
+    }
+
+    @Test
+    void streamFallsBackToDeltaReasoningField() {
+        String sseBody =
+                """
+                data: {"choices":[{"delta":{"reasoning":"thought"}}]}
+
+                data: {"choices":[{"delta":{"content":"answer"},"finish_reason":"stop"}]}
+
+                data: [DONE]
+                """;
+        server.enqueue(
+                new MockResponse()
+                        .setResponseCode(200)
+                        .addHeader("Content-Type", "text/event-stream")
+                        .setBody(sseBody));
+
+        List<String> reasoningDeltas = new CopyOnWriteArrayList<>();
+        StreamResult result =
+                client.stream(
+                        runtimeProfile(),
+                        new ChatCompletionRequest(
+                                List.of(ChatMessage.ofText("user", "hi")),
+                                null,
+                                null,
+                                512,
+                                null,
+                                10),
+                        new StreamListener() {
+                            @Override
+                            public void onReasoningDelta(String delta) {
+                                reasoningDeltas.add(delta);
+                            }
+                        });
+
+        assertEquals(List.of("thought"), reasoningDeltas);
+        assertEquals("thought", result.reasoningContent());
+        assertEquals("answer", result.content());
+    }
+
     private static MockWebServer replaceWithCleanQueue(MockWebServer oldServer) {
         try {
             oldServer.shutdown();

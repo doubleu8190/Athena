@@ -526,4 +526,44 @@ class ToolArgumentsValidatorTest {
                         .parseAndValidate("{\"tags\":[\"only-string\"]}", dependentSchema)
                         .valid());
     }
+
+    @Test
+    void propertyNamedNullableAndLiteralRefInConstOrEnumAreHandledCorrectly() {
+        Map<String, Object> schema =
+                Map.of(
+                        "type", "object",
+                        "properties",
+                                Map.of(
+                                        "nullable", Map.of("type", "boolean"),
+                                        "refLiteral",
+                                                Map.of(
+                                                        "const",
+                                                        Map.of(
+                                                                "$ref",
+                                                                "https://example.com/literal")),
+                                        "refEnum",
+                                                Map.of(
+                                                        "enum",
+                                                        List.of(
+                                                                Map.of(
+                                                                        "$ref",
+                                                                        "https://example.com/e1")))));
+
+        assertTrue(
+                validator
+                        .parseAndValidate(
+                                "{\"nullable\":true,\"refLiteral\":{\"$ref\":\"https://example.com/literal\"},\"refEnum\":{\"$ref\":\"https://example.com/e1\"}}",
+                                schema)
+                        .valid());
+        assertFalse(
+                validator
+                        .parseAndValidate("{\"nullable\":\"not-a-boolean\"}", schema)
+                        .valid());
+        assertFalse(
+                validator
+                        .parseAndValidate(
+                                "{\"refLiteral\":{\"$ref\":\"https://example.com/other\"}}",
+                                schema)
+                        .valid());
+    }
 }

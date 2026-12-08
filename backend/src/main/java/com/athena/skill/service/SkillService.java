@@ -707,10 +707,7 @@ public class SkillService {
     }
 
     private void requireAdminOrDeptAdmin(AuthContext actor) {
-        UserRole role = actor.user().role();
-        if (role != UserRole.SUPER_ADMIN && role != UserRole.DEPT_ADMIN) {
-            throw new DomainException(HttpStatus.FORBIDDEN, "admin_required");
-        }
+        com.athena.access.service.ScopedResourceSupport.requireAdminOrDeptAdmin(actor);
     }
 
     SkillEntity requirePersonalSkill(String userId, String skillId) {
@@ -776,34 +773,20 @@ public class SkillService {
     }
 
     private List<SkillEntity> filterReadableSkills(String userId, List<SkillEntity> candidates) {
-        if (candidates.isEmpty()) {
-            return List.of();
-        }
-        List<ResourceAccessTarget> targets = candidates.stream().map(this::toAccessTarget).toList();
-        List<ResourceAccessTarget> allowed =
-                accessPolicyService.filterReadableTargets(userId, ResourceType.SKILL, targets);
-        if (allowed.isEmpty()) {
-            return List.of();
-        }
-        Map<String, SkillEntity> byId = new LinkedHashMap<>();
-        for (SkillEntity s : candidates) {
-            byId.put(s.getId(), s);
-        }
-        List<SkillEntity> result = new ArrayList<>(allowed.size());
-        for (ResourceAccessTarget t : allowed) {
-            SkillEntity s = byId.get(t.resourceId());
-            if (s != null) {
-                result.add(s);
-            }
-        }
-        return result;
+        return com.athena.access.service.ScopedResourceSupport.filterReadable(
+                accessPolicyService,
+                userId,
+                ResourceType.SKILL,
+                candidates,
+                this::toAccessTarget,
+                SkillEntity::getId);
     }
 
     private ResourceAccessTarget toAccessTarget(SkillEntity skill) {
-        return new ResourceAccessTarget(
+        return com.athena.access.service.ScopedResourceSupport.accessTarget(
                 ResourceType.SKILL,
                 skill.getId(),
-                VisibilityScope.fromValue(skill.getScope()),
+                skill.getScope(),
                 skill.getOwnerId(),
                 skill.getOwnerDepartmentId());
     }

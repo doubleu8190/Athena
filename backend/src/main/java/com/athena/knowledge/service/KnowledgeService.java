@@ -369,19 +369,13 @@ public class KnowledgeService {
 
     List<KnowledgeBaseEntity> filterReadableBases(
             String ownerId, List<KnowledgeBaseEntity> candidates) {
-        if (candidates == null || candidates.isEmpty()) {
-            return List.of();
-        }
-        List<ResourceAccessTarget> targets =
-                candidates.stream().map(KnowledgeService::toAccessTarget).toList();
-        List<ResourceAccessTarget> readableTargets =
-                accessPolicyService.filterReadableTargets(
-                        ownerId, ResourceType.KNOWLEDGE_BASE, targets);
-        Set<String> readableIds = new LinkedHashSet<>();
-        for (ResourceAccessTarget t : readableTargets) {
-            readableIds.add(t.resourceId());
-        }
-        return candidates.stream().filter(b -> readableIds.contains(b.getId())).toList();
+        return com.athena.access.service.ScopedResourceSupport.filterReadable(
+                accessPolicyService,
+                ownerId,
+                ResourceType.KNOWLEDGE_BASE,
+                candidates,
+                KnowledgeService::toAccessTarget,
+                KnowledgeBaseEntity::getId);
     }
 
     Set<String> filterReadableBaseIds(String ownerId, List<String> baseIds) {
@@ -417,10 +411,10 @@ public class KnowledgeService {
     }
 
     private static ResourceAccessTarget toAccessTarget(KnowledgeBaseEntity entity) {
-        return new ResourceAccessTarget(
+        return com.athena.access.service.ScopedResourceSupport.accessTarget(
                 ResourceType.KNOWLEDGE_BASE,
                 entity.getId(),
-                VisibilityScope.fromValue(entity.getVisibilityScope()),
+                entity.getVisibilityScope(),
                 entity.getOwnerId(),
                 entity.getOwnerDepartmentId());
     }

@@ -487,28 +487,13 @@ public class SubagentService {
                                 .eq(SubagentEntity::getEnabled, true)
                                 .isNull(SubagentEntity::getDeletedAt)
                                 .orderByAsc(SubagentEntity::getSlug));
-        if (enabled.isEmpty()) {
-            return List.of();
-        }
-        List<ResourceAccessTarget> candidates = enabled.stream().map(this::toAccessTarget).toList();
-        List<ResourceAccessTarget> readable =
-                accessPolicyService.filterReadableTargets(
-                        userId, ResourceType.SUBAGENT, candidates);
-        if (readable.isEmpty()) {
-            return List.of();
-        }
-        Map<String, SubagentEntity> byId = new LinkedHashMap<>();
-        for (SubagentEntity s : enabled) {
-            byId.put(s.getId(), s);
-        }
-        List<SubagentEntity> result = new ArrayList<>(readable.size());
-        for (ResourceAccessTarget t : readable) {
-            SubagentEntity s = byId.get(t.resourceId());
-            if (s != null) {
-                result.add(s);
-            }
-        }
-        return result;
+        return com.athena.access.service.ScopedResourceSupport.filterReadable(
+                accessPolicyService,
+                userId,
+                ResourceType.SUBAGENT,
+                enabled,
+                this::toAccessTarget,
+                SubagentEntity::getId);
     }
 
     // =========================================================================
@@ -692,19 +677,12 @@ public class SubagentService {
     }
 
     private ResourceAccessTarget toAccessTarget(SubagentEntity e) {
-        return new ResourceAccessTarget(
-                ResourceType.SUBAGENT,
-                e.getId(),
-                VisibilityScope.fromValue(e.getVisibilityScope()),
-                null,
-                e.getOwnerDepartmentId());
+        return com.athena.access.service.ScopedResourceSupport.accessTarget(
+                ResourceType.SUBAGENT, e.getId(), e.getVisibilityScope(), null, e.getOwnerDepartmentId());
     }
 
     private void requireAdminOrDeptAdmin(AuthContext actor) {
-        UserRole role = actor.user().role();
-        if (role != UserRole.SUPER_ADMIN && role != UserRole.DEPT_ADMIN) {
-            throw new DomainException(HttpStatus.FORBIDDEN, "admin_required");
-        }
+        com.athena.access.service.ScopedResourceSupport.requireAdminOrDeptAdmin(actor);
     }
 
     private static List<VisibilityGrantInput> toDomainGrants(List<VisibilityGrantRequestDto> dtos) {

@@ -154,4 +154,68 @@ class DocumentParserServiceTest {
                         () -> parser.validateUpload("macro.docx", macroZip));
         assertEquals("knowledge_office_macro_unsupported", macroEx.getCode());
     }
+
+    @Test
+    void sparsePdfPageUsesNonEmptyOcrResult() throws Exception {
+        byte[] pdfBytes;
+        try (PDDocument pdf = new PDDocument();
+                ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            PDPage page = new PDPage();
+            pdf.addPage(page);
+            try (PDPageContentStream cs = new PDPageContentStream(pdf, page)) {
+                cs.beginText();
+                cs.setFont(new PDType1Font(Standard14Fonts.FontName.HELVETICA), 12);
+                cs.newLineAtOffset(50, 700);
+                cs.showText("stub");
+                cs.endText();
+            }
+            pdf.save(out);
+            pdfBytes = out.toByteArray();
+        }
+
+        DocumentParserService.OcrEngine ocrEngine =
+                new DocumentParserService.OcrEngine() {
+                    @Override
+                    public java.util.List<com.athena.knowledge.model.KnowledgeModels.TextBlock> recognize(
+                            byte[] imageBytes, String mediaType) {
+                        return java.util.List.of();
+                    }
+
+                    @Override
+                    public java.util.Map<Integer, String> recognizePdfPages(
+                            byte[] bytes, String filename, java.util.List<Integer> pages) {
+                        assertEquals(java.util.List.of(1), pages);
+                        return java.util.Map.of(1, "Full OCR content from scanned page");
+                    }
+                };
+        DocumentParserService ocrParser = new DocumentParserService(java.util.Optional.of(ocrEngine));
+
+        ParsedDocument parsed = ocrParser.parse("scanned.pdf", pdfBytes);
+        assertEquals(1, parsed.blocks().size());
+        assertEquals("Full OCR content from scanned page", parsed.blocks().get(0).text());
+    }
+
+    @Test
+    void pptxPreservesParagraphSeparators() throws Exception {
+        byte[] pptxBytes;
+        try (XMLSlideShow ppt = new XMLSlideShow();
+                ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            XSLFSlide slide = ppt.createSlide();
+            XSLFTextBox box = slide.createTextBox();
+            box.clearText();
+            box.addNewTextParagraph().addNewTextRun().setText("first paragraph");
+            box.addNewTextParagraph().addNewTextRun().setText("second paragraph");
+            ppt.write(out);
+            pptxBytes = out.toByteArray();
+        }
+
+        ParsedDocument parsed = parser.parse("paragraphs.pptx", pptxBytes);
+        assertFalse(parsed.blocks().isEmpty());
+        String combined =
+                parsed.blocks().stream()
+                        .map(com.athena.knowledge.model.KnowledgeModels.TextBlock::text)
+                        .collect(java.util.stream.Collectors.joining("\n"));
+        assertTrue(combined.contains("first paragraph\nsecond paragraph"), "实际提取文本: " + combined);
+        assertFalse(combined.contains("first paragraphsecond paragraph"));
+    }
 }

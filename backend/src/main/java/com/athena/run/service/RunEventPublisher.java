@@ -11,6 +11,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -27,6 +28,14 @@ public class RunEventPublisher {
 
     private static final Logger log = LoggerFactory.getLogger(RunEventPublisher.class);
     public static final String CHANNEL_PREFIX = "athena:run:events:";
+
+    private static final DefaultRedisScript<Long> PUBLISH_EPOCH_SCRIPT =
+            new DefaultRedisScript<>(
+                    "local current = redis.call('GET', KEYS[1]) "
+                            + "if not current or current ~= ARGV[1] then return 0 end "
+                            + "redis.call('PUBLISH', ARGV[2], ARGV[3]) "
+                            + "return 1",
+                    Long.class);
 
     private final RunMapper runMapper;
     private final RunEventMapper runEventMapper;
@@ -104,20 +113,30 @@ public class RunEventPublisher {
     /**
      * 仅向 Redis Pub/Sub 广播临时流式增量事件（如 text_delta / reasoning_delta，不落库 run_events）。
      */
-    public void publishEphemeral(String runId, String type, Map<String, Object> payload) {
+    public boolean publishEphemeral(
+            String runId, long executionEpoch, String type, Map<String, Object> payload) {
         if (redisTemplate == null) {
-            return;
+            return false;
         }
         try {
             Map<String, Object> envelope = new LinkedHashMap<>();
             envelope.put("ephemeral", true);
             envelope.put("type", type);
             envelope.put("run_id", runId);
+            envelope.put("execution_epoch", executionEpoch);
             envelope.put("payload", payload != null ? payload : Map.of());
             String json = objectMapper.writeValueAsString(envelope);
-            redisTemplate.convertAndSend(channelForRun(runId), json);
+            Long published =
+                    redisTemplate.execute(
+                            PUBLISH_EPOCH_SCRIPT,
+                            java.util.List.of(RunStreamEpochRegistry.keyForRun(runId)),
+                            Long.toString(executionEpoch),
+                            channelForRun(runId),
+                            json);
+            return Long.valueOf(1L).equals(published);
         } catch (Exception e) {
             log.debug("run_ephemeral_publish_skipped run_id={} err={}", runId, e.getMessage());
+            return false;
         }
     }
 

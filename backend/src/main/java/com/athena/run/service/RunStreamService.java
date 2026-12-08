@@ -20,6 +20,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -133,7 +134,8 @@ public class RunStreamService {
             String ownerId,
             String runId,
             long initialAfterSeq) {
-        SseSession session = new SseSession(emitter, runId, 0L, Math.max(0L, initialAfterSeq));
+        SseSession session =
+                new SseSession(emitter, runId, sessionId, ownerId, 0L, Math.max(0L, initialAfterSeq));
         MessageListener pubsubListener = null;
         ChannelTopic pubsubTopic = null;
         BlockingQueue<String> pubsubQueue = new LinkedBlockingQueue<>();
@@ -163,24 +165,67 @@ public class RunStreamService {
                 return;
             }
             session.executionEpoch = executionEpochOf(latest);
-            String lastStatus = latest.getStatus();
+            session.status = latest.getStatus();
             sendSseFrame(session, "snapshot", buildSnapshotPayload(latest, sessionId), null);
             long snapshotEventSeq =
                     latest.getEventSequence() != null ? latest.getEventSequence() : 0L;
             if (snapshotEventSeq > session.cursor) {
                 session.cursor = snapshotEventSeq;
             }
-            long lastSnapshotEventSeq = snapshotEventSeq;
+            session.lastSnapshotEventSeq = snapshotEventSeq;
 
             // 若建连时已处于终态或人工等待态，首帧 snapshot 已完成状态同步，直接优雅关闭
-            if (TERMINAL_OR_WAITING_STATUSES.contains(lastStatus)) {
+            if (TERMINAL_OR_WAITING_STATUSES.contains(session.status)) {
                 emitter.complete();
                 return;
             }
 
             // 3. 实时推送 text_delta / reasoning_delta / run_event / heartbeat，并在状态变更或进入终态/等待态时下发权威 snapshot
             long lastHeartbeatAt = System.currentTimeMillis();
+            boolean firstIteration = true;
             while (!closed.get()) {
+                if (firstIteration) {
+                    firstIteration = false;
+                } else {
+                    // 排空队列中的 Redis 批次前先刷新数据库权威状态，确保旧代次增量按最新快照判定
+                    latest = runMapper.selectByIdSessionOwner(runId, sessionId, ownerId);
+                    if (latest == null) {
+                        sendSseFrame(
+                                session, "stream_interrupted", Map.of("reason", "stream_gap"), null);
+                        emitter.complete();
+                        return;
+                    }
+                    long currentEpoch = executionEpochOf(latest);
+                    String currentStatus = latest.getStatus();
+                    long currentEventSeq =
+                            latest.getEventSequence() != null ? latest.getEventSequence() : 0L;
+                    boolean epochChanged = currentEpoch != session.executionEpoch;
+                    boolean statusChanged = !Objects.equals(currentStatus, session.status);
+                    boolean waitingSubagentsUpdated =
+                            RunModels.STATUS_WAITING_FOR_SUBAGENTS.equals(currentStatus)
+                                    && currentEventSeq > session.lastSnapshotEventSeq;
+                    if (TERMINAL_OR_WAITING_STATUSES.contains(currentStatus)) {
+                        session.executionEpoch = currentEpoch;
+                        session.status = currentStatus;
+                        session.lastSnapshotEventSeq = currentEventSeq;
+                        replayPersistedEvents(session, sessionId);
+                        sendSseFrame(
+                                session, "snapshot", buildSnapshotPayload(latest, sessionId), null);
+                        emitter.complete();
+                        return;
+                    }
+                    if (epochChanged || statusChanged || waitingSubagentsUpdated) {
+                        session.executionEpoch = currentEpoch;
+                        session.status = currentStatus;
+                        if (currentEventSeq > session.cursor) {
+                            session.cursor = currentEventSeq;
+                        }
+                        session.lastSnapshotEventSeq = currentEventSeq;
+                        sendSseFrame(
+                                session, "snapshot", buildSnapshotPayload(latest, sessionId), null);
+                    }
+                }
+
                 if (pubsubListener != null) {
                     for (String rawMsg =
                                     pubsubQueue.poll(
@@ -198,33 +243,6 @@ public class RunStreamService {
                 if (nowMs - lastHeartbeatAt >= SSE_HEARTBEAT_INTERVAL_MS) {
                     sendSseFrame(session, "heartbeat", Map.of("at", clock.instant().toString()), null);
                     lastHeartbeatAt = nowMs;
-                }
-
-                latest = runMapper.selectByIdSessionOwner(runId, sessionId, ownerId);
-                if (latest == null) {
-                    sendSseFrame(
-                            session, "stream_interrupted", Map.of("reason", "stream_gap"), null);
-                    emitter.complete();
-                    return;
-                }
-                session.executionEpoch = executionEpochOf(latest);
-                String currentStatus = latest.getStatus();
-                long currentEventSeq =
-                        latest.getEventSequence() != null ? latest.getEventSequence() : 0L;
-                if (TERMINAL_OR_WAITING_STATUSES.contains(currentStatus)) {
-                    // 终态/等待态退出前先补放未发出的持久事件，再发送终态权威 snapshot，最后优雅关闭
-                    replayPersistedEvents(session, sessionId);
-                    sendSseFrame(session, "snapshot", buildSnapshotPayload(latest, sessionId), null);
-                    emitter.complete();
-                    return;
-                }
-                boolean waitingSubagentsUpdated =
-                        RunModels.STATUS_WAITING_FOR_SUBAGENTS.equals(currentStatus)
-                                && currentEventSeq > lastSnapshotEventSeq;
-                if (!currentStatus.equals(lastStatus) || waitingSubagentsUpdated) {
-                    lastStatus = currentStatus;
-                    lastSnapshotEventSeq = currentEventSeq;
-                    sendSseFrame(session, "snapshot", buildSnapshotPayload(latest, sessionId), null);
                 }
             }
         } catch (InterruptedException e) {
@@ -276,17 +294,47 @@ public class RunStreamService {
         boolean ephemeral = Boolean.TRUE.equals(envelope.get("ephemeral"));
         String type = String.valueOf(envelope.get("type"));
         if (ephemeral) {
+            if (!(envelope.get("execution_epoch") instanceof Number eventEpochNumber)) {
+                return;
+            }
+            long eventEpoch = eventEpochNumber.longValue();
+            if (eventEpoch < session.executionEpoch) {
+                return;
+            }
+            if (eventEpoch > session.executionEpoch) {
+                if (session.sessionId == null || session.ownerId == null) {
+                    return;
+                }
+                RunEntity latest =
+                        runMapper.selectByIdSessionOwner(
+                                session.runId, session.sessionId, session.ownerId);
+                if (latest == null
+                        || executionEpochOf(latest) != eventEpoch
+                        || !RunModels.STATUS_RUNNING.equals(latest.getStatus())) {
+                    return;
+                }
+                session.executionEpoch = eventEpoch;
+                session.status = latest.getStatus();
+                long latestEventSeq =
+                        latest.getEventSequence() != null ? latest.getEventSequence() : 0L;
+                if (latestEventSeq > session.cursor) {
+                    session.cursor = latestEventSeq;
+                }
+                session.lastSnapshotEventSeq = latestEventSeq;
+                sendSseFrame(session, "snapshot", buildSnapshotPayload(latest, session.sessionId), null);
+            }
+            if (!RunModels.STATUS_RUNNING.equals(session.status)) {
+                return;
+            }
             if (("text_delta".equals(type) || "reasoning_delta".equals(type))
                     && envelope.get("payload") instanceof Map<?, ?> p
                     && p.get("text") instanceof String text
                     && !text.isEmpty()) {
                 if ("text_delta".equals(type)) {
-                    sendSseFrame(session, type, Map.of("text", text), null);
-                } else if (p.get("round_no") instanceof Number round && round.intValue() > 0
-                        && p.get("execution_epoch") instanceof Number epoch
-                        && epoch.longValue() >= session.executionEpoch) {
+                    sendSseFrame(session, type, Map.of("text", text), null, eventEpoch);
+                } else if (p.get("round_no") instanceof Number round && round.intValue() > 0) {
                     sendSseFrame(session, type, Map.of("text", text, "round_no", round.intValue()),
-                            null, epoch.longValue());
+                            null, eventEpoch);
                 }
             }
             return;
@@ -332,13 +380,29 @@ public class RunStreamService {
     static final class SseSession {
         final SseEmitter emitter;
         final String runId;
+        final String sessionId;
+        final String ownerId;
         long executionEpoch;
         long streamSequence;
         long cursor;
+        long lastSnapshotEventSeq;
+        String status;
 
         SseSession(SseEmitter emitter, String runId, long executionEpoch, long cursor) {
+            this(emitter, runId, null, null, executionEpoch, cursor);
+        }
+
+        SseSession(
+                SseEmitter emitter,
+                String runId,
+                String sessionId,
+                String ownerId,
+                long executionEpoch,
+                long cursor) {
             this.emitter = emitter;
             this.runId = runId;
+            this.sessionId = sessionId;
+            this.ownerId = ownerId;
             this.executionEpoch = executionEpoch;
             this.cursor = cursor;
         }

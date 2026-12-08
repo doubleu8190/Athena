@@ -231,13 +231,14 @@ class RunStreamServiceTest {
                 };
         RunStreamService.SseSession session =
                 new RunStreamService.SseSession(emitter, "run_1", 2L, 3L);
+        session.status = RunModels.STATUS_RUNNING;
 
         sseService.handlePubSubMessage(
                 session,
-                "{\"ephemeral\":true,\"type\":\"text_delta\",\"payload\":{\"text\":\"你好\"}}");
+                "{\"ephemeral\":true,\"execution_epoch\":2,\"type\":\"text_delta\",\"payload\":{\"text\":\"你好\"}}");
         sseService.handlePubSubMessage(
                 session,
-                "{\"ephemeral\":true,\"type\":\"reasoning_delta\",\"payload\":{\"text\":\"思考中\",\"round_no\":2,\"execution_epoch\":2}}");
+                "{\"ephemeral\":true,\"execution_epoch\":2,\"type\":\"reasoning_delta\",\"payload\":{\"text\":\"思考中\",\"round_no\":2}}");
         sseService.handlePubSubMessage(
                 session,
                 "{\"ephemeral\":true,\"type\":\"unknown_ephemeral\",\"payload\":{\"text\":\"ignore\"}}");
@@ -255,5 +256,68 @@ class RunStreamServiceTest {
         assertTrue(frames.get(1).contains("\"text\":\"思考中\""));
         assertTrue(frames.get(2).contains("event:run_event"));
         assertTrue(frames.get(2).contains("\"sequence\":4"));
+    }
+
+    @Test
+    void staleAndTerminalDeltasAreDroppedAndConfirmedNewEpochSnapshotPrecedesDelta()
+            throws Exception {
+        RunStreamService service =
+                new RunStreamService(
+                        runMapper,
+                        runEventMapper,
+                        conversationMessageMapper,
+                        (RedisMessageListenerContainer) null,
+                        JacksonConfig.sharedSnakeCaseMapper(),
+                        Clock.fixed(now, ZoneOffset.UTC),
+                        projectionService);
+        List<String> frames = new java.util.ArrayList<>();
+        SseEmitter emitter =
+                new SseEmitter() {
+                    @Override
+                    public void send(SseEventBuilder builder) {
+                        StringBuilder frame = new StringBuilder();
+                        for (var part : builder.build()) {
+                            frame.append(part.getData());
+                        }
+                        frames.add(frame.toString());
+                    }
+                };
+        RunStreamService.SseSession session =
+                new RunStreamService.SseSession(
+                        emitter, "run_epoch", "ses_1", "usr_1", 1L, 0L);
+        session.status = RunModels.STATUS_RUNNING;
+        service.handlePubSubMessage(
+                session,
+                "{\"ephemeral\":true,\"execution_epoch\":0,\"type\":\"text_delta\",\"payload\":{\"text\":\"stale\"}}");
+        assertTrue(frames.isEmpty(), "旧 epoch 的正文必须丢弃");
+
+        RunEntity current = new RunEntity();
+        current.setId("run_epoch");
+        current.setSessionId("ses_1");
+        current.setOwnerId("usr_1");
+        current.setStatus(RunModels.STATUS_RUNNING);
+        current.setExecutionEpoch(2L);
+        current.setEventSequence(5L);
+        current.setDepth(0);
+        when(runMapper.selectByIdSessionOwner("run_epoch", "ses_1", "usr_1"))
+                .thenReturn(current);
+        // A queued snapshot may still be cached when the next worker emits its first token.
+        session.status = RunModels.STATUS_QUEUED;
+        service.handlePubSubMessage(
+                session,
+                "{\"ephemeral\":true,\"execution_epoch\":2,\"type\":\"text_delta\",\"payload\":{\"text\":\"current\"}}");
+
+        assertEquals(2, frames.size());
+        assertEquals(5L, session.cursor);
+        assertTrue(frames.get(0).contains("snapshot"));
+        assertTrue(frames.get(0).contains("\"execution_epoch\":2"));
+        assertTrue(frames.get(1).contains("text_delta"));
+        assertTrue(frames.get(1).contains("current"));
+
+        session.status = RunModels.STATUS_COMPLETED;
+        service.handlePubSubMessage(
+                session,
+                "{\"ephemeral\":true,\"execution_epoch\":2,\"type\":\"text_delta\",\"payload\":{\"text\":\"after-terminal\"}}");
+        assertEquals(2, frames.size(), "终态后的 delta 必须丢弃");
     }
 }

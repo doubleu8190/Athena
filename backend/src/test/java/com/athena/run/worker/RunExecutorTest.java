@@ -13,6 +13,9 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
 import com.athena.auth.model.AuthModels.UserDepartmentItem;
 import com.athena.auth.model.AuthModels.UserOrgMembership;
 import com.athena.common.TestTransactionTemplates;
@@ -336,6 +339,33 @@ class RunExecutorTest {
         verify(runMapper, never()).markCompletedIfOwner(any(), any(), anyLong(), any(), any(), any());
         verify(runMapper, never()).updateById(any(RunEntity.class));
         verify(eventPublisher, never()).publish(eq("run_1"), eq("ses_1"), eq("run_completed"), any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void streamRegistrationControlsDeltasAndKeepsTheExecutionEpoch(boolean streamAllowed) {
+        RunEntity run = sampleRun();
+        when(runMapper.selectStatusById("run_1")).thenReturn(RunModels.STATUS_RUNNING);
+        when(runMapper.incrementLlmRequestCountIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any()))
+                .thenReturn(1);
+        when(llmClient.stream(any(), any(), any(), any(), any()))
+                .thenAnswer(invocation -> {
+                    StreamListener listener = invocation.getArgument(2);
+                    listener.onContentDelta("正文");
+                    listener.onReasoningDelta("推理");
+                    return new StreamResult("正文", "推理", List.of(), "stop", new UsageInfo(5, 5, 10));
+                });
+
+        executor.execute(run, streamAllowed);
+
+        verify(llmClient).stream(any(), any(), any(), any(), any());
+        if (streamAllowed) {
+            verify(eventPublisher).publishEphemeral("run_1", 2L, "text_delta", Map.of("text", "正文"));
+            verify(eventPublisher).publishEphemeral("run_1", 2L, "reasoning_delta",
+                    Map.of("text", "推理", "round_no", 1));
+        } else {
+            verify(eventPublisher, never()).publishEphemeral(any(), anyLong(), any(), any());
+        }
     }
 
     @Test
@@ -1008,7 +1038,7 @@ class RunExecutorTest {
         verify(conversationMessageMapper, never()).selectList(any());
         verify(conversationMessageMapper, never()).insert(any(ConversationMessageEntity.class));
         verify(autoTitleService, never()).scheduleAutoTitleIfEmpty(any(), any(), any(), any());
-        verify(eventPublisher, never()).publishEphemeral(any(), any(), any());
+        verify(eventPublisher, never()).publishEphemeral(any(), anyLong(), any(), any());
 
         // 验证发送给子 Run LLM 的消息仅包含子系统提示词 + 子任务提示词
         ArgumentCaptor<ChatCompletionRequest> reqCaptor =

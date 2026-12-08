@@ -13,14 +13,18 @@ import com.athena.config.JacksonConfig;
 import com.athena.run.entity.RunEventEntity;
 import com.athena.run.mapper.RunEventMapper;
 import com.athena.run.mapper.RunMapper;
+import com.fasterxml.jackson.databind.JsonNode;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
@@ -80,11 +84,48 @@ class RunEventPublisherTest {
         when(runMapper.incrementAndGetEventSequence("run_2", NOW)).thenReturn(null);
         RunEventEntity evt = noRedis.publish("run_2", "sess_1", "started", Map.of());
         assertThat(evt.getSequence()).isEqualTo(1L);
-        noRedis.publishEphemeral("run_2", "text_delta", Map.of("delta", "hi"));
+        noRedis.publishEphemeral("run_2", 1L, "text_delta", Map.of("delta", "hi"));
 
         // With Redis throwing exception -> swallowed without breaking flow
-        doThrow(new RuntimeException("redis down")).when(redisTemplate).convertAndSend(any(), any(String.class));
+        doThrow(new RuntimeException("redis down"))
+                .when(redisTemplate)
+                .execute(any(org.springframework.data.redis.core.script.RedisScript.class), any(), any(), any(), any());
         publisher.publish("run_1", "sess_1", "err_test", Map.of());
-        publisher.publishEphemeral("run_1", "text_delta", Map.of("delta", "hi"));
+        assertThat(publisher.publishEphemeral("run_1", 1L, "text_delta", Map.of("delta", "hi")))
+                .isFalse();
+    }
+
+    @Test
+    void publishEphemeral_returnsTrueWhenLuaPublishesAndFalseWhenRejected() throws Exception {
+        when(redisTemplate.execute(
+                        any(RedisScript.class),
+                        eq(List.of(RunStreamEpochRegistry.keyForRun("run_1"))),
+                        eq("3"),
+                        eq(RunEventPublisher.channelForRun("run_1")),
+                        any(String.class)))
+                .thenReturn(1L, 0L, null);
+
+        assertThat(publisher.publishEphemeral("run_1", 3L, "text_delta", Map.of("text", "hi")))
+                .isTrue();
+
+        ArgumentCaptor<String> jsonCaptor = ArgumentCaptor.forClass(String.class);
+        verify(redisTemplate)
+                .execute(
+                        any(RedisScript.class),
+                        eq(List.of(RunStreamEpochRegistry.keyForRun("run_1"))),
+                        eq("3"),
+                        eq(RunEventPublisher.channelForRun("run_1")),
+                        jsonCaptor.capture());
+        JsonNode envelope = JacksonConfig.sharedJsonMapper().readTree(jsonCaptor.getValue());
+        assertThat(envelope.path("ephemeral").asBoolean()).isTrue();
+        assertThat(envelope.path("type").asText()).isEqualTo("text_delta");
+        assertThat(envelope.path("run_id").asText()).isEqualTo("run_1");
+        assertThat(envelope.path("execution_epoch").asLong()).isEqualTo(3L);
+        assertThat(envelope.path("payload").path("text").asText()).isEqualTo("hi");
+
+        assertThat(publisher.publishEphemeral("run_1", 3L, "text_delta", Map.of("text", "stale")))
+                .isFalse();
+        assertThat(publisher.publishEphemeral("run_1", 3L, "text_delta", Map.of("text", "null")))
+                .isFalse();
     }
 }

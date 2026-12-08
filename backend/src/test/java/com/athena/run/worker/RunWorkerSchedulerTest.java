@@ -3,9 +3,11 @@ package com.athena.run.worker;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -13,6 +15,7 @@ import com.athena.config.AthenaProperties;
 import com.athena.run.entity.RunEntity;
 import com.athena.run.mapper.RunMapper;
 import com.athena.run.model.RunModels;
+import com.athena.run.service.RunStreamEpochRegistry;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -27,6 +30,7 @@ class RunWorkerSchedulerTest {
     private RunMapper runMapper;
     private RunExecutor runExecutor;
     private SubagentRunCoordinator coordinator;
+    private RunStreamEpochRegistry streamEpochRegistry;
     private RunWorkerScheduler scheduler;
 
     @BeforeEach
@@ -34,6 +38,7 @@ class RunWorkerSchedulerTest {
         runMapper = mock(RunMapper.class);
         runExecutor = mock(RunExecutor.class);
         coordinator = mock(SubagentRunCoordinator.class);
+        streamEpochRegistry = mock(RunStreamEpochRegistry.class);
 
         AthenaProperties props = new AthenaProperties();
         props.getWorkers().getRun().setEnabled(true);
@@ -44,7 +49,8 @@ class RunWorkerSchedulerTest {
         props.getWorkers().getRun().setQueuePollSeconds(60.0);
         props.getWorkers().getRun().setReclaimSeconds(60.0);
 
-        scheduler = new RunWorkerScheduler(runMapper, runExecutor, props, coordinator);
+        scheduler = new RunWorkerScheduler(
+                runMapper, runExecutor, props, coordinator, streamEpochRegistry);
     }
 
     @AfterEach
@@ -88,7 +94,7 @@ class RunWorkerSchedulerTest {
                             return null;
                         })
                 .when(runExecutor)
-                .execute(run1);
+                .execute(run1, false);
 
         doAnswer(
                         inv -> {
@@ -97,7 +103,7 @@ class RunWorkerSchedulerTest {
                             return null;
                         })
                 .when(runExecutor)
-                .execute(run2);
+                .execute(run2, false);
 
         scheduler.start();
         scheduler.pollAndDispatch();
@@ -134,7 +140,7 @@ class RunWorkerSchedulerTest {
                             return null;
                         })
                 .when(runExecutor)
-                .execute(run);
+                .execute(run, false);
 
         scheduler.start();
         scheduler.executeWithLeaseHeartbeat(run);
@@ -180,5 +186,105 @@ class RunWorkerSchedulerTest {
                         timedOutSub, RunModels.STATUS_FAILED, null, "run_execution_timeout");
         verify(runMapper).requeueExpiredRunningRuns(any());
         verify(coordinator).reconcileWaitingParent("run_parent_2");
+    }
+
+    @Test
+    void streamEpochRegistrationEnablesStreamingForMainRun() throws Exception {
+        RunEntity run = new RunEntity();
+        run.setId("run_stream_ok");
+        run.setExecutionEpoch(3L);
+        when(runMapper.claimNextQueuedRun(any(), any(), any(), any())).thenReturn(run, (RunEntity) null);
+        when(streamEpochRegistry.register(eq("run_stream_ok"), any(), eq(3L))).thenReturn(true);
+
+        CountDownLatch finished = new CountDownLatch(1);
+        doAnswer(
+                        inv -> {
+                            finished.countDown();
+                            return null;
+                        })
+                .when(runExecutor)
+                .execute(run, true);
+
+        scheduler.start();
+        scheduler.pollAndDispatch();
+
+        assertTrue(finished.await(2, TimeUnit.SECONDS));
+        verify(streamEpochRegistry).register(eq("run_stream_ok"), any(), eq(3L));
+        verify(runExecutor).execute(run, true);
+    }
+
+    @Test
+    void streamEpochRegistrationFailureDegradesToFalseWithoutLeakingPermits() throws Exception {
+        RunEntity run1 = new RunEntity();
+        run1.setId("run_reg_err");
+        run1.setExecutionEpoch(2L);
+
+        RunEntity run2 = new RunEntity();
+        run2.setId("run_after_err");
+        run2.setExecutionEpoch(1L);
+
+        when(runMapper.claimNextQueuedRun(any(), any(), any(), any()))
+                .thenReturn(run1, run2, null);
+        when(streamEpochRegistry.register(eq("run_reg_err"), any(), eq(2L)))
+                .thenThrow(new RuntimeException("redis timeout"));
+        when(streamEpochRegistry.register(eq("run_after_err"), any(), eq(1L))).thenReturn(false);
+
+        CountDownLatch run1Done = new CountDownLatch(1);
+        CountDownLatch run2Done = new CountDownLatch(1);
+        doAnswer(
+                        inv -> {
+                            run1Done.countDown();
+                            return null;
+                        })
+                .when(runExecutor)
+                .execute(run1, false);
+        doAnswer(
+                        inv -> {
+                            run2Done.countDown();
+                            return null;
+                        })
+                .when(runExecutor)
+                .execute(run2, false);
+
+        scheduler.start();
+        scheduler.pollAndDispatch();
+        assertTrue(run1Done.await(2, TimeUnit.SECONDS));
+
+        // 并发度为 1，确认异常降级后信号量已释放，后续 run2 可正常抢占执行
+        for (int i = 0; i < 20 && run2Done.getCount() > 0; i++) {
+            scheduler.pollAndDispatch();
+            if (run2Done.await(50, TimeUnit.MILLISECONDS)) {
+                break;
+            }
+        }
+        assertTrue(run2Done.await(1, TimeUnit.SECONDS));
+        verify(runExecutor).execute(run1, false);
+        verify(runExecutor).execute(run2, false);
+    }
+
+    @Test
+    void subagentRunSkipsStreamEpochRegistrationAndDisablesStreaming() throws Exception {
+        RunEntity subRun = new RunEntity();
+        subRun.setId("sub_no_stream");
+        subRun.setParentRunId("run_parent");
+        subRun.setExecutionEpoch(1L);
+
+        when(runMapper.claimNextQueuedRun(any(), any(), any(), any())).thenReturn(subRun, (RunEntity) null);
+
+        CountDownLatch finished = new CountDownLatch(1);
+        doAnswer(
+                        inv -> {
+                            finished.countDown();
+                            return null;
+                        })
+                .when(runExecutor)
+                .execute(subRun, false);
+
+        scheduler.start();
+        scheduler.pollAndDispatch();
+
+        assertTrue(finished.await(2, TimeUnit.SECONDS));
+        verify(streamEpochRegistry, never()).register(any(), any(), anyLong());
+        verify(runExecutor).execute(subRun, false);
     }
 }

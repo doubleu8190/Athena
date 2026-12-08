@@ -20,6 +20,7 @@ import org.springframework.stereotype.Component;
 import com.athena.run.entity.RunEntity;
 import com.athena.run.mapper.RunMapper;
 import com.athena.run.model.RunModels;
+import com.athena.run.service.RunStreamEpochRegistry;
 
 /**
  * 异步 Run 调度器：使用 Java 21 虚拟线程与信号量控制并发度，定时执行 SKIP LOCKED 抢占、租约续期与超时回收。
@@ -38,6 +39,7 @@ public class RunWorkerScheduler {
     private final RunExecutor runExecutor;
     private final RunWorkerProperties props;
     private final SubagentRunCoordinator subagentRunCoordinator;
+    private final RunStreamEpochRegistry streamEpochRegistry;
     private final String workerId;
     private final Semaphore concurrencyLimiter;
     private final AtomicBoolean running = new AtomicBoolean(false);
@@ -48,7 +50,8 @@ public class RunWorkerScheduler {
             RunMapper runMapper,
             RunExecutor runExecutor,
             AthenaProperties properties,
-            SubagentRunCoordinator subagentRunCoordinator) {
+            SubagentRunCoordinator subagentRunCoordinator,
+            RunStreamEpochRegistry streamEpochRegistry) {
         this.runMapper = runMapper;
         this.runExecutor = runExecutor;
         this.props =
@@ -56,6 +59,7 @@ public class RunWorkerScheduler {
                         ? properties.getWorkers().getRun()
                         : new RunWorkerProperties();
         this.subagentRunCoordinator = subagentRunCoordinator;
+        this.streamEpochRegistry = streamEpochRegistry;
         this.workerId = Ids.newId("wrk");
         int concurrency = Math.max(1, this.props.getWorkerConcurrency());
         this.concurrencyLimiter = new Semaphore(concurrency);
@@ -225,7 +229,29 @@ public class RunWorkerScheduler {
                                 });
 
         try {
-            runExecutor.execute(run);
+            // 在执行虚拟线程内注册当前代次的流式推流资格，避免阻塞主抢占循环，并跳过无需直推的子 Run
+            boolean subagentRun = run.getParentRunId() != null && !run.getParentRunId().isBlank();
+            boolean streamAllowed = false;
+            if (!subagentRun) {
+                try {
+                    streamAllowed = streamEpochRegistry.register(run.getId(), workerId, epoch);
+                    if (!streamAllowed) {
+                        log.warn(
+                                "run_stream_epoch_registration_rejected run_id={} worker_id={} epoch={}",
+                                run.getId(),
+                                workerId,
+                                epoch);
+                    }
+                } catch (Exception e) {
+                    log.warn(
+                            "run_stream_epoch_registration_failed run_id={} worker_id={} epoch={} err={}",
+                            run.getId(),
+                            workerId,
+                            epoch,
+                            e.getMessage());
+                }
+            }
+            runExecutor.execute(run, streamAllowed);
         } finally {
             active.set(false);
             heartbeatThread.interrupt();

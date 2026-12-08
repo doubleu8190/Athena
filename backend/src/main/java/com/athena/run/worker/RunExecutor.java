@@ -119,6 +119,11 @@ public class RunExecutor {
      * 执行已抢占的 Run，直到完成、等待人工交互/审批、等待子智能体、取消或失败。
      */
     public void execute(RunEntity run) {
+        execute(run, false);
+    }
+
+    /** Executes a claimed Run, with ephemeral streaming enabled only after successful epoch registration. */
+    public void execute(RunEntity run, boolean streamAllowed) {
         String runId = run.getId();
         String sessionId = run.getSessionId();
         boolean subagentRun = isSubagentRun(run);
@@ -221,13 +226,14 @@ public class RunExecutor {
                                 totalTimeoutSec);
 
                 StreamListener listener =
-                        subagentRun
+                        subagentRun || !streamAllowed
                                 ? new StreamListener() {}
                                 : new StreamListener() {
                                     @Override
                                     public void onContentDelta(String delta) {
                                         eventPublisher.publishEphemeral(
                                                 runId,
+                                                epoch,
                                                 "text_delta",
                                                 Map.of("text", delta != null ? delta : ""));
                                     }
@@ -236,8 +242,9 @@ public class RunExecutor {
                                     public void onReasoningDelta(String delta) {
                                         eventPublisher.publishEphemeral(
                                                 runId,
+                                                epoch,
                                                 "reasoning_delta",
-                                                Map.of("round_no", round + 1, "execution_epoch", epoch, "text", delta));
+                                                Map.of("round_no", round + 1, "text", delta));
                                     }
                                 };
 

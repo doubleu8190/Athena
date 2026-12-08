@@ -13,6 +13,8 @@ spring:
   data:
     redis:
       url: ${ATHENA_REDIS_URL:redis://${ATHENA_HOST:127.0.0.1}:6379/0}
+      connect-timeout: 1s
+      timeout: 1s
   threads:
     virtual:
       enabled: true

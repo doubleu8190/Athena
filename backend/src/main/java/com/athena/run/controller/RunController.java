@@ -174,29 +174,26 @@ public class RunController {
             HttpServletRequest request,
             @PathVariable("session_id") String sessionId,
             @PathVariable("run_id") String runId,
-            @RequestParam(value = "after_seq", required = false) Long afterSeq,
+            @RequestParam(value = "after_cursor", required = false) String afterCursor,
             @RequestHeader(value = "Last-Event-ID", required = false) String lastEventId) {
         AuthContext ctx = requireAuth(request);
-        long resolvedAfterSeq = resolveAfterSeq(afterSeq, lastEventId);
-        SseEmitter emitter = runStreamService.streamRun(sessionId, ctx.user().id(), runId, resolvedAfterSeq);
+        String resumeCursor = resolveResumeCursor(afterCursor, lastEventId);
+        SseEmitter emitter =
+                runStreamService.streamRun(sessionId, ctx.user().id(), runId, resumeCursor);
         HttpHeaders headers = new HttpHeaders();
         headers.setCacheControl("no-cache, no-transform");
         headers.set("X-Accel-Buffering", "no");
         return ResponseEntity.ok().headers(headers).body(emitter);
     }
 
-    private static long resolveAfterSeq(Long afterSeq, String lastEventId) {
-        if (afterSeq != null && afterSeq >= 0) {
-            return afterSeq;
+    private static String resolveResumeCursor(String afterCursor, String lastEventId) {
+        if (afterCursor != null && !afterCursor.isBlank()) {
+            return afterCursor.trim();
         }
         if (lastEventId != null && !lastEventId.isBlank()) {
-            try {
-                return Math.max(0L, Long.parseLong(lastEventId.trim()));
-            } catch (NumberFormatException ignored) {
-                return 0L;
-            }
+            return lastEventId.trim();
         }
-        return 0L;
+        return null;
     }
 
     private static AuthContext requireAuth(HttpServletRequest request) {

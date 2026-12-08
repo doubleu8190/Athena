@@ -5,25 +5,24 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
-import static org.mockito.Mockito.doAnswer;
-import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.athena.config.AthenaProperties;
+import com.athena.config.RedisStreamConfig.BlockingRedisConnectionProvider;
 import com.athena.message.entity.ConversationMessageEntity;
 import com.athena.message.mapper.ConversationMessageMapper;
 import com.athena.run.entity.RunEntity;
 import com.athena.run.entity.RunEventEntity;
 import com.athena.run.mapper.RunEventMapper;
 import com.athena.run.mapper.RunMapper;
+import com.athena.run.mapper.RunReasoningMapper;
 import com.athena.run.model.RunModels;
 import com.athena.run.service.SubagentProjectionService.SubagentProjectionBundle;
 import com.athena.web.DomainException;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -32,11 +31,13 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.data.redis.connection.DefaultMessage;
-import org.springframework.data.redis.connection.MessageListener;
-import org.springframework.data.redis.listener.ChannelTopic;
-import org.springframework.data.redis.listener.RedisMessageListenerContainer;
+import org.springframework.data.domain.Range;
+import org.springframework.data.redis.connection.Limit;
+import org.springframework.data.redis.connection.RedisConnection;
+import org.springframework.data.redis.connection.RedisStreamCommands;
+import org.springframework.data.redis.core.HashOperations;
+import org.springframework.data.redis.core.StreamOperations;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 class RunStreamServiceExtendedTest {
@@ -45,8 +46,10 @@ class RunStreamServiceExtendedTest {
 
     private RunMapper runMapper;
     private RunEventMapper runEventMapper;
+    private RunReasoningMapper runReasoningMapper;
     private ConversationMessageMapper conversationMessageMapper;
     private SubagentProjectionService subagentProjectionService;
+    private RunEventPublisher eventPublisher;
     private ObjectMapper objectMapper;
     private Clock clock;
 
@@ -54,15 +57,20 @@ class RunStreamServiceExtendedTest {
     void setUp() {
         runMapper = mock(RunMapper.class);
         runEventMapper = mock(RunEventMapper.class);
+        runReasoningMapper = mock(RunReasoningMapper.class);
         conversationMessageMapper = mock(ConversationMessageMapper.class);
         subagentProjectionService = mock(SubagentProjectionService.class);
+        eventPublisher = mock(RunEventPublisher.class);
         objectMapper = new ObjectMapper();
         clock = Clock.fixed(NOW, ZoneOffset.UTC);
 
         when(subagentProjectionService.projectForParentRun(any()))
                 .thenReturn(new SubagentProjectionBundle(List.of(), List.of(), List.of()));
-        when(conversationMessageMapper.listMainRunMessages(any(), any(), anyInt())).thenReturn(List.of());
-        when(runEventMapper.listAfterSequence(any(), any(), anyLong(), anyInt())).thenReturn(List.of());
+        when(conversationMessageMapper.listMainRunMessages(any(), any(), anyInt()))
+                .thenReturn(List.of());
+        when(runEventMapper.listAfterSequence(any(), any(), anyLong(), anyInt()))
+                .thenReturn(List.of());
+        when(runReasoningMapper.listRoundNumbers(any())).thenReturn(List.of());
     }
 
     private static RunEntity run(String status, long seq) {
@@ -77,16 +85,32 @@ class RunStreamServiceExtendedTest {
         return r;
     }
 
+    private AthenaProperties fastProps() {
+        AthenaProperties props = new AthenaProperties();
+        props.getRunStream().setReconcileIntervalMs(60L);
+        props.getRunStream().setReadBlockMs(100L);
+        props.getRunStream().setHeartbeatIntervalMs(10_000L);
+        return props;
+    }
+
     @Test
-    void buildSnapshotPayload_andStreamRun_notFoundAndImmediateTerminal() throws Exception {
-        @SuppressWarnings("unchecked")
-        ObjectProvider<RedisMessageListenerContainer> provider = mock(ObjectProvider.class);
-        when(provider.getIfAvailable()).thenReturn(null);
-        RunStreamService service = new RunStreamService(
-                runMapper, runEventMapper, conversationMessageMapper, provider, objectMapper, clock, subagentProjectionService);
+    void buildSnapshotPayload_computesRealCompletenessFlagsAndHandlesNotFound() {
+        RunStreamService service =
+                new RunStreamService(
+                        runMapper,
+                        runEventMapper,
+                        runReasoningMapper,
+                        conversationMessageMapper,
+                        (StringRedisTemplate) null,
+                        (BlockingRedisConnectionProvider) null,
+                        eventPublisher,
+                        objectMapper,
+                        clock,
+                        subagentProjectionService,
+                        fastProps());
 
         when(runMapper.selectByIdSessionOwner("missing", "ses_1", "usr_1")).thenReturn(null);
-        assertThatThrownBy(() -> service.streamRun("ses_1", "usr_1", "missing", 0))
+        assertThatThrownBy(() -> service.streamRun("ses_1", "usr_1", "missing", null))
                 .isInstanceOf(DomainException.class)
                 .hasMessage("run_not_found");
 
@@ -100,7 +124,8 @@ class RunStreamServiceExtendedTest {
         msg1.setParts(List.of(Map.of("type", "text", "text", "hello")));
         msg1.setCreatedAt(NOW);
         msg1.setCompletedAt(NOW);
-        when(conversationMessageMapper.listMainRunMessages("ses_1", null, 200)).thenReturn(List.of(msg1));
+        when(conversationMessageMapper.listMainRunMessages("ses_1", null, 201))
+                .thenReturn(List.of(msg1));
 
         RunEventEntity ev = new RunEventEntity();
         ev.setId("ev_1");
@@ -110,82 +135,104 @@ class RunStreamServiceExtendedTest {
         ev.setType("run_completed");
         ev.setPayload(Map.of("ok", true));
         ev.setCreatedAt(NOW);
-        when(runEventMapper.listAfterSequence("run_1", "ses_1", 0L, 500)).thenReturn(List.of(ev));
+        when(runEventMapper.listAfterSequence("run_1", "ses_1", 0L, 501))
+                .thenReturn(List.of(ev));
 
         RunEntity completed = run(RunModels.STATUS_COMPLETED, 1L);
-        Map<String, Object> snap = service.buildSnapshotPayload(completed, "ses_1");
+        Map<String, Object> snap =
+                service.buildSnapshotPayload(
+                        completed, "ses_1", "reset", true, null, List.of(), "strminst_1");
         assertThat(snap.get("assistant_message_id")).isEqualTo("msg_a");
         assertThat(snap.get("status")).isEqualTo(RunModels.STATUS_COMPLETED);
+        assertThat(snap.get("messages_complete")).isEqualTo(true);
+        assertThat(snap.get("events_complete")).isEqualTo(true);
 
         when(runMapper.selectByIdSessionOwner("run_1", "ses_1", "usr_1")).thenReturn(completed);
-        SseEmitter emitter = service.streamRun("ses_1", "usr_1", "run_1", 0);
+        SseEmitter emitter = service.streamRun("ses_1", "usr_1", "run_1", null);
         assertThat(emitter).isNotNull();
-        Thread.sleep(150);
     }
 
     @Test
-    void streamRun_dbPollTransitionAndRedisPubSubCleanup() throws Exception {
-        // 1. DB poll path: queued -> running -> waiting_for_subagents -> completed
-        RunStreamService dbService = new RunStreamService(
-                runMapper, runEventMapper, conversationMessageMapper, (RedisMessageListenerContainer) null, objectMapper, clock, subagentProjectionService);
+    @SuppressWarnings("unchecked")
+    void streamRun_reconcileWithoutRedisAndBlockingConnectionCleanup() throws Exception {
+        // 1. No-Redis DB reconcile fallback path
+        RunStreamService dbService =
+                new RunStreamService(
+                        runMapper,
+                        runEventMapper,
+                        runReasoningMapper,
+                        conversationMessageMapper,
+                        (StringRedisTemplate) null,
+                        (BlockingRedisConnectionProvider) null,
+                        eventPublisher,
+                        objectMapper,
+                        clock,
+                        subagentProjectionService,
+                        fastProps());
 
         AtomicInteger calls = new AtomicInteger(0);
-        when(runMapper.selectByIdSessionOwner("run_1", "ses_1", "usr_1")).thenAnswer(inv -> {
-            int c = calls.getAndIncrement();
-            if (c <= 1) return run(RunModels.STATUS_RUNNING, 1L);
-            if (c == 2) return run(RunModels.STATUS_WAITING_FOR_SUBAGENTS, 2L);
-            return run(RunModels.STATUS_COMPLETED, 3L);
-        });
-        RunEventEntity ev2 = new RunEventEntity();
-        ev2.setId("ev_2");
-        ev2.setRunId("run_1");
-        ev2.setSessionId("ses_1");
-        ev2.setSequence(2L);
-        ev2.setType("step");
-        ev2.setPayload(Map.of());
-        ev2.setCreatedAt(NOW);
-        when(runEventMapper.listAfterSequence("run_1", "ses_1", 1L, 100)).thenReturn(List.of(ev2));
-        when(runEventMapper.listAfterSequence("run_1", "ses_1", 2L, 100)).thenReturn(List.of());
+        when(runMapper.selectByIdSessionOwner("run_1", "ses_1", "usr_1"))
+                .thenAnswer(
+                        inv -> {
+                            int c = calls.getAndIncrement();
+                            if (c == 0) return run(RunModels.STATUS_RUNNING, 1L);
+                            return run(RunModels.STATUS_COMPLETED, 2L);
+                        });
 
-        SseEmitter dbEmitter = dbService.streamRun("ses_1", "usr_1", "run_1", 0);
+        SseEmitter dbEmitter = dbService.streamRun("ses_1", "usr_1", "run_1", null);
         assertThat(dbEmitter).isNotNull();
-        Thread.sleep(900);
+        Thread.sleep(250);
+        verify(eventPublisher, atLeastOnce()).applyTerminalRetention("run_1");
 
-        // 2. Redis PubSub path with message delivery and removal
-        RedisMessageListenerContainer redis = mock(RedisMessageListenerContainer.class);
-        when(redis.isRunning()).thenReturn(true);
-        doAnswer(inv -> {
-            MessageListener listener = inv.getArgument(0);
-            String delta = objectMapper.writeValueAsString(Map.of(
-                    "ephemeral", true,
-                    "type", "text_delta",
-                    "payload", Map.of("text", "hi")));
-            listener.onMessage(new DefaultMessage("ch".getBytes(StandardCharsets.UTF_8), delta.getBytes(StandardCharsets.UTF_8)), null);
-            return null;
-        }).when(redis).addMessageListener(any(MessageListener.class), any(ChannelTopic.class));
+        // 2. Blocking connection is closed on terminal transition
+        StringRedisTemplate redisTemplate = mock(StringRedisTemplate.class);
+        HashOperations<String, Object, Object> hashOps = mock(HashOperations.class);
+        StreamOperations<String, Object, Object> streamOps = mock(StreamOperations.class);
+        when(redisTemplate.opsForHash()).thenReturn(hashOps);
+        when(redisTemplate.opsForStream()).thenReturn(streamOps);
+        when(hashOps.entries(RunStreamProtocol.metaKey("run_1")))
+                .thenReturn(
+                        Map.of(
+                                RunStreamProtocol.FIELD_STREAM_INSTANCE_ID, "strminst_1",
+                                RunStreamProtocol.FIELD_EXECUTION_EPOCH, "1",
+                                RunStreamProtocol.FIELD_EPOCH_START_ID, "100-0",
+                                RunStreamProtocol.FIELD_COMPLETENESS, "complete"));
+        when(streamOps.reverseRange(any(String.class), any(Range.class), any(Limit.class)))
+                .thenReturn(List.of());
+
+        BlockingRedisConnectionProvider blockingProvider =
+                mock(BlockingRedisConnectionProvider.class);
+        RedisConnection blockingConn = mock(RedisConnection.class);
+        RedisStreamCommands streamCmds = mock(RedisStreamCommands.class);
+        when(blockingProvider.getConnection()).thenReturn(blockingConn);
+        when(blockingConn.streamCommands()).thenReturn(streamCmds);
+        when(streamCmds.xRead(any(), any())).thenReturn(List.of());
 
         AtomicInteger redisCalls = new AtomicInteger(0);
-        when(runMapper.selectByIdSessionOwner("run_1", "ses_1", "usr_1")).thenAnswer(inv -> {
-            int c = redisCalls.getAndIncrement();
-            if (c <= 1) return run(RunModels.STATUS_RUNNING, 1L);
-            return run(RunModels.STATUS_FAILED, 2L);
-        });
+        when(runMapper.selectByIdSessionOwner("run_1", "ses_1", "usr_1"))
+                .thenAnswer(
+                        inv -> {
+                            int c = redisCalls.getAndIncrement();
+                            if (c == 0) return run(RunModels.STATUS_RUNNING, 1L);
+                            return run(RunModels.STATUS_FAILED, 2L);
+                        });
 
-        RunStreamService redisService = new RunStreamService(
-                runMapper, runEventMapper, conversationMessageMapper, redis, objectMapper, clock, subagentProjectionService);
-        SseEmitter redisEmitter = redisService.streamRun("ses_1", "usr_1", "run_1", 0);
+        RunStreamService redisService =
+                new RunStreamService(
+                        runMapper,
+                        runEventMapper,
+                        runReasoningMapper,
+                        conversationMessageMapper,
+                        redisTemplate,
+                        blockingProvider,
+                        eventPublisher,
+                        objectMapper,
+                        clock,
+                        subagentProjectionService,
+                        fastProps());
+        SseEmitter redisEmitter = redisService.streamRun("ses_1", "usr_1", "run_1", null);
         assertThat(redisEmitter).isNotNull();
-        Thread.sleep(500);
-        verify(redis, atLeastOnce()).removeMessageListener(any(MessageListener.class), any(ChannelTopic.class));
-
-        // 3. Redis subscribe failure fallback + missing run mid-stream
-        doThrow(new RuntimeException("redis down")).when(redis).addMessageListener(any(), any(ChannelTopic.class));
-        AtomicInteger gapCalls = new AtomicInteger(0);
-        when(runMapper.selectByIdSessionOwner("run_1", "ses_1", "usr_1")).thenAnswer(inv -> {
-            int c = gapCalls.getAndIncrement();
-            return c == 0 ? run(RunModels.STATUS_RUNNING, 1L) : null;
-        });
-        redisService.streamRun("ses_1", "usr_1", "run_1", 0);
-        Thread.sleep(200);
+        Thread.sleep(300);
+        verify(blockingConn, atLeastOnce()).close();
     }
 }

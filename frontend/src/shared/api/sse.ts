@@ -50,6 +50,8 @@ export interface ConnectEventStreamOptions {
   maxRetryMs?: number;
   /** 服务端 retry: 下界（毫秒），默认 500ms，防止非法小值引发重连风暴。 */
   minRetryMs?: number;
+  /** 为 true 时仅在调用 confirmEventId 后才更新 Last-Event-ID，用于流式状态提交后确认游标。 */
+  manualLastEventId?: boolean;
   onError?: (error: SseErrorInfo) => void;
   onEvent: (message: SseMessage) => void;
   onOpen?: () => void;
@@ -60,6 +62,7 @@ export interface ConnectEventStreamOptions {
 export interface EventStreamConnection {
   readonly closed: boolean;
   close(): void;
+  confirmEventId(id: string | null): void;
 }
 
 function clampRetryMs(value: number, minMs: number, maxMs: number): number {
@@ -137,6 +140,10 @@ export function connectEventStream(
     }
   };
 
+  const confirmEventId = (id: string | null): void => {
+    lastEventId = id && id !== "" ? id : null;
+  };
+
   if (options.signal) {
     if (options.signal.aborted) {
       close();
@@ -145,6 +152,7 @@ export function connectEventStream(
           return closed;
         },
         close,
+        confirmEventId,
       };
     }
     options.signal.addEventListener("abort", close, { once: true });
@@ -308,7 +316,7 @@ export function connectEventStream(
         if (!isActive()) {
           return;
         }
-        if (event.id !== undefined) {
+        if (!options.manualLastEventId && event.id !== undefined) {
           lastEventId = event.id;
         }
         options.onEvent({
@@ -321,7 +329,9 @@ export function connectEventStream(
         if (!isActive()) {
           return;
         }
-        lastEventId = id;
+        if (!options.manualLastEventId) {
+          lastEventId = id;
+        }
       },
       onRetry(retryMs) {
         if (!isActive()) {
@@ -400,5 +410,6 @@ export function connectEventStream(
       return closed;
     },
     close,
+    confirmEventId,
   };
 }

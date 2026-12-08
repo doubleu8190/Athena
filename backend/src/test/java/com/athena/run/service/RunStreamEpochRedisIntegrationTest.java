@@ -3,20 +3,18 @@ package com.athena.run.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 
+import com.athena.config.AthenaProperties;
 import com.athena.config.JacksonConfig;
 import com.athena.run.mapper.RunEventMapper;
 import com.athena.run.mapper.RunMapper;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.extension.spring.MybatisSqlSessionFactoryBean;
 import java.net.URI;
-import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
-import java.util.Map;
+import java.util.List;
 import java.util.UUID;
-import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.Executors;
-import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -25,19 +23,19 @@ import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.mybatis.spring.SqlSessionTemplate;
 import org.springframework.aop.framework.ProxyFactory;
+import org.springframework.data.domain.Range;
 import org.springframework.data.redis.connection.RedisStandaloneConfiguration;
 import org.springframework.data.redis.connection.lettuce.LettuceClientConfiguration;
 import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
+import org.springframework.data.redis.connection.stream.MapRecord;
 import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.data.redis.listener.ChannelTopic;
-import org.springframework.data.redis.listener.RedisMessageListenerContainer;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.transaction.annotation.AnnotationTransactionAttributeSource;
 import org.springframework.transaction.interceptor.TransactionInterceptor;
 
-/** Opt-in verification against isolated PostgreSQL and Redis, including the production Lua scripts. */
+/** Opt-in verification against isolated PostgreSQL and Redis Streams, including the production Lua scripts. */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @EnabledIfEnvironmentVariable(named = "ATHENA_EPOCH_TEST_REDIS_URL", matches = ".+")
 @EnabledIfEnvironmentVariable(named = "ATHENA_EPOCH_TEST_DATABASE_URL", matches = ".+")
@@ -96,7 +94,9 @@ class RunStreamEpochRedisIntegrationTest {
     private String run(long epoch) {
         String id = "epoch_validation_" + UUID.randomUUID();
         jdbc.update("INSERT INTO runs VALUES (?, 'running', 'worker-a', ?, CURRENT_TIMESTAMP + INTERVAL '5 minutes')", id, epoch);
-        keys.add(RunStreamEpochRegistry.keyForRun(id));
+        keys.add(RunStreamProtocol.epochKey(id));
+        keys.add(RunStreamProtocol.metaKey(id));
+        keys.add(RunStreamProtocol.streamKey(id));
         return id;
     }
 
@@ -111,51 +111,38 @@ class RunStreamEpochRedisIntegrationTest {
     }
 
     @Test
-    void takeoverRejectsOldAndFutureEventsAndKeepsOriginalEpochOnPubSub() throws Exception {
+    void takeoverRejectsOldAndFutureEventsAndAppendsIdempotentlyToStream() {
         String id = run(1L);
-        BlockingQueue<String> messages = new LinkedBlockingQueue<>();
-        var executor = Executors.newSingleThreadExecutor();
-        var listener = new RedisMessageListenerContainer();
-        listener.setConnectionFactory(redisFactory);
-        listener.setTaskExecutor(executor);
-        listener.addMessageListener((message, pattern) -> messages.add(
-                new String(message.getBody(), StandardCharsets.UTF_8)),
-                new ChannelTopic(RunEventPublisher.channelForRun(id)));
-        listener.afterPropertiesSet();
-        listener.start();
-        try {
-            assertThat(registry.register(id, "worker-a", 1L)).isTrue();
-            assertThat(publisher.publishEphemeral(id, 1L, "text_delta", Map.of("text", "A"))).isTrue();
-            var first = JacksonConfig.sharedJsonMapper().readTree(messages.poll(3, TimeUnit.SECONDS));
-            assertThat(first.path("execution_epoch").asLong()).isEqualTo(1L);
+        assertThat(registry.register(id, "worker-a", 1L)).isTrue();
+        assertThat(publisher.publishEphemeral(id, 1L, 1, 1L, "text_delta", "A")).isTrue();
+        // Idempotent retry with same deltaSequence=1 succeeds without duplicate XADD
+        assertThat(publisher.publishEphemeral(id, 1L, 1, 1L, "text_delta", "A")).isTrue();
 
-            jdbc.update("UPDATE runs SET worker_id = 'worker-b', execution_epoch = 2 WHERE id = ?", id);
-            assertThat(registry.register(id, "worker-b", 2L)).isTrue();
-            for (int i = 0; i < 100; i++) {
-                assertThat(publisher.publishEphemeral(id, 1L, "text_delta", Map.of("text", "old"))).isFalse();
-            }
-            assertThat(publisher.publishEphemeral(id, 3L, "text_delta", Map.of("text", "future"))).isFalse();
-            assertThat(publisher.publishEphemeral(id, 2L, "reasoning_delta", Map.of("text", "B", "round_no", 1))).isTrue();
-            var next = JacksonConfig.sharedJsonMapper().readTree(messages.poll(3, TimeUnit.SECONDS));
-            assertThat(next.path("execution_epoch").asLong()).isEqualTo(2L);
-            assertThat(next.path("payload").path("text").asText()).isEqualTo("B");
-            assertThat(messages.poll(100, TimeUnit.MILLISECONDS)).isNull();
-        } finally {
-            listener.destroy();
-            executor.shutdownNow();
+        jdbc.update("UPDATE runs SET worker_id = 'worker-b', execution_epoch = 2 WHERE id = ?", id);
+        assertThat(registry.register(id, "worker-b", 2L)).isTrue();
+        for (int i = 0; i < 100; i++) {
+            assertThat(publisher.publishEphemeral(id, 1L, 1, 2L, "text_delta", "old")).isFalse();
         }
+        assertThat(publisher.publishEphemeral(id, 3L, 1, 1L, "text_delta", "future")).isFalse();
+        assertThat(publisher.publishEphemeral(id, 2L, 1, 1L, "reasoning_delta", "B")).isTrue();
+
+        List<MapRecord<String, Object, Object>> entries =
+                redis.opsForStream().range(RunStreamProtocol.streamKey(id), Range.unbounded());
+        assertThat(entries).hasSize(4); // epoch_started(1), text_delta(A), epoch_started(2), reasoning_delta(B)
+        assertThat(entries.get(1).getValue().get("text")).isEqualTo("A");
+        assertThat(entries.get(3).getValue().get("text")).isEqualTo("B");
     }
 
     @Test
     void missingGateCannotBeCreatedByPublishingOrByAnOldDatabaseOwner() {
         String id = run(1L);
-        assertThat(publisher.publishEphemeral(id, 1L, "text_delta", Map.of("text", "missing"))).isFalse();
-        assertThat(redis.hasKey(RunStreamEpochRegistry.keyForRun(id))).isFalse();
+        assertThat(publisher.publishEphemeral(id, 1L, 1, 1L, "text_delta", "missing")).isFalse();
+        assertThat(redis.hasKey(RunStreamProtocol.epochKey(id))).isFalse();
         assertThat(registry.register(id, "worker-a", 1L)).isTrue();
         jdbc.update("UPDATE runs SET worker_id = 'worker-b', execution_epoch = 2 WHERE id = ?", id);
-        redis.delete(RunStreamEpochRegistry.keyForRun(id));
+        redis.delete(RunStreamProtocol.epochKey(id));
         assertThat(registry.register(id, "worker-a", 1L)).isFalse();
-        assertThat(redis.hasKey(RunStreamEpochRegistry.keyForRun(id))).isFalse();
+        assertThat(redis.hasKey(RunStreamProtocol.epochKey(id))).isFalse();
         assertThat(registry.register(id, "worker-b", 2L)).isTrue();
     }
 
@@ -185,7 +172,7 @@ class RunStreamEpochRedisIntegrationTest {
                 assertThat(delayed.get(3, TimeUnit.SECONDS)).isFalse();
             }
         }
-        assertThat(redis.hasKey(RunStreamEpochRegistry.keyForRun(id))).isFalse();
+        assertThat(redis.hasKey(RunStreamProtocol.epochKey(id))).isFalse();
         assertThat(registry.register(id, "worker-b", 2L)).isTrue();
     }
 
@@ -193,13 +180,40 @@ class RunStreamEpochRedisIntegrationTest {
     void bigintRegistrationIsMonotonicWithoutLuaFloatingPointRounding() {
         long high = 9_007_199_254_740_993L;
         String id = run(high);
-        String key = RunStreamEpochRegistry.keyForRun(id);
+        String key = RunStreamProtocol.epochKey(id);
         assertThat(registry.register(id, "worker-a", high)).isTrue();
         jdbc.update("UPDATE runs SET execution_epoch = ? WHERE id = ?", high - 1, id);
         assertThat(registry.register(id, "worker-a", high - 1)).isFalse();
         assertThat(redis.opsForValue().get(key)).isEqualTo(Long.toString(high));
-        assertThat(publisher.publishEphemeral(id, high - 1, "text_delta", Map.of("text", "old"))).isFalse();
+        assertThat(publisher.publishEphemeral(id, high - 1, 1, 1L, "text_delta", "old")).isFalse();
         assertThat(redis.getExpire(key, TimeUnit.SECONDS)).isPositive();
+    }
+
+    @Test
+    void capacityLimitMarksStreamIncompleteAndRetentionSetsTtl() {
+        String id = run(1L);
+        AthenaProperties smallCap = new AthenaProperties();
+        smallCap.getRunStream().setMaxPayloadBytesPerRun(120L);
+        RunEventPublisher cappedPublisher =
+                new RunEventPublisher(
+                        mock(RunMapper.class),
+                        mock(RunEventMapper.class),
+                        redis,
+                        JacksonConfig.sharedJsonMapper(),
+                        Clock.systemUTC(),
+                        smallCap);
+        assertThat(registry.register(id, "worker-a", 1L)).isTrue();
+        assertThat(cappedPublisher.publishEphemeral(id, 1L, 1, 1L, "text_delta", "ok")).isTrue();
+        assertThat(cappedPublisher.publishEphemeral(id, 1L, 1, 2L, "text_delta", "x".repeat(200)))
+                .isFalse();
+        assertThat(redis.opsForHash().get(RunStreamProtocol.metaKey(id), "completeness"))
+                .isEqualTo("incomplete");
+        assertThat(redis.opsForHash().get(RunStreamProtocol.metaKey(id), "incomplete_reason"))
+                .isEqualTo("capacity_exceeded");
+
+        cappedPublisher.applyTerminalRetention(id);
+        assertThat(redis.getExpire(RunStreamProtocol.streamKey(id), TimeUnit.SECONDS)).isPositive();
+        assertThat(redis.getExpire(RunStreamProtocol.metaKey(id), TimeUnit.SECONDS)).isPositive();
     }
 
     @Test
@@ -209,6 +223,6 @@ class RunStreamEpochRedisIntegrationTest {
         assertThat(registry.register(id, "worker-a", 1L)).isFalse();
         jdbc.update("UPDATE runs SET status = 'completed', lease_expires_at = CURRENT_TIMESTAMP + INTERVAL '5 minutes' WHERE id = ?", id);
         assertThat(registry.register(id, "worker-a", 1L)).isFalse();
-        assertThat(redis.hasKey(RunStreamEpochRegistry.keyForRun(id))).isFalse();
+        assertThat(redis.hasKey(RunStreamProtocol.epochKey(id))).isFalse();
     }
 }

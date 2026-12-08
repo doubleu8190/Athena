@@ -132,6 +132,8 @@ public class RunExecutor {
         long usedRounds = resolveUsedRounds(run);
         UsageAccumulator usage = UsageAccumulator.fromRun(run, usedRounds);
         boolean llmCallInFlight = false;
+        final long[] deltaSequence = {0L};
+        final boolean[] streamOpen = {!subagentRun && streamAllowed};
         try {
             eventPublisher.publish(
                     runId,
@@ -231,20 +233,31 @@ public class RunExecutor {
                                 : new StreamListener() {
                                     @Override
                                     public void onContentDelta(String delta) {
-                                        eventPublisher.publishEphemeral(
-                                                runId,
-                                                epoch,
-                                                "text_delta",
-                                                Map.of("text", delta != null ? delta : ""));
+                                        if (!streamOpen[0] || delta == null || delta.isEmpty()) {
+                                            return;
+                                        }
+                                        long seq = ++deltaSequence[0];
+                                        if (!eventPublisher.publishEphemeral(
+                                                runId, epoch, round + 1, seq, "text_delta", delta)) {
+                                            streamOpen[0] = false;
+                                        }
                                     }
 
                                     @Override
                                     public void onReasoningDelta(String delta) {
-                                        eventPublisher.publishEphemeral(
+                                        if (!streamOpen[0] || delta == null || delta.isEmpty()) {
+                                            return;
+                                        }
+                                        long seq = ++deltaSequence[0];
+                                        if (!eventPublisher.publishEphemeral(
                                                 runId,
                                                 epoch,
+                                                round + 1,
+                                                seq,
                                                 "reasoning_delta",
-                                                Map.of("round_no", round + 1, "text", delta));
+                                                delta)) {
+                                            streamOpen[0] = false;
+                                        }
                                     }
                                 };
 
@@ -527,6 +540,8 @@ public class RunExecutor {
             if (isSubagentRun(run)) {
                 subagentRunCoordinator.notifyParentSubagentStatusChanged(
                         run, RunModels.STATUS_WAITING_FOR_APPROVAL);
+            } else {
+                eventPublisher.applyTerminalRetention(runId);
             }
             return ToolRoundOutcome.WAITING_FOR_APPROVAL;
         }
@@ -940,6 +955,7 @@ public class RunExecutor {
                     run, RunModels.STATUS_COMPLETED, answerText, null);
             return;
         }
+        eventPublisher.applyTerminalRetention(runId);
 
         // 仅主 Run 且会话标题为空时触发异步自动标题生成
         if (session != null && session.getTitle() == null) {
@@ -973,6 +989,8 @@ public class RunExecutor {
         if (isSubagentRun(run)) {
             subagentRunCoordinator.onSubRunTerminal(
                     run, RunModels.STATUS_CANCELLED, null, "run_cancelled");
+        } else {
+            eventPublisher.applyTerminalRetention(run.getId());
         }
     }
 
@@ -1004,6 +1022,8 @@ public class RunExecutor {
                         safeCode));
         if (isSubagentRun(run)) {
             subagentRunCoordinator.onSubRunTerminal(run, RunModels.STATUS_FAILED, null, safeCode);
+        } else {
+            eventPublisher.applyTerminalRetention(run.getId());
         }
     }
 

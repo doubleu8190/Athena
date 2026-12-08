@@ -157,6 +157,11 @@ export interface RunStreamMessage {
 }
 
 export interface RunSnapshotPayload {
+  snapshot_mode?: "reset" | "reconcile";
+  cache_complete?: boolean;
+  incomplete_reason?: string | null;
+  saved_reasoning_rounds?: number[];
+  stream_instance_id?: string | null;
   has_reasoning?: boolean;
   status: RunStatus;
   event_sequence: number;

@@ -209,4 +209,28 @@ describe("SSE 纯解析层（sseParsers）边界与容错", () => {
       parsed?.pending_subagent_approvals?.[1]?.safe_skill_projection,
     ).toBeNull();
   });
+
+  it("解析 Redis Streams 快照扩展字段（snapshot_mode / cache_complete / saved_reasoning_rounds）", () => {
+    const parsed = parseSnapshotPayload({
+      cache_complete: false,
+      events: [],
+      events_after_sequence: null,
+      events_complete: true,
+      incomplete_reason: "capacity_exceeded",
+      messages: [],
+      messages_before_sequence: null,
+      messages_complete: true,
+      saved_reasoning_rounds: [1, 2],
+      snapshot_mode: "reconcile",
+      status: "running",
+      stream_instance_id: "strminst_99",
+    });
+
+    expect(parsed).not.toBeNull();
+    expect(parsed?.snapshot_mode).toBe("reconcile");
+    expect(parsed?.cache_complete).toBe(false);
+    expect(parsed?.incomplete_reason).toBe("capacity_exceeded");
+    expect(parsed?.saved_reasoning_rounds).toEqual([1, 2]);
+    expect(parsed?.stream_instance_id).toBe("strminst_99");
+  });
 });

@@ -347,7 +347,25 @@ export function parseSnapshotPayload(value: unknown): RunSnapshotPayload | null 
   if (!status) return null;
   const { hasInvalid: hasUnparseableMessages, items: messages } =
     parsePartitionedArray(value.messages, parseRunStreamMessage);
+  const snapshotMode =
+    value.snapshot_mode === "reconcile"
+      ? "reconcile"
+      : value.snapshot_mode === "reset"
+        ? "reset"
+        : undefined;
+  const savedReasoningRounds = Array.isArray(value.saved_reasoning_rounds)
+    ? value.saved_reasoning_rounds.filter(
+        (item): item is number =>
+          typeof item === "number" && Number.isSafeInteger(item) && item > 0,
+      )
+    : undefined;
   return {
+    snapshot_mode: snapshotMode,
+    cache_complete:
+      typeof value.cache_complete === "boolean" ? value.cache_complete : undefined,
+    incomplete_reason: str(value, "incomplete_reason"),
+    saved_reasoning_rounds: savedReasoningRounds,
+    stream_instance_id: nonEmptyStr(value, "stream_instance_id"),
     assistant_message_id: nonEmptyStr(value, "assistant_message_id"),
     has_reasoning: typeof value.has_reasoning === "boolean" ? value.has_reasoning : undefined,
     events: parseFilteredArray(value.events, parseRunEvent),

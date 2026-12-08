@@ -17,6 +17,9 @@ public interface RunReasoningMapper {
     int insert(@Param("runId") String runId, @Param("roundNo") int roundNo,
             @Param("text") String text);
 
+    @Select("SELECT round_no FROM run_reasoning_rounds WHERE run_id = #{runId} ORDER BY round_no ASC")
+    List<Integer> listRoundNumbers(@Param("runId") String runId);
+
     record RoundRow(int roundNo, String text, boolean hasMore) {}
 
     @Select("""

@@ -427,4 +427,47 @@ describe("connectEventStream (fetch + eventsource-parser)", () => {
     await vi.advanceTimersByTimeAsync(30_000);
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
+
+  it("manualLastEventId=true 时仅在 confirmEventId 调用后才更新 Last-Event-ID", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      return new FakeSseStream(String(input), init).response;
+    });
+
+    const connection = connectEventStream("/api/v1/sessions/s/runs/r/stream", {
+      fetch: fetchMock,
+      initialRetryMs: 500,
+      manualLastEventId: true,
+      minRetryMs: 500,
+      onEvent: vi.fn(),
+    });
+
+    await flushMicrotasks();
+    const stream1 = FakeSseStream.instances[0];
+    // 收到带 id 的事件但未确认，断线重连不得携带该未确认游标
+    stream1.enqueueText("id: v1:inst:100-0\nevent: text_delta\ndata: {\"text\":\"a\"}\n\n");
+    await flushMicrotasks();
+    stream1.end();
+    await flushMicrotasks();
+
+    await vi.advanceTimersByTimeAsync(500);
+    await flushMicrotasks();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const headers2 = new Headers(fetchMock.mock.calls[1][1]?.headers);
+    expect(headers2.get("Last-Event-ID")).toBeNull();
+
+    // 显式确认游标后再次重连，必须携带确认后的游标
+    const stream2 = FakeSseStream.instances[1];
+    connection.confirmEventId("v1:inst:100-1");
+    stream2.end();
+    await flushMicrotasks();
+
+    await vi.advanceTimersByTimeAsync(500);
+    await flushMicrotasks();
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    const headers3 = new Headers(fetchMock.mock.calls[2][1]?.headers);
+    expect(headers3.get("Last-Event-ID")).toBe("v1:inst:100-1");
+
+    connection.close();
+  });
 });

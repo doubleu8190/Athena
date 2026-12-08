@@ -1850,4 +1850,102 @@ describe("fetch + eventsource-parser Run SSE hook", () => {
       window.removeEventListener(AUTH_UNAUTHORIZED_EVENT, unauthorizedListener);
     }
   });
+
+  it("支持 delta_sequence 幂等去重、run_event 乱序重排、reconcile 保留正文及不完整提示", () => {
+    let state = runStreamReducer(INITIAL_RUN_STREAM_STATE, {
+      runId: "run-1",
+      status: "running",
+      type: "start",
+    });
+    state = runStreamReducer(state, {
+      epoch: 1,
+      payload: {
+        ...snapshot("running"),
+        cache_complete: true,
+        saved_reasoning_rounds: [1],
+        snapshot_mode: "reset",
+      },
+      type: "snapshot",
+    });
+    expect(state.bootstrapping).toBe(true);
+
+    // delta_sequence=1 应用两次仅生效一次
+    state = runStreamReducer(state, {
+      deltaSequence: 1,
+      epoch: 1,
+      roundNo: 1,
+      text: "第一段",
+      type: "text_delta",
+    });
+    state = runStreamReducer(state, {
+      deltaSequence: 1,
+      epoch: 1,
+      roundNo: 1,
+      text: "第一段",
+      type: "text_delta",
+    });
+    state = runStreamReducer(state, {
+      deltaSequence: 2,
+      epoch: 1,
+      roundNo: 1,
+      text: "第二段",
+      type: "text_delta",
+    });
+    expect(state.transientText).toBe("第一段第二段");
+    expect(state.lastAppliedDeltaSeq).toBe(2);
+
+    // bootstrap_complete 结束恢复标记
+    state = runStreamReducer(state, {
+      cacheComplete: true,
+      type: "bootstrap_complete",
+    });
+    expect(state.bootstrapping).toBe(false);
+
+    // reconcile 快照不得清空未落盘的 transientText
+    state = runStreamReducer(state, {
+      epoch: 1,
+      payload: {
+        ...snapshot("running"),
+        cache_complete: true,
+        snapshot_mode: "reconcile",
+      },
+      type: "snapshot",
+    });
+    expect(state.transientText).toBe("第一段第二段");
+    expect(state.lastAppliedDeltaSeq).toBe(2);
+
+    // 乱序到达的 run_event 按 sequence 升序排列
+    state = runStreamReducer(state, {
+      event: {
+        created_at: "2026-12-08T00:00:02Z",
+        id: "ev_2",
+        payload: {},
+        run_id: "run-1",
+        sequence: 2,
+        type: "step_b",
+      },
+      type: "run_event",
+    });
+    state = runStreamReducer(state, {
+      event: {
+        created_at: "2026-12-08T00:00:01Z",
+        id: "ev_1",
+        payload: {},
+        run_id: "run-1",
+        sequence: 1,
+        type: "step_a",
+      },
+      type: "run_event",
+    });
+    expect(state.events.map((e) => e.sequence)).toEqual([1, 2]);
+
+    // 缓存不完整时明确提示
+    state = runStreamReducer(state, {
+      cacheComplete: false,
+      incompleteReason: "capacity_exceeded",
+      type: "bootstrap_complete",
+    });
+    expect(state.cacheComplete).toBe(false);
+    expect(state.notice).toContain("实时内容暂不完整");
+  });
 });

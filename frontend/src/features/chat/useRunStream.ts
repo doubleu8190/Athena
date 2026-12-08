@@ -76,6 +76,8 @@ interface UseRunStreamResult {
 
 const SUPPORTED_RUN_STREAM_EVENTS = new Set([
   "snapshot",
+  "stream_resumed",
+  "bootstrap_complete",
   "text_delta",
   "reasoning_delta",
   "run_event",
@@ -94,11 +96,17 @@ type WireEventOutcome =
   | null;
 
 interface DispatchWireEventHandlers {
-  enqueueTextDelta: (text: string, epoch: number) => void;
+  enqueueTextDelta: (
+    text: string,
+    epoch: number,
+    deltaSequence?: number,
+    roundNo?: number,
+    eventId?: string,
+  ) => void;
   flushPendingText: () => void;
   onHeartbeat: (at: string) => void;
   onSnapshot?: (snapshot: RunSnapshotPayload) => void;
-  onSnapshotEpoch: (epoch: number) => boolean;
+  onSnapshotEpoch: (epoch: number, snapshot: RunSnapshotPayload) => boolean;
   runId: string;
   currentEpoch: number | null;
 }
@@ -108,6 +116,7 @@ function dispatchWireEvent(
   data: Record<string, unknown>,
   dispatch: Dispatch<RunStreamAction>,
   handlers: DispatchWireEventHandlers,
+  eventId?: string,
 ): WireEventOutcome {
   const payload = data.payload;
   if (eventName === "snapshot") {
@@ -121,12 +130,9 @@ function dispatchWireEvent(
       return null;
     }
     const snapshot = parseSnapshotPayload(payload);
-    if (!snapshot || !handlers.onSnapshotEpoch(epoch)) {
+    if (!snapshot || !handlers.onSnapshotEpoch(epoch, snapshot)) {
       return null;
     }
-    // 权威快照落地前先同步清空本帧文本缓冲并取消挂起帧：
-    // - 终态快照会保留缓冲草稿直至最终消息对账完成；
-    // - 非终态快照随后以权威消息覆盖清空 transientText，避免旧帧迟到回写。
     handlers.flushPendingText();
     dispatch({ epoch, payload: snapshot, type: "snapshot" });
     handlers.onSnapshot?.(snapshot);
@@ -156,7 +162,19 @@ function dispatchWireEvent(
       typeof payload.text === "string" &&
       payload.text
     ) {
-      handlers.enqueueTextDelta(payload.text, epoch);
+      const deltaSeq =
+        typeof payload.delta_sequence === "number" &&
+        Number.isSafeInteger(payload.delta_sequence) &&
+        payload.delta_sequence > 0
+          ? payload.delta_sequence
+          : undefined;
+      const roundNo =
+        typeof payload.round_no === "number" &&
+        Number.isSafeInteger(payload.round_no) &&
+        payload.round_no > 0
+          ? payload.round_no
+          : undefined;
+      handlers.enqueueTextDelta(payload.text, epoch, deltaSeq, roundNo, eventId);
     }
     return null;
   }
@@ -239,6 +257,12 @@ export function useRunStream({
   // 同帧高频 text_delta 合批缓冲：同一渲染帧内多次增量仅合并为 1 次 dispatch。
   const pendingTextRef = useRef("");
   const pendingTextEpochRef = useRef<number | null>(null);
+  const pendingDeltaSeqRef = useRef<number | undefined>(undefined);
+  const pendingRoundNoRef = useRef<number | undefined>(undefined);
+  const pendingCursorRef = useRef<string | null>(null);
+  const inBootstrapRef = useRef(false);
+  const lastAppliedDeltaSeqRef = useRef(0);
+  const savedReasoningRoundsRef = useRef<Set<number>>(new Set());
   const textFlushHandleRef = useRef<{
     id: number;
     kind: "raf" | "timeout";
@@ -303,30 +327,73 @@ export function useRunStream({
     cancelScheduledTextFlush();
     pendingTextRef.current = "";
     pendingTextEpochRef.current = null;
+    pendingDeltaSeqRef.current = undefined;
+    pendingRoundNoRef.current = undefined;
+    pendingCursorRef.current = null;
   }, [cancelScheduledTextFlush]);
 
   const flushPendingText = useCallback(() => {
     cancelScheduledTextFlush();
     const buffered = pendingTextRef.current;
     const epoch = pendingTextEpochRef.current;
+    const deltaSeq = pendingDeltaSeqRef.current;
+    const roundNo = pendingRoundNoRef.current;
+    const cursor = pendingCursorRef.current;
     const confirmedEpoch = executionEpochRef.current;
     if (!buffered) {
       return;
     }
     pendingTextRef.current = "";
     pendingTextEpochRef.current = null;
+    pendingDeltaSeqRef.current = undefined;
+    pendingRoundNoRef.current = undefined;
+    pendingCursorRef.current = null;
     if (epoch !== null && confirmedEpoch.epoch === epoch) {
-      dispatch({ epoch, text: buffered, type: "text_delta" });
+      dispatch({
+        deltaSequence: deltaSeq,
+        epoch,
+        roundNo,
+        text: buffered,
+        type: "text_delta",
+      });
+      if (!inBootstrapRef.current && cursor) {
+        connectionRef.current?.confirmEventId(cursor);
+      }
     }
   }, [cancelScheduledTextFlush]);
 
-  const enqueueTextDelta = useCallback((text: string, epoch: number) => {
+  const enqueueTextDelta = useCallback((
+    text: string,
+    epoch: number,
+    deltaSequence?: number,
+    roundNo?: number,
+    eventId?: string,
+  ) => {
     if (executionEpochRef.current.epoch !== epoch) return;
+    if (
+      deltaSequence !== undefined &&
+      deltaSequence > 0 &&
+      deltaSequence <= lastAppliedDeltaSeqRef.current
+    ) {
+      return;
+    }
+    if (deltaSequence !== undefined && deltaSequence > 0) {
+      lastAppliedDeltaSeqRef.current = deltaSequence;
+    }
     if (pendingTextEpochRef.current !== null && pendingTextEpochRef.current !== epoch) {
       discardPendingText();
     }
     pendingTextEpochRef.current = epoch;
     pendingTextRef.current += text;
+    if (deltaSequence !== undefined) {
+      pendingDeltaSeqRef.current = deltaSequence;
+    }
+    if (roundNo !== undefined) {
+      pendingRoundNoRef.current = roundNo;
+    }
+    if (eventId) {
+      pendingCursorRef.current = eventId;
+    }
     if (textFlushHandleRef.current !== null) {
       return;
     }
@@ -334,14 +401,29 @@ export function useRunStream({
       textFlushHandleRef.current = null;
       const buffered = pendingTextRef.current;
       const bufferedEpoch = pendingTextEpochRef.current;
+      const bufferedDeltaSeq = pendingDeltaSeqRef.current;
+      const bufferedRoundNo = pendingRoundNoRef.current;
+      const bufferedCursor = pendingCursorRef.current;
       const confirmedEpoch = executionEpochRef.current;
       if (!buffered) {
         return;
       }
       pendingTextRef.current = "";
       pendingTextEpochRef.current = null;
+      pendingDeltaSeqRef.current = undefined;
+      pendingRoundNoRef.current = undefined;
+      pendingCursorRef.current = null;
       if (bufferedEpoch !== null && confirmedEpoch.epoch === bufferedEpoch) {
-        dispatch({ epoch: bufferedEpoch, text: buffered, type: "text_delta" });
+        dispatch({
+          deltaSequence: bufferedDeltaSeq,
+          epoch: bufferedEpoch,
+          roundNo: bufferedRoundNo,
+          text: buffered,
+          type: "text_delta",
+        });
+        if (!inBootstrapRef.current && bufferedCursor) {
+          connectionRef.current?.confirmEventId(bufferedCursor);
+        }
       }
     };
     if (
@@ -488,6 +570,50 @@ export function useRunStream({
         return;
       }
       const epoch = data.execution_epoch;
+      if (message.event === "stream_resumed") {
+        if (
+          data.run_id === runId &&
+          typeof epoch === "number" &&
+          Number.isSafeInteger(epoch) &&
+          epoch >= 0
+        ) {
+          inBootstrapRef.current = false;
+          snapshotReceived = true;
+          executionEpochRef.current = { runId, epoch };
+          const cacheComplete = isRecord(data.payload)
+            ? data.payload.cache_complete !== false
+            : true;
+          dispatch({
+            cacheComplete,
+            epoch,
+            type: "stream_resumed",
+          });
+        }
+        return;
+      }
+      if (message.event === "bootstrap_complete") {
+        if (data.run_id === runId) {
+          flushPendingText();
+          flushReasoning();
+          inBootstrapRef.current = false;
+          const cacheComplete = isRecord(data.payload)
+            ? data.payload.cache_complete !== false
+            : true;
+          const incompleteReason =
+            isRecord(data.payload) && typeof data.payload.incomplete_reason === "string"
+              ? data.payload.incomplete_reason
+              : null;
+          dispatch({
+            cacheComplete,
+            incompleteReason,
+            type: "bootstrap_complete",
+          });
+          if (cacheComplete && message.id) {
+            connection?.confirmEventId(message.id);
+          }
+        }
+        return;
+      }
       if (message.event === "reasoning_delta") {
         if (
           data.run_id === runId &&
@@ -496,12 +622,31 @@ export function useRunStream({
           epoch === executionEpochRef.current.epoch &&
           isRecord(data.payload)
         ) {
-          const { round_no: round, text } = data.payload;
-          if (typeof round === "number" && Number.isSafeInteger(round) && round > 0
-              && typeof text === "string" && text) {
+          const { round_no: round, text, delta_sequence: deltaSeq } = data.payload;
+          if (
+            typeof deltaSeq === "number" &&
+            Number.isSafeInteger(deltaSeq) &&
+            deltaSeq > 0
+          ) {
+            if (deltaSeq <= lastAppliedDeltaSeqRef.current) {
+              return;
+            }
+            lastAppliedDeltaSeqRef.current = deltaSeq;
+          }
+          if (
+            typeof round === "number" &&
+            Number.isSafeInteger(round) &&
+            round > 0 &&
+            !savedReasoningRoundsRef.current.has(round) &&
+            typeof text === "string" &&
+            text
+          ) {
             reasoningEpoch = epoch;
             pendingReasoning.set(round, (pendingReasoning.get(round) ?? "") + text);
             reasoningTimer ??= setTimeout(flushReasoning, 16);
+          }
+          if (!inBootstrapRef.current && message.id) {
+            connection?.confirmEventId(message.id);
           }
         }
         return;
@@ -512,10 +657,23 @@ export function useRunStream({
         flushPendingText,
         runId,
         currentEpoch: executionEpochRef.current.epoch,
-        onSnapshotEpoch: (snapshotEpoch) => {
+        onSnapshotEpoch: (snapshotEpoch, snapshot) => {
           const currentEpoch = executionEpochRef.current.epoch;
           if (currentEpoch !== null && snapshotEpoch < currentEpoch) return false;
-          if (snapshotEpoch > (currentEpoch ?? -1)) {
+          const epochChanged = snapshotEpoch > (currentEpoch ?? -1);
+          savedReasoningRoundsRef.current = new Set(
+            snapshot.saved_reasoning_rounds ?? [],
+          );
+          if (epochChanged || snapshot.snapshot_mode !== "reconcile") {
+            inBootstrapRef.current =
+              !isTerminalRunStatus(snapshot.status) &&
+              snapshot.status !== "waiting_for_input" &&
+              snapshot.status !== "waiting_for_approval" &&
+              snapshot.cache_complete !== false;
+            lastAppliedDeltaSeqRef.current = 0;
+            connection?.confirmEventId(null);
+          }
+          if (epochChanged) {
             discardPendingText();
             clearTimeout(reasoningTimer);
             reasoningTimer = undefined;
@@ -527,6 +685,22 @@ export function useRunStream({
                 ? null
                 : previous,
             );
+          } else if (savedReasoningRoundsRef.current.size > 0) {
+            setLiveReasoning((previous) => {
+              if (
+                !previous ||
+                previous.runId !== runId ||
+                previous.sessionId !== sessionId
+              ) {
+                return previous;
+              }
+              const filtered = previous.rounds.filter(
+                (r) => !savedReasoningRoundsRef.current.has(r.round_no),
+              );
+              return filtered.length === previous.rounds.length
+                ? previous
+                : { ...previous, rounds: filtered };
+            });
           }
           return true;
         },
@@ -534,7 +708,7 @@ export function useRunStream({
           lastHeartbeatAtRef.current = at;
         },
         onSnapshot: snapshotRef.current,
-      });
+      }, message.id);
       if (!outcome) {
         return;
       }
@@ -548,6 +722,9 @@ export function useRunStream({
         snapshotReceived = true;
       }
       if (outcome.kind === "run_event") {
+        if (!inBootstrapRef.current && message.id) {
+          connection?.confirmEventId(message.id);
+        }
         if (
           outcome.eventRunId === runId &&
           (outcome.eventType === "completed" ||
@@ -583,6 +760,7 @@ export function useRunStream({
     try {
       connection = streamConnector(streamUrl, {
         fetch: customFetch,
+        manualLastEventId: true,
         onError: (errorInfo) => {
           if (!acceptEvents) {
             return;

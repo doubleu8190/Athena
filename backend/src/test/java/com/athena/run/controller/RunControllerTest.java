@@ -305,10 +305,11 @@ class RunControllerTest {
         // 11. GET /api/v1/sessions/{session_id}/runs/{run_id}/stream
         SseEmitter emitter = new SseEmitter(0L);
         emitter.complete();
-        when(runStreamService.streamRun("ses_1", "usr_1", "run_1", 5L)).thenReturn(emitter);
+        when(runStreamService.streamRun("ses_1", "usr_1", "run_1", "v1:inst_1:100-0"))
+                .thenReturn(emitter);
         mvc.perform(
                         get("/api/v1/sessions/ses_1/runs/run_1/stream")
-                                .header("Last-Event-ID", "5")
+                                .header("Last-Event-ID", "v1:inst_1:100-0")
                                 .requestAttr(AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR, ctx))
                 .andExpect(status().isOk())
                 .andExpect(header().string("X-Accel-Buffering", "no"));

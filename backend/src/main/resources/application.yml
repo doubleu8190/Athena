@@ -45,6 +45,15 @@ athena:
   auth-mock-enabled: ${ATHENA_AUTH_MOCK_ENABLED:false}
   redis:
     url: ${ATHENA_REDIS_URL:redis://${ATHENA_HOST:127.0.0.1}:6379/0}
+  run-stream:
+    terminal-retention-hours: ${ATHENA_RUN_STREAM_TERMINAL_RETENTION_HOURS:24}
+    reconcile-interval-ms: ${ATHENA_RUN_STREAM_RECONCILE_INTERVAL_MS:10000}
+    heartbeat-interval-ms: ${ATHENA_RUN_STREAM_HEARTBEAT_INTERVAL_MS:10000}
+    read-block-ms: ${ATHENA_RUN_STREAM_READ_BLOCK_MS:1000}
+    read-count: ${ATHENA_RUN_STREAM_READ_COUNT:100}
+    max-payload-bytes-per-run: ${ATHENA_RUN_STREAM_MAX_PAYLOAD_BYTES_PER_RUN:16777216}
+    max-batch-bytes: ${ATHENA_RUN_STREAM_MAX_BATCH_BYTES:1048576}
+    epoch-retention-days: ${ATHENA_RUN_STREAM_EPOCH_RETENTION_DAYS:7}
   feishu:
     enabled: ${ATHENA_FEISHU_ENABLED:false}
     app-id: ${ATHENA_FEISHU_APP_ID:}

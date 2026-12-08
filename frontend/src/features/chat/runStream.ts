@@ -22,10 +22,14 @@ export type RunStreamConnection =
 
 export interface RunStreamState {
   assistantMessageId: string | null;
+  bootstrapping: boolean;
+  cacheComplete: boolean;
   connection: RunStreamConnection;
   events: RunEvent[];
   executionEpoch: number | null;
   hasSnapshot: boolean;
+  incompleteReason: string | null;
+  lastAppliedDeltaSeq: number;
   lastHeartbeatAt: string | null;
   messages: RunStreamMessage[];
   messagesComplete: boolean;
@@ -34,6 +38,7 @@ export interface RunStreamState {
   pendingSubagentInputs: PendingSubagentInput[];
   reportMessageId: string | null;
   runId: string | null;
+  savedReasoningRounds: number[];
   status: RunStatus | null;
   subagentTasks: SubagentTaskSummary[];
   /** 是否已收到终态权威 snapshot；仅收到终态 run_event 预告时保持 false，避免提前切断 SSE 丢弃紧随其后的自包含快照。 */
@@ -51,16 +56,37 @@ export type RunStreamAction =
   | { type: "closed" }
   | { type: "heartbeat"; at: string }
   | { type: "stream_interrupted"; reason: string }
-  | { type: "text_delta"; text: string; epoch: number }
+  | {
+      type: "stream_resumed";
+      epoch: number;
+      cacheComplete: boolean;
+      status?: RunStatus;
+    }
+  | {
+      type: "bootstrap_complete";
+      cacheComplete: boolean;
+      incompleteReason?: string | null;
+    }
+  | {
+      type: "text_delta";
+      text: string;
+      epoch: number;
+      deltaSequence?: number;
+      roundNo?: number;
+    }
   | { type: "run_event"; event: RunEvent }
   | { type: "snapshot"; epoch: number; payload: RunSnapshotPayload };
 
 export const INITIAL_RUN_STREAM_STATE: RunStreamState = {
   assistantMessageId: null,
+  bootstrapping: false,
+  cacheComplete: true,
   connection: "idle",
   events: [],
   executionEpoch: null,
   hasSnapshot: false,
+  incompleteReason: null,
+  lastAppliedDeltaSeq: 0,
   lastHeartbeatAt: null,
   messages: [],
   messagesComplete: false,
@@ -69,6 +95,7 @@ export const INITIAL_RUN_STREAM_STATE: RunStreamState = {
   pendingSubagentInputs: [],
   reportMessageId: null,
   runId: null,
+  savedReasoningRounds: [],
   status: null,
   subagentTasks: [],
   terminalSnapshotReceived: false,
@@ -213,13 +240,45 @@ export function runStreamReducer(
         connection: "interrupted",
         notice: interruptedNotice(action.reason),
       };
+    case "stream_resumed":
+      return {
+        ...state,
+        bootstrapping: false,
+        cacheComplete: action.cacheComplete,
+        connection: "open",
+        executionEpoch: action.epoch,
+        incompleteReason: action.cacheComplete ? null : state.incompleteReason,
+        notice: null,
+        status: action.status ?? state.status,
+      };
+    case "bootstrap_complete":
+      return {
+        ...state,
+        bootstrapping: false,
+        cacheComplete: action.cacheComplete,
+        incompleteReason: action.incompleteReason ?? null,
+        notice: action.cacheComplete
+          ? null
+          : "实时内容暂不完整，等待保存后同步。",
+      };
     case "text_delta":
       if (!action.text || state.executionEpoch !== action.epoch) {
+        return state;
+      }
+      if (
+        action.deltaSequence !== undefined &&
+        action.deltaSequence > 0 &&
+        action.deltaSequence <= state.lastAppliedDeltaSeq
+      ) {
         return state;
       }
       return {
         ...state,
         connection: state.connection === "closed" ? state.connection : "open",
+        lastAppliedDeltaSeq:
+          action.deltaSequence !== undefined && action.deltaSequence > 0
+            ? action.deltaSequence
+            : state.lastAppliedDeltaSeq,
         transientText: state.transientText + action.text,
       };
     case "run_event": {
@@ -232,7 +291,13 @@ export function runStreamReducer(
       ) {
         return state;
       }
+      const needsSort =
+        state.events.length > 0 &&
+        action.event.sequence < state.events[state.events.length - 1].sequence;
       const nextEvents = [...state.events, action.event];
+      if (needsSort) {
+        nextEvents.sort((a, b) => a.sequence - b.sequence);
+      }
       return {
         ...state,
         assistantMessageId:
@@ -261,6 +326,14 @@ export function runStreamReducer(
       }
       const epochChanged = state.executionEpoch !== action.epoch;
       const terminalSnapshot = isTerminalRunStatus(authoritativeStatus);
+      const isReconcile =
+        action.payload.snapshot_mode === "reconcile" &&
+        !epochChanged &&
+        !terminalSnapshot;
+      const cacheComplete = action.payload.cache_complete !== false;
+      const incompleteReason = action.payload.incomplete_reason ?? null;
+      const savedReasoningRounds =
+        action.payload.saved_reasoning_rounds ?? state.savedReasoningRounds;
       const snapshotAssistantMessageId =
         action.payload.assistant_message_id ??
         (state.runId
@@ -274,6 +347,10 @@ export function runStreamReducer(
       return {
         ...state,
         assistantMessageId: snapshotAssistantMessageId,
+        bootstrapping: isReconcile
+          ? state.bootstrapping
+          : !terminalSnapshot && cacheComplete,
+        cacheComplete,
         connection:
           authoritativeStatus === "waiting_for_input" ||
           authoritativeStatus === "waiting_for_approval" ||
@@ -283,16 +360,25 @@ export function runStreamReducer(
         events: action.payload.events,
         executionEpoch: action.epoch,
         hasSnapshot: true,
+        incompleteReason,
+        lastAppliedDeltaSeq: isReconcile ? state.lastAppliedDeltaSeq : 0,
         messages: action.payload.messages,
         messagesComplete: action.payload.messages_complete,
-        // 非终态快照代表可继续生成的权威进度；终态快照由控制器确认自包含落盘或单次兜底后再显式 settle 清理临时文本。
-        transientText:
-          epochChanged || !terminalSnapshot ? "" : state.transientText,
-        notice: null,
+        // 对账快照不清空尚未落盘的临时正文；重置/切代次快照重置临时文本；终态快照交由控制器对账后显式 settle。
+        transientText: isReconcile
+          ? state.transientText
+          : epochChanged || !terminalSnapshot
+            ? ""
+            : state.transientText,
+        notice:
+          !cacheComplete && !terminalSnapshot
+            ? "实时内容暂不完整，等待保存后同步。"
+            : null,
         pendingSubagentApprovals:
           action.payload.pending_subagent_approvals ?? [],
         pendingSubagentInputs: action.payload.pending_subagent_inputs ?? [],
         reportMessageId: snapshotReportMessageId,
+        savedReasoningRounds,
         status: authoritativeStatus,
         subagentTasks: action.payload.subagent_tasks ?? [],
         terminalSnapshotReceived: terminalSnapshot,

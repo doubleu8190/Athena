@@ -1,30 +1,35 @@
 package com.athena.run.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.athena.config.AthenaProperties;
 import com.athena.config.JacksonConfig;
+import com.athena.config.RedisStreamConfig.BlockingRedisConnectionProvider;
 import com.athena.mcp.mapper.McpToolMapper;
 import com.athena.message.mapper.ConversationMessageMapper;
 import com.athena.message.mapper.ExecutionMessageMapper;
 import com.athena.run.entity.RunEntity;
+import com.athena.run.entity.RunEventEntity;
 import com.athena.run.entity.RunToolCallEntity;
 import com.athena.run.mapper.RunEventMapper;
 import com.athena.run.mapper.RunInputRequestMapper;
 import com.athena.run.mapper.RunMapper;
+import com.athena.run.mapper.RunReasoningMapper;
 import com.athena.run.mapper.RunToolCallMapper;
 import com.athena.run.model.RunModels;
 import com.athena.tool.service.ToolApprovalFormatter;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -32,29 +37,34 @@ import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.data.redis.connection.MessageListener;
-import org.springframework.data.redis.listener.ChannelTopic;
-import org.springframework.data.redis.listener.RedisMessageListenerContainer;
+import org.springframework.data.redis.connection.stream.ByteRecord;
+import org.springframework.data.redis.connection.stream.RecordId;
+import org.springframework.data.redis.connection.stream.StreamRecords;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 /**
- * {@link RunStreamService} SSE 流式订阅与共享 Redis 容器解绑验证。
+ * {@link RunStreamService} SSE 流式订阅、XREAD 批次处理与快照契约验证。
  */
 class RunStreamServiceTest {
 
     private RunMapper runMapper;
     private RunEventMapper runEventMapper;
+    private RunReasoningMapper runReasoningMapper;
     private ConversationMessageMapper conversationMessageMapper;
     private RunToolCallMapper runToolCallMapper;
     private SubagentProjectionService projectionService;
+    private RunEventPublisher eventPublisher;
     private final Instant now = Instant.parse("2026-01-01T00:00:00Z");
 
     @BeforeEach
     void setUp() {
         runMapper = mock(RunMapper.class);
         runEventMapper = mock(RunEventMapper.class);
+        runReasoningMapper = mock(RunReasoningMapper.class);
         conversationMessageMapper = mock(ConversationMessageMapper.class);
         runToolCallMapper = mock(RunToolCallMapper.class);
+        eventPublisher = mock(RunEventPublisher.class);
         ToolCallProjectionHelper projectionHelper =
                 new ToolCallProjectionHelper(
                         mock(ExecutionMessageMapper.class),
@@ -68,26 +78,35 @@ class RunStreamServiceTest {
                         mock(RunInputRequestMapper.class),
                         conversationMessageMapper,
                         projectionHelper);
-        when(conversationMessageMapper.listMainRunMessages(any(), any(), eq(200)))
+        when(conversationMessageMapper.listMainRunMessages(any(), any(), eq(201)))
                 .thenReturn(List.of());
-        when(runEventMapper.listAfterSequence(any(), any(), eq(0L), eq(500)))
+        when(runEventMapper.listAfterSequence(any(), any(), eq(0L), eq(501)))
                 .thenReturn(List.of());
+        when(runReasoningMapper.listRoundNumbers(any())).thenReturn(List.of());
+    }
+
+    private AthenaProperties fastReconcileProps() {
+        AthenaProperties props = new AthenaProperties();
+        props.getRunStream().setReconcileIntervalMs(60L);
+        props.getRunStream().setHeartbeatIntervalMs(10_000L);
+        return props;
     }
 
     @Test
-    void streamRunEventsReusesSharedRedisContainerAndRemovesListenerOnClose() throws Exception {
-        RedisMessageListenerContainer sharedContainer = mock(RedisMessageListenerContainer.class);
-        when(sharedContainer.isRunning()).thenReturn(true);
-
+    void terminalRunAppliesRetentionAndCompletesImmediately() {
         RunStreamService sseService =
                 new RunStreamService(
                         runMapper,
                         runEventMapper,
+                        runReasoningMapper,
                         conversationMessageMapper,
-                        sharedContainer,
+                        (StringRedisTemplate) null,
+                        (BlockingRedisConnectionProvider) null,
+                        eventPublisher,
                         new ObjectMapper(),
                         Clock.fixed(now, ZoneOffset.UTC),
-                        projectionService);
+                        projectionService,
+                        fastReconcileProps());
 
         RunEntity completed = new RunEntity();
         completed.setId("run_sse");
@@ -96,23 +115,12 @@ class RunStreamServiceTest {
         completed.setStatus(RunModels.STATUS_COMPLETED);
         completed.setExecutionEpoch(1L);
         completed.setEventSequence(0L);
-        completed.setTriggerMessageId("msg_1");
-        completed.setModelConfigVersionId("llmprof_1");
-        completed.setQueuedAt(now);
-        completed.setCreatedAt(now);
 
         when(runMapper.selectByIdSessionOwner("run_sse", "ses_1", "usr_1")).thenReturn(completed);
 
-        SseEmitter emitter = sseService.streamRun("ses_1", "usr_1", "run_sse", 0L);
+        SseEmitter emitter = sseService.streamRun("ses_1", "usr_1", "run_sse", null);
         assertNotNull(emitter);
-
-        ChannelTopic expectedTopic = new ChannelTopic(RunEventPublisher.channelForRun("run_sse"));
-        verify(sharedContainer, timeout(2000))
-                .addMessageListener(any(MessageListener.class), eq(expectedTopic));
-        verify(sharedContainer, timeout(2000))
-                .removeMessageListener(any(MessageListener.class), eq(expectedTopic));
-        verify(sharedContainer, never()).stop();
-        verify(sharedContainer, never()).destroy();
+        verify(eventPublisher, timeout(2000)).applyTerminalRetention("run_sse");
     }
 
     @Test
@@ -124,11 +132,15 @@ class RunStreamServiceTest {
                 new RunStreamService(
                         runMapper,
                         runEventMapper,
+                        runReasoningMapper,
                         conversationMessageMapper,
-                        (RedisMessageListenerContainer) null,
+                        (StringRedisTemplate) null,
+                        (BlockingRedisConnectionProvider) null,
+                        eventPublisher,
                         snakeMapper,
                         Clock.fixed(now, ZoneOffset.UTC),
-                        projectionService);
+                        projectionService,
+                        fastReconcileProps());
 
         RunEntity waitingParent = new RunEntity();
         waitingParent.setId("run_parent");
@@ -181,41 +193,51 @@ class RunStreamServiceTest {
         when(runMapper.listByParentRunId("run_parent")).thenReturn(List.of(child));
         when(runToolCallMapper.selectPendingApprovals("sub_1")).thenReturn(List.of(pendingCall));
 
-        SseEmitter emitter = sseService.streamRun("ses_1", "usr_1", "run_parent", 0L);
+        SseEmitter emitter = sseService.streamRun("ses_1", "usr_1", "run_parent", null);
         assertNotNull(emitter);
 
-        // 等待异步虚拟线程完成 3 次投影：首帧 waiting_for_subagents + eventSequence=2 刷新 + 终态 completed
         verify(runMapper, timeout(3000).atLeast(3)).listByParentRunId("run_parent");
         verify(runMapper, timeout(3000).atLeast(4))
                 .selectByIdSessionOwner("run_parent", "ses_1", "usr_1");
 
-        // 直接序列化 snapshot payload 验证与前端 sseParsers.ts 的 snake_case 字段契约对齐
         String serialized =
                 snakeMapper.writeValueAsString(
-                        sseService.buildSnapshotPayload(waitingParent, "ses_1"));
+                        sseService.buildSnapshotPayload(
+                                waitingParent,
+                                "ses_1",
+                                "reset",
+                                true,
+                                null,
+                                List.of(1),
+                                "strminst_1"));
         JsonNode root = snakeMapper.readTree(serialized);
         assertEquals("waiting_for_subagents", root.get("status").asText());
+        assertEquals("reset", root.get("snapshot_mode").asText());
+        assertTrue(root.get("cache_complete").asBoolean());
+        assertEquals(1, root.get("saved_reasoning_rounds").get(0).asInt());
         assertEquals("sub_1", root.get("subagent_tasks").get(0).get("sub_run_id").asText());
         assertEquals("call_1", root.get("subagent_tasks").get(0).get("parent_tool_call_id").asText());
         assertEquals(
                 "call_sub_mcp",
                 root.get("pending_subagent_approvals").get(0).get("call_id").asText());
-        assertTrue(root.get("pending_subagent_approvals").get(0).has("batch_message_id"));
-        assertTrue(root.get("pending_subagent_approvals").get(0).has("requested_at"));
     }
 
     @Test
-    void handlePubSubMessageForwardsTextAndReasoningDeltasWithoutAdvancingCursor()
+    void xReadBatchEmitsDeltasWithVersionedCursorsAndReplaysPersistedEventsInDbOrder()
             throws Exception {
         RunStreamService sseService =
                 new RunStreamService(
                         runMapper,
                         runEventMapper,
+                        runReasoningMapper,
                         conversationMessageMapper,
-                        (RedisMessageListenerContainer) null,
+                        (StringRedisTemplate) null,
+                        (BlockingRedisConnectionProvider) null,
+                        eventPublisher,
                         new ObjectMapper(),
                         Clock.fixed(now, ZoneOffset.UTC),
-                        projectionService);
+                        projectionService,
+                        fastReconcileProps());
 
         List<String> frames = new java.util.ArrayList<>();
         SseEmitter emitter =
@@ -230,94 +252,70 @@ class RunStreamServiceTest {
                     }
                 };
         RunStreamService.SseSession session =
-                new RunStreamService.SseSession(emitter, "run_1", 2L, 3L);
+                new RunStreamService.SseSession(emitter, "run_1", "ses_1", "usr_1", 2L, 3L);
         session.status = RunModels.STATUS_RUNNING;
+        session.streamInstanceId = "strminst_1";
 
-        sseService.handlePubSubMessage(
-                session,
-                "{\"ephemeral\":true,\"execution_epoch\":2,\"type\":\"text_delta\",\"payload\":{\"text\":\"你好\"}}");
-        sseService.handlePubSubMessage(
-                session,
-                "{\"ephemeral\":true,\"execution_epoch\":2,\"type\":\"reasoning_delta\",\"payload\":{\"text\":\"思考中\",\"round_no\":2}}");
-        sseService.handlePubSubMessage(
-                session,
-                "{\"ephemeral\":true,\"type\":\"unknown_ephemeral\",\"payload\":{\"text\":\"ignore\"}}");
-        sseService.handlePubSubMessage(
-                session,
-                "{\"ephemeral\":false,\"id\":\"evt_4\",\"run_id\":\"run_1\",\"sequence\":4,\"type\":\"run_step\",\"payload\":{\"k\":1}}");
+        RunEventEntity ev4 = new RunEventEntity();
+        ev4.setId("evt_4");
+        ev4.setRunId("run_1");
+        ev4.setSessionId("ses_1");
+        ev4.setSequence(4L);
+        ev4.setType("run_step");
+        ev4.setPayload(Map.of("k", 1));
+        ev4.setCreatedAt(now);
+        when(runEventMapper.listAfterSequence("run_1", "ses_1", 3L, 100)).thenReturn(List.of(ev4));
 
-        assertEquals(3, frames.size());
-        assertEquals(4L, session.cursor);
-        assertEquals(3L, session.streamSequence);
-        assertTrue(frames.get(0).contains("event:text_delta"));
-        assertTrue(frames.get(0).contains("\"text\":\"你好\""));
-        assertTrue(frames.get(1).contains("event:reasoning_delta"));
-        assertTrue(frames.get(1).contains("\"round_no\":2"));
-        assertTrue(frames.get(1).contains("\"text\":\"思考中\""));
-        assertTrue(frames.get(2).contains("event:run_event"));
-        assertTrue(frames.get(2).contains("\"sequence\":4"));
-    }
+        byte[] keyBytes = RunStreamProtocol.streamKey("run_1").getBytes(StandardCharsets.UTF_8);
+        ByteRecord textRec =
+                StreamRecords.rawBytes(
+                                Map.of(
+                                        "kind".getBytes(StandardCharsets.UTF_8),
+                                        "text_delta".getBytes(StandardCharsets.UTF_8),
+                                        "execution_epoch".getBytes(StandardCharsets.UTF_8),
+                                        "2".getBytes(StandardCharsets.UTF_8),
+                                        "round_no".getBytes(StandardCharsets.UTF_8),
+                                        "1".getBytes(StandardCharsets.UTF_8),
+                                        "delta_sequence".getBytes(StandardCharsets.UTF_8),
+                                        "1".getBytes(StandardCharsets.UTF_8),
+                                        "text".getBytes(StandardCharsets.UTF_8),
+                                        "你好".getBytes(StandardCharsets.UTF_8)))
+                        .withStreamKey(keyBytes)
+                        .withId(RecordId.of("100-0"));
+        ByteRecord staleRec =
+                StreamRecords.rawBytes(
+                                Map.of(
+                                        "kind".getBytes(StandardCharsets.UTF_8),
+                                        "text_delta".getBytes(StandardCharsets.UTF_8),
+                                        "execution_epoch".getBytes(StandardCharsets.UTF_8),
+                                        "1".getBytes(StandardCharsets.UTF_8),
+                                        "round_no".getBytes(StandardCharsets.UTF_8),
+                                        "1".getBytes(StandardCharsets.UTF_8),
+                                        "delta_sequence".getBytes(StandardCharsets.UTF_8),
+                                        "1".getBytes(StandardCharsets.UTF_8),
+                                        "text".getBytes(StandardCharsets.UTF_8),
+                                        "旧代次".getBytes(StandardCharsets.UTF_8)))
+                        .withStreamKey(keyBytes)
+                        .withId(RecordId.of("101-0"));
+        ByteRecord eventRec =
+                StreamRecords.rawBytes(
+                                Map.of(
+                                        "kind".getBytes(StandardCharsets.UTF_8),
+                                        "run_event".getBytes(StandardCharsets.UTF_8),
+                                        "sequence".getBytes(StandardCharsets.UTF_8),
+                                        "4".getBytes(StandardCharsets.UTF_8)))
+                        .withStreamKey(keyBytes)
+                        .withId(RecordId.of("102-0"));
 
-    @Test
-    void staleAndTerminalDeltasAreDroppedAndConfirmedNewEpochSnapshotPrecedesDelta()
-            throws Exception {
-        RunStreamService service =
-                new RunStreamService(
-                        runMapper,
-                        runEventMapper,
-                        conversationMessageMapper,
-                        (RedisMessageListenerContainer) null,
-                        JacksonConfig.sharedSnakeCaseMapper(),
-                        Clock.fixed(now, ZoneOffset.UTC),
-                        projectionService);
-        List<String> frames = new java.util.ArrayList<>();
-        SseEmitter emitter =
-                new SseEmitter() {
-                    @Override
-                    public void send(SseEventBuilder builder) {
-                        StringBuilder frame = new StringBuilder();
-                        for (var part : builder.build()) {
-                            frame.append(part.getData());
-                        }
-                        frames.add(frame.toString());
-                    }
-                };
-        RunStreamService.SseSession session =
-                new RunStreamService.SseSession(
-                        emitter, "run_epoch", "ses_1", "usr_1", 1L, 0L);
-        session.status = RunModels.STATUS_RUNNING;
-        service.handlePubSubMessage(
-                session,
-                "{\"ephemeral\":true,\"execution_epoch\":0,\"type\":\"text_delta\",\"payload\":{\"text\":\"stale\"}}");
-        assertTrue(frames.isEmpty(), "旧 epoch 的正文必须丢弃");
-
-        RunEntity current = new RunEntity();
-        current.setId("run_epoch");
-        current.setSessionId("ses_1");
-        current.setOwnerId("usr_1");
-        current.setStatus(RunModels.STATUS_RUNNING);
-        current.setExecutionEpoch(2L);
-        current.setEventSequence(5L);
-        current.setDepth(0);
-        when(runMapper.selectByIdSessionOwner("run_epoch", "ses_1", "usr_1"))
-                .thenReturn(current);
-        // A queued snapshot may still be cached when the next worker emits its first token.
-        session.status = RunModels.STATUS_QUEUED;
-        service.handlePubSubMessage(
-                session,
-                "{\"ephemeral\":true,\"execution_epoch\":2,\"type\":\"text_delta\",\"payload\":{\"text\":\"current\"}}");
-
+        boolean needRebootstrap =
+                sseService.processXReadBatch(session, List.of(textRec, staleRec, eventRec));
+        assertFalse(needRebootstrap);
         assertEquals(2, frames.size());
-        assertEquals(5L, session.cursor);
-        assertTrue(frames.get(0).contains("snapshot"));
-        assertTrue(frames.get(0).contains("\"execution_epoch\":2"));
-        assertTrue(frames.get(1).contains("text_delta"));
-        assertTrue(frames.get(1).contains("current"));
-
-        session.status = RunModels.STATUS_COMPLETED;
-        service.handlePubSubMessage(
-                session,
-                "{\"ephemeral\":true,\"execution_epoch\":2,\"type\":\"text_delta\",\"payload\":{\"text\":\"after-terminal\"}}");
-        assertEquals(2, frames.size(), "终态后的 delta 必须丢弃");
+        assertEquals(4L, session.cursor);
+        assertEquals("102-0", session.lastRedisId);
+        assertTrue(frames.get(0).contains("v1:strminst_1:100-0"));
+        assertTrue(frames.get(0).contains("\"delta_sequence\":1"));
+        assertTrue(frames.get(1).contains("event:run_event"));
+        assertTrue(frames.get(1).contains("\"sequence\":4"));
     }
 }

@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
@@ -360,11 +361,13 @@ class RunExecutorTest {
 
         verify(llmClient).stream(any(), any(), any(), any(), any());
         if (streamAllowed) {
-            verify(eventPublisher).publishEphemeral("run_1", 2L, "text_delta", Map.of("text", "正文"));
-            verify(eventPublisher).publishEphemeral("run_1", 2L, "reasoning_delta",
-                    Map.of("text", "推理", "round_no", 1));
+            verify(eventPublisher)
+                    .publishEphemeral("run_1", 2L, 1, 1L, "text_delta", "正文");
+            verify(eventPublisher)
+                    .publishEphemeral("run_1", 2L, 1, 2L, "reasoning_delta", "推理");
         } else {
-            verify(eventPublisher, never()).publishEphemeral(any(), anyLong(), any(), any());
+            verify(eventPublisher, never())
+                    .publishEphemeral(any(), anyLong(), anyInt(), anyLong(), any(), any());
         }
     }
 
@@ -1038,7 +1041,8 @@ class RunExecutorTest {
         verify(conversationMessageMapper, never()).selectList(any());
         verify(conversationMessageMapper, never()).insert(any(ConversationMessageEntity.class));
         verify(autoTitleService, never()).scheduleAutoTitleIfEmpty(any(), any(), any(), any());
-        verify(eventPublisher, never()).publishEphemeral(any(), anyLong(), any(), any());
+        verify(eventPublisher, never())
+                .publishEphemeral(any(), anyLong(), anyInt(), anyLong(), any(), any());
 
         // 验证发送给子 Run LLM 的消息仅包含子系统提示词 + 子任务提示词
         ArgumentCaptor<ChatCompletionRequest> reqCaptor =

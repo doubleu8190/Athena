@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -13,6 +14,7 @@ import com.athena.run.mapper.RunMapper;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -43,18 +45,23 @@ class RunStreamEpochRegistryTest {
         current.setStatus("running");
         current.setLeaseExpiresAt(NOW.plusSeconds(5));
         when(runMapper.selectByIdForUpdate("run_1")).thenReturn(current);
-        when(redisTemplate.execute(any(RedisScript.class), anyList(), any(), any()))
+        when(redisTemplate.execute(any(RedisScript.class), anyList(), any(), any(), any(), any(), any()))
                 .thenReturn(1L);
 
         assertTrue(registry.register("run_1", "worker_1", 9L));
         verify(redisTemplate)
                 .execute(
                         any(RedisScript.class),
-                        org.mockito.ArgumentMatchers.eq(
-                                java.util.List.of(RunStreamEpochRegistry.keyForRun("run_1"))),
-                        org.mockito.ArgumentMatchers.eq("9"),
-                        org.mockito.ArgumentMatchers.eq(
-                                Long.toString(RunStreamEpochRegistry.KEY_RETENTION.toMillis())));
+                        eq(
+                                List.of(
+                                        RunStreamProtocol.epochKey("run_1"),
+                                        RunStreamProtocol.metaKey("run_1"),
+                                        RunStreamProtocol.streamKey("run_1"))),
+                        eq("9"),
+                        eq(Long.toString(RunStreamEpochRegistry.KEY_RETENTION.toMillis())),
+                        any(String.class),
+                        eq("run_1"),
+                        eq(Long.toString(RunStreamEpochRegistry.DEFAULT_MAX_PAYLOAD_BYTES)));
     }
 
     @Test
@@ -72,7 +79,7 @@ class RunStreamEpochRegistryTest {
         current.setLeaseExpiresAt(NOW);
         assertFalse(registry.register("run_1", "worker_1", 10L));
         verify(redisTemplate, org.mockito.Mockito.never())
-                .execute(any(RedisScript.class), anyList(), any(), any());
+                .execute(any(RedisScript.class), anyList(), any(), any(), any(), any(), any());
 
         RunStreamEpochRegistry noRedis =
                 new RunStreamEpochRegistry(

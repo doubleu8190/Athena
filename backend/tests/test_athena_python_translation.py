@@ -18,7 +18,7 @@ from access.model.access_models import ResourceAccessTarget, UserAccessSnapshot
 from access.model.resource_type import ResourceType
 from access.model.visibility_scope import VisibilityScope
 from access.service.access_policy_evaluator import AccessPolicyEvaluator
-from athena_application import create_app
+from app import create_app
 from config.athena_guardrail_validator import AthenaGuardrailValidator
 from config.athena_properties import AthenaProperties, RerankProperties, SandboxProperties
 from knowledge.client.remote_rerank_client import RemoteRerankClient, RerankItem

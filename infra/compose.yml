@@ -1,0 +1,242 @@
+name: athena-infra
+
+services:
+  postgres:
+    build:
+      context: ./docker/postgres
+    image: athena-test-postgres:18.6-pgvector-0.8.7
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-athena}
+      POSTGRES_TEST_DB: ${POSTGRES_TEST_DB:-athena_test}
+      POSTGRES_USER_FILE: /run/secrets/postgres_user
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - ${ATHENA_DATA_DIR:-../docker_volume/athena}/data/postgres:/var/lib/postgresql
+    secrets:
+      - postgres_user
+      - postgres_password
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/athena-postgres-healthcheck"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  qdrant:
+    build:
+      context: ./docker/qdrant
+    image: athena-qdrant:1.20.3
+    ports:
+      - "127.0.0.1:${QDRANT_PORT:-6333}:6333"
+    environment:
+      QDRANT__SERVICE__API_KEY: ${ATHENA_QDRANT_API_KEY:-}
+    volumes:
+      - ${ATHENA_DATA_DIR:-../docker_volume/athena}/data/qdrant:/qdrant/storage
+      - ${ATHENA_DATA_DIR:-../docker_volume/athena}/snapshots/qdrant:/qdrant/snapshots
+    healthcheck:
+      test: ["CMD-SHELL", "/usr/local/bin/busybox wget -q -O /dev/null --header=\"api-key: $$QDRANT__SERVICE__API_KEY\" http://127.0.0.1:6333/readyz"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  redis:
+    image: redis:7.4.7-alpine
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
+    volumes:
+      - ${ATHENA_DATA_DIR:-../docker_volume/athena}/data/redis:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  minio:
+    build:
+      context: ./docker/minio
+    image: athena-test-minio:RELEASE.2025-10-15T17-29-55Z
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER_FILE: /run/secrets/minio_root_user
+      MINIO_ROOT_PASSWORD_FILE: /run/secrets/minio_root_password
+    ports:
+      - "127.0.0.1:${MINIO_API_PORT:-9000}:9000"
+      - "127.0.0.1:${MINIO_CONSOLE_PORT:-9001}:9001"
+    volumes:
+      - ${ATHENA_DATA_DIR:-../docker_volume/athena}/data/minio:/data
+    secrets:
+      - minio_root_user
+      - minio_root_password
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/busybox", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9000/minio/health/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  minio-init:
+    build:
+      context: ./docker/minio-init
+    image: athena-test-minio-init:2.31.13
+    depends_on:
+      minio:
+        condition: service_healthy
+    environment:
+      AWS_DEFAULT_REGION: us-east-1
+      MINIO_DEV_BUCKET: ${MINIO_DEV_BUCKET:-athena-storage-dev}
+      MINIO_TEST_BUCKET: ${MINIO_TEST_BUCKET:-athena-storage-test}
+    command:
+      - |
+        # MinIO 已健康后分别创建统一对象存储开发桶和测试桶（桶内按前缀隔离 knowledge/ 与文件/技能）。
+        attempt=0
+        until aws --endpoint-url http://minio:9000 s3api list-buckets >/dev/null 2>&1; do
+          attempt=$$((attempt + 1))
+          if [ "$$attempt" -ge 60 ]; then echo 'MinIO 未在 60 秒内就绪' >&2; exit 1; fi
+          sleep 1
+        done
+        for bucket in "$$MINIO_DEV_BUCKET" "$$MINIO_TEST_BUCKET"; do
+          if ! aws --endpoint-url http://minio:9000 s3api head-bucket --bucket "$$bucket" >/dev/null 2>&1; then
+            aws --endpoint-url http://minio:9000 s3api create-bucket --bucket "$$bucket"
+          fi
+        done
+    restart: "no"
+    secrets:
+      - minio_root_user
+      - minio_root_password
+
+  sandbox-gateway:
+    build:
+      context: ./sandbox/gateway
+    image: athena-sandbox-gateway:latest
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "127.0.0.1:${ATHENA_SANDBOX_PORT:-8090}:8090"
+    environment:
+      LISTEN_ADDR: ":8090"
+      DOCKER_HOST: ${ATHENA_SANDBOX_DOCKER_HOST:-unix:///var/run/docker.sock}
+      SANDBOX_AUTH_TOKEN: ${ATHENA_SANDBOX_AUTH_TOKEN:-}
+      SANDBOX_AUTH_TOKEN_FILE: /run/secrets/sandbox_auth_token
+      SANDBOX_RUNTIME_IMAGE: ${ATHENA_SANDBOX_IMAGE:-athena-sandbox-runtime:latest}
+      SANDBOX_OCI_RUNTIME: ${ATHENA_SANDBOX_OCI_RUNTIME:-}
+      SANDBOX_MEMORY_MB: ${ATHENA_SANDBOX_MEMORY_MB:-768}
+      SANDBOX_WORKSPACE_MB: ${ATHENA_SANDBOX_WORKSPACE_MB:-256}
+      SANDBOX_CPUS: ${ATHENA_SANDBOX_CPUS:-1.0}
+      SANDBOX_PIDS_LIMIT: ${ATHENA_SANDBOX_PIDS_LIMIT:-64}
+      SANDBOX_DEFAULT_TIMEOUT_SECONDS: ${ATHENA_SANDBOX_TIMEOUT_SECONDS:-60}
+      SANDBOX_MAX_TIMEOUT_SECONDS: ${ATHENA_SANDBOX_MAX_TIMEOUT_SECONDS:-180}
+      SANDBOX_MAX_ARTIFACTS_TOTAL_BYTES: ${ATHENA_SANDBOX_MAX_ARTIFACTS_TOTAL_BYTES:-52428800}
+      SANDBOX_MAX_CONCURRENCY: ${ATHENA_SANDBOX_MAX_CONCURRENCY:-4}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    secrets:
+      - sandbox_auth_token
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/sandbox-gateway", "-healthcheck"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+    restart: unless-stopped
+
+  sandbox-runtime:
+    build:
+      context: ./sandbox/runtime
+    image: athena-sandbox-runtime:latest
+    profiles:
+      - sandbox-image
+
+  ocr:
+    build:
+      context: ./ocr
+      dockerfile: Dockerfile
+      args:
+        PRELOAD_MODELS: "${PRELOAD_MODELS:-false}"
+        DEVICE: "${OCR_DEVICE:-cpu}"
+    image: athena-ocr:latest
+    ports:
+      - "127.0.0.1:${OCR_PORT:-8095}:8095"
+    environment:
+      OCR_ENV: ${OCR_ENV:-development}
+      OCR_API_KEYS: ${OCR_API_KEYS:-}
+      OCR_API_KEYS_FILE: /run/secrets/ocr_api_key
+      OCR_DEVICE: ${OCR_DEVICE:-cpu}
+      OCR_MODEL_CACHE_DIR: /app/models/cache
+      OCR_PRELOAD_ON_STARTUP: ${OCR_PRELOAD_ON_STARTUP:-true}
+      OCR_MAX_CONCURRENCY: ${OCR_MAX_CONCURRENCY:-2}
+      OCR_QUEUE_TIMEOUT_SECONDS: ${OCR_QUEUE_TIMEOUT_SECONDS:-30.0}
+      OCR_REQUEST_TIMEOUT_SECONDS: ${OCR_REQUEST_TIMEOUT_SECONDS:-120.0}
+      OCR_MAX_FILE_BYTES: ${OCR_MAX_FILE_BYTES:-20971520}
+      OCR_MAX_PAGES_PER_REQUEST: ${OCR_MAX_PAGES_PER_REQUEST:-20}
+      OCR_MAX_IMAGE_PIXELS: ${OCR_MAX_IMAGE_PIXELS:-40000000}
+      OCR_RATE_LIMIT_PER_MINUTE: ${OCR_RATE_LIMIT_PER_MINUTE:-60}
+    volumes:
+      - ${ATHENA_DATA_DIR:-../docker_volume/athena}/data/ocr-models:/app/models/cache
+    secrets:
+      - ocr_api_key
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8095/healthz"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+    restart: unless-stopped
+
+  ocr-gpu:
+    profiles: ["gpu"]
+    build:
+      context: ./ocr
+      dockerfile: Dockerfile
+      args:
+        PRELOAD_MODELS: "${PRELOAD_MODELS:-false}"
+        DEVICE: "gpu"
+    image: athena-ocr:gpu
+    ports:
+      - "127.0.0.1:${OCR_PORT:-8095}:8095"
+    environment:
+      OCR_ENV: ${OCR_ENV:-development}
+      OCR_API_KEYS: ${OCR_API_KEYS:-}
+      OCR_API_KEYS_FILE: /run/secrets/ocr_api_key
+      OCR_DEVICE: gpu
+      OCR_MODEL_CACHE_DIR: /app/models/cache
+      OCR_PRELOAD_ON_STARTUP: ${OCR_PRELOAD_ON_STARTUP:-true}
+      OCR_MAX_CONCURRENCY: ${OCR_MAX_CONCURRENCY:-4}
+      OCR_QUEUE_TIMEOUT_SECONDS: ${OCR_QUEUE_TIMEOUT_SECONDS:-30.0}
+      OCR_REQUEST_TIMEOUT_SECONDS: ${OCR_REQUEST_TIMEOUT_SECONDS:-120.0}
+      OCR_MAX_FILE_BYTES: ${OCR_MAX_FILE_BYTES:-20971520}
+      OCR_MAX_PAGES_PER_REQUEST: ${OCR_MAX_PAGES_PER_REQUEST:-20}
+      OCR_MAX_IMAGE_PIXELS: ${OCR_MAX_IMAGE_PIXELS:-40000000}
+      OCR_RATE_LIMIT_PER_MINUTE: ${OCR_RATE_LIMIT_PER_MINUTE:-60}
+    volumes:
+      - ${ATHENA_DATA_DIR:-../docker_volume/athena}/data/ocr-models:/app/models/cache
+    secrets:
+      - ocr_api_key
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    restart: unless-stopped
+
+secrets:
+  postgres_user:
+    file: ${ATHENA_DATA_DIR:-../docker_volume/athena}/secrets/postgres_user
+  postgres_password:
+    file: ${ATHENA_DATA_DIR:-../docker_volume/athena}/secrets/postgres_password
+  minio_root_user:
+    file: ${ATHENA_DATA_DIR:-../docker_volume/athena}/secrets/minio_root_user
+  minio_root_password:
+    file: ${ATHENA_DATA_DIR:-../docker_volume/athena}/secrets/minio_root_password
+  sandbox_auth_token:
+    file: ${ATHENA_DATA_DIR:-../docker_volume/athena}/secrets/sandbox_auth_token
+  ocr_api_key:
+    file: ${ATHENA_DATA_DIR:-../docker_volume/athena}/secrets/ocr_api_key

@@ -1,0 +1,51 @@
+[build-system]
+requires = ["hatchling>=1.27,<2"]
+build-backend = "hatchling.build"
+
+[project]
+name = "athena-ocr"
+version = "0.1.0"
+description = "独立无状态 PaddleOCR 识别微服务（支持图片与混合型 PDF 按页识别）"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115,<1",
+    "uvicorn[standard]>=0.30,<1",
+    "python-multipart>=0.0.20,<1",
+    "pydantic>=2.10,<3",
+    "pypdfium2==5.15.0",
+    "Pillow==13.0.0",
+    "paddlepaddle==3.2.2; python_version < '3.14'",
+    "paddleocr==3.7.0; python_version < '3.14'",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8,<10",
+    "httpx>=0.27,<1",
+    "ruff>=0.9,<1",
+    "mypy>=1.14,<2",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/athena_ocr"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+markers = [
+    "real_ocr: uses the local PaddleOCR model runtime",
+]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+mypy_path = "src"
+files = ["src", "tests"]

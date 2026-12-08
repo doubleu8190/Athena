@@ -94,10 +94,13 @@ type WireEventOutcome =
   | null;
 
 interface DispatchWireEventHandlers {
-  enqueueTextDelta: (text: string) => void;
+  enqueueTextDelta: (text: string, epoch: number) => void;
   flushPendingText: () => void;
   onHeartbeat: (at: string) => void;
   onSnapshot?: (snapshot: RunSnapshotPayload) => void;
+  onSnapshotEpoch: (epoch: number) => boolean;
+  runId: string;
+  currentEpoch: number | null;
 }
 
 function dispatchWireEvent(
@@ -108,15 +111,24 @@ function dispatchWireEvent(
 ): WireEventOutcome {
   const payload = data.payload;
   if (eventName === "snapshot") {
+    const epoch = data.execution_epoch;
+    if (
+      data.run_id !== handlers.runId ||
+      typeof epoch !== "number" ||
+      !Number.isSafeInteger(epoch) ||
+      epoch < 0
+    ) {
+      return null;
+    }
     const snapshot = parseSnapshotPayload(payload);
-    if (!snapshot) {
+    if (!snapshot || !handlers.onSnapshotEpoch(epoch)) {
       return null;
     }
     // 权威快照落地前先同步清空本帧文本缓冲并取消挂起帧：
     // - 终态快照会保留缓冲草稿直至最终消息对账完成；
     // - 非终态快照随后以权威消息覆盖清空 transientText，避免旧帧迟到回写。
     handlers.flushPendingText();
-    dispatch({ payload: snapshot, type: "snapshot" });
+    dispatch({ epoch, payload: snapshot, type: "snapshot" });
     handlers.onSnapshot?.(snapshot);
     if (
       snapshot.status === "waiting_for_input" ||
@@ -134,8 +146,17 @@ function dispatchWireEvent(
     return { kind: "snapshot_live" };
   }
   if (eventName === "text_delta") {
-    if (isRecord(payload) && typeof payload.text === "string" && payload.text) {
-      handlers.enqueueTextDelta(payload.text);
+    const epoch = data.execution_epoch;
+    if (
+      data.run_id === handlers.runId &&
+      typeof epoch === "number" &&
+      Number.isSafeInteger(epoch) &&
+      epoch === handlers.currentEpoch &&
+      isRecord(payload) &&
+      typeof payload.text === "string" &&
+      payload.text
+    ) {
+      handlers.enqueueTextDelta(payload.text, epoch);
     }
     return null;
   }
@@ -208,10 +229,16 @@ export function useRunStream({
   const latestRunIdRef = useRef(runId);
   latestRunIdRef.current = runId;
   const activeRunIdRef = useRef<string | null>(null);
+  // 权威 SSE snapshot 确认的执行代次跨连接重建保留；delta 不能推进此值。
+  const executionEpochRef = useRef<{ epoch: number | null; runId: string | null }>({
+    epoch: null,
+    runId: null,
+  });
   const mountedRef = useRef(true);
   const lastHeartbeatAtRef = useRef<string | null>(null);
   // 同帧高频 text_delta 合批缓冲：同一渲染帧内多次增量仅合并为 1 次 dispatch。
   const pendingTextRef = useRef("");
+  const pendingTextEpochRef = useRef<number | null>(null);
   const textFlushHandleRef = useRef<{
     id: number;
     kind: "raf" | "timeout";
@@ -275,19 +302,30 @@ export function useRunStream({
   const discardPendingText = useCallback(() => {
     cancelScheduledTextFlush();
     pendingTextRef.current = "";
+    pendingTextEpochRef.current = null;
   }, [cancelScheduledTextFlush]);
 
   const flushPendingText = useCallback(() => {
     cancelScheduledTextFlush();
     const buffered = pendingTextRef.current;
+    const epoch = pendingTextEpochRef.current;
+    const confirmedEpoch = executionEpochRef.current;
     if (!buffered) {
       return;
     }
     pendingTextRef.current = "";
-    dispatch({ text: buffered, type: "text_delta" });
+    pendingTextEpochRef.current = null;
+    if (epoch !== null && confirmedEpoch.epoch === epoch) {
+      dispatch({ epoch, text: buffered, type: "text_delta" });
+    }
   }, [cancelScheduledTextFlush]);
 
-  const enqueueTextDelta = useCallback((text: string) => {
+  const enqueueTextDelta = useCallback((text: string, epoch: number) => {
+    if (executionEpochRef.current.epoch !== epoch) return;
+    if (pendingTextEpochRef.current !== null && pendingTextEpochRef.current !== epoch) {
+      discardPendingText();
+    }
+    pendingTextEpochRef.current = epoch;
     pendingTextRef.current += text;
     if (textFlushHandleRef.current !== null) {
       return;
@@ -295,11 +333,16 @@ export function useRunStream({
     const flushFrame = () => {
       textFlushHandleRef.current = null;
       const buffered = pendingTextRef.current;
+      const bufferedEpoch = pendingTextEpochRef.current;
+      const confirmedEpoch = executionEpochRef.current;
       if (!buffered) {
         return;
       }
       pendingTextRef.current = "";
-      dispatch({ text: buffered, type: "text_delta" });
+      pendingTextEpochRef.current = null;
+      if (bufferedEpoch !== null && confirmedEpoch.epoch === bufferedEpoch) {
+        dispatch({ epoch: bufferedEpoch, text: buffered, type: "text_delta" });
+      }
     };
     if (
       typeof window !== "undefined" &&
@@ -312,7 +355,7 @@ export function useRunStream({
     // 非浏览器或无 rAF 环境回退至 16ms 定时合批。
     const id = globalThis.setTimeout(flushFrame, 16) as unknown as number;
     textFlushHandleRef.current = { id, kind: "timeout" };
-  }, []);
+  }, [discardPendingText]);
 
   const syncStatus = useCallback(
     (targetRunId: string, nextStatus: RunStatus) => {
@@ -384,6 +427,10 @@ export function useRunStream({
       discardPendingText();
       lastHeartbeatAtRef.current = null;
     }
+    if (executionEpochRef.current.runId !== runId) {
+      executionEpochRef.current = { runId, epoch: null };
+      setLiveReasoning(null);
+    }
     activeRunIdRef.current = runId;
     dispatch({ runId, status: statusRef.current, type: "start" });
 
@@ -392,7 +439,7 @@ export function useRunStream({
     let terminalEventSeen = false;
     let connection: EventStreamConnection | null = null;
 
-    let reasoningEpoch: number | null = null;
+    let reasoningEpoch = executionEpochRef.current.epoch;
     const pendingReasoning = new Map<number, string>();
     let reasoningTimer: ReturnType<typeof setTimeout> | undefined;
     const flushReasoning = () => {
@@ -402,7 +449,9 @@ export function useRunStream({
       if (epoch === null || pendingReasoning.size === 0) return;
       const batch = Array.from(pendingReasoning);
       pendingReasoning.clear();
+      if (executionEpochRef.current.epoch !== epoch) return;
       setLiveReasoning((previous) => {
+        if (executionEpochRef.current.epoch !== epoch) return previous;
         const rounds = new Map<number, string>();
         if (previous?.runId === runId && previous.sessionId === sessionId && previous.epoch === epoch) {
           for (const round of previous.rounds) rounds.set(round.round_no, round.text);
@@ -439,32 +488,48 @@ export function useRunStream({
         return;
       }
       const epoch = data.execution_epoch;
-      if (data.run_id === runId && typeof epoch === "number" && Number.isSafeInteger(epoch)
-          && (message.event === "snapshot" || message.event === "reasoning_delta")) {
-        if (reasoningEpoch !== null && epoch < reasoningEpoch) return;
-        if (epoch !== reasoningEpoch) {
-          pendingReasoning.clear();
-          reasoningEpoch = epoch;
-          setLiveReasoning((previous) =>
-            previous?.runId === runId && previous.sessionId === sessionId && previous.epoch !== epoch
-              ? null
-              : previous,
-          );
-        }
-        if (message.event === "reasoning_delta" && isRecord(data.payload)) {
+      if (message.event === "reasoning_delta") {
+        if (
+          data.run_id === runId &&
+          typeof epoch === "number" &&
+          Number.isSafeInteger(epoch) &&
+          epoch === executionEpochRef.current.epoch &&
+          isRecord(data.payload)
+        ) {
           const { round_no: round, text } = data.payload;
           if (typeof round === "number" && Number.isSafeInteger(round) && round > 0
               && typeof text === "string" && text) {
+            reasoningEpoch = epoch;
             pendingReasoning.set(round, (pendingReasoning.get(round) ?? "") + text);
             reasoningTimer ??= setTimeout(flushReasoning, 16);
           }
         }
+        return;
       }
-      if (message.event === "reasoning_delta") return;
 
       const outcome = dispatchWireEvent(message.event, data, dispatch, {
         enqueueTextDelta,
         flushPendingText,
+        runId,
+        currentEpoch: executionEpochRef.current.epoch,
+        onSnapshotEpoch: (snapshotEpoch) => {
+          const currentEpoch = executionEpochRef.current.epoch;
+          if (currentEpoch !== null && snapshotEpoch < currentEpoch) return false;
+          if (snapshotEpoch > (currentEpoch ?? -1)) {
+            discardPendingText();
+            clearTimeout(reasoningTimer);
+            reasoningTimer = undefined;
+            pendingReasoning.clear();
+            reasoningEpoch = snapshotEpoch;
+            executionEpochRef.current.epoch = snapshotEpoch;
+            setLiveReasoning((previous) =>
+              previous?.runId === runId && previous.sessionId === sessionId
+                ? null
+                : previous,
+            );
+          }
+          return true;
+        },
         onHeartbeat: (at) => {
           lastHeartbeatAtRef.current = at;
         },

@@ -107,7 +107,7 @@ function snapshot(
 function reduce(actions: RunStreamAction[]) {
   return actions.reduce(
     runStreamReducer,
-    { ...INITIAL_RUN_STREAM_STATE, runId: "run-1" },
+    { ...INITIAL_RUN_STREAM_STATE, executionEpoch: 1, runId: "run-1" },
   );
 }
 
@@ -132,7 +132,7 @@ describe("Run 状态投影", () => {
   it("非终态 snapshot 权威覆盖 text_delta，interrupted 保留临时文本", () => {
     const streaming = reduce([
       { runId: "run-1", status: "running", type: "start" },
-      { text: "临时输出", type: "text_delta" },
+      { epoch: 1, text: "临时输出", type: "text_delta" },
     ]);
     const interrupted = runStreamReducer(streaming, {
       reason: "stream_gap",
@@ -142,7 +142,7 @@ describe("Run 状态投影", () => {
     expect(interrupted.notice).toContain("重新同步");
 
     const corrected = runStreamReducer(interrupted, {
-      payload: snapshot("running", "权威进度回答"),
+      epoch: 1, payload: snapshot("running", "权威进度回答"),
       type: "snapshot",
     });
     expect(corrected.transientText).toBe("");
@@ -151,10 +151,32 @@ describe("Run 状态投影", () => {
     expect(corrected.notice).toBeNull();
   });
 
+  it("只接受当前 epoch 的正文增量；更高 epoch snapshot 换代并保留快照中的持久消息", () => {
+    const streaming = reduce([
+      { runId: "run-1", status: "running", type: "start" },
+      { epoch: 1, text: "旧草稿", type: "text_delta" },
+    ]);
+    const rejectedDelta = runStreamReducer(streaming, {
+      epoch: 2,
+      text: "不能由增量授权",
+      type: "text_delta",
+    });
+    expect(rejectedDelta).toBe(streaming);
+
+    const advanced = runStreamReducer(streaming, {
+      epoch: 2,
+      payload: snapshot("running", "已持久化内容"),
+      type: "snapshot",
+    });
+    expect(advanced.executionEpoch).toBe(2);
+    expect(advanced.transientText).toBe("");
+    expect(advanced.messages[0]?.text).toBe("已持久化内容");
+  });
+
   it("终态 snapshot 与先到终态事件都保留 transient，completed 只能显式 settle", () => {
     const streaming = reduce([
       { runId: "run-1", status: "running", type: "start" },
-      { text: "不能丢失的未完成回答", type: "text_delta" },
+      { epoch: 1, text: "不能丢失的未完成回答", type: "text_delta" },
     ]);
 
     for (const terminalStatus of [
@@ -163,7 +185,7 @@ describe("Run 状态投影", () => {
       "cancelled",
     ] as const) {
       const snapshotTerminal = runStreamReducer(streaming, {
-        payload: snapshot(terminalStatus, "旧交付消息"),
+        epoch: 1, payload: snapshot(terminalStatus, "旧交付消息"),
         type: "snapshot",
       });
       expect(snapshotTerminal.status).toBe(terminalStatus);
@@ -184,7 +206,7 @@ describe("Run 状态投影", () => {
     expect(queryTerminal.transientText).toBe("不能丢失的未完成回答");
 
     const completedSnapshot = runStreamReducer(streaming, {
-      payload: snapshot("completed", "旧交付消息"),
+      epoch: 1, payload: snapshot("completed", "旧交付消息"),
       type: "snapshot",
     });
     const settled = runStreamReducer(completedSnapshot, {
@@ -226,7 +248,7 @@ describe("Run 状态投影", () => {
     const snapshotState = runStreamReducer(
       { ...INITIAL_RUN_STREAM_STATE, runId: "run-1" },
       {
-        payload: snapshot("failed", "", "msg-report"),
+        epoch: 1, payload: snapshot("failed", "", "msg-report"),
         type: "snapshot",
       },
     );
@@ -248,7 +270,7 @@ describe("Run 状态投影", () => {
   it("查询终态先关闭连接并保留草稿，持久消息对账后才清除 transient", () => {
     const streaming = reduce([
       { runId: "run-1", status: "running", type: "start" },
-      { text: "待对账草稿", type: "text_delta" },
+      { epoch: 1, text: "待对账草稿", type: "text_delta" },
     ]);
     const closed = runStreamReducer(streaming, {
       runId: "run-1",
@@ -271,7 +293,7 @@ describe("Run 状态投影", () => {
     const stale = runStreamReducer(
       { ...INITIAL_RUN_STREAM_STATE, runId: "run-1" },
       {
-        payload: snapshot("completed", "旧回答"),
+        epoch: 1, payload: snapshot("completed", "旧回答"),
         type: "snapshot",
       },
     );
@@ -308,7 +330,7 @@ describe("Run 状态投影", () => {
     expect(eventState.terminalSnapshotReceived).toBe(false);
 
     const snapshotState = runStreamReducer(eventState, {
-      payload: {
+      epoch: 1, payload: {
         ...snapshot("completed", "最终答案"),
         assistant_message_id: "msg-assistant",
         messages_complete: false,
@@ -968,6 +990,93 @@ describe("单次有界终态兜底与报告身份校验", () => {
 });
 
 describe("fetch + eventsource-parser Run SSE hook", () => {
+  it("重连后保留已确认 epoch，拒绝旧 snapshot 和旧正文 delta", async () => {
+    const sseFetch = createFakeSseFetch();
+    const { result } = renderHook(() =>
+      useRunStream({ fetch: sseFetch, runId: "run-1", sessionId: "session-1", status: "running" }),
+    );
+    await waitFor(() => expect(result.current.state.connection).toBe("open"));
+    const first = FakeSseStream.instances.at(-1)!;
+    act(() => {
+      first.emit("snapshot", {
+        execution_epoch: 2,
+        payload: snapshot("running", "epoch 2 的持久消息"),
+        run_id: "run-1",
+      });
+      first.emit("stream_interrupted", { payload: { reason: "stream_gap" } });
+    });
+    await waitFor(() => expect(FakeSseStream.instances).toHaveLength(2));
+    const reconnected = FakeSseStream.instances.at(-1)!;
+    act(() => {
+      reconnected.emit("snapshot", {
+        execution_epoch: 1,
+        payload: snapshot("running", "过期 snapshot"),
+        run_id: "run-1",
+      });
+      reconnected.emit("text_delta", {
+        execution_epoch: 1,
+        payload: { text: "过期正文" },
+        run_id: "run-1",
+      });
+      reconnected.emit("text_delta", {
+        execution_epoch: 2,
+        payload: { text: "新代次正文" },
+        run_id: "run-1",
+      });
+    });
+    await waitFor(() => expect(result.current.state.transientText).toBe("新代次正文"));
+    expect(result.current.state.executionEpoch).toBe(2);
+    expect(result.current.state.messages[0]?.text).toBe("epoch 2 的持久消息");
+  });
+
+  it("非法的较高 epoch snapshot 不推进代次，也不清除当前正文缓冲", async () => {
+    const sseFetch = createFakeSseFetch();
+    const { result } = renderHook(() =>
+      useRunStream({ fetch: sseFetch, runId: "run-1", sessionId: "session-1", status: "running" }),
+    );
+    await waitFor(() => expect(result.current.state.connection).toBe("open"));
+    const source = FakeSseStream.instances.at(-1)!;
+    act(() => {
+      source.emit("snapshot", {
+        execution_epoch: 1,
+        payload: snapshot("running", "持久消息"),
+        run_id: "run-1",
+      });
+      source.emit("text_delta", {
+        execution_epoch: 1,
+        payload: { text: "合法缓冲" },
+        run_id: "run-1",
+      });
+      source.emit("snapshot", {
+        execution_epoch: 2,
+        payload: { status: "invalid_status", messages: [] },
+        run_id: "run-1",
+      });
+    });
+    await waitFor(() => expect(result.current.state.transientText).toBe("合法缓冲"));
+    expect(result.current.state.executionEpoch).toBe(1);
+    expect(result.current.state.messages[0]?.text).toBe("持久消息");
+  });
+
+  it("缺少顶层 epoch 的正文事件被拒绝", async () => {
+    const sseFetch = createFakeSseFetch();
+    const { result } = renderHook(() =>
+      useRunStream({ fetch: sseFetch, runId: "run-1", sessionId: "session-1", status: "running" }),
+    );
+    await waitFor(() => expect(result.current.state.connection).toBe("open"));
+    const source = FakeSseStream.instances.at(-1)!;
+    act(() => {
+      source.emit("snapshot", { payload: snapshot("running") });
+      source.emitRaw("text_delta", JSON.stringify({
+        payload: { text: "缺少 epoch 的旧协议正文" },
+        run_id: "run-1",
+      }));
+    });
+    await flushStreamTasks();
+    expect(result.current.state.executionEpoch).toBe(1);
+    expect(result.current.state.transientText).toBe("");
+  });
+
   it("按轮次批量接收思考增量，在执行代次切换后丢弃过期片段", async () => {
     const sseFetch = createFakeSseFetch();
     const onReasoningChanged = vi.fn();
@@ -990,6 +1099,11 @@ describe("fetch + eventsource-parser Run SSE hook", () => {
       });
 
     act(() => {
+      source.emit("snapshot", {
+        execution_epoch: 1,
+        payload: snapshot("running"),
+        run_id: "run-1",
+      });
       emit(1, 1, "先");
       emit(1, 1, "分析");
       emit(1, 2, "后查证");
@@ -1001,6 +1115,12 @@ describe("fetch + eventsource-parser Run SSE hook", () => {
     expect(result.current.state.transientText).toBe("");
 
     act(() => {
+      emit(2, 3, "不得提前接受");
+      source.emit("snapshot", {
+        execution_epoch: 2,
+        payload: snapshot("running"),
+        run_id: "run-1",
+      });
       emit(2, 3, "恢复后的轮次");
       emit(1, 2, "迟到的增量");
       source.emit("run_event", {
@@ -1381,6 +1501,10 @@ describe("fetch + eventsource-parser Run SSE hook", () => {
         expect(result.current.state.connection).toBe("open");
       });
       const firstSource = FakeSseStream.instances.at(-1);
+      act(() => {
+        firstSource?.emit("snapshot", { payload: snapshot("running") });
+      });
+      await flushStreamTasks();
       const rendersBeforeBurst = renderCount;
 
       // 同一帧内收到 4 段增量：仅预约 1 个 rAF，且尚未触发重渲染。
@@ -1421,6 +1545,7 @@ describe("fetch + eventsource-parser Run SSE hook", () => {
       // 卸载前有挂起帧：卸载必须取消挂起帧，不遗留泄漏回调。
       const secondSource = FakeSseStream.instances.at(-1);
       act(() => {
+        secondSource?.emit("snapshot", { payload: snapshot("running") });
         secondSource?.emit("text_delta", { payload: { text: "卸载前未刷片段" } });
       });
       await flushStreamTasks();
@@ -1465,6 +1590,9 @@ describe("fetch + eventsource-parser Run SSE hook", () => {
         expect(result.current.state.connection).toBe("open");
       });
       const source = FakeSseStream.instances.at(-1);
+      act(() => {
+        source?.emit("snapshot", { payload: snapshot("running") });
+      });
 
       // 1. text_delta 后紧跟非终态权威 snapshot：取消挂起帧并被 snapshot 清空，不能迟到回写。
       act(() => {
@@ -1544,6 +1672,7 @@ describe("fetch + eventsource-parser Run SSE hook", () => {
       const source = FakeSseStream.instances.at(-1);
 
       act(() => {
+        source?.emit("snapshot", { payload: snapshot("running") });
         source?.emit("text_delta", { payload: { text: "兜底" } });
         source?.emit("text_delta", { payload: { text: "定时合批" } });
       });
@@ -1603,6 +1732,7 @@ describe("fetch + eventsource-parser Run SSE hook", () => {
 
       // 先接收流式文本，随后服务端断流并在退避重连时直接返回 HTTP 401。
       act(() => {
+        firstStream.emit("snapshot", { payload: snapshot("running") });
         firstStream.emit("text_delta", { payload: { text: "会话过期前文本" } });
         firstStream.end();
       });
@@ -1691,9 +1821,11 @@ describe("fetch + eventsource-parser Run SSE hook", () => {
       await flushStreamTasks();
       const s1 = FakeSseStream.instances.at(-1)!;
       act(() => {
+        s1.emit("snapshot", { payload: snapshot("running") });
         s1.emit("text_delta", { payload: { text: "断线保留草稿" } });
-        s1.error(new TypeError("network reset"));
       });
+      await flushStreamTasks();
+      act(() => s1.error(new TypeError("network reset")));
       await flushStreamTasks();
       expect(hookRecover.result.current.state.transientText).toBe("断线保留草稿");
       expect(hookRecover.result.current.state.connection).toBe("error");

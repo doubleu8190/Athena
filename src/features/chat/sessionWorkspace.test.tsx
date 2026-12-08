@@ -869,8 +869,18 @@ describe("Run 命令与真实状态", () => {
     ).toBeDisabled();
     const source = FakeSseStream.instances[0];
     act(() => {
+      source.emit("snapshot", {
+        execution_epoch: 1,
+        payload: { status: "running" },
+        run_id: runs[0].id,
+      });
+    });
+    await waitFor(() => expect(source.closed).toBe(false));
+    act(() => {
       source.emit("text_delta", {
+        execution_epoch: 1,
         payload: { text: "失败时保留的草稿" },
+        run_id: runs[0].id,
       });
     });
     const completedRun = {
@@ -974,6 +984,7 @@ describe("Run 命令与真实状态", () => {
     const source = FakeSseStream.instances[0];
 
     act(() => {
+      source.emit("snapshot", { payload: { status: "running" } });
       source.emit("text_delta", {
         payload: { text: "复盘报告已生成，请查收附件。" },
       });
@@ -1100,6 +1111,7 @@ describe("Run 命令与真实状态", () => {
     const source = FakeSseStream.instances[0];
 
     act(() => {
+      source.emit("snapshot", { payload: { status: "running" } });
       source.emit("text_delta", { payload: { text: "分包流式输出完成。" } });
     });
     expect(
@@ -1243,6 +1255,7 @@ describe("Run 命令与真实状态", () => {
     const source = FakeSseStream.instances[0];
 
     act(() => {
+      source.emit("snapshot", { payload: { status: "running" } });
       source.emit("text_delta", { payload: { text: "EOF 前临时输出" } });
     });
     expect(
@@ -1339,6 +1352,7 @@ describe("Run 命令与真实状态", () => {
     const source = FakeSseStream.instances[0];
 
     act(() => {
+      source.emit("snapshot", { payload: { status: "running" } });
       source.emit("text_delta", {
         payload: { text: "超 512KB 被裁剪的流式输出" },
       });
@@ -1458,6 +1472,7 @@ describe("Run 命令与真实状态", () => {
       ).toBeDisabled();
       const source = FakeSseStream.instances[0];
       act(() => {
+        source.emit("snapshot", { payload: { status: "running" } });
         source.emit("text_delta", {
           payload: { text: `${terminalStatus} 时仍需保留的回答` },
         });
@@ -1548,6 +1563,7 @@ describe("Run 命令与真实状态", () => {
     const source = FakeSseStream.instances[0];
 
     act(() => {
+      source.emit("snapshot", { payload: { status: "running" } });
       source.emit("text_delta", {
         payload: { text: "不能当作报告的瞬时回答" },
       });
@@ -1678,6 +1694,7 @@ describe("Run 命令与真实状态", () => {
     currentMessages = [report, delivery, trigger];
 
     act(() => {
+      source.emit("snapshot", { payload: { status: "running" } });
       source.emit("text_delta", {
         payload: { text: "不能当作报告的瞬时回答" },
       });
@@ -1855,6 +1872,7 @@ describe("Run 命令与真实状态", () => {
     const baselineMessageCalls = countMessageCalls();
     const source = FakeSseStream.instances[0];
     act(() => {
+      source.emit("snapshot", { payload: { status: "running" } });
       source.emit("text_delta", {
         payload: { text: "身份不符时必须保留的瞬时文本" },
       });
@@ -3798,6 +3816,7 @@ describe("聊天热路径隔离、节流对账与步骤详情按需加载", () =
     currentMessages = [finalAnswer, trigger];
 
     act(() => {
+      source.emit("snapshot", { payload: { status: "running" } });
       source.emit("text_delta", { payload: { text: "季度汇总已完成。" } });
       source.emit("run_event", {
         payload: {
@@ -4242,6 +4261,7 @@ describe("聊天热路径隔离、节流对账与步骤详情按需加载", () =
     // 终态快照即使已包含合法的 assistant_message_id 消息，只要同快照内存在无法解析的消息，
     // 仍必须拒绝内联收敛并执行单次有界 GET /messages 补齐缺失消息，杜绝静默吞消息。
     act(() => {
+      source.emit("snapshot", { payload: { status: "running" } });
       source.emit("text_delta", { payload: { text: "流式草稿" } });
       source.emit("snapshot", {
         payload: {

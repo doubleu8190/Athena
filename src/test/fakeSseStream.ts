@@ -72,11 +72,23 @@ export class FakeSseStream {
 
   /** 发送标准 SSE 事件（event + 可选 id + JSON data + 空行）。 */
   emit(event: string, payload: unknown, id?: string): void {
+    let eventPayload = payload;
+    if (["snapshot", "text_delta", "reasoning_delta"].includes(event)) {
+      const runId = this.url.match(/\/runs\/([^/]+)\/stream/)?.[1];
+      if (payload && typeof payload === "object" && !Array.isArray(payload)) {
+        const envelope = payload as Record<string, unknown>;
+        eventPayload = {
+          execution_epoch: 1,
+          run_id: runId,
+          ...envelope,
+        };
+      }
+    }
     const lines: string[] = [`event: ${event}`];
     if (id !== undefined) {
       lines.push(`id: ${id}`);
     }
-    lines.push(`data: ${JSON.stringify(payload)}`);
+    lines.push(`data: ${JSON.stringify(eventPayload)}`);
     this.enqueueText(`${lines.join("\n")}\n\n`);
   }
 

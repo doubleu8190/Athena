@@ -24,6 +24,7 @@ export interface RunStreamState {
   assistantMessageId: string | null;
   connection: RunStreamConnection;
   events: RunEvent[];
+  executionEpoch: number | null;
   hasSnapshot: boolean;
   lastHeartbeatAt: string | null;
   messages: RunStreamMessage[];
@@ -50,14 +51,15 @@ export type RunStreamAction =
   | { type: "closed" }
   | { type: "heartbeat"; at: string }
   | { type: "stream_interrupted"; reason: string }
-  | { type: "text_delta"; text: string }
+  | { type: "text_delta"; text: string; epoch: number }
   | { type: "run_event"; event: RunEvent }
-  | { type: "snapshot"; payload: RunSnapshotPayload };
+  | { type: "snapshot"; epoch: number; payload: RunSnapshotPayload };
 
 export const INITIAL_RUN_STREAM_STATE: RunStreamState = {
   assistantMessageId: null,
   connection: "idle",
   events: [],
+  executionEpoch: null,
   hasSnapshot: false,
   lastHeartbeatAt: null,
   messages: [],
@@ -212,7 +214,7 @@ export function runStreamReducer(
         notice: interruptedNotice(action.reason),
       };
     case "text_delta":
-      if (!action.text) {
+      if (!action.text || state.executionEpoch !== action.epoch) {
         return state;
       }
       return {
@@ -251,6 +253,13 @@ export function runStreamReducer(
     }
     case "snapshot": {
       const authoritativeStatus = action.payload.status;
+      if (
+        state.executionEpoch !== null &&
+        action.epoch < state.executionEpoch
+      ) {
+        return state;
+      }
+      const epochChanged = state.executionEpoch !== action.epoch;
       const terminalSnapshot = isTerminalRunStatus(authoritativeStatus);
       const snapshotAssistantMessageId =
         action.payload.assistant_message_id ??
@@ -272,11 +281,13 @@ export function runStreamReducer(
             ? "closed"
             : "open",
         events: action.payload.events,
+        executionEpoch: action.epoch,
         hasSnapshot: true,
         messages: action.payload.messages,
         messagesComplete: action.payload.messages_complete,
         // 非终态快照代表可继续生成的权威进度；终态快照由控制器确认自包含落盘或单次兜底后再显式 settle 清理临时文本。
-        transientText: terminalSnapshot ? state.transientText : "",
+        transientText:
+          epochChanged || !terminalSnapshot ? "" : state.transientText,
         notice: null,
         pendingSubagentApprovals:
           action.payload.pending_subagent_approvals ?? [],

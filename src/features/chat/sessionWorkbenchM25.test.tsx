@@ -531,6 +531,7 @@ describe("M2.5 吸底沉浸式对话工作台（下）", () => {
     });
     const source = FakeSseStream.instances[0];
     act(() => {
+      source.emit("snapshot", { payload: { status: "running" } });
       source.emit("text_delta", { payload: { text: "第一段流式" } });
       source.emit("text_delta", { payload: { text: "第二段流式" } });
     });
@@ -1735,6 +1736,7 @@ it("思考正文前自动展开，答案开始时折叠，随后尊重用户手�
   const source = FakeSseStream.instances.at(-1)!;
   const frame = { execution_epoch: 1, run_id: run.id };
   act(() => {
+    source.emit("snapshot", { ...frame, payload: { status: "running" } });
     source.emit("reasoning_delta", { ...frame, payload: { round_no: 1, text: "先核对原始记录" } });
   });
   const toggle = await screen.findByRole("button", { name: /思考过程/ });

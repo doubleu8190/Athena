@@ -37,9 +37,13 @@ import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.data.domain.Range;
+import org.springframework.data.redis.connection.Limit;
 import org.springframework.data.redis.connection.stream.ByteRecord;
 import org.springframework.data.redis.connection.stream.RecordId;
 import org.springframework.data.redis.connection.stream.StreamRecords;
+import org.springframework.data.redis.core.HashOperations;
+import org.springframework.data.redis.core.StreamOperations;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
@@ -317,5 +321,103 @@ class RunStreamServiceTest {
         assertTrue(frames.get(0).contains("\"delta_sequence\":1"));
         assertTrue(frames.get(1).contains("event:run_event"));
         assertTrue(frames.get(1).contains("\"sequence\":4"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void tryResumeFromCursorSendsReconcileSnapshotWithMissedEventsAndSavedRounds()
+            throws Exception {
+        StringRedisTemplate redisTemplate = mock(StringRedisTemplate.class);
+        HashOperations<String, Object, Object> hashOps = mock(HashOperations.class);
+        StreamOperations<String, Object, Object> streamOps = mock(StreamOperations.class);
+        when(redisTemplate.opsForHash()).thenReturn(hashOps);
+        when(redisTemplate.opsForStream()).thenReturn(streamOps);
+        when(hashOps.entries(RunStreamProtocol.metaKey("run_1")))
+                .thenReturn(
+                        Map.of(
+                                RunStreamProtocol.FIELD_STREAM_INSTANCE_ID, "strminst_1",
+                                RunStreamProtocol.FIELD_EXECUTION_EPOCH, "1",
+                                RunStreamProtocol.FIELD_EPOCH_START_ID, "1-0",
+                                RunStreamProtocol.FIELD_COMPLETENESS, "complete"));
+        when(streamOps.reverseRange(any(String.class), any(Range.class), any(Limit.class)))
+                .thenReturn(
+                        List.of(
+                                StreamRecords.newRecord()
+                                        .in(RunStreamProtocol.streamKey("run_1"))
+                                        .withId(RecordId.of("9-0"))
+                                        .ofMap(Map.of("kind", "run_event"))));
+
+        RunEntity latest = new RunEntity();
+        latest.setId("run_1");
+        latest.setSessionId("ses_1");
+        latest.setOwnerId("usr_1");
+        latest.setStatus(RunModels.STATUS_RUNNING);
+        latest.setExecutionEpoch(1L);
+        latest.setEventSequence(10L);
+        when(runMapper.selectByIdSessionOwner("run_1", "ses_1", "usr_1")).thenReturn(latest);
+
+        RunEventEntity ev9 = new RunEventEntity();
+        ev9.setId("evt_9");
+        ev9.setRunId("run_1");
+        ev9.setSessionId("ses_1");
+        ev9.setSequence(9L);
+        ev9.setType("tool_call_completed");
+        ev9.setPayload(Map.of("tool", "search"));
+        ev9.setCreatedAt(now);
+
+        RunEventEntity ev10 = new RunEventEntity();
+        ev10.setId("evt_10");
+        ev10.setRunId("run_1");
+        ev10.setSessionId("ses_1");
+        ev10.setSequence(10L);
+        ev10.setType("run_reasoning_round_saved");
+        ev10.setPayload(Map.of("round_no", 1));
+        ev10.setCreatedAt(now);
+
+        when(runEventMapper.listAfterSequence("run_1", "ses_1", 0L, 501))
+                .thenReturn(List.of(ev9, ev10));
+        when(runReasoningMapper.listRoundNumbers("run_1")).thenReturn(List.of(1));
+
+        RunStreamService sseService =
+                new RunStreamService(
+                        runMapper,
+                        runEventMapper,
+                        runReasoningMapper,
+                        conversationMessageMapper,
+                        redisTemplate,
+                        (BlockingRedisConnectionProvider) null,
+                        eventPublisher,
+                        JacksonConfig.sharedSnakeCaseMapper(),
+                        Clock.fixed(now, ZoneOffset.UTC),
+                        projectionService,
+                        fastReconcileProps());
+
+        List<String> frames = new java.util.ArrayList<>();
+        SseEmitter emitter =
+                new SseEmitter() {
+                    @Override
+                    public void send(SseEventBuilder builder) {
+                        StringBuilder sb = new StringBuilder();
+                        for (var part : builder.build()) {
+                            sb.append(part.getData());
+                        }
+                        frames.add(sb.toString());
+                    }
+                };
+        RunStreamService.SseSession session =
+                new RunStreamService.SseSession(emitter, "run_1", "ses_1", "usr_1", 0L, 0L);
+
+        boolean resumed = sseService.tryResumeFromCursor(session, "v1:strminst_1:2-0");
+        assertTrue(resumed);
+        assertEquals("2-0", session.lastRedisId);
+        assertEquals(10L, session.cursor);
+        assertEquals(10L, session.lastSnapshotEventSeq);
+        assertEquals(2, frames.size());
+        assertTrue(frames.get(0).contains("event:stream_resumed"));
+        assertTrue(frames.get(1).contains("event:snapshot"));
+        assertTrue(frames.get(1).contains("\"snapshot_mode\":\"reconcile\""));
+        assertTrue(frames.get(1).contains("\"saved_reasoning_rounds\":[1]"));
+        assertTrue(frames.get(1).contains("\"sequence\":9"));
+        assertTrue(frames.get(1).contains("\"sequence\":10"));
     }
 }

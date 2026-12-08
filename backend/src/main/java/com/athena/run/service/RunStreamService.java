@@ -316,7 +316,7 @@ public class RunStreamService {
         }
     }
 
-    private boolean tryResumeFromCursor(SseSession session, String resumeCursor) throws IOException {
+    boolean tryResumeFromCursor(SseSession session, String resumeCursor) throws IOException {
         if (redisTemplate == null || resumeCursor == null || resumeCursor.isBlank()) {
             return false;
         }
@@ -360,6 +360,23 @@ public class RunStreamService {
         resumedPayload.put("cache_complete", true);
         resumedPayload.put("status", latest.getStatus());
         sendSseFrame(session, "stream_resumed", resumedPayload, null);
+
+        List<Integer> savedRounds =
+                runReasoningMapper != null
+                        ? runReasoningMapper.listRoundNumbers(session.runId)
+                        : List.of();
+        sendSseFrame(
+                session,
+                "snapshot",
+                buildSnapshotPayload(
+                        latest,
+                        session.sessionId,
+                        "reconcile",
+                        true,
+                        null,
+                        savedRounds != null ? savedRounds : List.of(),
+                        meta.streamInstanceId),
+                null);
         return true;
     }
 

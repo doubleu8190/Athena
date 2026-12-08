@@ -1948,4 +1948,102 @@ describe("fetch + eventsource-parser Run SSE hook", () => {
     expect(state.cacheComplete).toBe(false);
     expect(state.notice).toContain("实时内容暂不完整");
   });
+
+  it("同代次 reset 快照重放会清除临时推理避免重复追加，reconcile 仅过滤已保存轮次", async () => {
+    const sseFetch = createFakeSseFetch();
+    const { result } = renderHook(() =>
+      useRunStream({
+        fetch: sseFetch,
+        runId: "run-1",
+        sessionId: "session-1",
+        status: "running",
+      }),
+    );
+    await waitFor(() => expect(result.current.state.connection).toBe("open"));
+    const source = FakeSseStream.instances.at(-1)!;
+
+    // 1. 首次 reset + reasoning_delta（尚未收到 bootstrap_complete）
+    act(() => {
+      source.emit("snapshot", {
+        execution_epoch: 1,
+        payload: {
+          ...snapshot("running"),
+          cache_complete: true,
+          saved_reasoning_rounds: [],
+          snapshot_mode: "reset",
+        },
+        run_id: "run-1",
+      });
+      source.emit("reasoning_delta", {
+        execution_epoch: 1,
+        payload: { delta_sequence: 1, round_no: 1, text: "分析" },
+        run_id: "run-1",
+      });
+    });
+    await waitFor(() =>
+      expect(result.current.reasoning).toEqual([{ round_no: 1, text: "分析" }]),
+    );
+
+    // 2. 断线重连后同代次再次收到 reset 并重放 delta_sequence=1 及新增量 2，不得变成“分析分析再分析”
+    act(() => {
+      source.emit("snapshot", {
+        execution_epoch: 1,
+        payload: {
+          ...snapshot("running"),
+          cache_complete: true,
+          saved_reasoning_rounds: [],
+          snapshot_mode: "reset",
+        },
+        run_id: "run-1",
+      });
+      source.emit("reasoning_delta", {
+        execution_epoch: 1,
+        payload: { delta_sequence: 1, round_no: 1, text: "分析" },
+        run_id: "run-1",
+      });
+      source.emit("reasoning_delta", {
+        execution_epoch: 1,
+        payload: { delta_sequence: 2, round_no: 1, text: "再分析" },
+        run_id: "run-1",
+      });
+    });
+    await waitFor(() =>
+      expect(result.current.reasoning).toEqual([{ round_no: 1, text: "分析再分析" }]),
+    );
+
+    // 3. bootstrap_complete 后收到 reconcile(saved_reasoning_rounds: []) 保留未保存轮次；
+    //    随后收到 reconcile(saved_reasoning_rounds: [1]) 过滤已保存轮次
+    act(() => {
+      source.emit("bootstrap_complete", {
+        execution_epoch: 1,
+        payload: { cache_complete: true },
+        run_id: "run-1",
+      });
+      source.emit("snapshot", {
+        execution_epoch: 1,
+        payload: {
+          ...snapshot("running"),
+          cache_complete: true,
+          saved_reasoning_rounds: [],
+          snapshot_mode: "reconcile",
+        },
+        run_id: "run-1",
+      });
+    });
+    expect(result.current.reasoning).toEqual([{ round_no: 1, text: "分析再分析" }]);
+
+    act(() => {
+      source.emit("snapshot", {
+        execution_epoch: 1,
+        payload: {
+          ...snapshot("running"),
+          cache_complete: true,
+          saved_reasoning_rounds: [1],
+          snapshot_mode: "reconcile",
+        },
+        run_id: "run-1",
+      });
+    });
+    await waitFor(() => expect(result.current.reasoning).toEqual([]));
+  });
 });

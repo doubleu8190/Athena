@@ -661,20 +661,22 @@ export function useRunStream({
           const currentEpoch = executionEpochRef.current.epoch;
           if (currentEpoch !== null && snapshotEpoch < currentEpoch) return false;
           const epochChanged = snapshotEpoch > (currentEpoch ?? -1);
+          const isTerminal = isTerminalRunStatus(snapshot.status);
+          const isReset = epochChanged || snapshot.snapshot_mode !== "reconcile";
           savedReasoningRoundsRef.current = new Set(
             snapshot.saved_reasoning_rounds ?? [],
           );
-          if (epochChanged || snapshot.snapshot_mode !== "reconcile") {
+          if (isReset) {
             inBootstrapRef.current =
-              !isTerminalRunStatus(snapshot.status) &&
+              !isTerminal &&
               snapshot.status !== "waiting_for_input" &&
               snapshot.status !== "waiting_for_approval" &&
               snapshot.cache_complete !== false;
             lastAppliedDeltaSeqRef.current = 0;
             connection?.confirmEventId(null);
-          }
-          if (epochChanged) {
-            discardPendingText();
+            if (epochChanged || !isTerminal) {
+              discardPendingText();
+            }
             clearTimeout(reasoningTimer);
             reasoningTimer = undefined;
             pendingReasoning.clear();

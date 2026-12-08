@@ -39,3 +39,14 @@ Athena_Infra/
 ## 与业务仓库对接
 
 在 `Athena_Java`、`Athena_Golang`、`Athena_v2` 各自根目录中复制 `.env.example` 为 `.env`，填入共享凭据（来自 `../docker_volume/athena/secrets/`）与 `ATHENA_SANDBOX_ENDPOINT=http://host.docker.internal:8090`，即可直接通过 `docker compose up -d --build` 启动对应后端服务。
+
+## Qdrant 知识库检索
+
+`docker compose up -d --build qdrant` 启动 Qdrant 1.20.3，REST 仅绑定本机 6333。
+后端配置 `ATHENA_QDRANT_URL`、`ATHENA_QDRANT_COLLECTION`、`ATHENA_QDRANT_API_KEY`；开发和测试必须使用独立 collection。
+`ATHENA_QDRANT_API_KEY` 由环境注入，不提交到仓库。
+
+数据位于统一数据目录的 `data/qdrant`，快照位于 `snapshots/qdrant`。
+备份：对每个 collection 调用 `POST /collections/{collection}/snapshots`，完成后将对应快照复制到独立备份介质；PostgreSQL 和 MinIO 同时保留备份。
+恢复：使用 Qdrant collection snapshot recovery API 恢复到独立 collection，校验数量及抽样查询后切换后端 collection 配置。不要在线复制正在写入的 storage 目录作为一致性备份。
+完整迁移与恢复步骤见 Athena_Java 的 `docs/qdrant-knowledge-cutover.md`。

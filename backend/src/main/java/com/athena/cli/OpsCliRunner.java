@@ -68,6 +68,12 @@ public class OpsCliRunner implements ApplicationRunner, ExitCodeGenerator {
     private final InputStream stdin;
 
     private volatile int exitCode = 0;
+    private com.athena.knowledge.service.KnowledgeReindexService knowledgeReindexService;
+
+    @Autowired
+    void setKnowledgeReindexService(com.athena.knowledge.service.KnowledgeReindexService service) {
+        this.knowledgeReindexService = service;
+    }
 
     @Autowired
     public OpsCliRunner(
@@ -134,6 +140,19 @@ public class OpsCliRunner implements ApplicationRunner, ExitCodeGenerator {
                 case "promote-admin" -> runPromoteAdmin(args);
                 case "sync-feishu-org" -> runSyncFeishuOrg();
                 case "file-maintenance" -> runFileMaintenance(args);
+                case "knowledge-reindex" -> {
+                    if (!hasFlag(args, "confirm-all-writers-stopped")) {
+                        throw new IllegalArgumentException("knowledge_reindex_requires_writers_stopped");
+                    }
+                    String afterId = singleOption(args, "after-chunk-id");
+                    int pageSize = parseIntOption(args, "page-size", 100);
+                    if (hasFlag(args, "keywords-only")) {
+                        knowledgeReindexService.refreshKeywords(afterId, pageSize, out);
+                    } else {
+                        knowledgeReindexService.rebuild(afterId, pageSize, out);
+                    }
+                    yield 0;
+                }
                 default -> {
                     err.println("error: unknown cli subcommand: " + subcommand);
                     yield 2;

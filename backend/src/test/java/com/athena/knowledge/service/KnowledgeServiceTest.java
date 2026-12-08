@@ -32,6 +32,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Set;
 import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
@@ -39,6 +40,10 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.http.HttpStatus;
 import com.athena.knowledge.client.RemoteEmbeddingClient;
+import com.athena.knowledge.client.QdrantClient;
+import com.athena.config.AthenaProperties;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import com.athena.knowledge.entity.KnowledgeBaseEntity;
 import com.athena.knowledge.mapper.KnowledgeBaseMapper;
 import com.athena.knowledge.mapper.KnowledgeChunkMapper;
@@ -57,6 +62,7 @@ class KnowledgeServiceTest {
     private ProjectKnowledgeBaseMapper projectKnowledgeMapper;
     private AccessPolicyService accessPolicyService;
     private ProjectService projectService;
+    private QdrantClient qdrant = mock(QdrantClient.class);
     private RemoteEmbeddingClient embeddingClient;
     private KnowledgeService service;
     private KnowledgeSearchService searchService;
@@ -76,13 +82,13 @@ class KnowledgeServiceTest {
         when(embeddingClient.isConfigured()).thenReturn(true);
 
         service =
-                new KnowledgeService(
+                org.mockito.Mockito.spy(new KnowledgeService(
                         baseMapper,
                         jobMapper,
                         projectKnowledgeMapper,
                         accessPolicyService,
                         projectService,
-                        Clock.fixed(Instant.parse("2026-01-01T00:00:00Z"), ZoneOffset.UTC));
+                        Clock.fixed(Instant.parse("2026-01-01T00:00:00Z"), ZoneOffset.UTC)));
         searchService =
                 new KnowledgeSearchService(
                         service,
@@ -91,7 +97,7 @@ class KnowledgeServiceTest {
                         new ChineseTokenizer(),
                         embeddingClient,
                         new TokenCounter(),
-                        0.35);
+                        new AthenaProperties(), null, qdrant);
     }
 
     @Test
@@ -145,16 +151,8 @@ class KnowledgeServiceTest {
         p2.setTitle("财务制度");
         p2.setKnowledgeBaseId("kb_1");
 
-        when(chunkMapper.searchKeyword(eq("usr_1"), eq(List.of("kb_1")), any(), anyInt()))
-                .thenReturn(List.of(p1));
         when(embeddingClient.embed(List.of("差旅住宿标准"))).thenReturn(List.of(new float[] {0.1f, 0.2f, 0.3f}));
-        when(chunkMapper.hasIncompatibleProfile(eq("usr_1"), eq(List.of("kb_1")), any()))
-                .thenReturn(null);
-        when(chunkMapper.searchSemantic(
-                        eq("usr_1"), eq(List.of("kb_1")), any(), anyInt(), any(), any()))
-                .thenReturn(List.of(p2));
-        when(chunkMapper.filterActiveChunkIds(eq("usr_1"), anyList()))
-                .thenReturn(List.of("chk_1", "chk_2"));
+        stubSearch(List.of(p1), List.of(p2), List.of("chk_1", "chk_2"));
 
         SearchResult result =
                 searchService.search("usr_1", List.of("kb_1"), "差旅住宿标准", 5, 2000, true);
@@ -261,17 +259,9 @@ class KnowledgeServiceTest {
                         Map.of("kind", "markdown", "start_line", 6, "end_line", 10, "heading", "第二章 住宿"),
                         "财务制度");
 
-        when(chunkMapper.searchKeyword(eq("usr_1"), eq(List.of("kb_1")), any(), anyInt()))
-                .thenReturn(List.of(p1));
         when(embeddingClient.embed(List.of("差旅住宿标准")))
                 .thenReturn(List.of(new float[] {0.1f, 0.2f, 0.3f}));
-        when(chunkMapper.hasIncompatibleProfile(eq("usr_1"), eq(List.of("kb_1")), any()))
-                .thenReturn(null);
-        when(chunkMapper.searchSemantic(
-                        eq("usr_1"), eq(List.of("kb_1")), any(), anyInt(), any(), any()))
-                .thenReturn(List.of(p1, p2));
-        when(chunkMapper.filterActiveChunkIds(eq("usr_1"), anyList()))
-                .thenReturn(List.of("chk_1", "chk_2"));
+        stubSearch(List.of(p1), List.of(p1, p2), List.of("chk_1", "chk_2"));
         when(rerankClient.rerank(eq("差旅住宿标准"), anyList(), eq(2)))
                 .thenReturn(List.of(new RerankItem(1, 0.92), new RerankItem(0, 0.55)));
 
@@ -282,9 +272,9 @@ class KnowledgeServiceTest {
         assertTrue(result.degradedReasons().isEmpty());
         assertEquals(2, result.hits().size());
         assertEquals("chk_2", result.hits().get(0).chunkId());
-        assertEquals(List.of("semantic"), result.hits().get(0).channels());
+        assertEquals(List.of("hybrid"), result.hits().get(0).channels());
         assertEquals("chk_1", result.hits().get(1).chunkId());
-        assertEquals(List.of("keyword", "semantic"), result.hits().get(1).channels());
+        assertEquals(List.of("hybrid"), result.hits().get(1).channels());
 
         @SuppressWarnings("unchecked")
         ArgumentCaptor<List<String>> docsCaptor = ArgumentCaptor.forClass(List.class);
@@ -306,17 +296,9 @@ class KnowledgeServiceTest {
         ChunkProjection p3 = chunkProjection("chk_3", "doc_1", "ver_1", 2, "段落三。", Map.of("kind", "text"), "制度");
         ChunkProjection p4 = chunkProjection("chk_4", "doc_1", "ver_1", 3, "段落四。", Map.of("kind", "text"), "制度");
 
-        when(chunkMapper.searchKeyword(eq("usr_1"), eq(List.of("kb_1")), any(), anyInt()))
-                .thenReturn(List.of(p1, p2, p3, p4));
         when(embeddingClient.embed(List.of("差旅")))
                 .thenReturn(List.of(new float[] {0.1f, 0.2f, 0.3f}));
-        when(chunkMapper.hasIncompatibleProfile(eq("usr_1"), eq(List.of("kb_1")), any()))
-                .thenReturn(null);
-        when(chunkMapper.searchSemantic(
-                        eq("usr_1"), eq(List.of("kb_1")), any(), anyInt(), any(), any()))
-                .thenReturn(List.of());
-        when(chunkMapper.filterActiveChunkIds(eq("usr_1"), anyList()))
-                .thenReturn(List.of("chk_1", "chk_2", "chk_3", "chk_4"));
+        stubSearch(List.of(p1, p2, p3, p4), List.of(), List.of("chk_1", "chk_2", "chk_3", "chk_4"));
         when(rerankClient.rerank(eq("差旅"), anyList(), eq(4)))
                 .thenReturn(
                         List.of(
@@ -343,17 +325,9 @@ class KnowledgeServiceTest {
         ChunkProjection p1 = chunkProjection("chk_1", "doc_1", "ver_1", 0, "弱相关片段一。", Map.of("kind", "text"), "文档");
         ChunkProjection p2 = chunkProjection("chk_2", "doc_2", "ver_2", 0, "弱相关片段二。", Map.of("kind", "text"), "文档");
 
-        when(chunkMapper.searchKeyword(eq("usr_1"), eq(List.of("kb_1")), any(), anyInt()))
-                .thenReturn(List.of(p1, p2));
         when(embeddingClient.embed(List.of("差旅")))
                 .thenReturn(List.of(new float[] {0.1f, 0.2f, 0.3f}));
-        when(chunkMapper.hasIncompatibleProfile(eq("usr_1"), eq(List.of("kb_1")), any()))
-                .thenReturn(null);
-        when(chunkMapper.searchSemantic(
-                        eq("usr_1"), eq(List.of("kb_1")), any(), anyInt(), any(), any()))
-                .thenReturn(List.of());
-        when(chunkMapper.filterActiveChunkIds(eq("usr_1"), anyList()))
-                .thenReturn(List.of("chk_1", "chk_2"));
+        stubSearch(List.of(p1, p2), List.of(), List.of("chk_1", "chk_2"));
         when(rerankClient.rerank(eq("差旅"), anyList(), eq(2)))
                 .thenReturn(List.of(new RerankItem(0, 0.19), new RerankItem(1, 0.05)));
 
@@ -372,17 +346,9 @@ class KnowledgeServiceTest {
 
         ChunkProjection p1 = chunkProjection("chk_1", "doc_1", "ver_1", 0, "单条弱相关内容。", Map.of("kind", "text"), "文档");
 
-        when(chunkMapper.searchKeyword(eq("usr_1"), eq(List.of("kb_1")), any(), anyInt()))
-                .thenReturn(List.of(p1));
         when(embeddingClient.embed(List.of("差旅")))
                 .thenReturn(List.of(new float[] {0.1f, 0.2f, 0.3f}));
-        when(chunkMapper.hasIncompatibleProfile(eq("usr_1"), eq(List.of("kb_1")), any()))
-                .thenReturn(null);
-        when(chunkMapper.searchSemantic(
-                        eq("usr_1"), eq(List.of("kb_1")), any(), anyInt(), any(), any()))
-                .thenReturn(List.of());
-        when(chunkMapper.filterActiveChunkIds(eq("usr_1"), anyList()))
-                .thenReturn(List.of("chk_1"));
+        stubSearch(List.of(p1), List.of(), List.of("chk_1"));
         when(rerankClient.rerank(eq("差旅"), anyList(), eq(1)))
                 .thenReturn(List.of(new RerankItem(0, 0.10)));
 
@@ -402,17 +368,9 @@ class KnowledgeServiceTest {
         ChunkProjection p1 = chunkProjection("chk_1", "doc_1", "ver_1", 0, "主命中片段。", Map.of("kind", "text"), "制度");
         ChunkProjection p2 = chunkProjection("chk_2", "doc_2", "ver_2", 0, "次命中片段。", Map.of("kind", "text"), "制度");
 
-        when(chunkMapper.searchKeyword(eq("usr_1"), eq(List.of("kb_1")), any(), anyInt()))
-                .thenReturn(List.of(p1));
         when(embeddingClient.embed(List.of("差旅")))
                 .thenReturn(List.of(new float[] {0.1f, 0.2f, 0.3f}));
-        when(chunkMapper.hasIncompatibleProfile(eq("usr_1"), eq(List.of("kb_1")), any()))
-                .thenReturn(null);
-        when(chunkMapper.searchSemantic(
-                        eq("usr_1"), eq(List.of("kb_1")), any(), anyInt(), any(), any()))
-                .thenReturn(List.of(p1, p2));
-        when(chunkMapper.filterActiveChunkIds(eq("usr_1"), anyList()))
-                .thenReturn(List.of("chk_1", "chk_2"));
+        stubSearch(List.of(p1), List.of(p1, p2), List.of("chk_1", "chk_2"));
         when(rerankClient.rerank(eq("差旅"), anyList(), eq(2)))
                 .thenThrow(new RerankException("rerank_upstream_error", true));
 
@@ -425,8 +383,8 @@ class KnowledgeServiceTest {
         assertEquals(2, result.hits().size());
         assertEquals("chk_1", result.hits().get(0).chunkId());
         assertEquals("chk_2", result.hits().get(1).chunkId());
-        assertEquals(2.0 / 61, result.hits().get(0).rank(), 1e-9);
-        assertEquals(1.0 / 62, result.hits().get(1).rank(), 1e-9);
+        assertEquals(0.5, result.hits().get(0).rank(), 1e-9);
+        assertEquals(0.25, result.hits().get(1).rank(), 1e-9);
     }
 
     @Test
@@ -437,17 +395,9 @@ class KnowledgeServiceTest {
         ChunkProjection active = chunkProjection("chk_active", "doc_1", "ver_1", 0, "有效内容。", Map.of("kind", "text"), "制度");
         ChunkProjection inactive = chunkProjection("chk_inactive", "doc_2", "ver_1", 0, "已过期内容。", Map.of("kind", "text"), "制度");
 
-        when(chunkMapper.searchKeyword(eq("usr_1"), eq(List.of("kb_1")), any(), anyInt()))
-                .thenReturn(List.of(active, inactive));
         when(embeddingClient.embed(List.of("差旅")))
                 .thenReturn(List.of(new float[] {0.1f, 0.2f, 0.3f}));
-        when(chunkMapper.hasIncompatibleProfile(eq("usr_1"), eq(List.of("kb_1")), any()))
-                .thenReturn(null);
-        when(chunkMapper.searchSemantic(
-                        eq("usr_1"), eq(List.of("kb_1")), any(), anyInt(), any(), any()))
-                .thenReturn(List.of());
-        when(chunkMapper.filterActiveChunkIds(eq("usr_1"), anyList()))
-                .thenReturn(List.of("chk_active"));
+        stubSearch(List.of(active, inactive), List.of(), List.of("chk_active"));
         when(rerankClient.rerank(eq("差旅"), anyList(), eq(1)))
                 .thenReturn(List.of(new RerankItem(0, 0.88)));
 
@@ -458,7 +408,7 @@ class KnowledgeServiceTest {
         ArgumentCaptor<List<String>> docsCaptor = ArgumentCaptor.forClass(List.class);
         verify(rerankClient).rerank(eq("差旅"), docsCaptor.capture(), eq(1));
         assertEquals(List.of("制度\n有效内容。"), docsCaptor.getValue());
-        verify(chunkMapper).filterActiveChunkIds(eq("usr_1"), anyList());
+        verify(chunkMapper).activeChunks(eq("usr_1"), eq(List.of("kb_1")), anyList());
         assertEquals(1, result.hits().size());
         assertEquals("chk_active", result.hits().get(0).chunkId());
     }
@@ -479,8 +429,8 @@ class KnowledgeServiceTest {
                 new ChineseTokenizer(),
                 embeddingClient,
                 new TokenCounter(),
-                0.35,
-                rerankClient);
+                new AthenaProperties(),
+                rerankClient, qdrant);
     }
 
     private static ChunkProjection chunkProjection(
@@ -501,5 +451,21 @@ class KnowledgeServiceTest {
         p.setTitle(title);
         p.setKnowledgeBaseId("kb_1");
         return p;
+    }
+
+    private void stubSearch(List<ChunkProjection> keyword, List<ChunkProjection> semantic, List<String> active) {
+        Map<String, ChunkProjection> union = new LinkedHashMap<>();
+        keyword.forEach(c -> union.put(c.getId(), c));
+        semantic.forEach(c -> union.put(c.getId(), c));
+        var versions = union.values().stream().map(c -> new KnowledgeChunkMapper.VisibleVersion(c.getVersionId(), embeddingClient.profileId())).distinct().toList();
+        when(chunkMapper.visibleVersions("usr_1", List.of("kb_1"))).thenReturn(versions);
+        List<QdrantClient.RankedPoint> points = new ArrayList<>();
+        union.values().forEach(c -> points.add(new QdrantClient.RankedPoint(c.getId(), 0.5 / (points.size()+1))));
+        when(qdrant.query(org.mockito.ArgumentMatchers.anyList(), org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.anyDouble(), org.mockito.ArgumentMatchers.anyInt())).thenReturn(points);
+        when(chunkMapper.activeChunks(eq("usr_1"), eq(List.of("kb_1")), org.mockito.ArgumentMatchers.anyList()))
+                .thenReturn(union.values().stream().filter(c -> active.contains(c.getId())).toList());
+        org.mockito.Mockito.doReturn(Set.of("kb_1")).when(service).filterReadableBaseIds("usr_1", List.of("kb_1"));
     }
 }

@@ -6,7 +6,7 @@ Athena 是一个企业级 Agent 对话、工作流、工具治理与知识库平
 
 - **后端 (`backend/`)**:
   - **语言与框架**: Java 21 (Virtual Threads), Spring Boot 3.4.3, MyBatis-Plus 3.5.9
-  - **数据库与迁移**: PostgreSQL 16+ (`pgvector` 0.8+), Flyway (`db/migration`)
+  - **数据库与迁移**: PostgreSQL 16+（初始迁移仍需 pgvector）、Qdrant 1.20.3、Flyway (`db/migration`)
   - **缓存与流传输**: Redis 7+ (认证限流、一次性 OAuth state、Run SSE 事件流)
   - **对象存储**: MinIO / S3 单私有桶按前缀隔离 (`session-files/`, `knowledge/`, `skills/`, `skill-logs/` 等)
   - **核心模块**: `auth`, `org`, `access`, `project`, `session`, `run`, `llm`, `mcp`, `tool`, `skill`, `subagent`, `systemprompt`, `file`, `knowledge`, `cli`
@@ -88,3 +88,7 @@ docker compose run --rm backend cli sync-feishu-org
 docker compose run --rm backend cli file-maintenance
 docker compose run --rm backend cli file-maintenance --execute --confirm-all-writers-stopped
 ```
+
+## 知识库混合检索
+
+Qdrant 负责 BM25、向量检索和 RRF；Java 保留 Jieba 分词、Embedding、Rerank 与上下文组装。现有数据库需要在维护窗口回填索引后切换，详见 [Qdrant 切换与验证](docs/qdrant-knowledge-cutover.md)。

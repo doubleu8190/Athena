@@ -22,6 +22,7 @@ public class AthenaProperties {
     private SandboxProperties sandbox = new SandboxProperties();
     private StorageProperties storage = new StorageProperties();
     private EmbeddingProperties embedding = new EmbeddingProperties();
+    private QdrantProperties qdrant = new QdrantProperties();
     private RerankProperties rerank = new RerankProperties();
     private OcrProperties ocr = new OcrProperties();
     private WorkersProperties workers = new WorkersProperties();
@@ -119,6 +120,53 @@ public class AthenaProperties {
 
     public void setEmbedding(EmbeddingProperties embedding) {
         this.embedding = embedding;
+    }
+
+    public QdrantProperties getQdrant() {
+        return qdrant;
+    }
+
+    public void setQdrant(QdrantProperties qdrant) {
+        this.qdrant = qdrant;
+    }
+
+    public static class QdrantProperties {
+        private String url = "http://127.0.0.1:6333";
+        private String apiKey = "";
+        private String collection = "athena_knowledge_development";
+        private int timeoutSeconds = 30;
+
+        public String getUrl() {
+            return url;
+        }
+
+        public void setUrl(String value) {
+            url = value;
+        }
+
+        public String getApiKey() {
+            return apiKey;
+        }
+
+        public void setApiKey(String value) {
+            apiKey = value;
+        }
+
+        public String getCollection() {
+            return collection;
+        }
+
+        public void setCollection(String value) {
+            collection = value;
+        }
+
+        public int getTimeoutSeconds() {
+            return timeoutSeconds;
+        }
+
+        public void setTimeoutSeconds(int value) {
+            timeoutSeconds = value;
+        }
     }
 
     public RerankProperties getRerank() {

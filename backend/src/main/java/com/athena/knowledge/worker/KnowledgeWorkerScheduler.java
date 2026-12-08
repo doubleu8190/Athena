@@ -30,6 +30,10 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
 import com.athena.knowledge.client.RemoteEmbeddingClient;
+import com.athena.knowledge.client.QdrantClient;
+import com.athena.knowledge.mapper.KnowledgeIndexStageMapper;
+import com.athena.knowledge.service.KnowledgeIndexService;
+import com.athena.knowledge.service.KnowledgeService;
 import com.athena.knowledge.entity.KnowledgeBaseEntity;
 import com.athena.knowledge.entity.KnowledgeDocumentEntity;
 import com.athena.knowledge.entity.KnowledgeDocumentVersionEntity;
@@ -42,7 +46,6 @@ import com.athena.knowledge.mapper.KnowledgeDocumentVersionMapper;
 import com.athena.knowledge.mapper.KnowledgeJobMapper;
 import com.athena.knowledge.mapper.KnowledgeSourceMapper;
 import com.athena.knowledge.model.KnowledgeModels;
-import com.athena.knowledge.pipeline.ChineseTokenizer;
 import com.athena.knowledge.pipeline.DocumentParserService;
 import com.athena.knowledge.pipeline.TextChunker;
 
@@ -63,6 +66,10 @@ public class KnowledgeWorkerScheduler {
     private static final int HEARTBEAT_SECONDS = 20;
     private static final int MAX_ATTEMPTS = 3;
 
+    private final QdrantClient qdrant;
+    private final KnowledgeIndexStageMapper stages;
+    private final KnowledgeIndexService indexService;
+    private final KnowledgeService knowledgeService;
     private final KnowledgeJobMapper jobMapper;
     private final KnowledgeBaseMapper baseMapper;
     private final KnowledgeDocumentMapper documentMapper;
@@ -72,7 +79,6 @@ public class KnowledgeWorkerScheduler {
     private final ObjectStorageService objectStorageService;
     private final DocumentParserService documentParserService;
     private final TextChunker textChunker;
-    private final ChineseTokenizer tokenizer;
     private final RemoteEmbeddingClient embeddingClient;
     private final TransactionTemplate transactionTemplate;
     private final KnowledgeWorkerProperties props;
@@ -90,10 +96,14 @@ public class KnowledgeWorkerScheduler {
             ObjectStorageService objectStorageService,
             DocumentParserService documentParserService,
             TextChunker textChunker,
-            ChineseTokenizer tokenizer,
             RemoteEmbeddingClient embeddingClient,
             TransactionTemplate transactionTemplate,
-            AthenaProperties properties) {
+            AthenaProperties properties, QdrantClient qdrant, KnowledgeIndexStageMapper stages,
+            KnowledgeIndexService indexService, KnowledgeService knowledgeService) {
+        this.qdrant = qdrant;
+        this.stages = stages;
+        this.indexService = indexService;
+        this.knowledgeService = knowledgeService;
         this.jobMapper = jobMapper;
         this.baseMapper = baseMapper;
         this.documentMapper = documentMapper;
@@ -103,7 +113,6 @@ public class KnowledgeWorkerScheduler {
         this.objectStorageService = objectStorageService;
         this.documentParserService = documentParserService;
         this.textChunker = textChunker;
-        this.tokenizer = tokenizer;
         this.embeddingClient = embeddingClient;
         this.transactionTemplate = transactionTemplate;
         this.props =
@@ -207,10 +216,10 @@ public class KnowledgeWorkerScheduler {
                     Instant now = Instant.now();
                     int nextToken = (job.getFencingToken() != null ? job.getFencingToken() : 0) + 1;
 
-                    if ("cleanup".equals(job.getKind())) {
+                    if ("cleanup".equals(job.getKind()) || "index_cleanup".equals(job.getKind())) {
                         String targetId = job.getTargetId();
                         List<String> keys =
-                                targetId != null && targetId.startsWith("doc:")
+                                "index_cleanup".equals(job.getKind()) ? List.<String>of() : targetId != null && targetId.startsWith("doc:")
                                         ? sourceMapper.findExclusiveStorageKeysByDocument(
                                                 targetId.substring("doc:".length()))
                                         : sourceMapper.findExclusiveStorageKeysByBase(targetId);
@@ -218,7 +227,7 @@ public class KnowledgeWorkerScheduler {
                         return new ClaimedJob(
                                 job.getId(),
                                 job.getOwnerId(),
-                                "cleanup",
+                                job.getKind(),
                                 targetId,
                                 nextToken,
                                 null,
@@ -239,7 +248,8 @@ public class KnowledgeWorkerScheduler {
                     KnowledgeDocumentEntity doc = documentMapper.selectById(version.getDocumentId());
                     if (doc == null
                             || doc.getDeletedTime() != null
-                            || !version.getId().equals(doc.getPendingVersionId())) {
+                            || !("reindex".equals(job.getKind()) ? version.getId().equals(doc.getActiveVersionId())
+                                    : version.getId().equals(doc.getPendingVersionId()))) {
                         markJobDead(job, "version_not_pending", now);
                         return null;
                     }
@@ -249,13 +259,15 @@ public class KnowledgeWorkerScheduler {
                                     : null;
 
                     activateJobLease(job, nextToken, now);
-                    version.setState(DocumentState.PROCESSING.value());
-                    versionMapper.updateById(version);
+                    if (!"reindex".equals(job.getKind())) {
+                        version.setState(DocumentState.PROCESSING.value());
+                        versionMapper.updateById(version);
+                    }
 
                     return new ClaimedJob(
                             job.getId(),
                             job.getOwnerId(),
-                            "ingest",
+                            job.getKind(),
                             version.getId(),
                             nextToken,
                             version.getId(),
@@ -311,25 +323,35 @@ public class KnowledgeWorkerScheduler {
 
     private void processJob(ClaimedJob job, AtomicBoolean lostLease) {
         try {
-            if ("cleanup".equals(job.kind())) {
-                for (String key : job.cleanupKeys()) {
-                    try {
-                        objectStorageService.delete(key);
-                    } catch (Exception ignored) {
-                        // 对象已不存在或存储临时异常时跳过，避免阻塞队列完成
-                    }
-                }
-                if (lostLease.get()) {
-                    return;
-                }
-                finishCleanupJob(job);
+            if ("cleanup".equals(job.kind()) || "index_cleanup".equals(job.kind())) {
+                String target = job.targetId();
+                if (target.startsWith("ver:")) qdrant.delete("version_id", target.substring(4));
+                else if (target.startsWith("doc:")) qdrant.delete("document_id", target.substring(4));
+                else qdrant.delete("base_id", target);
+                for (String key : job.cleanupKeys()) objectStorageService.delete(key);
+                if (!lostLease.get()) finishCleanupJob(job);
                 return;
             }
-
+            if ("reindex".equals(job.kind())) {
+                KnowledgeDocumentEntity doc = documentMapper.selectById(job.documentId());
+                if (doc != null && doc.getDeletedTime() == null) {
+                    indexService.indexVersion(
+                            job.versionId(), doc.getKnowledgeBaseId(), job.title(), job.profileId());
+                }
+                if (!lostLease.get()) {
+                    finishReindexJob(job);
+                }
+                return;
+            }
             if (!embeddingClient.profileId().equals(job.profileId())) {
                 throw new DomainException(
                         org.springframework.http.HttpStatus.UNPROCESSABLE_ENTITY,
                         "knowledge_embedding_profile_mismatch");
+            }
+
+            if (!chunkMapper.versionChunks(job.versionId()).isEmpty()) {
+                indexAndPublish(job, lostLease);
+                return;
             }
 
             // 1. 解析原文或原件字节
@@ -373,20 +395,13 @@ public class KnowledgeWorkerScheduler {
                 return;
             }
 
-            // 4. 分词生成全文检索文本
-            List<String> searchDocs = new ArrayList<>(chunks.size());
-            for (String idxText : indexTexts) {
-                searchDocs.add(tokenizer.buildSearchDocumentText(idxText));
-            }
-            if (lostLease.get()) {
-                return;
-            }
-
-            // 5. 短事务发布活动版本与分片
-            publishChunks(job, chunks, searchDocs, vectors, parsed.warnings());
+            // 4. Persist slices and vectors before writing Qdrant and publishing the version.
+            stageChunks(job, chunks, vectors, parsed.warnings());
+            indexAndPublish(job, lostLease);
         } catch (Exception e) {
             String code = extractErrorCode(e);
             boolean retryable = isRetryable(e, job.kind());
+            log.warn("knowledge_index_job_failed job_id={} kind={} code={} retryable={}", job.jobId(), job.kind(), code, retryable);
             failJob(job, code, retryable);
         }
     }
@@ -395,9 +410,7 @@ public class KnowledgeWorkerScheduler {
         transactionTemplate.executeWithoutResult(
                 status -> {
                     KnowledgeJobEntity locked = jobMapper.lockById(job.jobId());
-                    if (locked == null
-                            || !"processing".equals(locked.getState())
-                            || !Integer.valueOf(job.fencingToken()).equals(locked.getFencingToken())) {
+                    if (!validLease(locked, job, Instant.now())) {
                         return;
                     }
                     Instant now = Instant.now();
@@ -408,10 +421,9 @@ public class KnowledgeWorkerScheduler {
                 });
     }
 
-    private void publishChunks(
+    private void stageChunks(
             ClaimedJob job,
             List<ChunkPiece> chunks,
-            List<String> searchDocs,
             List<float[]> vectors,
             List<String> warnings) {
         transactionTemplate.executeWithoutResult(
@@ -434,11 +446,12 @@ public class KnowledgeWorkerScheduler {
                             || version == null
                             || !"processing".equals(task.getState())
                             || !Integer.valueOf(job.fencingToken()).equals(task.getFencingToken())
+                            || task.getLeaseUntil() == null || !task.getLeaseUntil().isAfter(now)
                             || !job.versionId().equals(doc.getPendingVersionId())) {
                         return;
                     }
 
-                    chunkMapper.deleteByVersionId(job.versionId());
+                    if (!chunkMapper.versionChunks(job.versionId()).isEmpty()) return;
                     for (int i = 0; i < chunks.size(); i++) {
                         ChunkPiece piece = chunks.get(i);
                         String locatorJson;
@@ -447,46 +460,154 @@ public class KnowledgeWorkerScheduler {
                         } catch (Exception ex) {
                             locatorJson = "{}";
                         }
-                        String vecLiteral = RemoteEmbeddingClient.toPgVectorLiteral(vectors.get(i));
+                        String chunkId = Ids.newId("kchk");
                         chunkMapper.insertChunk(
-                                Ids.newId("kchk"),
+                                chunkId,
                                 job.documentId(),
                                 job.versionId(),
                                 i,
                                 piece.content(),
                                 locatorJson,
-                                piece.tokenCount(),
-                                searchDocs.get(i),
-                                vecLiteral);
+                                piece.tokenCount());
+                        stages.save(chunkId, KnowledgeIndexService.json(vectors.get(i)), job.title());
                     }
 
-                    version.setState(DocumentState.READY.value());
-                    version.setErrorCode(null);
                     version.setWarnings(warnings != null ? warnings : List.of());
                     version.setChunkCount(chunks.size());
+                    versionMapper.updateById(version);
+                });
+    }
+
+    private void indexAndPublish(ClaimedJob job, AtomicBoolean lostLease) {
+        if (lostLease.get()) {
+            return;
+        }
+        KnowledgeDocumentEntity probe = documentMapper.selectById(job.documentId());
+        if (probe == null || probe.getDeletedTime() != null) {
+            transactionTemplate.executeWithoutResult(
+                    status -> {
+                        KnowledgeJobEntity task = jobMapper.lockById(job.jobId());
+                        Instant now = Instant.now();
+                        if (!validLease(task, job, now)) {
+                            return;
+                        }
+                        stages.deleteVersion(job.versionId());
+                        markJobDead(task, "version_not_pending", now);
+                    });
+            return;
+        }
+        indexService.indexVersion(job.versionId(), probe.getKnowledgeBaseId(), job.title(), job.profileId());
+        if (lostLease.get()) {
+            return;
+        }
+        transactionTemplate.executeWithoutResult(
+                status -> {
+                    KnowledgeBaseEntity base = baseMapper.lockActiveById(probe.getKnowledgeBaseId());
+                    KnowledgeDocumentEntity doc = documentMapper.lockActiveById(job.documentId());
+                    KnowledgeJobEntity task = jobMapper.lockById(job.jobId());
+                    KnowledgeDocumentVersionEntity version =
+                            versionMapper.lockByIdAndDocumentId(job.versionId(), job.documentId());
+                    Instant now = Instant.now();
+                    if (!validLease(task, job, now)) {
+                        return;
+                    }
+                    if (base == null
+                            || doc == null
+                            || version == null
+                            || !job.versionId().equals(doc.getPendingVersionId())) {
+                        knowledgeService.enqueueIndexJob(
+                                job.ownerId(), "index_cleanup", "ver:" + job.versionId(), now);
+                        stages.deleteVersion(job.versionId());
+                        completeTask(task, now);
+                        return;
+                    }
+                    if (!job.title().equals(doc.getTitle())) {
+                        requeueForTitleChange(task, now);
+                        return;
+                    }
+                    String oldVersion = doc.getActiveVersionId();
+                    version.setState(DocumentState.READY.value());
+                    version.setErrorCode(null);
                     version.setCompletedAt(now);
                     versionMapper.updateById(version);
-
                     doc.setActiveVersionId(job.versionId());
                     doc.setPendingVersionId(null);
                     doc.setUpdatedAt(now);
                     documentMapper.updateById(doc);
-
-                    task.setState("done");
-                    task.setLeaseUntil(null);
-                    task.setErrorCode(null);
-                    task.setUpdatedAt(now);
-                    jobMapper.updateById(task);
+                    if (oldVersion != null && !oldVersion.equals(job.versionId())) {
+                        knowledgeService.enqueueIndexJob(
+                                job.ownerId(), "index_cleanup", "ver:" + oldVersion, now);
+                    }
+                    stages.deleteVersion(job.versionId());
+                    completeTask(task, now);
                 });
+    }
+
+    private void finishReindexJob(ClaimedJob job) {
+        transactionTemplate.executeWithoutResult(
+                status -> {
+                    // Same lock order as publication and deletion.
+                    KnowledgeDocumentEntity probe = documentMapper.selectById(job.documentId());
+                    KnowledgeBaseEntity base =
+                            probe != null ? baseMapper.lockActiveById(probe.getKnowledgeBaseId()) : null;
+                    KnowledgeDocumentEntity doc =
+                            probe != null ? documentMapper.lockActiveById(job.documentId()) : null;
+                    KnowledgeJobEntity task = jobMapper.lockById(job.jobId());
+                    Instant now = Instant.now();
+                    if (!validLease(task, job, now)) {
+                        return;
+                    }
+                    if (base != null && doc != null && job.versionId().equals(doc.getActiveVersionId())) {
+                        if (!job.title().equals(doc.getTitle())) {
+                            requeueForTitleChange(task, now);
+                            return;
+                        }
+                    } else {
+                        // A replacement/deletion can finish while the remote refresh is still in flight.
+                        knowledgeService.enqueueIndexJob(
+                                job.ownerId(), "index_cleanup", "ver:" + job.versionId(), now);
+                    }
+                    completeTask(task, now);
+                });
+    }
+
+    private void requeueForTitleChange(KnowledgeJobEntity task, Instant now) {
+        task.setState("queued");
+        task.setAttempt(0);
+        task.setLeaseUntil(null);
+        task.setNextAttemptAt(now);
+        task.setErrorCode("knowledge_index_title_changed");
+        task.setUpdatedAt(now);
+        jobMapper.updateById(task);
+    }
+
+    private static boolean validLease(KnowledgeJobEntity task, ClaimedJob job, Instant now) {
+        return task != null && "processing".equals(task.getState())
+                && Integer.valueOf(job.fencingToken()).equals(task.getFencingToken())
+                && task.getLeaseUntil() != null && task.getLeaseUntil().isAfter(now);
+    }
+
+    private void completeTask(KnowledgeJobEntity task, Instant now) {
+        task.setState("done");
+        task.setLeaseUntil(null);
+        task.setErrorCode(null);
+        task.setUpdatedAt(now);
+        jobMapper.updateById(task);
     }
 
     private void failJob(ClaimedJob job, String errorCode, boolean retryable) {
         transactionTemplate.executeWithoutResult(
                 status -> {
+                    KnowledgeDocumentEntity failedDoc = null;
+                    if ("ingest".equals(job.kind())) {
+                        KnowledgeDocumentEntity probe = documentMapper.selectById(job.documentId());
+                        if (probe != null) {
+                            baseMapper.lockActiveById(probe.getKnowledgeBaseId());
+                            failedDoc = documentMapper.lockById(job.documentId());
+                        }
+                    }
                     KnowledgeJobEntity task = jobMapper.lockById(job.jobId());
-                    if (task == null
-                            || !"processing".equals(task.getState())
-                            || !Integer.valueOf(job.fencingToken()).equals(task.getFencingToken())) {
+                    if (!validLease(task, job, Instant.now())) {
                         return;
                     }
                     Instant now = Instant.now();
@@ -518,7 +639,7 @@ public class KnowledgeWorkerScheduler {
                             version.setCompletedAt(now);
                             versionMapper.updateById(version);
                         }
-                        KnowledgeDocumentEntity doc = documentMapper.lockById(job.documentId());
+                        KnowledgeDocumentEntity doc = failedDoc;
                         if (doc != null && job.versionId().equals(doc.getPendingVersionId())) {
                             doc.setPendingVersionId(null);
                             doc.setUpdatedAt(now);
@@ -549,6 +670,8 @@ public class KnowledgeWorkerScheduler {
         if (e instanceof DomainException de) {
             return de.getCode();
         }
+        if (e instanceof QdrantClient.QdrantException) return e.getMessage();
+        if (e instanceof org.springframework.dao.DataAccessException) return "knowledge_index_publish_failed";
         if (e instanceof EmbeddingException ee) {
             return ee.getCode();
         }
@@ -556,7 +679,7 @@ public class KnowledgeWorkerScheduler {
     }
 
     private static boolean isRetryable(Exception e, String kind) {
-        if ("cleanup".equals(kind)) {
+        if (e instanceof QdrantClient.QdrantException || "reindex".equals(kind) || "index_cleanup".equals(kind) || "cleanup".equals(kind)) {
             return true;
         }
         if (e instanceof EmbeddingException ee) {
@@ -565,6 +688,6 @@ public class KnowledgeWorkerScheduler {
         if (e instanceof DomainException de) {
             return de.getStatus().is5xxServerError();
         }
-        return false;
+        return e instanceof org.springframework.dao.TransientDataAccessException;
     }
 }

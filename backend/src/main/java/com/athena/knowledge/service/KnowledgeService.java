@@ -396,10 +396,14 @@ public class KnowledgeService {
     }
 
     void enqueueCleanupJob(String ownerId, String targetId, Instant now) {
+        enqueueIndexJob(ownerId, "cleanup", targetId, now);
+    }
+
+    public void enqueueIndexJob(String ownerId, String kind, String targetId, Instant now) {
         KnowledgeJobEntity job = new KnowledgeJobEntity();
         job.setId(Ids.newId("kjob"));
         job.setOwnerId(ownerId);
-        job.setKind("cleanup");
+        job.setKind(kind);
         job.setTargetId(targetId);
         job.setState("queued");
         job.setAttempt(0);
@@ -407,7 +411,11 @@ public class KnowledgeService {
         job.setNextAttemptAt(now);
         job.setCreatedAt(now);
         job.setUpdatedAt(now);
-        jobMapper.insert(job);
+        if ("reindex".equals(kind)) {
+            jobMapper.enqueueReindex(job);
+        } else {
+            jobMapper.insert(job);
+        }
     }
 
     private static ResourceAccessTarget toAccessTarget(KnowledgeBaseEntity entity) {

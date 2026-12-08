@@ -12,11 +12,10 @@ import org.springframework.context.annotation.Configuration;
 import com.athena.config.typehandler.JsonNodeTypeHandler;
 import com.athena.config.typehandler.JsonbListTypeHandler;
 import com.athena.config.typehandler.JsonbMapTypeHandler;
-import com.athena.config.typehandler.PgVectorTypeHandler;
 import com.athena.config.typehandler.StringListJsonbTypeHandler;
 
 /**
- * MyBatis-Plus 配置：注册 PostgreSQL 分页拦截器及 JSONB / pgvector TypeHandler。
+ * MyBatis-Plus 配置：注册 PostgreSQL 分页拦截器及 JSONB TypeHandler。
  */
 @Configuration
 @MapperScan(basePackages = "com.athena", annotationClass = Mapper.class)
@@ -37,7 +36,6 @@ public class MyBatisPlusConfig {
             registry.register(JsonbListTypeHandler.class);
             registry.register(JsonNodeTypeHandler.class);
             registry.register(StringListJsonbTypeHandler.class);
-            registry.register(PgVectorTypeHandler.class);
         };
     }
 }

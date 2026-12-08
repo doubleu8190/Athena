@@ -13,6 +13,7 @@ import static org.mockito.Mockito.when;
 
 import com.athena.common.TestTransactionTemplates;
 import com.athena.config.AthenaProperties;
+import com.athena.knowledge.client.QdrantClient;
 import com.athena.knowledge.client.RemoteEmbeddingClient;
 import com.athena.knowledge.client.RemoteEmbeddingClient.EmbeddingException;
 import com.athena.knowledge.entity.KnowledgeBaseEntity;
@@ -22,6 +23,8 @@ import com.athena.knowledge.entity.KnowledgeJobEntity;
 import com.athena.knowledge.entity.KnowledgeSourceEntity;
 import com.athena.knowledge.mapper.KnowledgeBaseMapper;
 import com.athena.knowledge.mapper.KnowledgeChunkMapper;
+import com.athena.knowledge.mapper.KnowledgeIndexStageMapper;
+import com.athena.knowledge.mapper.KnowledgeChunkMapper.ChunkProjection;
 import com.athena.knowledge.mapper.KnowledgeDocumentMapper;
 import com.athena.knowledge.mapper.KnowledgeDocumentVersionMapper;
 import com.athena.knowledge.mapper.KnowledgeJobMapper;
@@ -30,9 +33,10 @@ import com.athena.knowledge.model.KnowledgeModels.ChunkLocator;
 import com.athena.knowledge.model.KnowledgeModels.DocumentState;
 import com.athena.knowledge.model.KnowledgeModels.ParsedDocument;
 import com.athena.knowledge.model.KnowledgeModels.TextBlock;
-import com.athena.knowledge.pipeline.ChineseTokenizer;
 import com.athena.knowledge.pipeline.DocumentParserService;
 import com.athena.knowledge.pipeline.TextChunker;
+import com.athena.knowledge.service.KnowledgeIndexService;
+import com.athena.knowledge.service.KnowledgeService;
 import com.athena.llm.client.TokenCounter;
 import com.athena.storage.ObjectStorageService;
 import java.nio.charset.StandardCharsets;
@@ -54,9 +58,11 @@ class KnowledgeWorkerSchedulerTest {
     private ObjectStorageService objectStorageService;
     private DocumentParserService documentParserService;
     private TextChunker textChunker;
-    private ChineseTokenizer tokenizer;
     private RemoteEmbeddingClient embeddingClient;
     private AthenaProperties properties;
+    private KnowledgeIndexStageMapper stageMapper;
+    private KnowledgeIndexService indexService;
+    private KnowledgeService knowledgeService;
     private KnowledgeWorkerScheduler scheduler;
 
     @BeforeEach
@@ -70,15 +76,24 @@ class KnowledgeWorkerSchedulerTest {
         objectStorageService = mock(ObjectStorageService.class);
         documentParserService = mock(DocumentParserService.class);
         textChunker = new TextChunker(new TokenCounter());
-        tokenizer = mock(ChineseTokenizer.class);
         embeddingClient = mock(RemoteEmbeddingClient.class);
+        var staged = new java.util.ArrayList<com.athena.knowledge.mapper.KnowledgeChunkMapper.ChunkProjection>();
+        when(chunkMapper.versionChunks(anyString())).thenAnswer(inv -> List.copyOf(staged));
+        org.mockito.Mockito.doAnswer(inv -> {
+            var row = new com.athena.knowledge.mapper.KnowledgeChunkMapper.ChunkProjection();
+            row.setId(inv.getArgument(0));
+            staged.add(row);
+            return null;
+        }).when(chunkMapper).insertChunk(anyString(), anyString(), anyString(), anyInt(), anyString(), anyString(), anyInt());
         properties = new AthenaProperties();
         properties.getWorkers().getKnowledge().setWorkerConcurrency(2);
         properties.getWorkers().getKnowledge().setOwnerConcurrency(2);
 
         when(embeddingClient.profileId()).thenReturn("prof_1");
-        when(tokenizer.buildSearchDocumentText(anyString())).thenReturn("tokenized text");
 
+        stageMapper = mock(com.athena.knowledge.mapper.KnowledgeIndexStageMapper.class);
+        indexService = mock(com.athena.knowledge.service.KnowledgeIndexService.class);
+        knowledgeService = mock(com.athena.knowledge.service.KnowledgeService.class);
         scheduler = new KnowledgeWorkerScheduler(
                 jobMapper,
                 baseMapper,
@@ -89,10 +104,13 @@ class KnowledgeWorkerSchedulerTest {
                 objectStorageService,
                 documentParserService,
                 textChunker,
-                tokenizer,
                 embeddingClient,
                 TestTransactionTemplates.passthrough(),
-                properties);
+                properties,
+                mock(com.athena.knowledge.client.QdrantClient.class),
+                stageMapper,
+                indexService,
+                knowledgeService);
     }
 
     @AfterEach
@@ -196,7 +214,7 @@ class KnowledgeWorkerSchedulerTest {
         assertThat(ver.getChunkCount()).isEqualTo(1);
         assertThat(doc.getActiveVersionId()).isEqualTo("kver_1");
         assertThat(doc.getPendingVersionId()).isNull();
-        verify(chunkMapper).insertChunk(any(), eq("kdoc_1"), eq("kver_1"), eq(0), any(), any(), anyInt(), any(), any());
+        verify(chunkMapper).insertChunk(any(), eq("kdoc_1"), eq("kver_1"), eq(0), any(), any(), anyInt());
     }
 
     @Test
@@ -214,7 +232,6 @@ class KnowledgeWorkerSchedulerTest {
         when(jobMapper.claimNextJobForOwner("u1")).thenReturn(job, (KnowledgeJobEntity) null);
         when(sourceMapper.findExclusiveStorageKeysByDocument("kdoc_9")).thenReturn(List.of("k/1", "k/2"));
         when(jobMapper.lockById("kjob_clean")).thenReturn(job);
-        doThrow(new RuntimeException("already gone")).when(objectStorageService).delete("k/2");
 
         CountDownLatch done = new CountDownLatch(1);
         doAnswer(inv -> {
@@ -324,5 +341,138 @@ class KnowledgeWorkerSchedulerTest {
         assertThat(verFail.getState()).isEqualTo(DocumentState.FAILED.value());
         assertThat(verFail.getErrorCode()).isEqualTo("knowledge_embedding_profile_mismatch");
         assertThat(doc.getPendingVersionId()).isNull();
+    }
+
+    @Test
+    void pollAndDispatch_retriesCleanupOnStorageFailure() throws Exception {
+        KnowledgeJobEntity job = new KnowledgeJobEntity();
+        job.setId("kjob_clean_err");
+        job.setOwnerId("u1");
+        job.setKind("cleanup");
+        job.setTargetId("doc:kdoc_9");
+        job.setAttempt(0);
+        job.setFencingToken(0);
+
+        when(jobMapper.findClaimableOwnerIds()).thenReturn(List.of("u1"), List.of());
+        when(jobMapper.countActiveProcessingByOwner("u1")).thenReturn(0L);
+        when(jobMapper.claimNextJobForOwner("u1")).thenReturn(job, (KnowledgeJobEntity) null);
+        when(sourceMapper.findExclusiveStorageKeysByDocument("kdoc_9")).thenReturn(List.of("k/1"));
+        org.mockito.Mockito.doThrow(new RuntimeException("minio_unavailable"))
+                .when(objectStorageService).delete("k/1");
+        when(jobMapper.lockById("kjob_clean_err")).thenReturn(job);
+
+        CountDownLatch retried = new CountDownLatch(1);
+        doAnswer(inv -> {
+            KnowledgeJobEntity updated = inv.getArgument(0);
+            if ("retry".equals(updated.getState())) {
+                retried.countDown();
+            }
+            return 1;
+        }).when(jobMapper).updateById(any(KnowledgeJobEntity.class));
+
+        scheduler.start();
+        scheduler.pollAndDispatch();
+        assertThat(retried.await(5, TimeUnit.SECONDS)).isTrue();
+    }
+
+    @Test
+    void pollAndDispatch_cleansUpOrphanIndexWhenDocumentDeletedDuringPublish() throws Exception {
+        KnowledgeJobEntity job = new KnowledgeJobEntity();
+        job.setId("kjob_del");
+        job.setOwnerId("u1");
+        job.setKind("ingest");
+        job.setTargetId("kver_del");
+        job.setAttempt(0);
+        job.setFencingToken(0);
+
+        KnowledgeDocumentVersionEntity ver = new KnowledgeDocumentVersionEntity();
+        ver.setId("kver_del");
+        ver.setDocumentId("kdoc_del");
+        ver.setSourceText("正文");
+        ver.setProfileId("prof_1");
+
+        KnowledgeDocumentEntity doc = new KnowledgeDocumentEntity();
+        doc.setId("kdoc_del");
+        doc.setKnowledgeBaseId("kb_1");
+        doc.setTitle("Doc");
+        doc.setPendingVersionId("kver_del");
+
+        when(jobMapper.findClaimableOwnerIds()).thenReturn(List.of("u1"), List.of());
+        when(jobMapper.countActiveProcessingByOwner("u1")).thenReturn(0L);
+        when(jobMapper.claimNextJobForOwner("u1")).thenReturn(job, (KnowledgeJobEntity) null);
+        when(versionMapper.selectById("kver_del")).thenReturn(ver);
+        when(documentMapper.selectById("kdoc_del")).thenReturn(doc);
+        when(baseMapper.lockActiveById("kb_1")).thenReturn(new KnowledgeBaseEntity());
+        when(documentMapper.lockActiveById("kdoc_del")).thenReturn(null);
+        when(jobMapper.lockById("kjob_del")).thenReturn(job);
+        when(versionMapper.lockByIdAndDocumentId("kver_del", "kdoc_del")).thenReturn(ver);
+        when(embeddingClient.embed(any())).thenReturn(List.of(new float[] {0.1f, 0.2f}));
+
+        CountDownLatch done = new CountDownLatch(1);
+        doAnswer(inv -> {
+            KnowledgeJobEntity updated = inv.getArgument(0);
+            if ("done".equals(updated.getState())) {
+                done.countDown();
+            }
+            return 1;
+        }).when(jobMapper).updateById(any(KnowledgeJobEntity.class));
+
+        scheduler.start();
+        scheduler.pollAndDispatch();
+        assertThat(done.await(5, TimeUnit.SECONDS)).isTrue();
+        verify(knowledgeService).enqueueIndexJob(eq("u1"), eq("index_cleanup"), eq("ver:kver_del"), any());
+        verify(stageMapper).deleteVersion("kver_del");
+    }
+
+    @Test
+    void pollAndDispatch_requeuesReindexWhenTitleChangesMidFlightWithoutConsumingAttempt() throws Exception {
+        KnowledgeJobEntity job = new KnowledgeJobEntity();
+        job.setId("kjob_reidx");
+        job.setOwnerId("u1");
+        job.setKind("reindex");
+        job.setTargetId("kver_reidx");
+        job.setAttempt(2);
+        job.setFencingToken(0);
+
+        KnowledgeDocumentVersionEntity ver = new KnowledgeDocumentVersionEntity();
+        ver.setId("kver_reidx");
+        ver.setDocumentId("kdoc_reidx");
+        ver.setProfileId("prof_1");
+
+        KnowledgeDocumentEntity docInitial = new KnowledgeDocumentEntity();
+        docInitial.setId("kdoc_reidx");
+        docInitial.setKnowledgeBaseId("kb_1");
+        docInitial.setTitle("OldTitle");
+        docInitial.setActiveVersionId("kver_reidx");
+
+        KnowledgeDocumentEntity docRenamed = new KnowledgeDocumentEntity();
+        docRenamed.setId("kdoc_reidx");
+        docRenamed.setKnowledgeBaseId("kb_1");
+        docRenamed.setTitle("NewTitle");
+        docRenamed.setActiveVersionId("kver_reidx");
+
+        when(jobMapper.findClaimableOwnerIds()).thenReturn(List.of("u1"), List.of());
+        when(jobMapper.countActiveProcessingByOwner("u1")).thenReturn(0L);
+        when(jobMapper.claimNextJobForOwner("u1")).thenReturn(job, (KnowledgeJobEntity) null);
+        when(versionMapper.selectById("kver_reidx")).thenReturn(ver);
+        when(documentMapper.selectById("kdoc_reidx")).thenReturn(docInitial);
+        when(baseMapper.lockActiveById("kb_1")).thenReturn(new KnowledgeBaseEntity());
+        when(documentMapper.lockActiveById("kdoc_reidx")).thenReturn(docRenamed);
+        when(jobMapper.lockById("kjob_reidx")).thenReturn(job);
+
+        CountDownLatch requeued = new CountDownLatch(1);
+        doAnswer(inv -> {
+            KnowledgeJobEntity updated = inv.getArgument(0);
+            if ("queued".equals(updated.getState())) {
+                requeued.countDown();
+            }
+            return 1;
+        }).when(jobMapper).updateById(any(KnowledgeJobEntity.class));
+
+        scheduler.start();
+        scheduler.pollAndDispatch();
+        assertThat(requeued.await(5, TimeUnit.SECONDS)).isTrue();
+        assertThat(job.getAttempt()).isZero();
+        assertThat(job.getErrorCode()).isEqualTo("knowledge_index_title_changed");
     }
 }

@@ -23,7 +23,7 @@ case "${1:-}" in
     shift
     if [ $# -eq 0 ]; then
       echo "用法: entrypoint.sh cli <subcommand> [options...]" >&2
-      echo "支持子命令: bootstrap-super-admin | promote-admin | sync-feishu-org | file-maintenance" >&2
+      echo "支持子命令: bootstrap-super-admin | promote-admin | sync-feishu-org | file-maintenance | knowledge-reindex" >&2
       exit 2
     fi
     subcommand="$1"

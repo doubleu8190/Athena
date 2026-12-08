@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import java.util.List;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
 import com.athena.knowledge.entity.KnowledgeJobEntity;
@@ -13,6 +14,13 @@ import com.athena.knowledge.entity.KnowledgeJobEntity;
  */
 @Mapper
 public interface KnowledgeJobMapper extends BaseMapper<KnowledgeJobEntity> {
+
+    @Insert("""
+            INSERT INTO knowledge_jobs(id,owner_id,kind,target_id,state,attempt,fencing_token,next_attempt_at,created_at,updated_at)
+            VALUES(#{id},#{ownerId},'reindex',#{targetId},'queued',0,0,#{nextAttemptAt},#{createdAt},#{updatedAt})
+            ON CONFLICT(target_id) WHERE kind='reindex' AND state IN ('queued','retry','processing') DO NOTHING
+            """)
+    int enqueueReindex(KnowledgeJobEntity job);
 
     /**
      * 查询当前可抢占（待执行、待重试或租约已过期）的任务所属 owner_id 候选列表。

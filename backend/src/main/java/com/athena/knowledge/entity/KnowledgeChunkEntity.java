@@ -1,7 +1,6 @@
 package com.athena.knowledge.entity;
 
 import com.athena.config.typehandler.JsonbMapTypeHandler;
-import com.athena.config.typehandler.PgVectorTypeHandler;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
@@ -9,7 +8,7 @@ import com.baomidou.mybatisplus.annotation.TableName;
 import java.util.Map;
 
 /**
- * 知识库分片实体（映射 knowledge_chunks 表，含 pgvector 向量与 tsvector 全文索引）。
+ * 知识库分片实体（映射 knowledge_chunks 表，正文与来源定位）。
  */
 @TableName(value = "knowledge_chunks", autoResultMap = true)
 public class KnowledgeChunkEntity {
@@ -26,12 +25,6 @@ public class KnowledgeChunkEntity {
     private Map<String, Object> locator;
 
     private Integer tokenCount;
-
-    @TableField(exist = false)
-    private String searchDocument;
-
-    @TableField(typeHandler = PgVectorTypeHandler.class)
-    private float[] embedding;
 
     public String getId() {
         return id;
@@ -89,19 +82,4 @@ public class KnowledgeChunkEntity {
         this.tokenCount = tokenCount;
     }
 
-    public String getSearchDocument() {
-        return searchDocument;
-    }
-
-    public void setSearchDocument(String searchDocument) {
-        this.searchDocument = searchDocument;
-    }
-
-    public float[] getEmbedding() {
-        return embedding;
-    }
-
-    public void setEmbedding(float[] embedding) {
-        this.embedding = embedding;
-    }
 }

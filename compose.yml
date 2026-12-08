@@ -2,7 +2,7 @@
 # Athena (Java) 生产环境容器编排配置 (Docker Compose)
 # ------------------------------------------------------------------------------
 # 业务范围：编排 Athena (Java) 一体化后端容器（Web API + Flyway + RunWorker + KnowledgeWorker）。
-# 外部依赖（PostgreSQL + pgvector、Redis、MinIO、沙盒网关、远程 Embedding）由 Athena_Infra 统一托管。
+# 外部依赖（PostgreSQL、Qdrant、Redis、MinIO、沙盒网关、远程 Embedding）由 Athena_Infra 统一托管。
 # ==============================================================================
 
 name: athena-java
@@ -31,6 +31,14 @@ services:
       ATHENA_HOST: ${ATHENA_HOST:-host.docker.internal}
       # 应用日志级别与可选 JVM 参数
       ATHENA_LOG_LEVEL: ${ATHENA_LOG_LEVEL:-INFO}
+      ATHENA_ENV: ${ATHENA_ENV:-development}
+      ATHENA_QDRANT_URL: ${ATHENA_QDRANT_URL:-http://host.docker.internal:6333}
+      ATHENA_QDRANT_API_KEY: ${ATHENA_QDRANT_API_KEY:-}
+      ATHENA_QDRANT_COLLECTION: ${ATHENA_QDRANT_COLLECTION:-athena_knowledge_${ATHENA_ENV:-development}}
+      ATHENA_QDRANT_TIMEOUT_SECONDS: ${ATHENA_QDRANT_TIMEOUT_SECONDS:-30}
+      ATHENA_KNOWLEDGE_MAINTENANCE: ${ATHENA_KNOWLEDGE_MAINTENANCE:-false}
+      ATHENA_KNOWLEDGE_WORKER_ENABLED: ${ATHENA_KNOWLEDGE_WORKER_ENABLED:-true}
+      ATHENA_RUN_WORKER_ENABLED: ${ATHENA_RUN_WORKER_ENABLED:-true}
       JAVA_OPTS: ${JAVA_OPTS:-}
     volumes:
       # 挂载工作运行时临时目录以持久化临时脚本输出

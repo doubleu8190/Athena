@@ -3,6 +3,7 @@ package com.athena.knowledge.service;
 import com.athena.access.model.VisibilityScope;
 import com.athena.config.AthenaProperties;
 import com.athena.knowledge.client.RemoteEmbeddingClient;
+import com.athena.knowledge.client.QdrantClient;
 import com.athena.knowledge.client.RemoteRerankClient;
 import com.athena.knowledge.client.RemoteRerankClient.RerankException;
 import com.athena.knowledge.client.RemoteRerankClient.RerankItem;
@@ -30,24 +31,21 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
 import java.util.concurrent.TimeUnit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 /**
- * 知识库混合检索（全文 + pgvector HNSW 语义 + RRF 融合 + 可选 Rerank 重排 + 邻接合并 + 上下文预算）与切片读取服务。
+ * 知识库混合检索（Qdrant BM25 + 向量 + RRF 融合 + 可选 Rerank 重排 + 邻接合并 + 上下文预算）与切片读取服务。
  */
 @Service
 public class KnowledgeSearchService {
 
     public static final int MAX_SEARCH_BASES = 20;
     public static final int CHANNEL_CANDIDATE_LIMIT = 40;
+    public static final int MAX_VERSION_SCOPE_FILTER = 2000;
 
     private static final Comparator<SearchHit> RANK_ORDER =
             Comparator.comparingDouble(SearchHit::rank).reversed()
@@ -65,65 +63,21 @@ public class KnowledgeSearchService {
     private final double semanticMinScore;
     private final RemoteRerankClient rerankClient;
 
-    @Autowired
-    public KnowledgeSearchService(
-            KnowledgeService knowledgeService,
-            KnowledgeBaseMapper baseMapper,
-            KnowledgeChunkMapper chunkMapper,
-            ChineseTokenizer tokenizer,
-            RemoteEmbeddingClient embeddingClient,
-            TokenCounter tokenCounter,
-            AthenaProperties properties,
-            RemoteRerankClient rerankClient) {
-        this(
-                knowledgeService,
-                baseMapper,
-                chunkMapper,
-                tokenizer,
-                embeddingClient,
-                tokenCounter,
-                properties != null && properties.getWorkers() != null
-                        ? properties.getWorkers().getKnowledge().getSemanticMinScore()
-                        : KnowledgeModels.DEFAULT_SEMANTIC_MIN_SCORE,
-                rerankClient);
-    }
+    private final QdrantClient qdrant;
 
-    KnowledgeSearchService(
-            KnowledgeService knowledgeService,
-            KnowledgeBaseMapper baseMapper,
-            KnowledgeChunkMapper chunkMapper,
-            ChineseTokenizer tokenizer,
-            RemoteEmbeddingClient embeddingClient,
-            TokenCounter tokenCounter,
-            double semanticMinScore) {
-        this(
-                knowledgeService,
-                baseMapper,
-                chunkMapper,
-                tokenizer,
-                embeddingClient,
-                tokenCounter,
-                semanticMinScore,
-                null);
-    }
-
-    KnowledgeSearchService(
-            KnowledgeService knowledgeService,
-            KnowledgeBaseMapper baseMapper,
-            KnowledgeChunkMapper chunkMapper,
-            ChineseTokenizer tokenizer,
-            RemoteEmbeddingClient embeddingClient,
-            TokenCounter tokenCounter,
-            double semanticMinScore,
-            RemoteRerankClient rerankClient) {
+    public KnowledgeSearchService(KnowledgeService knowledgeService, KnowledgeBaseMapper baseMapper,
+            KnowledgeChunkMapper chunkMapper, ChineseTokenizer tokenizer, RemoteEmbeddingClient embeddingClient,
+            TokenCounter tokenCounter, AthenaProperties properties, RemoteRerankClient rerankClient,
+            QdrantClient qdrant) {
         this.knowledgeService = knowledgeService;
         this.baseMapper = baseMapper;
         this.chunkMapper = chunkMapper;
         this.tokenizer = tokenizer;
         this.embeddingClient = embeddingClient;
         this.tokenCounter = tokenCounter;
-        this.semanticMinScore = semanticMinScore;
+        this.semanticMinScore = properties.getWorkers().getKnowledge().getSemanticMinScore();
         this.rerankClient = rerankClient;
+        this.qdrant = qdrant;
     }
 
     /**
@@ -165,69 +119,90 @@ public class KnowledgeSearchService {
                     HttpStatus.UNPROCESSABLE_ENTITY, "knowledge_base_ids_invalid");
         }
 
-        if (!skipAccessCheck) {
-            Set<String> readable = knowledgeService.filterReadableBaseIds(owner, baseIds);
-            if (!readable.containsAll(baseIds)) {
-                throw new DomainException(HttpStatus.NOT_FOUND, "knowledge_base_not_found");
-            }
+        Set<String> initialReadable = knowledgeService.filterReadableBaseIds(owner, baseIds);
+        if (!skipAccessCheck && !initialReadable.containsAll(baseIds)) {
+            throw new DomainException(HttpStatus.NOT_FOUND, "knowledge_base_not_found");
         }
+        List<String> effectiveBases = baseIds.stream().filter(initialReadable::contains).toList();
+        if (effectiveBases.isEmpty()) return new SearchResult(List.of(), List.of(), List.of());
 
         String profileId = embeddingClient.profileId();
-
-        // 并行触发关键词检索分支与远程 Embedding 语义检索分支
-        CompletableFuture<BranchOutcome> keywordFuture =
-                CompletableFuture.supplyAsync(
-                        () -> runKeywordBranch(owner, baseIds, normalizedQuery));
-        CompletableFuture<BranchOutcome> semanticFuture =
-                CompletableFuture.supplyAsync(
-                        () -> runSemanticBranch(owner, baseIds, normalizedQuery, profileId));
-
-        BranchOutcome keywordOutcome;
-        BranchOutcome semanticOutcome;
-        try {
-            keywordOutcome = keywordFuture.join();
-            semanticOutcome = semanticFuture.join();
-        } catch (CompletionException ce) {
-            throw new DomainException(
-                    HttpStatus.SERVICE_UNAVAILABLE, "knowledge_search_unavailable");
-        }
-
+        List<KnowledgeChunkMapper.VisibleVersion> versions = chunkMapper.visibleVersions(owner, effectiveBases);
+        if (versions.isEmpty()) return new SearchResult(List.of(), List.of(), List.of());
+        String keywords = tokenizer.buildQueryText(tokenizer.tokenize(normalizedQuery));
         List<String> channels = new ArrayList<>();
         List<String> degraded = new ArrayList<>();
-        Map<String, SearchHit> ranked = new LinkedHashMap<>();
-
-        if (keywordOutcome.errorReason() != null) {
-            degraded.add(keywordOutcome.errorReason());
-        } else {
-            channels.add("keyword");
-            accumulateRrf(keywordOutcome.hits(), ranked);
-        }
-
-        if (semanticOutcome.errorReason() != null) {
-            degraded.add(semanticOutcome.errorReason());
-        } else {
-            channels.add("semantic");
-            accumulateRrf(semanticOutcome.hits(), ranked);
-        }
-        if (semanticOutcome.profileDegraded()) {
+        if (!keywords.isBlank()) channels.add("keyword");
+        float[] vector = null;
+        if (embeddingClient.isConfigured()) {
+            try {
+                List<float[]> vectors = embeddingClient.embed(List.of(normalizedQuery));
+                if (vectors.size() == 1 && vectors.get(0).length == embeddingClient.getDimensions()) {
+                    vector = vectors.get(0);
+                    for (float value : vector) if (!Float.isFinite(value)) throw new IllegalArgumentException();
+                } else degraded.add("embedding_profile_mismatch");
+            } catch (Exception e) {
+                vector = null;
+                degraded.add("semantic_unavailable");
+            }
+        } else degraded.add("semantic_unavailable");
+        if (versions.stream().anyMatch(v -> !profileId.equals(v.profileId()))) {
             degraded.add("semantic_profile_incompatible");
         }
-
+        if (vector != null) channels.add("semantic");
         if (channels.isEmpty()) {
-            throw new DomainException(
-                    HttpStatus.SERVICE_UNAVAILABLE, "knowledge_search_unavailable");
+            if (!degraded.isEmpty()) throw new DomainException(HttpStatus.SERVICE_UNAVAILABLE, "knowledge_search_unavailable");
+            return new SearchResult(List.of(), List.of(), List.of());
         }
-
-        List<SearchHit> ordered = new ArrayList<>(ranked.values());
-        ordered.sort(RANK_ORDER);
-
-        // 前置过滤仍处于有效版本且未删除文档的片段，防止并发替换/删除导致脏读与无效重排
-        if (!ordered.isEmpty()) {
-            List<String> candidateIds = ordered.stream().map(SearchHit::chunkId).toList();
-            Set<String> activeIds =
-                    Set.copyOf(chunkMapper.filterActiveChunkIds(owner, candidateIds));
-            ordered = ordered.stream().filter(h -> activeIds.contains(h.chunkId())).toList();
+        long started = System.nanoTime();
+        boolean useBaseScope = versions.size() > MAX_VERSION_SCOPE_FILTER;
+        List<QdrantClient.RankedPoint> candidates;
+        try {
+            if (useBaseScope) {
+                candidates = qdrant.query(
+                        "base_id",
+                        effectiveBases,
+                        keywords,
+                        vector,
+                        profileId,
+                        semanticMinScore,
+                        CHANNEL_CANDIDATE_LIMIT * 2);
+            } else {
+                candidates = qdrant.query(
+                        versions.stream().map(KnowledgeChunkMapper.VisibleVersion::versionId).toList(),
+                        keywords,
+                        vector,
+                        profileId,
+                        semanticMinScore,
+                        CHANNEL_CANDIDATE_LIMIT);
+            }
+        } catch (QdrantClient.QdrantException e) {
+            String cause = e.getCause() != null ? e.getCause().getClass().getSimpleName() : "none";
+            log.warn("knowledge_qdrant_search_failed code={} cause={}", e.getMessage(), cause);
+            throw new DomainException(HttpStatus.SERVICE_UNAVAILABLE, "knowledge_search_unavailable");
         }
+        // Recheck permissions after the remote call; ACLs and active versions may have changed.
+        Set<String> readable = knowledgeService.filterReadableBaseIds(owner, baseIds);
+        List<String> currentBases = baseIds.stream().filter(readable::contains).toList();
+        Map<String, ChunkProjection> rows = new LinkedHashMap<>();
+        if (!candidates.isEmpty() && !currentBases.isEmpty()) {
+            chunkMapper.activeChunks(owner, currentBases,
+                    candidates.stream().map(QdrantClient.RankedPoint::chunkId).toList())
+                    .forEach(row -> rows.put(row.getId(), row));
+        }
+        List<String> hitChannels = channels.size() == 2 ? List.of("hybrid") : List.copyOf(channels);
+        List<SearchHit> ordered = new ArrayList<>();
+        for (QdrantClient.RankedPoint point : candidates) {
+            ChunkProjection row = rows.remove(point.chunkId());
+            if (row != null) ordered.add(toSearchHit(row, hitChannels).withRanking(point.score(), hitChannels));
+        }
+        log.info(
+                "knowledge_qdrant_search versions={} scope={} candidates={} rejected={} elapsed_ms={}",
+                versions.size(),
+                useBaseScope ? "base" : "version",
+                candidates.size(),
+                candidates.size() - ordered.size(),
+                TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started));
 
         List<SearchHit> reranked = rerankOrFallback(normalizedQuery, ordered, limit, channels, degraded);
         List<SearchHit> merged = mergeAdjacentHits(reranked);
@@ -305,100 +280,6 @@ public class KnowledgeSearchService {
             result = result.subList(0, MAX_SEARCH_BASES);
         }
         return Optional.of(Collections.unmodifiableList(result));
-    }
-
-    private record BranchOutcome(
-            List<SearchHit> hits, String errorReason, boolean profileDegraded) {}
-
-    private BranchOutcome runKeywordBranch(
-            String owner, List<String> baseIds, String query) {
-        try {
-            List<String> tokens = tokenizer.tokenize(query);
-            String tsQuery = tokenizer.buildTsQuery(tokens);
-            if (tsQuery.isEmpty()) {
-                return new BranchOutcome(List.of(), null, false);
-            }
-            List<ChunkProjection> rows =
-                    chunkMapper.searchKeyword(owner, baseIds, tsQuery, CHANNEL_CANDIDATE_LIMIT);
-            List<SearchHit> hits =
-                    rows.stream().map(r -> toSearchHit(r, List.of("keyword"))).toList();
-            return new BranchOutcome(hits, null, false);
-        } catch (Exception e) {
-            return new BranchOutcome(List.of(), "keyword_search_unavailable", false);
-        }
-    }
-
-    private BranchOutcome runSemanticBranch(
-            String owner, List<String> baseIds, String query, String profileId) {
-        if (!embeddingClient.isConfigured()) {
-            return new BranchOutcome(List.of(), "semantic_unavailable", false);
-        }
-        float[] vector;
-        try {
-            List<float[]> vectors = embeddingClient.embed(List.of(query));
-            if (vectors.size() != 1 || vectors.get(0).length != embeddingClient.getDimensions()) {
-                return new BranchOutcome(List.of(), "embedding_profile_mismatch", false);
-            }
-            vector = vectors.get(0);
-        } catch (Exception e) {
-            return new BranchOutcome(List.of(), "semantic_unavailable", false);
-        }
-
-        try {
-            String literal = RemoteEmbeddingClient.toPgVectorLiteral(vector);
-            Double maxDistance = semanticMinScore > 0.0 ? (1.0 - semanticMinScore) : null;
-            boolean hasIncompatible =
-                    chunkMapper.hasIncompatibleProfile(owner, baseIds, profileId) != null;
-
-            List<ChunkProjection> rows =
-                    executeSemanticQuery(
-                            owner, baseIds, literal, CHANNEL_CANDIDATE_LIMIT, profileId, maxDistance);
-            if (hasIncompatible && rows.isEmpty()) {
-                if (semanticMinScore > 0.0) {
-                    List<ChunkProjection> probe =
-                            executeSemanticQuery(owner, baseIds, literal, 1, profileId, null);
-                    if (!probe.isEmpty()) {
-                        return new BranchOutcome(List.of(), null, true);
-                    }
-                }
-                return new BranchOutcome(List.of(), "semantic_profile_incompatible", false);
-            }
-
-            List<SearchHit> hits =
-                    rows.stream().map(r -> toSearchHit(r, List.of("semantic"))).toList();
-            return new BranchOutcome(hits, null, hasIncompatible);
-        } catch (Exception e) {
-            return new BranchOutcome(List.of(), "semantic_search_unavailable", false);
-        }
-    }
-
-    @Transactional(readOnly = true)
-    protected List<ChunkProjection> executeSemanticQuery(
-            String owner,
-            List<String> baseIds,
-            String vectorLiteral,
-            int limit,
-            String profileId,
-            Double maxDistance) {
-        // 仅在 PostgreSQL 事务局部开启 HNSW 迭代扫描（在测试/非 PG 环境忽略该 SET LOCAL 失败）
-        try {
-            chunkMapper.enableHnswIterativeScan();
-        } catch (Exception ignored) {
-            // 非 PostgreSQL 方言或 mock 环境无需中止检索
-        }
-        return chunkMapper.searchSemantic(
-                owner, baseIds, vectorLiteral, limit, profileId, maxDistance);
-    }
-
-    private static void accumulateRrf(List<SearchHit> hits, Map<String, SearchHit> ranked) {
-        for (int i = 0; i < hits.size(); i++) {
-            SearchHit hit = hits.get(i);
-            SearchHit current = ranked.getOrDefault(hit.chunkId(), hit);
-            Set<String> channels = new LinkedHashSet<>(current.channels());
-            channels.addAll(hit.channels());
-            double score = current.rank() + 1.0 / (60 + i + 1);
-            ranked.put(hit.chunkId(), current.withRanking(score, List.copyOf(channels)));
-        }
     }
 
     private List<SearchHit> rerankOrFallback(

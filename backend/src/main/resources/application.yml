@@ -83,6 +83,12 @@ athena:
     send-dimensions: ${ATHENA_EMBEDDING_SEND_DIMENSIONS:true}
     timeout-seconds: ${ATHENA_EMBEDDING_TIMEOUT_SECONDS:30.0}
     batch-size: ${ATHENA_EMBEDDING_BATCH_SIZE:32}
+  knowledge-maintenance: ${ATHENA_KNOWLEDGE_MAINTENANCE:false}
+  qdrant:
+    url: ${ATHENA_QDRANT_URL:http://${ATHENA_HOST:127.0.0.1}:6333}
+    api-key: ${ATHENA_QDRANT_API_KEY:}
+    collection: ${ATHENA_QDRANT_COLLECTION:athena_knowledge_${ATHENA_ENV:development}}
+    timeout-seconds: ${ATHENA_QDRANT_TIMEOUT_SECONDS:30}
   rerank:
     base-url: ${ATHENA_RERANK_BASE_URL:http://${ATHENA_HOST:127.0.0.1}:11436/v1}
     api-key: ${ATHENA_RERANK_API_KEY:}

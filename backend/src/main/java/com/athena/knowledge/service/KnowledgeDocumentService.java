@@ -435,6 +435,9 @@ public class KnowledgeDocumentService {
         doc.setTitle(normalized);
         doc.setUpdatedAt(clock.instant());
         documentMapper.updateById(doc);
+        if (doc.getActiveVersionId() != null) {
+            knowledgeService.enqueueIndexJob(owner, "reindex", doc.getActiveVersionId(), clock.instant());
+        }
         Map<String, KnowledgeDocumentVersionEntity> latest = loadLatestVersions(List.of(doc));
         return KnowledgeDocumentResponse.fromEntity(doc, latest.get(doc.getId()));
     }

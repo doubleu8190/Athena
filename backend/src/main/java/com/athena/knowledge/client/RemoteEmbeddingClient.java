@@ -263,19 +263,4 @@ public class RemoteEmbeddingClient {
         return result;
     }
 
-    /**
-     * 将 float[] 格式化为 PostgreSQL pgvector 字面量 '[0.1,0.2,...]'。
-     */
-    public static String toPgVectorLiteral(float[] vector) {
-        StringBuilder sb = new StringBuilder(vector.length * 8 + 2);
-        sb.append('[');
-        for (int i = 0; i < vector.length; i++) {
-            if (i > 0) {
-                sb.append(',');
-            }
-            sb.append(vector[i]);
-        }
-        sb.append(']');
-        return sb.toString();
-    }
 }

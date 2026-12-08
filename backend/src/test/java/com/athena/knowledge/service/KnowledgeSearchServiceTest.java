@@ -9,6 +9,10 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import com.athena.knowledge.client.RemoteEmbeddingClient;
+import com.athena.knowledge.client.QdrantClient;
+import com.athena.config.AthenaProperties;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import com.athena.knowledge.client.RemoteRerankClient;
 import com.athena.knowledge.client.RemoteRerankClient.RerankException;
 import com.athena.knowledge.client.RemoteRerankClient.RerankItem;
@@ -36,6 +40,7 @@ class KnowledgeSearchServiceTest {
     private KnowledgeBaseMapper baseMapper;
     private KnowledgeChunkMapper chunkMapper;
     private ChineseTokenizer tokenizer;
+    private QdrantClient qdrant = mock(QdrantClient.class);
     private RemoteEmbeddingClient embeddingClient;
     private RemoteRerankClient rerankClient;
     private KnowledgeSearchService service;
@@ -60,8 +65,8 @@ class KnowledgeSearchServiceTest {
                 tokenizer,
                 embeddingClient,
                 new TokenCounter(),
-                0.35,
-                rerankClient);
+                new AthenaProperties(),
+                rerankClient, qdrant);
     }
 
     private static ChunkProjection chunk(String id, String docId, String verId, int ordinal, String text) {
@@ -104,11 +109,8 @@ class KnowledgeSearchServiceTest {
     void search_mergesAdjacentHitsAppliesRerankAndContextBudgetAndFallsBackOnRerankError() {
         ChunkProjection c0 = chunk("c0", "doc_1", "ver_1", 0, "First part of answer.");
         ChunkProjection c1 = chunk("c1", "doc_1", "ver_1", 1, "Second adjacent part.");
-        when(chunkMapper.searchKeyword(eq("u1"), eq(List.of("kb_1")), any(), anyInt())).thenReturn(List.of(c0, c1));
         when(embeddingClient.embed(List.of("deployment guide"))).thenReturn(List.of(new float[] {0.5f, 0.5f}));
-        when(chunkMapper.searchSemantic(eq("u1"), eq(List.of("kb_1")), any(), anyInt(), eq("prof_1"), any()))
-                .thenReturn(List.of(c1));
-        when(chunkMapper.filterActiveChunkIds(eq("u1"), any())).thenReturn(List.of("c0", "c1"));
+        stubSearch(List.of(c0, c1), List.of(c1), List.of("c0", "c1"));
 
         // Rerank enabled and succeeds
         when(rerankClient.isConfigured()).thenReturn(true);
@@ -152,5 +154,80 @@ class KnowledgeSearchServiceTest {
 
         Optional<List<String>> resolved = service.resolveSearchableBaseIds("u1", "p1", null);
         assertThat(resolved).contains(List.of("kb_proj", "kb_dept", "kb_comp"));
+    }
+
+    @Test
+    void embeddingFailureDegradesInsideQdrantAndOutageIsExplicit() {
+        var c = chunk("c1", "d1", "v1", 0, "内容");
+        stubSearch(List.of(c), List.of(), List.of("c1"));
+        when(embeddingClient.embed(List.of("差旅"))).thenThrow(new RuntimeException("offline"));
+        var result = service.search("u1", List.of("kb_1"), "差旅", 8, 1000, true);
+        assertThat(result.channels()).containsExactly("keyword");
+        assertThat(result.hits().get(0).channels()).containsExactly("keyword");
+        assertThat(result.degradedReasons()).contains("semantic_unavailable");
+        when(qdrant.query(org.mockito.ArgumentMatchers.anyList(), org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.anyDouble(), org.mockito.ArgumentMatchers.anyInt()))
+                .thenThrow(new QdrantClient.QdrantException("qdrant_http_503"));
+        assertThatThrownBy(() -> service.search("u1", List.of("kb_1"), "差旅", 8, 1000, true))
+                .isInstanceOf(DomainException.class).hasMessage("knowledge_search_unavailable");
+    }
+
+    @Test
+    void noVisibleVersionsAvoidsRemoteCallsAndIncompatibleProfileIsReported() {
+        org.mockito.Mockito.doReturn(Set.of("kb_1")).when(knowledgeService).filterReadableBaseIds("u1", List.of("kb_1"));
+        assertThat(service.search("u1", List.of("kb_1"), "差旅", 8, 1000, true).hits()).isEmpty();
+        org.mockito.Mockito.verifyNoInteractions(qdrant);
+        org.mockito.Mockito.verify(embeddingClient, org.mockito.Mockito.never()).embed(any());
+        var c = chunk("c1", "d1", "v1", 0, "内容");
+        stubSearch(List.of(c), List.of(), List.of("c1"));
+        when(chunkMapper.visibleVersions("u1", List.of("kb_1")))
+                .thenReturn(List.of(new KnowledgeChunkMapper.VisibleVersion("v1", "old_profile")));
+        when(embeddingClient.embed(List.of("差旅"))).thenReturn(List.of(new float[]{1,0}));
+        assertThat(service.search("u1", List.of("kb_1"), "差旅", 8, 1000, true).degradedReasons())
+                .contains("semantic_profile_incompatible");
+    }
+
+    @Test
+    void fallsBackToBaseScopeWhenVisibleVersionsExceedLimit() {
+        var c = chunk("c1", "d1", "v1", 0, "内容");
+        List<KnowledgeChunkMapper.VisibleVersion> manyVersions = new ArrayList<>();
+        for (int i = 0; i <= KnowledgeSearchService.MAX_VERSION_SCOPE_FILTER; i++) {
+            manyVersions.add(new KnowledgeChunkMapper.VisibleVersion("v_" + i, "prof_1"));
+        }
+        org.mockito.Mockito.doReturn(Set.of("kb_1")).when(knowledgeService).filterReadableBaseIds("u1", List.of("kb_1"));
+        when(chunkMapper.visibleVersions("u1", List.of("kb_1"))).thenReturn(manyVersions);
+        when(embeddingClient.embed(List.of("差旅"))).thenReturn(List.of(new float[] {1, 0}));
+        when(qdrant.query(
+                        eq("base_id"),
+                        eq(List.of("kb_1")),
+                        org.mockito.ArgumentMatchers.anyString(),
+                        org.mockito.ArgumentMatchers.any(),
+                        eq("prof_1"),
+                        org.mockito.ArgumentMatchers.anyDouble(),
+                        eq(KnowledgeSearchService.CHANNEL_CANDIDATE_LIMIT * 2)))
+                .thenReturn(List.of(new QdrantClient.RankedPoint("c1", 0.9)));
+        when(chunkMapper.activeChunks(eq("u1"), eq(List.of("kb_1")), eq(List.of("c1"))))
+                .thenReturn(List.of(c));
+
+        var result = service.search("u1", List.of("kb_1"), "差旅", 8, 1000, true);
+        assertThat(result.hits()).hasSize(1);
+        assertThat(result.hits().get(0).chunkId()).isEqualTo("c1");
+    }
+
+    private void stubSearch(List<ChunkProjection> keyword, List<ChunkProjection> semantic, List<String> active) {
+        Map<String, ChunkProjection> union = new LinkedHashMap<>();
+        keyword.forEach(c -> union.put(c.getId(), c));
+        semantic.forEach(c -> union.put(c.getId(), c));
+        var versions = union.values().stream().map(c -> new KnowledgeChunkMapper.VisibleVersion(c.getVersionId(), embeddingClient.profileId())).distinct().toList();
+        when(chunkMapper.visibleVersions("u1", List.of("kb_1"))).thenReturn(versions);
+        List<QdrantClient.RankedPoint> points = new ArrayList<>();
+        union.values().forEach(c -> points.add(new QdrantClient.RankedPoint(c.getId(), 0.5 / (points.size()+1))));
+        when(qdrant.query(org.mockito.ArgumentMatchers.anyList(), org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.anyDouble(), org.mockito.ArgumentMatchers.anyInt())).thenReturn(points);
+        when(chunkMapper.activeChunks(eq("u1"), eq(List.of("kb_1")), org.mockito.ArgumentMatchers.anyList()))
+                .thenReturn(union.values().stream().filter(c -> active.contains(c.getId())).toList());
+        org.mockito.Mockito.doReturn(Set.of("kb_1")).when(knowledgeService).filterReadableBaseIds("u1", List.of("kb_1"));
     }
 }

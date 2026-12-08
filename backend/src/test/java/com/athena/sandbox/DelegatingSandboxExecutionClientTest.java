@@ -80,8 +80,6 @@ class DelegatingSandboxExecutionClientTest {
         chunk.setContent("hello");
         chunk.setTokenCount(2);
         chunk.setLocator(Map.of("page", 1));
-        chunk.setSearchDocument("hello");
-        chunk.setEmbedding(new float[] {0.1f, 0.2f});
         assertThat(chunk.getId()).isEqualTo("ck_1");
         assertThat(chunk.getDocumentId()).isEqualTo("doc_1");
         assertThat(chunk.getVersionId()).isEqualTo("ver_1");
@@ -89,8 +87,6 @@ class DelegatingSandboxExecutionClientTest {
         assertThat(chunk.getContent()).isEqualTo("hello");
         assertThat(chunk.getTokenCount()).isEqualTo(2);
         assertThat(chunk.getLocator()).containsEntry("page", 1);
-        assertThat(chunk.getSearchDocument()).isEqualTo("hello");
-        assertThat(chunk.getEmbedding()).hasSize(2);
 
         ProjectKnowledgeBaseEntity pkb = new ProjectKnowledgeBaseEntity();
         pkb.setProjectId("proj_1");

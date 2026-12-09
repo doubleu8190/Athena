@@ -40,6 +40,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
  * 长期记忆核心应用服务：负责个人/项目记忆 CRUD、精确去重、常驻与按需混合检索及上下文组装。
@@ -143,7 +145,7 @@ public class MemoryService {
         Map<String, String> projectNames = resolveProjectNames(userId, rows);
         List<UserMemoryResponse> items =
                 rows.stream()
-                        .map(row -> toMemoryResponse(row, projectNames.get(row.getProjectId())))
+                        .map(row -> toMemoryResponse(row, lookupProjectName(projectNames, row.getProjectId())))
                         .toList();
         return new UserMemoryListResponse(
                 items,
@@ -246,7 +248,8 @@ public class MemoryService {
         memoryMapper.insert(entity);
 
         if (memoryIndexService != null) {
-            memoryIndexService.indexMemoryAsync(entity);
+            UserMemoryEntity snapshot = entity;
+            runAfterCommit(() -> memoryIndexService.indexMemoryAsync(snapshot));
         }
 
         return new SaveMemoryOutcome(
@@ -254,11 +257,37 @@ public class MemoryService {
     }
 
     /**
-     * 更新记忆正文、分类或常驻状态。
+     * 更新记忆正文、分类或常驻状态（管理页接口，可跨项目）。
      */
     @Transactional(rollbackFor = Exception.class)
     public UserMemoryResponse updateMemory(
             String userId, String memoryId, String content, String category, Boolean pinned) {
+        return updateMemoryInternal(userId, null, false, memoryId, content, category, pinned);
+    }
+
+    /**
+     * 在对话上下文中更新记忆：严格校验项目边界，个人记忆全局可改，项目记忆仅允许所属项目会话修改。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public UserMemoryResponse updateMemoryInContext(
+            String userId,
+            String activeProjectId,
+            String memoryId,
+            String content,
+            String category,
+            Boolean pinned) {
+        return updateMemoryInternal(
+                userId, trimToNull(activeProjectId), true, memoryId, content, category, pinned);
+    }
+
+    private UserMemoryResponse updateMemoryInternal(
+            String userId,
+            String activeProjectId,
+            boolean enforceProjectScope,
+            String memoryId,
+            String content,
+            String category,
+            Boolean pinned) {
         if (content == null && category == null && pinned == null) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "memory_update_empty");
         }
@@ -274,6 +303,9 @@ public class MemoryService {
                                 .eq(UserMemoryEntity::getUserId, userId)
                                 .last("FOR UPDATE"));
         if (row == null) {
+            throw new DomainException(HttpStatus.NOT_FOUND, "user_memory_not_found");
+        }
+        if (enforceProjectScope && !isRowAccessibleInProject(row, activeProjectId)) {
             throw new DomainException(HttpStatus.NOT_FOUND, "user_memory_not_found");
         }
 
@@ -296,7 +328,8 @@ public class MemoryService {
         memoryMapper.updateById(row);
 
         if (memoryIndexService != null) {
-            memoryIndexService.indexMemoryAsync(row);
+            UserMemoryEntity snapshot = row;
+            runAfterCommit(() -> memoryIndexService.indexMemoryAsync(snapshot));
         }
 
         String projectName = resolveProjectName(userId, row.getProjectId());
@@ -304,10 +337,23 @@ public class MemoryService {
     }
 
     /**
-     * 删除一条记忆并异步清理 Qdrant 向量。
+     * 删除一条记忆并异步清理 Qdrant 向量（管理页接口，可跨项目）。
      */
     @Transactional(rollbackFor = Exception.class)
     public void deleteMemory(String userId, String memoryId) {
+        deleteMemoryInternal(userId, null, false, memoryId);
+    }
+
+    /**
+     * 在对话上下文中删除记忆：严格校验项目边界，禁止跨项目或无项目会话删除项目记忆。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void deleteMemoryInContext(String userId, String activeProjectId, String memoryId) {
+        deleteMemoryInternal(userId, trimToNull(activeProjectId), true, memoryId);
+    }
+
+    private void deleteMemoryInternal(
+            String userId, String activeProjectId, boolean enforceProjectScope, String memoryId) {
         UserMemoryEntity row =
                 memoryMapper.selectOne(
                         new LambdaQueryWrapper<UserMemoryEntity>()
@@ -317,9 +363,13 @@ public class MemoryService {
         if (row == null) {
             throw new DomainException(HttpStatus.NOT_FOUND, "user_memory_not_found");
         }
+        if (enforceProjectScope && !isRowAccessibleInProject(row, activeProjectId)) {
+            throw new DomainException(HttpStatus.NOT_FOUND, "user_memory_not_found");
+        }
         memoryMapper.deleteById(row.getId());
         if (memoryIndexService != null) {
-            memoryIndexService.deleteMemoryAsync(row.getId());
+            String deletedId = row.getId();
+            runAfterCommit(() -> memoryIndexService.deleteMemoryAsync(deletedId));
         }
     }
 
@@ -337,7 +387,7 @@ public class MemoryService {
                         .eq(UserMemoryEntity::getScope, MemoryScope.PROJECT.value())
                         .eq(UserMemoryEntity::getProjectId, projectId));
         if (memoryIndexService != null) {
-            memoryIndexService.deleteProjectMemoriesAsync(userId, projectId);
+            runAfterCommit(() -> memoryIndexService.deleteProjectMemoriesAsync(userId, projectId));
         }
     }
 
@@ -398,8 +448,8 @@ public class MemoryService {
             fallbackReason = "index_unavailable";
         }
 
-        if (orderedRows.isEmpty() && degraded) {
-            orderedRows =
+        if (orderedRows.size() < safeLimit) {
+            List<UserMemoryEntity> pgRows =
                     fallbackPostgresSearch(
                             userId,
                             activeProjectId,
@@ -408,13 +458,33 @@ public class MemoryService {
                             pinnedFilter,
                             normalizedQuery,
                             safeLimit);
+            if (!pgRows.isEmpty()) {
+                Set<String> seenIds = new HashSet<>(orderedRows.size());
+                List<UserMemoryEntity> merged = new ArrayList<>(orderedRows);
+                for (UserMemoryEntity row : orderedRows) {
+                    seenIds.add(row.getId());
+                }
+                for (UserMemoryEntity row : pgRows) {
+                    if (seenIds.add(row.getId())) {
+                        merged.add(row);
+                        // 当 Qdrant 健康但未命中该记录（如 V8 存量迁移记忆或历史索引失败）时，异步自愈补建索引
+                        if (!degraded && memoryIndexService != null && memoryIndexService.isAvailable()) {
+                            memoryIndexService.indexMemoryAsync(row);
+                        }
+                    }
+                    if (merged.size() >= safeLimit) {
+                        break;
+                    }
+                }
+                orderedRows = merged;
+            }
         }
 
         Map<String, String> projectNames = resolveProjectNames(userId, orderedRows);
         List<UserMemoryResponse> responses =
                 orderedRows.stream()
                         .limit(safeLimit)
-                        .map(row -> toMemoryResponse(row, projectNames.get(row.getProjectId())))
+                        .map(row -> toMemoryResponse(row, lookupProjectName(projectNames, row.getProjectId())))
                         .toList();
         return new SearchMemoriesOutcome(responses, degraded, fallbackReason);
     }
@@ -436,7 +506,7 @@ public class MemoryService {
         Set<String> injectedIds = new HashSet<>();
         int usedPinnedTokens = 0;
         for (UserMemoryEntity row : pinnedRows) {
-            String line = formatPromptMemoryLine(row, projectNames.get(row.getProjectId()));
+            String line = formatPromptMemoryLine(row, lookupProjectName(projectNames, row.getProjectId()));
             if (line == null) {
                 continue;
             }
@@ -667,9 +737,37 @@ public class MemoryService {
         return project != null ? project.getName() : null;
     }
 
+    private static boolean isRowAccessibleInProject(UserMemoryEntity row, String activeProjectId) {
+        if (!MemoryScope.PROJECT.value().equals(row.getScope())) {
+            return true;
+        }
+        return activeProjectId != null && activeProjectId.equals(row.getProjectId());
+    }
+
+    private static void runAfterCommit(Runnable action) {
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(
+                    new TransactionSynchronization() {
+                        @Override
+                        public void afterCommit() {
+                            action.run();
+                        }
+                    });
+        } else {
+            action.run();
+        }
+    }
+
+    private static String lookupProjectName(Map<String, String> projectNames, String projectId) {
+        if (projectNames == null || projectId == null || projectId.isBlank()) {
+            return null;
+        }
+        return projectNames.get(projectId);
+    }
+
     private Map<String, String> resolveProjectNames(String userId, List<UserMemoryEntity> rows) {
         if (projectMapper == null || rows == null || rows.isEmpty()) {
-            return Map.of();
+            return new HashMap<>();
         }
         Set<String> projectIds =
                 rows.stream()
@@ -678,7 +776,7 @@ public class MemoryService {
                         .filter(id -> !id.isBlank())
                         .collect(java.util.stream.Collectors.toSet());
         if (projectIds.isEmpty()) {
-            return Map.of();
+            return new HashMap<>();
         }
         List<ProjectEntity> projects =
                 projectMapper.selectList(

@@ -330,10 +330,11 @@ public class RunContextAssembler {
         }
         for (int i = history.size() - 1; i >= 0; i--) {
             ConversationMessageEntity msg = history.get(i);
-            if ("user".equalsIgnoreCase(msg.getRole())
-                    && msg.getContentText() != null
-                    && !msg.getContentText().isBlank()) {
-                return msg.getContentText();
+            if ("user".equalsIgnoreCase(msg.getRole())) {
+                String text = MessageModels.extractText(msg.getParts());
+                if (text != null && !text.isBlank()) {
+                    return text;
+                }
             }
         }
         return null;

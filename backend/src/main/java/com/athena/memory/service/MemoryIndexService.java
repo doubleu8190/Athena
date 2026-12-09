@@ -10,10 +10,12 @@ import jakarta.annotation.PreDestroy;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -32,7 +34,10 @@ public class MemoryIndexService {
     private final MemoryQdrantClient qdrantClient;
     private final RemoteEmbeddingClient embeddingClient;
     private final ChineseTokenizer tokenizer;
-    private final ExecutorService asyncExecutor;
+    private final ExecutorService searchExecutor;
+    private final ExecutorService writeExecutor;
+    private final ConcurrentHashMap<String, AtomicLong> memoryEpochs = new ConcurrentHashMap<>();
+    private final AtomicLong projectEpoch = new AtomicLong();
 
     @Autowired
     public MemoryIndexService(
@@ -52,18 +57,27 @@ public class MemoryIndexService {
         this.qdrantClient = qdrantClient;
         this.embeddingClient = embeddingClient;
         this.tokenizer = tokenizer != null ? tokenizer : new ChineseTokenizer();
-        ThreadFactory factory =
+        ThreadFactory searchFactory =
                 runnable -> {
-                    Thread t = new Thread(runnable, "memory-index-worker");
+                    Thread t = new Thread(runnable, "memory-search-worker");
                     t.setDaemon(true);
                     return t;
                 };
-        this.asyncExecutor = Executors.newFixedThreadPool(2, factory);
+        ThreadFactory writeFactory =
+                runnable -> {
+                    Thread t = new Thread(runnable, "memory-index-writer");
+                    t.setDaemon(true);
+                    return t;
+                };
+        this.searchExecutor = Executors.newFixedThreadPool(2, searchFactory);
+        // 单线程串行写队列，确保同一记忆的更新与删除严格按提交顺序执行
+        this.writeExecutor = Executors.newSingleThreadExecutor(writeFactory);
     }
 
     @PreDestroy
     public void shutdown() {
-        asyncExecutor.shutdownNow();
+        searchExecutor.shutdownNow();
+        writeExecutor.shutdownNow();
     }
 
     public boolean isAvailable() {
@@ -75,14 +89,18 @@ public class MemoryIndexService {
             return;
         }
         UserMemoryEntity snapshot = copySnapshot(entity);
-        asyncExecutor.execute(() -> indexMemorySync(snapshot));
+        long expectedEpoch =
+                memoryEpochs.computeIfAbsent(snapshot.getId(), ignored -> new AtomicLong()).incrementAndGet();
+        long expectedProjectEpoch = projectEpoch.get();
+        writeExecutor.execute(() -> indexMemorySync(snapshot, expectedEpoch, expectedProjectEpoch));
     }
 
     public void deleteMemoryAsync(String memoryId) {
         if (qdrantClient == null || memoryId == null || memoryId.isBlank()) {
             return;
         }
-        asyncExecutor.execute(
+        memoryEpochs.computeIfAbsent(memoryId, ignored -> new AtomicLong()).incrementAndGet();
+        writeExecutor.execute(
                 () -> {
                     try {
                         qdrantClient.deleteByMemoryId(memoryId);
@@ -100,7 +118,8 @@ public class MemoryIndexService {
                 || projectId.isBlank()) {
             return;
         }
-        asyncExecutor.execute(
+        projectEpoch.incrementAndGet();
+        writeExecutor.execute(
                 () -> {
                     try {
                         qdrantClient.deleteByProject(userId, projectId);
@@ -114,8 +133,15 @@ public class MemoryIndexService {
                 });
     }
 
-    void indexMemorySync(UserMemoryEntity entity) {
+    void awaitPendingWritesForTest() throws Exception {
+        writeExecutor.submit(() -> null).get(5, TimeUnit.SECONDS);
+    }
+
+    void indexMemorySync(UserMemoryEntity entity, long expectedEpoch, long expectedProjectEpoch) {
         if (qdrantClient == null || entity == null) {
+            return;
+        }
+        if (!isWriteStillCurrent(entity.getId(), expectedEpoch, expectedProjectEpoch)) {
             return;
         }
         try {
@@ -126,6 +152,9 @@ public class MemoryIndexService {
                 if (!vectors.isEmpty()) {
                     vector = vectors.get(0);
                 }
+            }
+            if (!isWriteStillCurrent(entity.getId(), expectedEpoch, expectedProjectEpoch)) {
+                return;
             }
             if (vector == null && (indexText == null || indexText.isBlank())) {
                 return;
@@ -143,6 +172,14 @@ public class MemoryIndexService {
         } catch (Exception e) {
             log.warn("索引记忆到 Qdrant 失败: memoryId={}, err={}", entity.getId(), e.getMessage());
         }
+    }
+
+    private boolean isWriteStillCurrent(
+            String memoryId, long expectedEpoch, long expectedProjectEpoch) {
+        AtomicLong current = memoryEpochs.get(memoryId);
+        return current != null
+                && current.get() == expectedEpoch
+                && projectEpoch.get() == expectedProjectEpoch;
     }
 
     /**
@@ -177,7 +214,7 @@ public class MemoryIndexService {
                                                 List<float[]> vecs = embeddingClient.embed(List.of(query));
                                                 return vecs.isEmpty() ? null : vecs.get(0);
                                             },
-                                            asyncExecutor)
+                                            searchExecutor)
                                     .get(remainingMs, TimeUnit.MILLISECONDS);
                 } catch (Exception e) {
                     embeddingDegraded = true;

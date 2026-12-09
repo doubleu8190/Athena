@@ -298,8 +298,13 @@ public class BuiltinToolExecutor {
         Boolean pinned = arguments.get("pinned") instanceof Boolean b ? b : null;
         try {
             UserMemoryResponse updated =
-                    memoryService.updateMemory(
-                            context.ownerId(), memoryId.trim(), content, category, pinned);
+                    memoryService.updateMemoryInContext(
+                            context.ownerId(),
+                            context.projectId(),
+                            memoryId.trim(),
+                            content,
+                            category,
+                            pinned);
             return BuiltinToolOutcome.ok("memory_updated", "已更新指定记忆。", toMemoryDataMap(updated));
         } catch (DomainException e) {
             return mapMemoryDomainError(e);
@@ -321,7 +326,8 @@ public class BuiltinToolExecutor {
             return BuiltinToolOutcome.error("memory_id_invalid", "必须提供有效的 memory_id。");
         }
         try {
-            memoryService.deleteMemory(context.ownerId(), memoryId.trim());
+            memoryService.deleteMemoryInContext(
+                    context.ownerId(), context.projectId(), memoryId.trim());
             return BuiltinToolOutcome.ok(
                     "memory_deleted",
                     "已删除指定记忆。",

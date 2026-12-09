@@ -22,6 +22,7 @@ import com.athena.preference.entity.UserMemoryEntity;
 import com.athena.preference.entity.UserWorkProfileEntity;
 import com.athena.preference.mapper.UserMemoryMapper;
 import com.athena.preference.mapper.UserWorkProfileMapper;
+import com.athena.preference.model.PreferenceModels.UserMemoryListResponse;
 import com.athena.preference.model.PreferenceModels.UserMemoryResponse;
 import com.athena.preference.model.UserMemorySource;
 import com.athena.project.entity.ProjectEntity;
@@ -198,6 +199,63 @@ class MemoryServiceTest {
         assertThat(degraded.degraded()).isTrue();
         assertThat(degraded.fallbackReason()).isEqualTo("qdrant_or_embedding_degraded");
         assertThat(degraded.items()).hasSize(1);
+
+        // Qdrant 健康但返回空结果（如 V8 存量迁移记忆尚未入索引）时，由 Postgres 补齐并触发自愈索引
+        when(indexService.searchCandidates(
+                        eq("u1"), eq("proj_1"), eq("all"), eq(null), eq(null), eq("未索引"), anyInt(), anyLong()))
+                .thenReturn(new SearchCandidatesResult(List.of(), false));
+        UserMemoryEntity legacy = entity("m_legacy", "u1", "personal", null, "preference", true, "未索引旧记忆");
+        when(memoryMapper.selectList(any())).thenReturn(List.of(legacy));
+
+        SearchMemoriesOutcome healed =
+                service.searchMemories("u1", "proj_1", "未索引", "all", null, null, 8, 4000, false);
+        assertThat(healed.degraded()).isFalse();
+        assertThat(healed.items()).extracting(UserMemoryResponse::id).containsExactly("m_legacy");
+        verify(indexService).indexMemoryAsync(legacy);
+    }
+
+    @Test
+    void listMemories_handlesPersonalMemoriesWithoutNpeWhenNoProjects() {
+        UserMemoryEntity personal = entity("umem_p1", "u1", "personal", null, "preference", true, "个人偏好");
+        when(memoryMapper.selectPage(any(), any())).thenReturn(null);
+        when(memoryMapper.selectList(any())).thenReturn(List.of(personal));
+        when(memoryMapper.selectCount(any())).thenReturn(1L);
+
+        UserMemoryListResponse list =
+                service.listMemories("u1", null, null, null, null, null, 1, 20);
+        assertThat(list.items()).hasSize(1);
+        assertThat(list.items().get(0).projectName()).isNull();
+    }
+
+    @Test
+    void contextUpdateAndDelete_enforcesCurrentProjectBoundary() {
+        UserMemoryEntity projectMem =
+                entity("umem_proj", "u1", "project", "proj_1", "fact", false, "项目1事实");
+        when(memoryMapper.selectOne(any())).thenReturn(projectMem);
+
+        // 无项目会话或跨项目会话禁止修改/删除 proj_1 的记忆
+        assertThatThrownBy(
+                        () ->
+                                service.updateMemoryInContext(
+                                        "u1", null, "umem_proj", "篡改", null, null))
+                .isInstanceOf(DomainException.class)
+                .hasMessage("user_memory_not_found");
+        assertThatThrownBy(
+                        () ->
+                                service.updateMemoryInContext(
+                                        "u1", "proj_2", "umem_proj", "篡改", null, null))
+                .isInstanceOf(DomainException.class)
+                .hasMessage("user_memory_not_found");
+        assertThatThrownBy(() -> service.deleteMemoryInContext("u1", "proj_2", "umem_proj"))
+                .isInstanceOf(DomainException.class)
+                .hasMessage("user_memory_not_found");
+
+        // 同项目会话允许更新与删除
+        UserMemoryResponse ok =
+                service.updateMemoryInContext("u1", "proj_1", "umem_proj", "新事实", null, null);
+        assertThat(ok.content()).isEqualTo("新事实");
+        service.deleteMemoryInContext("u1", "proj_1", "umem_proj");
+        verify(memoryMapper).deleteById("umem_proj");
     }
 
     @Test

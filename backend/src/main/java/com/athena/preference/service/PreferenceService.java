@@ -63,7 +63,8 @@ public class PreferenceService {
         this.memoryService =
                 memoryService != null && memoryService.isPresent()
                         ? memoryService.get()
-                        : new MemoryService(memoryMapper, profileMapper, userMapper, null, null, clock);
+                        : new MemoryService(
+                                memoryMapper, profileMapper, userMapper, null, Optional.empty(), clock);
     }
 
     /**

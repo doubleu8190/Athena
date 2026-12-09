@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantLock;
 import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
@@ -30,6 +31,7 @@ public class MemoryQdrantClient {
     private final AthenaProperties.QdrantProperties config;
     private final OkHttpClient http;
     private final int dimensions;
+    private final ReentrantLock initLock = new ReentrantLock();
     private volatile boolean initialized;
 
     public MemoryQdrantClient(AthenaProperties properties, OkHttpClient http) {
@@ -80,65 +82,112 @@ public class MemoryQdrantClient {
     }
 
     /**
-     * 懒初始化记忆 Collection 及载荷索引。
+     * 懒初始化记忆 Collection 及载荷索引（使用默认超时）。
      */
-    public synchronized void initialize() {
+    public void initialize() {
+        initialize(0L);
+    }
+
+    /**
+     * 懒初始化记忆 Collection 及载荷索引；当 deadlineNanos > 0 时严格共享同一截止时间预算。
+     */
+    public void initialize(long deadlineNanos) {
         if (initialized) {
             return;
         }
-        JsonNode exists = request("GET", "", null, true, 0);
-        if (exists == null) {
-            request(
-                    "PUT",
-                    "",
-                    Map.of("vectors", Map.of("dense", Map.of("size", dimensions, "distance", "Cosine"))),
-                    false,
-                    0);
-        } else {
-            JsonNode dense =
-                    exists.path("result").path("config").path("params").path("vectors").path("dense");
-            if (dense.path("size").asInt() != dimensions
-                    || !"Cosine".equals(dense.path("distance").asText())) {
-                throw new MemoryQdrantException("qdrant_memory_vector_configuration_mismatch");
+        boolean locked;
+        if (deadlineNanos > 0L) {
+            long waitMs = remainingMillis(deadlineNanos);
+            if (waitMs <= 0L) {
+                throw new MemoryQdrantException("qdrant_memory_timeout");
             }
+            try {
+                locked = initLock.tryLock(waitMs, TimeUnit.MILLISECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new MemoryQdrantException("qdrant_memory_interrupted", e);
+            }
+            if (!locked) {
+                throw new MemoryQdrantException("qdrant_memory_timeout");
+            }
+        } else {
+            initLock.lock();
         }
-        for (String field : List.of("memory_id", "user_id", "scope", "project_id", "category")) {
+        try {
+            if (initialized) {
+                return;
+            }
+            JsonNode exists = request("GET", "", null, true, stepTimeoutMs(deadlineNanos));
+            if (exists == null) {
+                request(
+                        "PUT",
+                        "",
+                        Map.of("vectors", Map.of("dense", Map.of("size", dimensions, "distance", "Cosine"))),
+                        false,
+                        stepTimeoutMs(deadlineNanos));
+            } else {
+                JsonNode dense =
+                        exists.path("result").path("config").path("params").path("vectors").path("dense");
+                if (dense.path("size").asInt() != dimensions
+                        || !"Cosine".equals(dense.path("distance").asText())) {
+                    throw new MemoryQdrantException("qdrant_memory_vector_configuration_mismatch");
+                }
+            }
+            for (String field : List.of("memory_id", "user_id", "scope", "project_id", "category")) {
+                request(
+                        "PUT",
+                        "/index?wait=true",
+                        Map.of("field_name", field, "field_schema", "keyword"),
+                        false,
+                        stepTimeoutMs(deadlineNanos));
+            }
             request(
                     "PUT",
                     "/index?wait=true",
-                    Map.of("field_name", field, "field_schema", "keyword"),
+                    Map.of("field_name", "pinned", "field_schema", "bool"),
                     false,
-                    0);
+                    stepTimeoutMs(deadlineNanos));
+            request(
+                    "PUT",
+                    "/index?wait=true",
+                    Map.of(
+                            "field_name",
+                            "index_text",
+                            "field_schema",
+                            Map.of(
+                                    "type",
+                                    "text",
+                                    "tokenizer",
+                                    "whitespace",
+                                    "min_token_len",
+                                    1,
+                                    "max_token_len",
+                                    2048,
+                                    "lowercase",
+                                    true,
+                                    "scoring",
+                                    Map.of("type", "bm25"))),
+                    false,
+                    stepTimeoutMs(deadlineNanos));
+            initialized = true;
+        } finally {
+            initLock.unlock();
         }
-        request(
-                "PUT",
-                "/index?wait=true",
-                Map.of("field_name", "pinned", "field_schema", "bool"),
-                false,
-                0);
-        request(
-                "PUT",
-                "/index?wait=true",
-                Map.of(
-                        "field_name",
-                        "index_text",
-                        "field_schema",
-                        Map.of(
-                                "type",
-                                "text",
-                                "tokenizer",
-                                "whitespace",
-                                "min_token_len",
-                                1,
-                                "max_token_len",
-                                2048,
-                                "lowercase",
-                                true,
-                                "scoring",
-                                Map.of("type", "bm25"))),
-                false,
-                0);
-        initialized = true;
+    }
+
+    private static long remainingMillis(long deadlineNanos) {
+        return Math.max(0L, TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime()));
+    }
+
+    private static long stepTimeoutMs(long deadlineNanos) {
+        if (deadlineNanos <= 0L) {
+            return 0L;
+        }
+        long remaining = remainingMillis(deadlineNanos);
+        if (remaining <= 0L) {
+            throw new MemoryQdrantException("qdrant_memory_timeout");
+        }
+        return remaining;
     }
 
     public void upsert(MemoryPoint point) {
@@ -228,7 +277,9 @@ public class MemoryQdrantClient {
         if (userId == null || userId.isBlank() || limit <= 0) {
             return List.of();
         }
-        initialize();
+        long deadlineNanos =
+                System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(Math.max(100L, timeoutMs));
+        initialize(deadlineNanos);
 
         Map<String, Object> filter = buildScopeFilter(userId, projectId, scopeFilter, category, pinnedFilter);
         int branchLimit = Math.max(limit * 2, 12);
@@ -269,7 +320,10 @@ public class MemoryQdrantClient {
         body.put("with_payload", List.of("memory_id"));
         body.put("with_vector", false);
 
-        JsonNode rows = request("POST", "/points/query", body, false, timeoutMs).path("result").path("points");
+        JsonNode rows =
+                request("POST", "/points/query", body, false, stepTimeoutMs(deadlineNanos))
+                        .path("result")
+                        .path("points");
         if (!rows.isArray()) {
             throw new MemoryQdrantException("qdrant_memory_response_invalid");
         }

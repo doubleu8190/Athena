@@ -252,7 +252,7 @@ class BuiltinToolExecutorTest {
         assertEquals(1, searchOk.data().get("total"));
 
         when(memoryService.isMemoryEnabled("usr_1")).thenReturn(true);
-        when(memoryService.updateMemory("usr_1", "umem_1", "预算 60 万", null, true))
+        when(memoryService.updateMemoryInContext("usr_1", "proj_1", "umem_1", "预算 60 万", null, true))
                 .thenReturn(savedResp);
         BuiltinToolOutcome updateOk =
                 withMemory.execute(
@@ -268,5 +268,6 @@ class BuiltinToolExecutorTest {
                         Map.of("memory_id", "umem_1", "reason", "用户要求删除"));
         assertEquals("ok", deleteOk.status());
         assertEquals(true, deleteOk.data().get("deleted"));
+        verify(memoryService).deleteMemoryInContext("usr_1", "proj_1", "umem_1");
     }
 }

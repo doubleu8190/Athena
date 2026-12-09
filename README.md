@@ -1,42 +1,56 @@
-# Athena Enterprise Agent Platform (Java 21 + Spring Boot 3.4)
+# Athena 企业级 Agent 平台
 
-Athena 是一个企业级 Agent 对话、工作流、工具治理与知识库平台。后端采用 **Java 21 + Spring Boot 3.4** 单进程一体化部署（Web API + Flyway 数据库迁移 + RunWorker + KnowledgeWorker + 离线运维 CLI），配套前端与测试 MCP Server。
+Athena 提供项目与会话管理、流式 Agent 对话、工具审批和知识库。Java 21 + Spring Boot 3.4 后端在同一进程中运行 Web API、Flyway、RunWorker 和 KnowledgeWorker，也可独立以 CLI 模式启动。React 18 + TypeScript 前端在开发环境使用 Vite，在容器中由 Nginx 同源托管并代理 API 和 SSE。
 
-## 技术架构
+## 主要能力
 
-- **后端 (`backend/`)**:
-  - **语言与框架**: Java 21 (Virtual Threads), Spring Boot 3.4.3, MyBatis-Plus 3.5.9
-  - **数据库与迁移**: PostgreSQL 16+（初始迁移仍需 pgvector）、Qdrant 1.20.3、Flyway (`db/migration`)
-  - **缓存与流传输**: Redis 7+ (认证限流、一次性 OAuth state、Run SSE 事件流)
-  - **对象存储**: MinIO / S3 单私有桶按前缀隔离 (`session-files/`, `knowledge/`, `skills/`, `skill-logs/` 等)
-  - **核心模块**: `auth`, `org`, `access`, `project`, `session`, `run`, `llm`, `mcp`, `tool`, `skill`, `subagent`, `systemprompt`, `file`, `knowledge`, `cli`
-  - **容器构建**: `backend/Dockerfile`、`backend/entrypoint.sh`、`backend/compose.yml`
-- **前端 (`frontend/`)**:
-  - React + TypeScript + Vite + Nginx 反向代理（支持 SSE 流式无缓冲透传与 SPA 路由回退，含 `frontend/Dockerfile`、`frontend/compose.yml`）
-- **基础设施 (`infra/`)**:
-  - 本地与测试基础设施编排（PostgreSQL + pgvector、Qdrant、Redis、MinIO、Sandbox Gateway & Runtime、PaddleOCR），持久化数据与凭据统一存放于外部 `../docker_volume/athena`（相对 `infra/` 为 `../../docker_volume/athena`）
-- **测试 Mock MCP Server (`mcp_servers/`)**:
-  - 本地集成测试与 Docker 测试栈使用的 stdio/HTTP Mock MCP Server
+- **对话与运行** — 接入兼容 OpenAI Chat Completions 的模型，支持流式正文和思考、工具调用、上下文压缩及用量记录。RunWorker 从 PostgreSQL 队列领取任务，通过租约和执行代次控制状态写入。SSE 使用 Redis Streams 缓存增量，支持断线续传和从持久化快照恢复。
+- **项目与会话** — 支持项目指令、默认技能、关联知识库，以及会话附件与生成文件的预览和下载。个人偏好页可管理手动记录和通过 `save_user_memory` 保存的记忆。
+- **工具与权限** — 管理员可配置模型、MCP Server、工具审批、系统提示词、Skill 和 Subagent。会话可在等待用户输入或工具审批后继续运行。
+- **知识库** — 文档由 KnowledgeWorker 异步解析、切片并索引。Qdrant 执行 BM25、向量检索和 RRF 融合，Java 负责 Jieba 分词、调用 Embedding 和 Rerank 服务以及组装上下文。PostgreSQL 保存文档版本和切片，MinIO/S3 保存原文件。
+
+## 仓库结构
+
+| 目录 | 用途 |
+| --- | --- |
+| [backend/](backend/) | Java 后端、Flyway 迁移、Worker、运维 CLI 和容器配置 |
+| [frontend/](frontend/) | Web 前端、Vite 开发服务器和 Nginx 容器配置 |
+| [infra/](infra/) | PostgreSQL 18 + pgvector、Qdrant 1.20.3、Redis 7.4、MinIO、隔离沙盒网关和 PaddleOCR |
+| [mcp_servers/](mcp_servers/) | 本地联调和测试用 Python stdio MCP Server |
 
 ## 本地开发
 
-### 1. 启动基础设施依赖 (PostgreSQL + Qdrant + Redis + MinIO + 沙盒网关 + OCR)
+需要 Docker（含 Compose 插件）、Python 3、JDK 21、Maven，以及 Node.js 22 和 npm。以下命令从仓库根目录执行。
+
+### 1. 启动基础设施并读取开发凭据
 
 ```bash
-cd infra && ./scripts/infra.sh up
+./infra/scripts/infra.sh up
+./infra/scripts/infra.sh status
 ```
 
-### 2. 后端编译与运行
+等待依赖容器就绪。首次启动会在外部数据目录生成凭据，默认路径相对仓库根目录为 `../docker_volume/athena/secrets/`。后端需使用同一套凭据。若通过 `infra/.env` 修改了 `ATHENA_DATA_DIR`，将下面的路径改为实际目录（相对路径以 `infra/` 为基准）。
 
 ```bash
-cd backend
-mvn test
-mvn spring-boot:run
+secrets_dir=../docker_volume/athena/secrets
+export ATHENA_DATABASE_USERNAME="$(cat "$secrets_dir/postgres_user")"
+export ATHENA_DATABASE_PASSWORD="$(cat "$secrets_dir/postgres_password")"
+export ATHENA_STORAGE_ACCESS_KEY="$(cat "$secrets_dir/minio_root_user")"
+export ATHENA_STORAGE_SECRET_KEY="$(cat "$secrets_dir/minio_root_password")"
+export ATHENA_MCP_SECRET_KEY="$(cat "$secrets_dir/mcp_secret_key")"
+export ATHENA_SANDBOX_AUTH_TOKEN="$(cat "$secrets_dir/sandbox_auth_token")"
+export ATHENA_OCR_API_KEY="$(cat "$secrets_dir/ocr_api_key")"
 ```
 
-后端默认监听 `http://127.0.0.1:8000`，存活探针为 `GET /health`。所有环境变量均在 `application.yml` 中通过 `${ATHENA_*:默认值}` 占位符声明并支持覆盖。
+如修改了数据库名、对外端口、存储桶或 Qdrant API Key，也要据此覆盖 [application.yml](backend/src/main/resources/application.yml) 中对应的连接配置。
 
-### 3. 前端本地开发
+### 2. 启动后端和前端
+
+在已导出凭据的终端启动后端，然后在另一终端启动前端。
+
+```bash
+mvn -f backend/pom.xml spring-boot:run
+```
 
 ```bash
 cd frontend
@@ -44,62 +58,76 @@ npm ci
 npm run dev
 ```
 
+- 前端默认地址为 `http://localhost:5173`。Vite 将 `/api` 代理到 `http://127.0.0.1:8000`，可通过 `VITE_API_PROXY_TARGET` 覆盖。
+- 后端存活探针为 `GET /health`，OpenAPI 文档位于 `GET /v3/api-docs`，Swagger UI 位于 `/swagger-ui/index.html`。
+- 首次登录前可用下文的 `bootstrap-super-admin` 创建本地管理员。登录后进入“管理 → 模型”，配置并启用一个支持流式输出和工具调用的默认模型，再发起对话。
+- 知识库向量索引需要单独提供 Embedding 服务（`ATHENA_EMBEDDING_*`）。可通过 `ATHENA_RERANK_*` 配置重排服务。
+
 ## Docker Compose 启动
 
-各模块分别维护独立的 `compose.yml`：
+先按本地开发步骤启动基础设施并导出凭据。后端和前端使用各自的 Compose 项目。默认通过 `host.docker.internal` 访问宿主机映射端口。部署时需确认容器可达各依赖。如果宿主机只向回环地址发布依赖端口，且该地址对容器不可达，可使用宿主机运行后端，或为容器配置共享网络及对应的依赖地址。
 
-### 1. 启动基础设施 (`infra/`)
+后端 Compose 需要显式传入凭据。例如在 `backend/compose.override.yaml` 中配置以下环境变量，让容器继承当前终端已导出的值。
 
-```bash
-cd infra && ./scripts/infra.sh up
+```yaml
+services:
+  backend:
+    environment:
+      - ATHENA_DATABASE_USERNAME
+      - ATHENA_DATABASE_PASSWORD
+      - ATHENA_STORAGE_ACCESS_KEY
+      - ATHENA_STORAGE_SECRET_KEY
+      - ATHENA_MCP_SECRET_KEY
+      - ATHENA_SANDBOX_AUTH_TOKEN
+      - ATHENA_OCR_API_KEY
 ```
 
-### 2. 启动后端 (`backend/`)
-
-基于 `application.yml` 默认本地测试配置构建启动（如需覆盖配置，可通过环境变量或独立 Spring Profile 传入）：
-
 ```bash
-cd backend
-docker compose up -d --build
+(cd backend && docker compose up -d --build)
+(cd frontend && docker compose up -d --build)
+curl -fsS http://127.0.0.1:8000/health
 ```
 
-生产环境请勿使用 `application.yml` 中的本地测试环境默认凭据，需通过容器平台环境变量或外部挂载的 Spring Profile（如 `application-prod.yml`）覆盖数据库、Redis、MinIO、Sandbox、OCR 及 `ATHENA_MCP_SECRET_KEY` 等配置后启动。若线上将沙盒部署在独立宿主机/节点，业务端将 `ATHENA_SANDBOX_ENDPOINT` 指向独立沙盒节点地址（如 `http://<private-ip>:8090`）即可。
+后端宿主机端口默认为 `8000`，可用 `BACKEND_PORT` 覆盖。前端宿主机端口默认为 `80`，可用 `PORT` 覆盖。若修改后端端口，需同时将前端的 `ATHENA_BACKEND_UPSTREAM` 指向对应的 `host:port`。
 
-### 3. 启动前端 (`frontend/`)
+生产环境使用 `ATHENA_ENV=production`、HTTPS 和独立的凭据。通过 Compose 覆盖文件、容器平台环境变量或外部 Spring 配置注入生产设置，并配置远程沙盒（`ATHENA_SANDBOX_MODE=remote`）。数据库、对象存储及加密密钥等变量见 [application.yml](backend/src/main/resources/application.yml)。
+
+## 隔离沙盒
+
+基础设施脚本构建沙盒运行时镜像并启动 Go 网关。在 `ATHENA_SANDBOX_MODE=remote` 下，后端通过 `ATHENA_SANDBOX_ENDPOINT` 和 `ATHENA_SANDBOX_AUTH_TOKEN` 调用网关。网关通过 Docker 为每次执行创建一次性容器，禁用网络，使用只读根文件系统和非 root 用户，并限制 CPU、内存、进程数和工作区大小。
+
+远程沙盒支持 Skill 脚本与 `sandbox_execute`，提供 Python、Bash 和 Node.js。输入位于 `/workspace/inputs/`，`/workspace/outputs/` 中符合限制的产物会保存为会话文件。后端默认使用 `local` 模式，此时 `sandbox_execute` 关闭。Linux 宿主机已安装并注册 gVisor 时，可在基础设施配置中设置 `ATHENA_SANDBOX_OCI_RUNTIME=runsc`。
+
+## 运维 CLI
+
+CLI 模式不启动 HTTP 服务或后台 Worker，执行完成后返回退出码。宿主机可以用 `java -jar` 加 `--athena.cli=<subcommand>`，容器内使用 `cli <subcommand>`。CLI 需使用与目标后端一致的连接配置。
+
+宿主机首次创建管理员时，在已导出凭据的终端执行以下命令。`--password-stdin` 从标准输入读取一行 12–128 个字符的密码。
 
 ```bash
-cd frontend
-docker compose up -d --build
+mvn -f backend/pom.xml -DskipTests package
+java -jar backend/target/athena-backend-0.1.0-SNAPSHOT.jar \
+  --athena.cli=bootstrap-super-admin --email=admin@example.com --password-stdin
 ```
 
-## 隔离沙盒执行架构
-
-- **架构拓扑**：`sandbox-gateway` 与 `sandbox-runtime` 由 `infra/` 统一托管（线上分部署时直连独立沙盒节点）。`backend` 通过 `ATHENA_SANDBOX_ENDPOINT`（默认 `http://host.docker.internal:8090`）调用 Go 编写的无业务密钥网关 `sandbox-gateway`；网关直连宿主机 `/var/run/docker.sock`，为每次脚本执行拉起一次性断网短命容器 (`athena-sandbox-runtime:latest`)。
-- **沙盒安全性**：执行容器强制 `--network=none`、`--read-only`、`--cap-drop=ALL`、`no-new-privileges`、非 root (`1000:1000`)、内存/CPU/PID/文件大小硬限额，并将 `/workspace` 挂载于限额 `tmpfs`（默认 256 MiB）避免耗尽宿主机磁盘；Linux 宿主机安装 gVisor 后可设置 `ATHENA_SANDBOX_OCI_RUNTIME=runsc` 启用用户态内核强隔离。
-- **运行时与能力**：预装 Python 3.12 数据分析与文档栈（`numpy`/`pandas`/`scipy`/`matplotlib`/`seaborn`/`openpyxl`/`pypdf`/`python-docx` 等）、Bash 与 Node.js，同时支持 Skill 多语言脚本 (`skill_execute`) 与 Agent 即时代码执行 (`sandbox_execute`)，输入文件挂载至 `/workspace/inputs/`，写入 `/workspace/outputs/` 的产物自动持久化至会话文件。
-- **核心配置 (`ATHENA_SANDBOX_*`)**：`ATHENA_SANDBOX_MODE=remote`（生产护栏强制；本地 `mode=local` 时自动关闭 `sandbox_execute` 防止在宿主机 JVM 进程内运行模型即时脚本）、`ATHENA_SANDBOX_ENDPOINT`、`ATHENA_SANDBOX_AUTH_TOKEN`、`ATHENA_SANDBOX_TOOL_ENABLED`、`ATHENA_SANDBOX_TOOL_REQUIRES_APPROVAL`、`ATHENA_SANDBOX_TIMEOUT_SECONDS`、`ATHENA_SANDBOX_MAX_TIMEOUT_SECONDS`。
-
-## 离线运维 CLI (`com.athena.cli`)
-
-通过 `--athena.cli=<subcommand>` 或容器入口 `cli <subcommand>` 启动时，应用自动禁用 Tomcat 与后台 Worker，执行完毕后返回对应退出码：
+使用容器部署时，在 `backend/` 下执行。
 
 ```bash
-cd backend
-
-# 1. 创建或重置本地应急 super_admin（密码需 >= 12 位）
 docker compose run --rm backend cli bootstrap-super-admin --email=admin@example.com --password-stdin
-
-# 2. 将已有活跃用户提权为 super_admin
 docker compose run --rm backend cli promote-admin --email=alice@example.com
-
-# 3. 离线触发飞书通讯录组织树原子同步
 docker compose run --rm backend cli sync-feishu-org
-
-# 4. 停写窗口内扫描并回收孤立/过期对象存储文件（默认 dry-run）
 docker compose run --rm backend cli file-maintenance
-docker compose run --rm backend cli file-maintenance --execute --confirm-all-writers-stopped
 ```
 
-## 知识库混合检索
+`file-maintenance` 默认只扫描。确认所有写入端均已停止后，才使用 `--execute --confirm-all-writers-stopped` 回收对象。重建知识库索引使用 `knowledge-reindex`，具体步骤见 [Qdrant 切换与验证](docs/qdrant-knowledge-cutover.md)。
 
-Qdrant 负责 BM25、向量检索和 RRF；Java 保留 Jieba 分词、Embedding、Rerank 与上下文组装。现有数据库需要在维护窗口回填索引后切换，详见 [Qdrant 切换与验证](docs/qdrant-knowledge-cutover.md)。
+## 数据库升级与测试
+
+Flyway 启动时自动应用迁移。全新数据库仍需安装 pgvector，以执行历史 V1 迁移。已有 PostgreSQL 知识库索引的环境应先停写、备份、回填 Qdrant 并核验，再启动会自动应用 V5 的新后端。V5 会删除旧检索列和索引。升级、重建和备份恢复步骤见 [Qdrant 切换与验证](docs/qdrant-knowledge-cutover.md)。
+
+```bash
+mvn -f backend/pom.xml test
+(cd frontend && npm ci && npm run lint && npm run typecheck && npm test && npm run build)
+```
+
+部分后端集成测试需要额外服务和环境变量，见 [Qdrant 验证说明](docs/qdrant-knowledge-cutover.md)。更多启动和工具使用说明见 [基础设施](infra/README.md)、[前端](frontend/README.md) 和 [MCP Server](mcp_servers/README.md)。

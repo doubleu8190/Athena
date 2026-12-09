@@ -2263,6 +2263,14 @@ export interface components {
         CreateUserMemoryRequest: {
             /** Content */
             content: string;
+            /** Scope */
+            scope?: "personal" | "project";
+            /** Project Id */
+            project_id?: string | null;
+            /** Category */
+            category?: "preference" | "fact" | "decision" | "experience";
+            /** Pinned */
+            pinned?: boolean;
         };
         /**
          * DepartmentListResponse
@@ -4584,7 +4592,11 @@ export interface components {
          */
         UpdateUserMemoryRequest: {
             /** Content */
-            content: string;
+            content?: string | null;
+            /** Category */
+            category?: "preference" | "fact" | "decision" | "experience" | null;
+            /** Pinned */
+            pinned?: boolean | null;
         };
         /**
          * UpdateUserRoleRequest
@@ -4637,6 +4649,14 @@ export interface components {
             limit: number;
             /** Total */
             total: number;
+            /** Page */
+            page?: number;
+            /** Page Size */
+            page_size?: number;
+            /** Pinned Count */
+            pinned_count?: number;
+            /** Pinned Limit */
+            pinned_limit?: number;
         };
         /**
          * UserMemoryResponse
@@ -4645,6 +4665,16 @@ export interface components {
         UserMemoryResponse: {
             /** Content */
             content: string;
+            /** Scope */
+            scope?: "personal" | "project";
+            /** Project Id */
+            project_id?: string | null;
+            /** Project Name */
+            project_name?: string | null;
+            /** Category */
+            category?: "preference" | "fact" | "decision" | "experience";
+            /** Pinned */
+            pinned?: boolean;
             /**
              * Created At
              * Format: date-time
@@ -4656,7 +4686,9 @@ export interface components {
              * Source
              * @enum {string}
              */
-            source: "manual" | "chat_explicit";
+            source: "manual" | "chat_explicit" | "chat_auto";
+            /** Source Session Id */
+            source_session_id?: string | null;
             /**
              * Updated At
              * Format: date-time
@@ -7338,7 +7370,15 @@ export interface operations {
     };
     list_memories_api_v1_me_memories_get: {
         parameters: {
-            query?: never;
+            query?: {
+                scope?: string;
+                project_id?: string;
+                category?: string;
+                pinned?: boolean;
+                q?: string;
+                page?: number;
+                page_size?: number;
+            };
             header?: never;
             path?: never;
             cookie?: never;

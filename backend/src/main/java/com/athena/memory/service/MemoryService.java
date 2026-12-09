@@ -1,0 +1,786 @@
+package com.athena.memory.service;
+
+import com.athena.common.Ids;
+import com.athena.common.PromptBoundarySanitizer;
+import com.athena.memory.model.MemoryModels;
+import com.athena.memory.model.MemoryModels.MemoryCategory;
+import com.athena.memory.model.MemoryModels.MemoryScope;
+import com.athena.memory.model.MemoryModels.SaveMemoryOutcome;
+import com.athena.memory.model.MemoryModels.SaveMemoryStatus;
+import com.athena.memory.model.MemoryModels.SearchMemoriesOutcome;
+import com.athena.memory.service.MemoryIndexService.SearchCandidatesResult;
+import com.athena.org.entity.UserEntity;
+import com.athena.org.mapper.UserMapper;
+import com.athena.preference.entity.UserMemoryEntity;
+import com.athena.preference.entity.UserWorkProfileEntity;
+import com.athena.preference.mapper.UserMemoryMapper;
+import com.athena.preference.mapper.UserWorkProfileMapper;
+import com.athena.preference.model.PreferenceModels;
+import com.athena.preference.model.PreferenceModels.UserMemoryListResponse;
+import com.athena.preference.model.PreferenceModels.UserMemoryResponse;
+import com.athena.preference.model.UserMemorySource;
+import com.athena.project.entity.ProjectEntity;
+import com.athena.project.mapper.ProjectMapper;
+import com.athena.web.DomainException;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import java.time.Clock;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * 长期记忆核心应用服务：负责个人/项目记忆 CRUD、精确去重、常驻与按需混合检索及上下文组装。
+ */
+@Service
+public class MemoryService {
+
+    private final UserMemoryMapper memoryMapper;
+    private final UserWorkProfileMapper profileMapper;
+    private final UserMapper userMapper;
+    private final ProjectMapper projectMapper;
+    private final MemoryIndexService memoryIndexService;
+    private final Clock clock;
+
+    @Autowired
+    public MemoryService(
+            UserMemoryMapper memoryMapper,
+            UserWorkProfileMapper profileMapper,
+            UserMapper userMapper,
+            ProjectMapper projectMapper,
+            Optional<MemoryIndexService> memoryIndexService,
+            Clock clock) {
+        this(
+                memoryMapper,
+                profileMapper,
+                userMapper,
+                projectMapper,
+                memoryIndexService != null ? memoryIndexService.orElse(null) : null,
+                clock);
+    }
+
+    public MemoryService(
+            UserMemoryMapper memoryMapper,
+            UserWorkProfileMapper profileMapper,
+            UserMapper userMapper,
+            ProjectMapper projectMapper,
+            MemoryIndexService memoryIndexService,
+            Clock clock) {
+        this.memoryMapper = memoryMapper;
+        this.profileMapper = profileMapper;
+        this.userMapper = userMapper;
+        this.projectMapper = projectMapper;
+        this.memoryIndexService = memoryIndexService;
+        this.clock = clock != null ? clock : Clock.systemUTC();
+    }
+
+    public boolean isMemoryEnabled(String userId) {
+        UserWorkProfileEntity profile = profileMapper.selectById(userId);
+        return profile == null || Boolean.TRUE.equals(profile.getMemoryEnabled());
+    }
+
+    /**
+     * 分页与多维筛选查询当前用户的记忆列表。
+     */
+    public UserMemoryListResponse listMemories(
+            String userId,
+            String scope,
+            String projectId,
+            String category,
+            Boolean pinned,
+            String query,
+            Integer page,
+            Integer pageSize) {
+        String normalizedScope = normalizeOptionalScopeFilter(scope);
+        String normalizedProjectId = trimToNull(projectId);
+        String normalizedCategory =
+                category != null && !category.isBlank() ? MemoryCategory.fromValue(category).value() : null;
+        String normalizedQuery = trimToNull(query);
+        int safePage = page != null && page >= 1 ? page : 1;
+        int safePageSize =
+                pageSize != null
+                        ? Math.max(1, Math.min(MemoryModels.MAX_PAGE_SIZE, pageSize))
+                        : MemoryModels.DEFAULT_PAGE_SIZE;
+
+        LambdaQueryWrapper<UserMemoryEntity> wrapper =
+                buildListWrapper(
+                        userId, normalizedScope, normalizedProjectId, normalizedCategory, pinned, normalizedQuery);
+        wrapper.orderByDesc(UserMemoryEntity::getPinned)
+                .orderByDesc(UserMemoryEntity::getUpdatedAt)
+                .orderByDesc(UserMemoryEntity::getId);
+
+        Page<UserMemoryEntity> pageReq = new Page<>(safePage, safePageSize);
+        Page<UserMemoryEntity> resultPage = memoryMapper.selectPage(pageReq, wrapper);
+        List<UserMemoryEntity> rows;
+        int total;
+        if (resultPage != null) {
+            rows = resultPage.getRecords() != null ? resultPage.getRecords() : List.of();
+            total = (int) resultPage.getTotal();
+        } else {
+            rows = memoryMapper.selectList(wrapper);
+            total = rows.size();
+        }
+
+        // 计算当前筛选作用域下的常驻数量
+        LambdaQueryWrapper<UserMemoryEntity> pinnedWrapper =
+                buildListWrapper(
+                        userId, normalizedScope, normalizedProjectId, normalizedCategory, true, normalizedQuery);
+        Long pinnedCountRaw = memoryMapper.selectCount(pinnedWrapper);
+        int pinnedCount = pinnedCountRaw != null ? pinnedCountRaw.intValue() : 0;
+
+        Map<String, String> projectNames = resolveProjectNames(userId, rows);
+        List<UserMemoryResponse> items =
+                rows.stream()
+                        .map(row -> toMemoryResponse(row, projectNames.get(row.getProjectId())))
+                        .toList();
+        return new UserMemoryListResponse(
+                items,
+                total,
+                MemoryModels.MAX_MEMORIES_PER_USER,
+                safePage,
+                safePageSize,
+                pinnedCount,
+                MemoryModels.MAX_PINNED_PER_SCOPE);
+    }
+
+    /**
+     * 新增一条记忆（同作用域精确文本去重；重复时返回 UNCHANGED）。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public SaveMemoryOutcome saveMemory(
+            String userId,
+            String content,
+            String scope,
+            String projectId,
+            String category,
+            Boolean pinned,
+            UserMemorySource source,
+            String sourceSessionId) {
+        String normalizedContent = PreferenceModels.validateUserMemoryContent(content);
+        MemoryScope effectiveScope = MemoryScope.fromValue(scope);
+        MemoryCategory effectiveCategory = MemoryCategory.fromValue(category);
+        boolean effectivePinned = Boolean.TRUE.equals(pinned);
+        UserMemorySource effectiveSource = source != null ? source : UserMemorySource.MANUAL;
+
+        String effectiveProjectId = null;
+        String projectName = null;
+        if (effectiveScope == MemoryScope.PROJECT) {
+            effectiveProjectId = trimToNull(projectId);
+            if (effectiveProjectId == null) {
+                throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "memory_project_required");
+            }
+            ProjectEntity project = findActiveProject(userId, effectiveProjectId);
+            if (project == null) {
+                throw new DomainException(HttpStatus.NOT_FOUND, "project_not_found");
+            }
+            projectName = project.getName();
+        }
+
+        // 锁定用户行，串行化同一用户的配额校验与精确去重写入
+        UserEntity lockedUser = userMapper.selectByIdForUpdate(userId);
+        if (lockedUser == null) {
+            throw new DomainException(HttpStatus.UNAUTHORIZED, "user_not_found");
+        }
+
+        if (effectiveSource == UserMemorySource.CHAT_EXPLICIT
+                || effectiveSource == UserMemorySource.CHAT_AUTO) {
+            if (!isMemoryEnabled(userId)) {
+                throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "user_memory_disabled");
+            }
+        }
+
+        // 同作用域精确去重
+        LambdaQueryWrapper<UserMemoryEntity> dupWrapper =
+                new LambdaQueryWrapper<UserMemoryEntity>()
+                        .eq(UserMemoryEntity::getUserId, userId)
+                        .eq(UserMemoryEntity::getScope, effectiveScope.value())
+                        .eq(UserMemoryEntity::getContent, normalizedContent);
+        if (effectiveProjectId != null) {
+            dupWrapper.eq(UserMemoryEntity::getProjectId, effectiveProjectId);
+        } else {
+            dupWrapper.isNull(UserMemoryEntity::getProjectId);
+        }
+        dupWrapper.last("LIMIT 1");
+        UserMemoryEntity duplicate = memoryMapper.selectOne(dupWrapper);
+        if (duplicate != null) {
+            return new SaveMemoryOutcome(
+                    SaveMemoryStatus.UNCHANGED, toMemoryResponse(duplicate, projectName));
+        }
+
+        Long totalCount =
+                memoryMapper.selectCount(
+                        new LambdaQueryWrapper<UserMemoryEntity>().eq(UserMemoryEntity::getUserId, userId));
+        if (totalCount != null && totalCount >= MemoryModels.MAX_MEMORIES_PER_USER) {
+            throw new DomainException(HttpStatus.CONFLICT, "user_memory_limit_reached");
+        }
+
+        if (effectivePinned) {
+            ensurePinnedQuota(userId, effectiveScope.value(), effectiveProjectId);
+        }
+
+        Instant now = clock.instant();
+        UserMemoryEntity entity = new UserMemoryEntity();
+        entity.setId(Ids.newId("umem"));
+        entity.setUserId(userId);
+        entity.setScope(effectiveScope.value());
+        entity.setProjectId(effectiveProjectId);
+        entity.setCategory(effectiveCategory.value());
+        entity.setPinned(effectivePinned);
+        entity.setContent(normalizedContent);
+        entity.setSource(effectiveSource.value());
+        entity.setSourceSessionId(trimToNull(sourceSessionId));
+        entity.setCreatedAt(now);
+        entity.setUpdatedAt(now);
+        memoryMapper.insert(entity);
+
+        if (memoryIndexService != null) {
+            memoryIndexService.indexMemoryAsync(entity);
+        }
+
+        return new SaveMemoryOutcome(
+                SaveMemoryStatus.CREATED, toMemoryResponse(entity, projectName));
+    }
+
+    /**
+     * 更新记忆正文、分类或常驻状态。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public UserMemoryResponse updateMemory(
+            String userId, String memoryId, String content, String category, Boolean pinned) {
+        if (content == null && category == null && pinned == null) {
+            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "memory_update_empty");
+        }
+        String normalizedContent =
+                content != null ? PreferenceModels.validateUserMemoryContent(content) : null;
+        String normalizedCategory =
+                category != null ? MemoryCategory.fromValue(category).value() : null;
+
+        UserMemoryEntity row =
+                memoryMapper.selectOne(
+                        new LambdaQueryWrapper<UserMemoryEntity>()
+                                .eq(UserMemoryEntity::getId, memoryId)
+                                .eq(UserMemoryEntity::getUserId, userId)
+                                .last("FOR UPDATE"));
+        if (row == null) {
+            throw new DomainException(HttpStatus.NOT_FOUND, "user_memory_not_found");
+        }
+
+        boolean wasPinned = Boolean.TRUE.equals(row.getPinned());
+        if (Boolean.TRUE.equals(pinned) && !wasPinned) {
+            String rowScope = row.getScope() != null ? row.getScope() : MemoryScope.PERSONAL.value();
+            ensurePinnedQuota(userId, rowScope, row.getProjectId());
+        }
+
+        if (normalizedContent != null) {
+            row.setContent(normalizedContent);
+        }
+        if (normalizedCategory != null) {
+            row.setCategory(normalizedCategory);
+        }
+        if (pinned != null) {
+            row.setPinned(pinned);
+        }
+        row.setUpdatedAt(clock.instant());
+        memoryMapper.updateById(row);
+
+        if (memoryIndexService != null) {
+            memoryIndexService.indexMemoryAsync(row);
+        }
+
+        String projectName = resolveProjectName(userId, row.getProjectId());
+        return toMemoryResponse(row, projectName);
+    }
+
+    /**
+     * 删除一条记忆并异步清理 Qdrant 向量。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void deleteMemory(String userId, String memoryId) {
+        UserMemoryEntity row =
+                memoryMapper.selectOne(
+                        new LambdaQueryWrapper<UserMemoryEntity>()
+                                .eq(UserMemoryEntity::getId, memoryId)
+                                .eq(UserMemoryEntity::getUserId, userId)
+                                .last("FOR UPDATE"));
+        if (row == null) {
+            throw new DomainException(HttpStatus.NOT_FOUND, "user_memory_not_found");
+        }
+        memoryMapper.deleteById(row.getId());
+        if (memoryIndexService != null) {
+            memoryIndexService.deleteMemoryAsync(row.getId());
+        }
+    }
+
+    /**
+     * 随项目删除一并清理该项目下的全部项目记忆及 Qdrant 向量（不影响个人全局记忆）。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void deleteProjectMemories(String userId, String projectId) {
+        if (userId == null || userId.isBlank() || projectId == null || projectId.isBlank()) {
+            return;
+        }
+        memoryMapper.delete(
+                new LambdaQueryWrapper<UserMemoryEntity>()
+                        .eq(UserMemoryEntity::getUserId, userId)
+                        .eq(UserMemoryEntity::getScope, MemoryScope.PROJECT.value())
+                        .eq(UserMemoryEntity::getProjectId, projectId));
+        if (memoryIndexService != null) {
+            memoryIndexService.deleteProjectMemoriesAsync(userId, projectId);
+        }
+    }
+
+    /**
+     * 混合检索记忆（Qdrant 向量 + BM25 优先，异常或超时自动降级到 Postgres 关键词检索）。
+     */
+    public SearchMemoriesOutcome searchMemories(
+            String userId,
+            String projectId,
+            String query,
+            String scopeFilter,
+            String category,
+            Boolean pinnedFilter,
+            int limit,
+            long timeoutMs,
+            boolean enforceMemoryEnabled) {
+        if (enforceMemoryEnabled && !isMemoryEnabled(userId)) {
+            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "user_memory_disabled");
+        }
+        String normalizedScope = normalizeOptionalScopeFilter(scopeFilter);
+        String effectiveScope = normalizedScope != null ? normalizedScope : "all";
+        String normalizedCategory =
+                category != null && !category.isBlank() ? MemoryCategory.fromValue(category).value() : null;
+        String activeProjectId = trimToNull(projectId);
+        if ("project".equals(effectiveScope) && activeProjectId == null) {
+            return new SearchMemoriesOutcome(List.of(), false, null);
+        }
+        int safeLimit = Math.max(1, Math.min(MemoryModels.MAX_TOOL_SEARCH_LIMIT, limit));
+        String normalizedQuery = trimToNull(query);
+        if (normalizedQuery == null) {
+            return new SearchMemoriesOutcome(List.of(), false, null);
+        }
+
+        boolean degraded = false;
+        String fallbackReason = null;
+        List<UserMemoryEntity> orderedRows = List.of();
+
+        if (memoryIndexService != null && memoryIndexService.isAvailable()) {
+            SearchCandidatesResult candidates =
+                    memoryIndexService.searchCandidates(
+                            userId,
+                            activeProjectId,
+                            effectiveScope,
+                            normalizedCategory,
+                            pinnedFilter,
+                            normalizedQuery,
+                            safeLimit,
+                            timeoutMs);
+            degraded = candidates.degraded();
+            if (degraded) {
+                fallbackReason = "qdrant_or_embedding_degraded";
+            }
+            if (!candidates.memoryIds().isEmpty()) {
+                orderedRows = hydrateOrderedCandidates(userId, activeProjectId, effectiveScope, candidates.memoryIds());
+            }
+        } else {
+            degraded = true;
+            fallbackReason = "index_unavailable";
+        }
+
+        if (orderedRows.isEmpty() && degraded) {
+            orderedRows =
+                    fallbackPostgresSearch(
+                            userId,
+                            activeProjectId,
+                            effectiveScope,
+                            normalizedCategory,
+                            pinnedFilter,
+                            normalizedQuery,
+                            safeLimit);
+        }
+
+        Map<String, String> projectNames = resolveProjectNames(userId, orderedRows);
+        List<UserMemoryResponse> responses =
+                orderedRows.stream()
+                        .limit(safeLimit)
+                        .map(row -> toMemoryResponse(row, projectNames.get(row.getProjectId())))
+                        .toList();
+        return new SearchMemoriesOutcome(responses, degraded, fallbackReason);
+    }
+
+    /**
+     * 为主 Run 组装常驻记忆（<user_pinned_memories>）与按需自动召回记忆（<user_recalled_memories>）。
+     */
+    public String buildMemoryPromptContext(String userId, String projectId, String userQueryText) {
+        if (userId == null || userId.isBlank() || !isMemoryEnabled(userId)) {
+            return null;
+        }
+        String activeProjectId = trimToNull(projectId);
+
+        // 1. 加载个人 + 当前项目的常驻记忆
+        List<UserMemoryEntity> pinnedRows = loadScopedRows(userId, activeProjectId, true);
+        Map<String, String> projectNames = resolveProjectNames(userId, pinnedRows);
+
+        List<String> pinnedLines = new ArrayList<>();
+        Set<String> injectedIds = new HashSet<>();
+        int usedPinnedTokens = 0;
+        for (UserMemoryEntity row : pinnedRows) {
+            String line = formatPromptMemoryLine(row, projectNames.get(row.getProjectId()));
+            if (line == null) {
+                continue;
+            }
+            String candidate = pinnedLines.isEmpty() ? line : "\n" + line;
+            int cost = estimateTokens(candidate);
+            if (usedPinnedTokens + cost > MemoryModels.PINNED_TOKEN_BUDGET) {
+                break;
+            }
+            pinnedLines.add(line);
+            injectedIds.add(row.getId());
+            usedPinnedTokens += cost;
+        }
+
+        // 2. 基于当前用户消息轻量自动召回普通记忆（1.5s 超时，失败静默降级）
+        List<String> recalledLines = new ArrayList<>();
+        if (userQueryText != null && !userQueryText.isBlank()) {
+            SearchMemoriesOutcome outcome =
+                    searchMemories(
+                            userId,
+                            activeProjectId,
+                            userQueryText,
+                            "all",
+                            null,
+                            false,
+                            MemoryModels.AUTO_RECALL_MAX_ITEMS + 4,
+                            MemoryModels.AUTO_RECALL_TIMEOUT_MS,
+                            false);
+            int usedRecallTokens = 0;
+            for (UserMemoryResponse item : outcome.items()) {
+                if (recalledLines.size() >= MemoryModels.AUTO_RECALL_MAX_ITEMS) {
+                    break;
+                }
+                if (injectedIds.contains(item.id())) {
+                    continue;
+                }
+                String line = formatPromptMemoryLine(item);
+                if (line == null) {
+                    continue;
+                }
+                String candidate = recalledLines.isEmpty() ? line : "\n" + line;
+                int cost = estimateTokens(candidate);
+                if (usedRecallTokens + cost > MemoryModels.AUTO_RECALL_TOKEN_BUDGET) {
+                    continue;
+                }
+                recalledLines.add(line);
+                injectedIds.add(item.id());
+                usedRecallTokens += cost;
+            }
+        }
+
+        List<String> sections = new ArrayList<>();
+        if (!pinnedLines.isEmpty()) {
+            String wrapped =
+                    PromptBoundarySanitizer.wrapTag(
+                            PromptBoundarySanitizer.USER_PINNED_MEMORIES_TAG,
+                            String.join("\n", pinnedLines));
+            if (!wrapped.isEmpty()) {
+                sections.add(wrapped);
+            }
+        }
+        if (!recalledLines.isEmpty()) {
+            String wrapped =
+                    PromptBoundarySanitizer.wrapTag(
+                            PromptBoundarySanitizer.USER_RECALLED_MEMORIES_TAG,
+                            String.join("\n", recalledLines));
+            if (!wrapped.isEmpty()) {
+                sections.add(wrapped);
+            }
+        }
+        return sections.isEmpty() ? null : String.join("\n\n", sections);
+    }
+
+    private List<UserMemoryEntity> loadScopedRows(String userId, String projectId, Boolean pinned) {
+        LambdaQueryWrapper<UserMemoryEntity> wrapper =
+                new LambdaQueryWrapper<UserMemoryEntity>().eq(UserMemoryEntity::getUserId, userId);
+        if (projectId != null) {
+            wrapper.and(
+                    w ->
+                            w.eq(UserMemoryEntity::getScope, MemoryScope.PERSONAL.value())
+                                    .or(
+                                            p ->
+                                                    p.eq(UserMemoryEntity::getScope, MemoryScope.PROJECT.value())
+                                                            .eq(UserMemoryEntity::getProjectId, projectId)));
+        } else {
+            wrapper.eq(UserMemoryEntity::getScope, MemoryScope.PERSONAL.value());
+        }
+        if (pinned != null) {
+            wrapper.eq(UserMemoryEntity::getPinned, pinned);
+        }
+        wrapper.orderByDesc(UserMemoryEntity::getUpdatedAt).orderByDesc(UserMemoryEntity::getId);
+        return memoryMapper.selectList(wrapper);
+    }
+
+    private List<UserMemoryEntity> hydrateOrderedCandidates(
+            String userId, String projectId, String effectiveScope, List<String> candidateIds) {
+        LambdaQueryWrapper<UserMemoryEntity> wrapper =
+                new LambdaQueryWrapper<UserMemoryEntity>()
+                        .eq(UserMemoryEntity::getUserId, userId)
+                        .in(UserMemoryEntity::getId, candidateIds);
+        applyScopeFilter(wrapper, projectId, effectiveScope);
+        List<UserMemoryEntity> rows = memoryMapper.selectList(wrapper);
+        Map<String, UserMemoryEntity> byId = new HashMap<>(rows.size());
+        for (UserMemoryEntity row : rows) {
+            byId.put(row.getId(), row);
+        }
+        List<UserMemoryEntity> ordered = new ArrayList<>(candidateIds.size());
+        for (String id : candidateIds) {
+            UserMemoryEntity row = byId.get(id);
+            if (row != null) {
+                ordered.add(row);
+            }
+        }
+        return ordered;
+    }
+
+    private List<UserMemoryEntity> fallbackPostgresSearch(
+            String userId,
+            String projectId,
+            String effectiveScope,
+            String category,
+            Boolean pinnedFilter,
+            String query,
+            int limit) {
+        LambdaQueryWrapper<UserMemoryEntity> wrapper =
+                new LambdaQueryWrapper<UserMemoryEntity>().eq(UserMemoryEntity::getUserId, userId);
+        applyScopeFilter(wrapper, projectId, effectiveScope);
+        if (category != null) {
+            wrapper.eq(UserMemoryEntity::getCategory, category);
+        }
+        if (pinnedFilter != null) {
+            wrapper.eq(UserMemoryEntity::getPinned, pinnedFilter);
+        }
+        String[] terms = query.trim().split("\\s+");
+        wrapper.and(
+                w -> {
+                    w.like(UserMemoryEntity::getContent, query.trim());
+                    for (String term : terms) {
+                        if (term.length() >= 2) {
+                            w.or().like(UserMemoryEntity::getContent, term);
+                        }
+                    }
+                });
+        wrapper.orderByDesc(UserMemoryEntity::getPinned)
+                .orderByDesc(UserMemoryEntity::getUpdatedAt)
+                .orderByDesc(UserMemoryEntity::getId)
+                .last("LIMIT " + limit);
+        return memoryMapper.selectList(wrapper);
+    }
+
+    private static void applyScopeFilter(
+            LambdaQueryWrapper<UserMemoryEntity> wrapper, String projectId, String effectiveScope) {
+        if ("personal".equals(effectiveScope) || (projectId == null && !"project".equals(effectiveScope))) {
+            wrapper.eq(UserMemoryEntity::getScope, MemoryScope.PERSONAL.value());
+        } else if ("project".equals(effectiveScope)) {
+            wrapper.eq(UserMemoryEntity::getScope, MemoryScope.PROJECT.value())
+                    .eq(UserMemoryEntity::getProjectId, projectId);
+        } else {
+            wrapper.and(
+                    w ->
+                            w.eq(UserMemoryEntity::getScope, MemoryScope.PERSONAL.value())
+                                    .or(
+                                            p ->
+                                                    p.eq(UserMemoryEntity::getScope, MemoryScope.PROJECT.value())
+                                                            .eq(UserMemoryEntity::getProjectId, projectId)));
+        }
+    }
+
+    private LambdaQueryWrapper<UserMemoryEntity> buildListWrapper(
+            String userId,
+            String scope,
+            String projectId,
+            String category,
+            Boolean pinned,
+            String query) {
+        LambdaQueryWrapper<UserMemoryEntity> wrapper =
+                new LambdaQueryWrapper<UserMemoryEntity>().eq(UserMemoryEntity::getUserId, userId);
+        if (scope != null) {
+            wrapper.eq(UserMemoryEntity::getScope, scope);
+        }
+        if (projectId != null) {
+            wrapper.eq(UserMemoryEntity::getProjectId, projectId);
+        }
+        if (category != null) {
+            wrapper.eq(UserMemoryEntity::getCategory, category);
+        }
+        if (pinned != null) {
+            wrapper.eq(UserMemoryEntity::getPinned, pinned);
+        }
+        if (query != null) {
+            wrapper.like(UserMemoryEntity::getContent, query);
+        }
+        return wrapper;
+    }
+
+    private void ensurePinnedQuota(String userId, String scope, String projectId) {
+        LambdaQueryWrapper<UserMemoryEntity> wrapper =
+                new LambdaQueryWrapper<UserMemoryEntity>()
+                        .eq(UserMemoryEntity::getUserId, userId)
+                        .eq(UserMemoryEntity::getScope, scope)
+                        .eq(UserMemoryEntity::getPinned, true);
+        if (projectId != null) {
+            wrapper.eq(UserMemoryEntity::getProjectId, projectId);
+        } else {
+            wrapper.isNull(UserMemoryEntity::getProjectId);
+        }
+        Long pinnedCount = memoryMapper.selectCount(wrapper);
+        if (pinnedCount != null && pinnedCount >= MemoryModels.MAX_PINNED_PER_SCOPE) {
+            throw new DomainException(HttpStatus.CONFLICT, "memory_pinned_limit_reached");
+        }
+    }
+
+    private ProjectEntity findActiveProject(String userId, String projectId) {
+        if (projectMapper == null || projectId == null || projectId.isBlank()) {
+            return null;
+        }
+        return projectMapper.selectOne(
+                new LambdaQueryWrapper<ProjectEntity>()
+                        .eq(ProjectEntity::getId, projectId)
+                        .eq(ProjectEntity::getOwnerId, userId)
+                        .isNull(ProjectEntity::getDeletedTime));
+    }
+
+    private String resolveProjectName(String userId, String projectId) {
+        if (projectId == null || projectId.isBlank() || projectMapper == null) {
+            return null;
+        }
+        ProjectEntity project = findActiveProject(userId, projectId);
+        return project != null ? project.getName() : null;
+    }
+
+    private Map<String, String> resolveProjectNames(String userId, List<UserMemoryEntity> rows) {
+        if (projectMapper == null || rows == null || rows.isEmpty()) {
+            return Map.of();
+        }
+        Set<String> projectIds =
+                rows.stream()
+                        .map(UserMemoryEntity::getProjectId)
+                        .filter(Objects::nonNull)
+                        .filter(id -> !id.isBlank())
+                        .collect(java.util.stream.Collectors.toSet());
+        if (projectIds.isEmpty()) {
+            return Map.of();
+        }
+        List<ProjectEntity> projects =
+                projectMapper.selectList(
+                        new LambdaQueryWrapper<ProjectEntity>()
+                                .eq(ProjectEntity::getOwnerId, userId)
+                                .in(ProjectEntity::getId, projectIds)
+                                .isNull(ProjectEntity::getDeletedTime));
+        Map<String, String> names = new LinkedHashMap<>();
+        for (ProjectEntity project : projects) {
+            names.put(project.getId(), project.getName());
+        }
+        return names;
+    }
+
+    private static String formatPromptMemoryLine(UserMemoryEntity row, String projectName) {
+        if (row == null || row.getContent() == null || row.getContent().isBlank()) {
+            return null;
+        }
+        String scopeLabel =
+                MemoryScope.PROJECT.value().equals(row.getScope())
+                        ? (projectName != null && !projectName.isBlank() ? "项目:" + projectName : "项目")
+                        : "个人";
+        String catLabel = MemoryCategory.fromValue(row.getCategory()).label();
+        String safeText = PromptBoundarySanitizer.sanitizeInlineField(row.getContent(), 500);
+        if (safeText.isEmpty()) {
+            return null;
+        }
+        return "- [" + row.getId() + "] (" + scopeLabel + "/" + catLabel + ") " + safeText;
+    }
+
+    private static String formatPromptMemoryLine(UserMemoryResponse item) {
+        if (item == null || item.content() == null || item.content().isBlank()) {
+            return null;
+        }
+        String scopeLabel =
+                MemoryScope.PROJECT.value().equals(item.scope())
+                        ? (item.projectName() != null && !item.projectName().isBlank()
+                                ? "项目:" + item.projectName()
+                                : "项目")
+                        : "个人";
+        String catLabel = MemoryCategory.fromValue(item.category()).label();
+        String safeText = PromptBoundarySanitizer.sanitizeInlineField(item.content(), 500);
+        if (safeText.isEmpty()) {
+            return null;
+        }
+        return "- [" + item.id() + "] (" + scopeLabel + "/" + catLabel + ") " + safeText;
+    }
+
+    static int estimateTokens(String text) {
+        if (text == null || text.isEmpty()) {
+            return 0;
+        }
+        double total = 0.0;
+        for (int i = 0; i < text.length(); ) {
+            int cp = text.codePointAt(i);
+            if (Character.UnicodeScript.of(cp) == Character.UnicodeScript.HAN) {
+                total += 1.5;
+            } else {
+                total += 0.35;
+            }
+            i += Character.charCount(cp);
+        }
+        return Math.max(1, (int) Math.ceil(total));
+    }
+
+    private static String normalizeOptionalScopeFilter(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        String normalized = raw.trim().toLowerCase(Locale.ROOT);
+        if ("all".equals(normalized)) {
+            return "all";
+        }
+        if ("personal".equals(normalized) || "project".equals(normalized)) {
+            return normalized;
+        }
+        throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "memory_scope_invalid");
+    }
+
+    private static String trimToNull(String value) {
+        if (value == null) {
+            return null;
+        }
+        String trimmed = value.trim();
+        return trimmed.isEmpty() ? null : trimmed;
+    }
+
+    public static UserMemoryResponse toMemoryResponse(UserMemoryEntity row, String projectName) {
+        String scope = row.getScope() != null ? row.getScope() : MemoryScope.PERSONAL.value();
+        String category = row.getCategory() != null ? row.getCategory() : MemoryCategory.FACT.value();
+        boolean pinned = Boolean.TRUE.equals(row.getPinned());
+        return new UserMemoryResponse(
+                row.getId(),
+                row.getContent(),
+                scope,
+                row.getProjectId(),
+                projectName,
+                category,
+                pinned,
+                UserMemorySource.fromValue(row.getSource()),
+                row.getSourceSessionId(),
+                row.getCreatedAt(),
+                row.getUpdatedAt());
+    }
+}

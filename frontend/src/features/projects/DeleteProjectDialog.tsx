@@ -98,7 +98,7 @@ export function DeleteProjectDialog({
         <AlertDialogHeader>
           <AlertDialogTitle>删除项目</AlertDialogTitle>
           <AlertDialogDescription>
-            确定删除「{project.name}」吗？删除后该项目文件夹将从列表与侧栏中移除。
+            确定删除「{project.name}」吗？删除后该项目文件夹将从列表与侧栏中移除，该项目下的项目记忆也会一并清理（个人全局记忆不受影响）。
           </AlertDialogDescription>
         </AlertDialogHeader>
 

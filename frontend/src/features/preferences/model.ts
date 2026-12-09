@@ -3,8 +3,29 @@ import { countCodePoints } from "../../shared/lib/text";
 
 export const CUSTOM_INSTRUCTIONS_MAX_LENGTH = 4000;
 export const USER_MEMORY_CONTENT_MAX_LENGTH = 500;
-export const USER_MEMORY_DEFAULT_LIMIT = 50;
-export const USER_MEMORY_WARNING_THRESHOLD = 45;
+export const USER_MEMORY_DEFAULT_LIMIT = 500;
+export const USER_MEMORY_WARNING_THRESHOLD = 450;
+export const USER_MEMORY_PINNED_LIMIT = 20;
+
+export type MemoryScope = "personal" | "project";
+export type MemoryCategory = "preference" | "fact" | "decision" | "experience";
+
+export interface MemoryListFilters {
+  scope?: "all" | "personal" | "project";
+  projectId?: string;
+  category?: MemoryCategory | "all";
+  pinnedOnly?: boolean;
+  q?: string;
+  page?: number;
+  pageSize?: number;
+}
+
+export const MEMORY_CATEGORY_LABELS: Record<MemoryCategory, string> = {
+  preference: "偏好",
+  fact: "事实",
+  decision: "决策",
+  experience: "经历",
+};
 
 // 直连 OpenAPI 个人偏好与显式记忆契约。
 export type UserWorkProfile = ApiSchemas["UserWorkProfileResponse"];

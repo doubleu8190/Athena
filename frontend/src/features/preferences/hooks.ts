@@ -20,10 +20,9 @@ import {
 import { isMemoryLimitReachedError } from "./errorMessages";
 import type {
   CreateUserMemoryInput,
+  MemoryListFilters,
   UpdateUserMemoryInput,
   UpdateUserWorkProfileInput,
-  UserMemory,
-  UserMemoryListResponse,
   UserWorkProfile,
 } from "./model";
 import { preferenceKeys } from "./queryKeys";
@@ -96,10 +95,10 @@ export function useUpdateUserPreferencesMutation() {
   });
 }
 
-export function useUserMemories() {
+export function useUserMemories(filters?: MemoryListFilters) {
   return useQuery({
-    queryFn: listUserMemories,
-    queryKey: preferenceKeys.memories(),
+    queryFn: () => listUserMemories(filters),
+    queryKey: preferenceKeys.memories(filters),
   });
 }
 
@@ -109,14 +108,14 @@ export function useCreateUserMemoryMutation() {
     mutationFn: (input: CreateUserMemoryInput) => createUserMemory(input),
     onSuccess: async () => {
       await queryClient.invalidateQueries({
-        queryKey: preferenceKeys.memories(),
+        queryKey: preferenceKeys.memoriesRoot(),
       });
     },
     onError: async (error) => {
       // 并发触发 409 配额上限时主动刷新记忆列表，让配额条与服务端真实总数对齐。
       if (isMemoryLimitReachedError(error)) {
         await queryClient.invalidateQueries({
-          queryKey: preferenceKeys.memories(),
+          queryKey: preferenceKeys.memoriesRoot(),
         });
       }
     },
@@ -133,21 +132,9 @@ export function useUpdateUserMemoryMutation() {
       input: UpdateUserMemoryInput;
       memoryId: string;
     }) => updateUserMemory(memoryId, input),
-    onSuccess: async (updated: UserMemory) => {
-      queryClient.setQueryData<UserMemoryListResponse>(
-        preferenceKeys.memories(),
-        (current) =>
-          current
-            ? {
-                ...current,
-                items: current.items.map((item) =>
-                  item.id === updated.id ? updated : item,
-                ),
-              }
-            : current,
-      );
+    onSuccess: async () => {
       await queryClient.invalidateQueries({
-        queryKey: preferenceKeys.memories(),
+        queryKey: preferenceKeys.memoriesRoot(),
       });
     },
   });
@@ -159,7 +146,7 @@ export function useDeleteUserMemoryMutation() {
     mutationFn: (memoryId: string) => deleteUserMemory(memoryId),
     onSuccess: async () => {
       await queryClient.invalidateQueries({
-        queryKey: preferenceKeys.memories(),
+        queryKey: preferenceKeys.memoriesRoot(),
       });
     },
   });

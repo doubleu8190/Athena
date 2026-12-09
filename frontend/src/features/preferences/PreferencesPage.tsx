@@ -1,12 +1,16 @@
 import {
   BookmarkPlus,
   Pencil,
+  Pin,
+  PinOff,
   RotateCcw,
   Save,
+  Search,
   Sparkles,
   Trash2,
 } from "lucide-react";
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
+import { useSearchParams } from "react-router-dom";
 
 import { formatDateTime } from "../../shared/lib/format";
 import {
@@ -21,8 +25,10 @@ import {
   AlertDialogTitle,
   Badge,
   Button,
+  Checkbox,
   EmptyState,
   InlineAlert,
+  Input,
   Skeleton,
   Switch,
   Textarea,
@@ -30,6 +36,7 @@ import {
   toast,
 } from "../../shared/ui";
 import { countCodePoints } from "../../shared/lib/text";
+import { useProjectDirectory } from "../projects/hooks";
 import { preferenceErrorMessage } from "./errorMessages";
 import {
   useCreateUserMemoryMutation,
@@ -41,22 +48,44 @@ import {
 } from "./hooks";
 import {
   CUSTOM_INSTRUCTIONS_MAX_LENGTH,
+  MEMORY_CATEGORY_LABELS,
   USER_MEMORY_CONTENT_MAX_LENGTH,
   USER_MEMORY_DEFAULT_LIMIT,
+  USER_MEMORY_PINNED_LIMIT,
   USER_MEMORY_WARNING_THRESHOLD,
   WORK_INSTRUCTION_PRESETS,
   applyInstructionPreset,
   validateCustomInstructions,
   validateUserMemoryContent,
+  type MemoryCategory,
+  type MemoryListFilters,
+  type MemoryScope,
   type UserMemory,
 } from "./model";
 import { SettingsLayout } from "./SettingsLayout";
 
 function memorySourceBadge(source: UserMemory["source"]) {
-  if (source === "chat_explicit") {
+  if (source === "chat_explicit" || source === "chat_auto") {
     return <Badge variant="brand">对话记住</Badge>;
   }
   return <Badge variant="neutral">手动添加</Badge>;
+}
+
+function memoryScopeBadge(memory: UserMemory) {
+  if (memory.scope === "project") {
+    return (
+      <Badge variant="info">
+        {memory.project_name ? `项目：${memory.project_name}` : "项目记忆"}
+      </Badge>
+    );
+  }
+  return <Badge variant="neutral">个人全局</Badge>;
+}
+
+function memoryCategoryBadge(category: UserMemory["category"]) {
+  const key = (category ?? "fact") as MemoryCategory;
+  const label = MEMORY_CATEGORY_LABELS[key] ?? "事实";
+  return <Badge variant="neutral">{label}</Badge>;
 }
 
 interface DeleteMemoryDialogProps {
@@ -159,6 +188,21 @@ function MemoryItemRow({ memory, onRequestDelete }: MemoryItemRowProps) {
   const charCount = countCodePoints(draft.trim());
   const isOverLimit = charCount > USER_MEMORY_CONTENT_MAX_LENGTH;
   const isChanged = draft.trim() !== memory.content.trim();
+
+  const handleTogglePin = async () => {
+    if (updateMutation.isPending) {
+      return;
+    }
+    try {
+      await updateMutation.mutateAsync({
+        input: { pinned: !memory.pinned },
+        memoryId: memory.id,
+      });
+      toast.success(memory.pinned ? "已取消常驻" : "已设为常驻记忆");
+    } catch (error) {
+      toast.error(preferenceErrorMessage(error));
+    }
+  };
 
   const startEdit = () => {
     setDraft(memory.content);
@@ -288,10 +332,18 @@ function MemoryItemRow({ memory, onRequestDelete }: MemoryItemRowProps) {
   }
 
   return (
-    <li className="rounded-xl border border-border-subtle bg-canvas p-4 transition-colors hover:border-border-default">
+    <li
+      className={cn(
+        "rounded-xl border bg-canvas p-4 transition-colors hover:border-border-default",
+        memory.pinned ? "border-brand-border/60 bg-brand-subtle/10" : "border-border-subtle",
+      )}
+    >
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0 flex-1 space-y-2">
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {memory.pinned ? <Badge variant="brand">常驻</Badge> : null}
+            {memoryScopeBadge(memory)}
+            {memoryCategoryBadge(memory.category)}
             {memorySourceBadge(memory.source)}
             <time
               className="text-xs text-text-tertiary"
@@ -306,6 +358,25 @@ function MemoryItemRow({ memory, onRequestDelete }: MemoryItemRowProps) {
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
+          <Button
+            aria-label={
+              memory.pinned
+                ? `取消常驻：${memory.content.slice(0, 20)}`
+                : `设为常驻：${memory.content.slice(0, 20)}`
+            }
+            disabled={updateMutation.isPending}
+            onClick={() => void handleTogglePin()}
+            size="xs"
+            type="button"
+            variant="ghost"
+          >
+            {memory.pinned ? (
+              <PinOff aria-hidden="true" className="h-3.5 w-3.5" />
+            ) : (
+              <Pin aria-hidden="true" className="h-3.5 w-3.5" />
+            )}
+            {memory.pinned ? "取消常驻" : "置顶"}
+          </Button>
           <Button
             aria-label={`编辑备忘：${memory.content.slice(0, 20)}`}
             onClick={startEdit}
@@ -344,11 +415,96 @@ export function PreferencesPage() {
   const memorySwitchId = useId();
   const newMemoryTextareaId = useId();
   const newMemoryErrorId = useId();
+  const newMemoryPinnedId = useId();
+  const filterPinnedOnlyId = useId();
+
+  const [searchParams, setSearchParams] = useSearchParams();
+  const urlScopeParam = searchParams.get("scope");
+  const urlProjectParam = searchParams.get("project_id") ?? "";
+
+  const [scopeFilter, setScopeFilter] = useState<"all" | "personal" | "project">(() => {
+    if (urlScopeParam === "personal" || urlScopeParam === "project") {
+      return urlScopeParam;
+    }
+    return urlProjectParam ? "project" : "all";
+  });
+  const [projectFilter, setProjectFilter] = useState<string>(urlProjectParam);
+  const [categoryFilter, setCategoryFilter] = useState<"all" | MemoryCategory>("all");
+  const [pinnedOnly, setPinnedOnly] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [page, setPage] = useState(1);
+  const pageSize = 20;
+
+  useEffect(() => {
+    const nextScope =
+      urlScopeParam === "personal" || urlScopeParam === "project"
+        ? urlScopeParam
+        : urlProjectParam
+          ? "project"
+          : "all";
+    setScopeFilter(nextScope);
+    setProjectFilter(urlProjectParam);
+    setPage(1);
+  }, [urlScopeParam, urlProjectParam]);
+
+  const memoryFilters = useMemo<MemoryListFilters>(
+    () => ({
+      scope: scopeFilter,
+      projectId: scopeFilter === "project" && projectFilter ? projectFilter : undefined,
+      category: categoryFilter,
+      pinnedOnly,
+      q: searchQuery.trim() || undefined,
+      page,
+      pageSize,
+    }),
+    [scopeFilter, projectFilter, categoryFilter, pinnedOnly, searchQuery, page],
+  );
 
   const profile = useUserPreferences();
-  const memories = useUserMemories();
+  const memories = useUserMemories(memoryFilters);
+  const projectDirectory = useProjectDirectory();
   const updatePreferencesMutation = useUpdateUserPreferencesMutation();
   const createMemoryMutation = useCreateUserMemoryMutation();
+
+  const projects = useMemo(
+    () => projectDirectory.data ?? [],
+    [projectDirectory.data],
+  );
+
+  const [newMemoryScope, setNewMemoryScope] = useState<MemoryScope>(
+    urlScopeParam === "project" || urlProjectParam ? "project" : "personal",
+  );
+  const [newMemoryProjectId, setNewMemoryProjectId] = useState<string>(urlProjectParam);
+  const [newMemoryCategory, setNewMemoryCategory] = useState<MemoryCategory>("fact");
+  const [newMemoryPinned, setNewMemoryPinned] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (scopeFilter === "project" && projectFilter) {
+      setNewMemoryScope("project");
+      setNewMemoryProjectId(projectFilter);
+    } else if (scopeFilter === "personal") {
+      setNewMemoryScope("personal");
+    }
+  }, [scopeFilter, projectFilter]);
+
+  const updateUrlScope = (nextScope: "all" | "personal" | "project", nextProjectId: string) => {
+    const next = new URLSearchParams(searchParams);
+    if (nextScope === "all") {
+      next.delete("scope");
+      next.delete("project_id");
+    } else if (nextScope === "personal") {
+      next.set("scope", "personal");
+      next.delete("project_id");
+    } else {
+      next.set("scope", "project");
+      if (nextProjectId) {
+        next.set("project_id", nextProjectId);
+      } else {
+        next.delete("project_id");
+      }
+    }
+    setSearchParams(next, { replace: true });
+  };
 
   const [draftInstructions, setDraftInstructions] = useState("");
   const [initializedProfile, setInitializedProfile] = useState(false);
@@ -408,7 +564,7 @@ export function PreferencesPage() {
     memories.isSuccess && memoryTotal >= memoryLimit;
   const isMemoryQuotaWarning =
     memories.isSuccess &&
-    memoryTotal >= USER_MEMORY_WARNING_THRESHOLD &&
+    memoryTotal >= Math.min(USER_MEMORY_WARNING_THRESHOLD, Math.floor(memoryLimit * 0.9)) &&
     memoryTotal < memoryLimit;
   const quotaRatioPercent = Math.min(
     100,
@@ -507,14 +663,22 @@ export function PreferencesPage() {
     if (validation) {
       return;
     }
+    if (newMemoryScope === "project" && !newMemoryProjectId) {
+      setCreateMemoryError("请选择要关联的项目。");
+      return;
+    }
     setCreateMemoryError(null);
     try {
       await createMemoryMutation.mutateAsync({
         content: newMemoryContent.trim(),
+        scope: newMemoryScope,
+        project_id: newMemoryScope === "project" ? newMemoryProjectId : null,
+        category: newMemoryCategory,
+        pinned: newMemoryPinned,
       });
       setNewMemoryContent("");
       setNewMemoryTouched(false);
-      toast.success("已添加显式备忘");
+      toast.success("已添加记忆");
     } catch (error) {
       setCreateMemoryError(preferenceErrorMessage(error));
     }
@@ -761,7 +925,7 @@ export function PreferencesPage() {
                 ? "正在读取显式备忘配额…"
                 : memories.isError
                   ? "显式备忘配额暂不可用"
-                  : `已保存 ${memoryTotal} / ${memoryLimit} 条`}
+                  : `已保存 ${memoryTotal} / ${memoryLimit} 条（常驻 ${memories.data?.pinned_count ?? 0} / ${memories.data?.pinned_limit ?? USER_MEMORY_PINNED_LIMIT}）`}
             </span>
             {isMemoryLimitReached ? (
               <Badge variant="danger">已达上限</Badge>
@@ -861,7 +1025,65 @@ export function PreferencesPage() {
             <InlineAlert description={createMemoryError} variant="danger" />
           ) : null}
 
-          <div className="flex justify-end">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <select
+                aria-label="新记忆归属"
+                className="rounded-lg border border-border-default bg-canvas px-2.5 py-1.5 text-xs text-text-primary"
+                onChange={(e) => {
+                  const val = e.target.value as MemoryScope;
+                  setNewMemoryScope(val);
+                  if (val === "project" && !newMemoryProjectId && projects.length > 0) {
+                    setNewMemoryProjectId(projects[0].id);
+                  }
+                }}
+                value={newMemoryScope}
+              >
+                <option value="personal">个人全局</option>
+                <option value="project">项目专属</option>
+              </select>
+
+              {newMemoryScope === "project" ? (
+                <select
+                  aria-label="新记忆所属项目"
+                  className="rounded-lg border border-border-default bg-canvas px-2.5 py-1.5 text-xs text-text-primary"
+                  onChange={(e) => setNewMemoryProjectId(e.target.value)}
+                  value={newMemoryProjectId}
+                >
+                  <option value="">选择项目…</option>
+                  {projects.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+              ) : null}
+
+              <select
+                aria-label="新记忆分类"
+                className="rounded-lg border border-border-default bg-canvas px-2.5 py-1.5 text-xs text-text-primary"
+                onChange={(e) => setNewMemoryCategory(e.target.value as MemoryCategory)}
+                value={newMemoryCategory}
+              >
+                <option value="preference">偏好</option>
+                <option value="fact">事实</option>
+                <option value="decision">决策</option>
+                <option value="experience">经历</option>
+              </select>
+
+              <label
+                className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-text-secondary select-none"
+                htmlFor={newMemoryPinnedId}
+              >
+                <Checkbox
+                  checked={newMemoryPinned}
+                  id={newMemoryPinnedId}
+                  onCheckedChange={(checked) => setNewMemoryPinned(checked === true)}
+                />
+                设为常驻
+              </label>
+            </div>
+
             <Button
               disabled={
                 isMemoryLimitReached ||
@@ -878,6 +1100,112 @@ export function PreferencesPage() {
             </Button>
           </div>
         </form>
+
+        {/* 筛选与搜索栏 */}
+        <div className="mt-5 flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex rounded-lg border border-border-default bg-subtle p-0.5 text-xs">
+              {(
+                [
+                  { id: "all", label: "全部" },
+                  { id: "personal", label: "个人全局" },
+                  { id: "project", label: "项目记忆" },
+                ] as const
+              ).map((tab) => (
+                <button
+                  className={cn(
+                    "rounded-md px-2.5 py-1 font-medium transition-colors",
+                    scopeFilter === tab.id
+                      ? "bg-canvas text-text-primary shadow-xs"
+                      : "text-text-secondary hover:text-text-primary",
+                  )}
+                  key={tab.id}
+                  onClick={() => {
+                    const nextProj =
+                      tab.id === "project"
+                        ? projectFilter || projects[0]?.id || ""
+                        : "";
+                    setScopeFilter(tab.id);
+                    setProjectFilter(nextProj);
+                    setPage(1);
+                    updateUrlScope(tab.id, nextProj);
+                  }}
+                  type="button"
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            {scopeFilter === "project" ? (
+              <select
+                aria-label="按项目筛选记忆"
+                className="rounded-lg border border-border-default bg-canvas px-2.5 py-1.5 text-xs text-text-primary"
+                onChange={(e) => {
+                  setProjectFilter(e.target.value);
+                  setPage(1);
+                  updateUrlScope("project", e.target.value);
+                }}
+                value={projectFilter}
+              >
+                <option value="">全部项目</option>
+                {projects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            ) : null}
+
+            <select
+              aria-label="按分类筛选记忆"
+              className="rounded-lg border border-border-default bg-canvas px-2.5 py-1.5 text-xs text-text-primary"
+              onChange={(e) => {
+                setCategoryFilter(e.target.value as "all" | MemoryCategory);
+                setPage(1);
+              }}
+              value={categoryFilter}
+            >
+              <option value="all">全部分类</option>
+              <option value="preference">偏好</option>
+              <option value="fact">事实</option>
+              <option value="decision">决策</option>
+              <option value="experience">经历</option>
+            </select>
+
+            <label
+              className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-text-secondary select-none"
+              htmlFor={filterPinnedOnlyId}
+            >
+              <Checkbox
+                checked={pinnedOnly}
+                id={filterPinnedOnlyId}
+                onCheckedChange={(checked) => {
+                  setPinnedOnly(checked === true);
+                  setPage(1);
+                }}
+              />
+              仅看常驻
+            </label>
+          </div>
+
+          <div className="relative w-full sm:w-56">
+            <Search
+              aria-hidden="true"
+              className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-text-tertiary"
+            />
+            <Input
+              aria-label="搜索记忆内容"
+              className="h-8 pl-8 text-xs"
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setPage(1);
+              }}
+              placeholder="搜索记忆关键词…"
+              value={searchQuery}
+            />
+          </div>
+        </div>
 
         {/* 记忆列表 */}
         <div className="mt-5">
@@ -911,15 +1239,44 @@ export function PreferencesPage() {
               title="还没有显式备忘"
             />
           ) : (
-            <ul aria-label="显式备忘列表" className="space-y-3">
-              {memories.data.items.map((memory) => (
-                <MemoryItemRow
-                  key={memory.id}
-                  memory={memory}
-                  onRequestDelete={setDeleteTarget}
-                />
-              ))}
-            </ul>
+            <>
+              <ul aria-label="显式备忘列表" className="space-y-3">
+                {memories.data.items.map((memory) => (
+                  <MemoryItemRow
+                    key={memory.id}
+                    memory={memory}
+                    onRequestDelete={setDeleteTarget}
+                  />
+                ))}
+              </ul>
+              {memories.data.total > pageSize ? (
+                <div className="mt-4 flex items-center justify-between text-xs text-text-secondary">
+                  <span>
+                    第 {page} 页，共 {Math.max(1, Math.ceil(memories.data.total / pageSize))} 页
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      disabled={page <= 1}
+                      onClick={() => setPage((p) => Math.max(1, p - 1))}
+                      size="xs"
+                      type="button"
+                      variant="outline"
+                    >
+                      上一页
+                    </Button>
+                    <Button
+                      disabled={page * pageSize >= memories.data.total}
+                      onClick={() => setPage((p) => p + 1)}
+                      size="xs"
+                      type="button"
+                      variant="outline"
+                    >
+                      下一页
+                    </Button>
+                  </div>
+                </div>
+              ) : null}
+            </>
           )}
         </div>
       </section>

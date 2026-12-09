@@ -135,6 +135,7 @@ public class AthenaProperties {
         private String url = "http://127.0.0.1:6333";
         private String apiKey = "";
         private String collection = "athena_knowledge_development";
+        private String memoryCollection = "athena_memories_development";
         private int timeoutSeconds = 30;
 
         public String getUrl() {
@@ -159,6 +160,14 @@ public class AthenaProperties {
 
         public void setCollection(String value) {
             collection = value;
+        }
+
+        public String getMemoryCollection() {
+            return memoryCollection;
+        }
+
+        public void setMemoryCollection(String value) {
+            memoryCollection = value;
         }
 
         public int getTimeoutSeconds() {

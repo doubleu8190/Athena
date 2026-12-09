@@ -1,7 +1,8 @@
 package com.athena.preference.service;
 
-import com.athena.common.Ids;
 import com.athena.common.PromptBoundarySanitizer;
+import com.athena.memory.model.MemoryModels.SaveMemoryOutcome;
+import com.athena.memory.service.MemoryService;
 import com.athena.org.entity.UserEntity;
 import com.athena.org.mapper.UserMapper;
 import com.athena.preference.model.PreferenceModels.PreferenceContext;
@@ -14,6 +15,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -37,17 +39,31 @@ public class PreferenceService {
     private final UserMemoryMapper memoryMapper;
     private final UserMapper userMapper;
     private final Clock clock;
+    private final MemoryService memoryService;
+
+    public PreferenceService(
+            UserWorkProfileMapper profileMapper,
+            UserMemoryMapper memoryMapper,
+            UserMapper userMapper,
+            Clock clock) {
+        this(profileMapper, memoryMapper, userMapper, clock, Optional.empty());
+    }
 
     @Autowired
     public PreferenceService(
             UserWorkProfileMapper profileMapper,
             UserMemoryMapper memoryMapper,
             UserMapper userMapper,
-            Clock clock) {
+            Clock clock,
+            Optional<MemoryService> memoryService) {
         this.profileMapper = profileMapper;
         this.memoryMapper = memoryMapper;
         this.userMapper = userMapper;
         this.clock = clock;
+        this.memoryService =
+                memoryService != null && memoryService.isPresent()
+                        ? memoryService.get()
+                        : new MemoryService(memoryMapper, profileMapper, userMapper, null, null, clock);
     }
 
     /**
@@ -99,93 +115,54 @@ public class PreferenceService {
     }
 
     /**
-     * 按最近更新时间倒序返回当前用户全部显式记忆与配额上限。
+     * 按最近更新时间倒序返回当前用户个人显式记忆与配额上限（兼容旧签名）。
      */
     public UserMemoryListResponse listMemories(String userId) {
-        List<UserMemoryEntity> rows = memoryMapper.selectList(
-                new LambdaQueryWrapper<UserMemoryEntity>()
-                        .eq(UserMemoryEntity::getUserId, userId)
-                        .orderByDesc(UserMemoryEntity::getUpdatedAt)
-                        .orderByDesc(UserMemoryEntity::getId));
-        List<UserMemoryResponse> items = rows.stream().map(PreferenceService::toMemoryResponse).toList();
-        return new UserMemoryListResponse(
-                items, items.size(), PreferenceModels.MAX_USER_MEMORIES_PER_USER);
+        return memoryService.listMemories(userId, null, null, null, null, null, 1, PreferenceModels.MAX_USER_MEMORIES_PER_USER);
     }
 
     /**
-     * 校验正文与 50 条配额上限后新增一条显式记忆；对话工具写入时在锁内复核开关状态。
+     * 新增一条个人显式记忆（兼容旧签名）。
      */
     @Transactional(rollbackFor = Exception.class)
     public UserMemoryResponse createMemory(String userId, String content, UserMemorySource source) {
-        String normalizedContent = PreferenceModels.validateUserMemoryContent(content);
-        UserMemorySource effectiveSource = source != null ? source : UserMemorySource.MANUAL;
-
-        // 锁定用户行，杜绝并发写入突破 50 条硬上限
-        UserEntity lockedUser = userMapper.selectByIdForUpdate(userId);
-        if (lockedUser == null) {
-            throw new DomainException(HttpStatus.UNAUTHORIZED, "user_not_found");
-        }
-
-        if (effectiveSource == UserMemorySource.CHAT_EXPLICIT) {
-            UserWorkProfileEntity profile = profileMapper.selectById(userId);
-            if (profile != null && !Boolean.TRUE.equals(profile.getMemoryEnabled())) {
-                throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "user_memory_disabled");
-            }
-        }
-
-        Long count = memoryMapper.selectCount(
-                new LambdaQueryWrapper<UserMemoryEntity>()
-                        .eq(UserMemoryEntity::getUserId, userId));
-        if (count != null && count >= PreferenceModels.MAX_USER_MEMORIES_PER_USER) {
-            throw new DomainException(HttpStatus.CONFLICT, "user_memory_limit_reached");
-        }
-
-        Instant now = clock.instant();
-        UserMemoryEntity entity = new UserMemoryEntity();
-        entity.setId(Ids.newId("umem"));
-        entity.setUserId(userId);
-        entity.setContent(normalizedContent);
-        entity.setSource(effectiveSource.value());
-        entity.setCreatedAt(now);
-        entity.setUpdatedAt(now);
-        memoryMapper.insert(entity);
-        return toMemoryResponse(entity);
+        SaveMemoryOutcome outcome =
+                memoryService.saveMemory(userId, content, "personal", null, "preference", true, source, null);
+        return outcome.memory();
     }
 
     /**
-     * 更新当前用户的一条显式记忆正文；跨用户或不存在统一抛出 404。
+     * 更新当前用户的一条显式记忆正文（兼容旧签名）。
      */
     @Transactional(rollbackFor = Exception.class)
     public UserMemoryResponse updateMemory(String userId, String memoryId, String content) {
-        String normalizedContent = PreferenceModels.validateUserMemoryContent(content);
-        UserMemoryEntity row = memoryMapper.selectOne(
-                new LambdaQueryWrapper<UserMemoryEntity>()
-                        .eq(UserMemoryEntity::getId, memoryId)
-                        .eq(UserMemoryEntity::getUserId, userId)
-                        .last("FOR UPDATE"));
-        if (row == null) {
-            throw new DomainException(HttpStatus.NOT_FOUND, "user_memory_not_found");
-        }
-        row.setContent(normalizedContent);
-        row.setUpdatedAt(clock.instant());
-        memoryMapper.updateById(row);
-        return toMemoryResponse(row);
+        return memoryService.updateMemory(userId, memoryId, content, null, null);
     }
 
     /**
-     * 删除当前用户的一条显式记忆；跨用户或不存在统一抛出 404。
+     * 删除当前用户的一条显式记忆（兼容旧签名）。
      */
     @Transactional(rollbackFor = Exception.class)
     public void deleteMemory(String userId, String memoryId) {
-        UserMemoryEntity row = memoryMapper.selectOne(
-                new LambdaQueryWrapper<UserMemoryEntity>()
-                        .eq(UserMemoryEntity::getId, memoryId)
-                        .eq(UserMemoryEntity::getUserId, userId)
-                        .last("FOR UPDATE"));
-        if (row == null) {
-            throw new DomainException(HttpStatus.NOT_FOUND, "user_memory_not_found");
+        memoryService.deleteMemory(userId, memoryId);
+    }
+
+    /**
+     * 仅渲染个人工作指令（<user_work_profile>），记忆上下文由 MemoryService 独立组装。
+     */
+    public String buildCustomInstructionsPromptContext(String userId) {
+        UserWorkProfileEntity profile = profileMapper.selectById(userId);
+        String customInstructions =
+                profile != null && profile.getCustomInstructions() != null
+                        ? profile.getCustomInstructions().strip()
+                        : "";
+        if (customInstructions.isEmpty()) {
+            return null;
         }
-        memoryMapper.deleteById(row.getId());
+        String wrapped =
+                PromptBoundarySanitizer.wrapTag(
+                        PromptBoundarySanitizer.USER_WORK_PROFILE_TAG, customInstructions);
+        return wrapped.isEmpty() ? null : wrapped;
     }
 
     /**

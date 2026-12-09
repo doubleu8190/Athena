@@ -955,6 +955,32 @@ export function ProjectConfigPanel({ project }: ProjectConfigPanelProps) {
           projectId={project.id}
         />
       </section>
+
+      <section
+        aria-labelledby="project-memory-entry-title"
+        className="rounded-xl border border-border-subtle bg-canvas p-4 shadow-xs"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div className="space-y-0.5">
+            <h3
+              className="text-sm font-semibold text-text-primary"
+              id="project-memory-entry-title"
+            >
+              项目长期记忆
+            </h3>
+            <p className="text-xs text-text-secondary">
+              查看与管理仅在「{project.name}」内生效的事实、决策与偏好。
+            </p>
+          </div>
+          <Link
+            className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-border-default bg-canvas px-2.5 py-1.5 text-xs font-medium text-text-primary transition-colors hover:border-brand-border hover:bg-brand-subtle hover:text-brand focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring-focus/40"
+            to={`/preferences?scope=project&project_id=${encodeURIComponent(project.id)}`}
+          >
+            管理项目记忆
+            <ExternalLink aria-hidden="true" className="h-3 w-3" />
+          </Link>
+        </div>
+      </section>
     </aside>
   );
 }

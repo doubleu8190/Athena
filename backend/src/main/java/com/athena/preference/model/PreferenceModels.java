@@ -14,7 +14,8 @@ public final class PreferenceModels {
     public static final int MAX_CUSTOM_INSTRUCTIONS_LENGTH = 4000;
     public static final int MIN_USER_MEMORY_CONTENT_LENGTH = 1;
     public static final int MAX_USER_MEMORY_CONTENT_LENGTH = 500;
-    public static final int MAX_USER_MEMORIES_PER_USER = 50;
+    public static final int MAX_USER_MEMORIES_PER_USER = 500;
+    public static final int MAX_PINNED_MEMORIES_PER_SCOPE = 20;
 
     private PreferenceModels() {}
 
@@ -27,21 +28,64 @@ public final class PreferenceModels {
             boolean memoryEnabled,
             Instant updatedAt) {}
 
-    public record CreateUserMemoryRequest(@NotNull String content) {}
+    public record CreateUserMemoryRequest(
+            @NotNull String content,
+            String scope,
+            String projectId,
+            String category,
+            Boolean pinned) {
 
-    public record UpdateUserMemoryRequest(@NotNull String content) {}
+        public CreateUserMemoryRequest(String content) {
+            this(content, null, null, null, null);
+        }
+    }
+
+    public record UpdateUserMemoryRequest(
+            String content,
+            String category,
+            Boolean pinned) {
+
+        public UpdateUserMemoryRequest(String content) {
+            this(content, null, null);
+        }
+    }
 
     public record UserMemoryResponse(
             String id,
             String content,
+            String scope,
+            String projectId,
+            String projectName,
+            String category,
+            boolean pinned,
             UserMemorySource source,
+            String sourceSessionId,
             Instant createdAt,
-            Instant updatedAt) {}
+            Instant updatedAt) {
+
+        public UserMemoryResponse(
+                String id,
+                String content,
+                UserMemorySource source,
+                Instant createdAt,
+                Instant updatedAt) {
+            this(id, content, "personal", null, null, "preference", true, source, null, createdAt, updatedAt);
+        }
+    }
 
     public record UserMemoryListResponse(
             List<UserMemoryResponse> items,
             int total,
-            int limit) {}
+            int limit,
+            int page,
+            int pageSize,
+            int pinnedCount,
+            int pinnedLimit) {
+
+        public UserMemoryListResponse(List<UserMemoryResponse> items, int total, int limit) {
+            this(items, total, limit, 1, Math.max(1, items != null ? items.size() : 20), 0, MAX_PINNED_MEMORIES_PER_SCOPE);
+        }
+    }
 
     public record PreferenceContext(
             String customInstructions,

@@ -97,6 +97,7 @@ athena:
     url: ${ATHENA_QDRANT_URL:http://${ATHENA_HOST:127.0.0.1}:6333}
     api-key: ${ATHENA_QDRANT_API_KEY:}
     collection: ${ATHENA_QDRANT_COLLECTION:athena_knowledge_${ATHENA_ENV:development}}
+    memory-collection: ${ATHENA_QDRANT_MEMORY_COLLECTION:athena_memories_${ATHENA_ENV:development}}
     timeout-seconds: ${ATHENA_QDRANT_TIMEOUT_SECONDS:30}
   rerank:
     base-url: ${ATHENA_RERANK_BASE_URL:http://${ATHENA_HOST:127.0.0.1}:11436/v1}

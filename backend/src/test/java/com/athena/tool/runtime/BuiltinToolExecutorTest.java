@@ -11,6 +11,10 @@ import com.athena.file.model.FileModels.SessionFileContentResponse;
 import com.athena.file.model.FileModels.SessionFileListResponse;
 import com.athena.file.model.FileModels.SessionFileResponse;
 import com.athena.file.service.SessionFileService;
+import com.athena.memory.model.MemoryModels.SaveMemoryOutcome;
+import com.athena.memory.model.MemoryModels.SaveMemoryStatus;
+import com.athena.memory.model.MemoryModels.SearchMemoriesOutcome;
+import com.athena.memory.service.MemoryService;
 import com.athena.preference.model.PreferenceModels.UserMemoryResponse;
 import com.athena.preference.service.PreferenceService;
 import com.athena.preference.model.UserMemorySource;
@@ -197,5 +201,72 @@ class BuiltinToolExecutorTest {
                 withRecall.execute("get_tool_call_result", ctx, Map.of());
         assertEquals("error", missingCallId.status());
         assertEquals("tool_call_id_invalid", missingCallId.code());
+    }
+
+    @Test
+    void dispatchesMemoryToolsWithScopeIsolation() {
+        MemoryService memoryService = mock(MemoryService.class);
+        BuiltinToolExecutor withMemory =
+                new BuiltinToolExecutor(preferenceService, sessionFileService, null, null, memoryService);
+        BuiltinExecutionContext noProjectCtx = new BuiltinExecutionContext("usr_1", "sess_1");
+
+        BuiltinToolOutcome noProjErr =
+                withMemory.execute(
+                        "memory_save",
+                        noProjectCtx,
+                        Map.of("content", "项目事实", "scope", "project"));
+        assertEquals("error", noProjErr.status());
+        assertEquals("memory_project_unavailable", noProjErr.code());
+
+        BuiltinExecutionContext projCtx =
+                new BuiltinExecutionContext("usr_1", "sess_1", "proj_1", List.of());
+        UserMemoryResponse savedResp =
+                new UserMemoryResponse(
+                        "umem_1",
+                        "预算 50 万",
+                        "project",
+                        "proj_1",
+                        "项目A",
+                        "fact",
+                        false,
+                        UserMemorySource.CHAT_EXPLICIT,
+                        "sess_1",
+                        Instant.now(),
+                        Instant.now());
+        when(memoryService.saveMemory(
+                        "usr_1", "预算 50 万", "project", "proj_1", "fact", false, UserMemorySource.CHAT_EXPLICIT, "sess_1"))
+                .thenReturn(new SaveMemoryOutcome(SaveMemoryStatus.CREATED, savedResp));
+        BuiltinToolOutcome saveOk =
+                withMemory.execute(
+                        "memory_save",
+                        projCtx,
+                        Map.of("content", "预算 50 万", "scope", "project"));
+        assertEquals("ok", saveOk.status());
+        assertEquals("created", saveOk.data().get("save_status"));
+
+        when(memoryService.searchMemories("usr_1", "proj_1", "预算", "all", null, null, 8, 4000L, true))
+                .thenReturn(new SearchMemoriesOutcome(List.of(savedResp), false, null));
+        BuiltinToolOutcome searchOk =
+                withMemory.execute("memory_search", projCtx, Map.of("query", "预算"));
+        assertEquals("ok", searchOk.status());
+        assertEquals(1, searchOk.data().get("total"));
+
+        when(memoryService.isMemoryEnabled("usr_1")).thenReturn(true);
+        when(memoryService.updateMemory("usr_1", "umem_1", "预算 60 万", null, true))
+                .thenReturn(savedResp);
+        BuiltinToolOutcome updateOk =
+                withMemory.execute(
+                        "memory_update",
+                        projCtx,
+                        Map.of("memory_id", "umem_1", "content", "预算 60 万", "pinned", true));
+        assertEquals("ok", updateOk.status());
+
+        BuiltinToolOutcome deleteOk =
+                withMemory.execute(
+                        "memory_delete",
+                        projCtx,
+                        Map.of("memory_id", "umem_1", "reason", "用户要求删除"));
+        assertEquals("ok", deleteOk.status());
+        assertEquals(true, deleteOk.data().get("deleted"));
     }
 }

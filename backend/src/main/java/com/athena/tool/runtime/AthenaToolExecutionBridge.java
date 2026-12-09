@@ -67,7 +67,7 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
     private static final ObjectMapper JSON_MAPPER = JacksonConfig.sharedJsonMapper();
     private static final Duration DEFAULT_MCP_TIMEOUT = Duration.ofSeconds(30);
 
-    private static final Map<String, Object> SCHEMA_SAVE_USER_MEMORY =
+    private static final Map<String, Object> SCHEMA_MEMORY_SAVE =
             Map.of(
                     "type",
                     "object",
@@ -82,9 +82,154 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
                                     "maxLength",
                                     500,
                                     "description",
-                                    "偏好内容")),
+                                    "要记住的简洁事实、偏好、决策或工作经历"),
+                            "scope",
+                            Map.of(
+                                    "type",
+                                    "string",
+                                    "enum",
+                                    List.of("personal", "project"),
+                                    "description",
+                                    "作用域：personal 为跨会话个人记忆，project 为当前项目专属记忆"),
+                            "category",
+                            Map.of(
+                                    "type",
+                                    "string",
+                                    "enum",
+                                    List.of("preference", "fact", "decision", "experience"),
+                                    "description",
+                                    "记忆分类"),
+                            "pinned",
+                            Map.of(
+                                    "type",
+                                    "boolean",
+                                    "description",
+                                    "是否设为每轮自动注入的常驻记忆（仅限稳定核心偏好或关键约束）")),
                     "required",
                     List.of("content"),
+                    "additionalProperties",
+                    false);
+
+    private static final Map<String, Object> SCHEMA_MEMORY_SEARCH =
+            Map.of(
+                    "type",
+                    "object",
+                    "properties",
+                    Map.of(
+                            "query",
+                            Map.of(
+                                    "type",
+                                    "string",
+                                    "minLength",
+                                    1,
+                                    "maxLength",
+                                    300,
+                                    "description",
+                                    "检索问题或关键词"),
+                            "scope",
+                            Map.of(
+                                    "type",
+                                    "string",
+                                    "enum",
+                                    List.of("all", "personal", "project"),
+                                    "description",
+                                    "检索作用域，默认 all"),
+                            "category",
+                            Map.of(
+                                    "type",
+                                    "string",
+                                    "enum",
+                                    List.of("preference", "fact", "decision", "experience"),
+                                    "description",
+                                    "可选分类过滤"),
+                            "limit",
+                            Map.of(
+                                    "type",
+                                    "integer",
+                                    "minimum",
+                                    1,
+                                    "maximum",
+                                    20,
+                                    "description",
+                                    "返回条数上限，默认 8")),
+                    "required",
+                    List.of("query"),
+                    "additionalProperties",
+                    false);
+
+    private static final Map<String, Object> SCHEMA_MEMORY_UPDATE =
+            Map.of(
+                    "type",
+                    "object",
+                    "properties",
+                    Map.of(
+                            "memory_id",
+                            Map.of(
+                                    "type",
+                                    "string",
+                                    "minLength",
+                                    1,
+                                    "maxLength",
+                                    64,
+                                    "description",
+                                    "要更新的记忆 ID（如 umem_xxx）"),
+                            "content",
+                            Map.of(
+                                    "type",
+                                    "string",
+                                    "minLength",
+                                    1,
+                                    "maxLength",
+                                    500,
+                                    "description",
+                                    "更新后的记忆正文"),
+                            "category",
+                            Map.of(
+                                    "type",
+                                    "string",
+                                    "enum",
+                                    List.of("preference", "fact", "decision", "experience"),
+                                    "description",
+                                    "更新后的分类"),
+                            "pinned",
+                            Map.of(
+                                    "type",
+                                    "boolean",
+                                    "description",
+                                    "是否常驻")),
+                    "required",
+                    List.of("memory_id"),
+                    "additionalProperties",
+                    false);
+
+    private static final Map<String, Object> SCHEMA_MEMORY_DELETE =
+            Map.of(
+                    "type",
+                    "object",
+                    "properties",
+                    Map.of(
+                            "memory_id",
+                            Map.of(
+                                    "type",
+                                    "string",
+                                    "minLength",
+                                    1,
+                                    "maxLength",
+                                    64,
+                                    "description",
+                                    "要删除的记忆 ID（如 umem_xxx）"),
+                            "reason",
+                            Map.of(
+                                    "type",
+                                    "string",
+                                    "minLength",
+                                    1,
+                                    "maxLength",
+                                    200,
+                                    "description",
+                                    "向用户展示的删除原因说明")),
+                    "required",
+                    List.of("memory_id", "reason"),
                     "additionalProperties",
                     false);
 
@@ -389,12 +534,33 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
     private static final List<BuiltinToolSpec> BUILTIN_TOOLS =
             List.of(
                     new BuiltinToolSpec(
-                            BuiltinToolExecutor.SAVE_USER_MEMORY_TOOL_ID,
-                            "save_user_memory",
-                            "记录用户的长期偏好与工作上下文",
-                            SCHEMA_SAVE_USER_MEMORY,
+                            BuiltinToolExecutor.MEMORY_SEARCH_TOOL_ID,
+                            "memory_search",
+                            "检索用户的个人全局记忆与当前项目记忆",
+                            SCHEMA_MEMORY_SEARCH,
                             true,
                             true),
+                    new BuiltinToolSpec(
+                            BuiltinToolExecutor.MEMORY_SAVE_TOOL_ID,
+                            "memory_save",
+                            "保存用户的长期偏好、事实、决策或工作经历",
+                            SCHEMA_MEMORY_SAVE,
+                            true,
+                            true),
+                    new BuiltinToolSpec(
+                            BuiltinToolExecutor.MEMORY_UPDATE_TOOL_ID,
+                            "memory_update",
+                            "按 memory_id 更新已有记忆的内容、分类或常驻状态",
+                            SCHEMA_MEMORY_UPDATE,
+                            true,
+                            true),
+                    new BuiltinToolSpec(
+                            BuiltinToolExecutor.MEMORY_DELETE_TOOL_ID,
+                            "memory_delete",
+                            "按 memory_id 删除记忆（必须经用户明确要求并由用户审批确认）",
+                            SCHEMA_MEMORY_DELETE,
+                            true,
+                            false),
                     new BuiltinToolSpec(
                             BuiltinToolExecutor.SESSION_FILE_LIST_TOOL_ID,
                             "list_session_files",
@@ -473,6 +639,10 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
         for (BuiltinToolSpec spec : BUILTIN_TOOLS) {
             index.put(spec.toolId(), spec);
             index.put(spec.modelName(), spec);
+            if (BuiltinToolExecutor.MEMORY_SAVE_TOOL_ID.equals(spec.toolId())) {
+                index.put(BuiltinToolExecutor.SAVE_USER_MEMORY_TOOL_ID, spec);
+                index.put("save_user_memory", spec);
+            }
         }
         BUILTIN_TOOLS_BY_KEY = Map.copyOf(index);
     }
@@ -1046,7 +1216,7 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
                     name,
                     builtinId,
                     "builtin",
-                    false,
+                    BuiltinToolExecutor.MEMORY_DELETE_TOOL_ID.equals(builtinId),
                     builtinSpec,
                     validation.arguments(),
                     currentRun,
@@ -1127,6 +1297,9 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
     private boolean fallbackApprovalRequired(BuiltinToolSpec spec, String ownerId) {
         if (spec.alwaysApprovalFree()) {
             return false;
+        }
+        if (BuiltinToolExecutor.MEMORY_DELETE_TOOL_ID.equals(spec.toolId())) {
+            return true;
         }
         if (SandboxModels.SANDBOX_EXECUTE_MODEL_NAME.equals(spec.modelName())) {
             return isSandboxRequiresApproval();

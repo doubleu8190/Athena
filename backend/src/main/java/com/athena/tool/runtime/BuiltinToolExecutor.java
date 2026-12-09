@@ -4,11 +4,16 @@ import com.athena.file.model.FileModels.SessionFileContentResponse;
 import com.athena.file.model.FileModels.SessionFileListResponse;
 import com.athena.file.model.FileModels.SessionFileResponse;
 import com.athena.file.service.SessionFileService;
+import com.athena.memory.model.MemoryModels;
+import com.athena.memory.model.MemoryModels.SaveMemoryOutcome;
+import com.athena.memory.model.MemoryModels.SearchMemoriesOutcome;
+import com.athena.memory.service.MemoryService;
 import com.athena.preference.model.PreferenceModels.UserMemoryResponse;
 import com.athena.preference.service.PreferenceService;
 import com.athena.preference.model.UserMemorySource;
 import com.athena.run.service.SessionHistoryRecallService;
 import com.athena.web.DomainException;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -17,12 +22,16 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 /**
- * 内置工具执行分发器（支持 save_user_memory、list_session_files、read_session_file，并预留知识库检索扩展钩子）。
+ * 内置工具执行分发器（支持 memory_save/search/update/delete、list_session_files、read_session_file 等）。
  */
 @Component
 public class BuiltinToolExecutor {
 
     public static final String SAVE_USER_MEMORY_TOOL_ID = "builtin_save_user_memory";
+    public static final String MEMORY_SAVE_TOOL_ID = "builtin_memory_save";
+    public static final String MEMORY_SEARCH_TOOL_ID = "builtin_memory_search";
+    public static final String MEMORY_UPDATE_TOOL_ID = "builtin_memory_update";
+    public static final String MEMORY_DELETE_TOOL_ID = "builtin_memory_delete";
     public static final String SESSION_FILE_LIST_TOOL_ID = "builtin_session_file_list";
     public static final String SESSION_FILE_READ_TOOL_ID = "builtin_session_file_read";
     public static final String KNOWLEDGE_SEARCH_TOOL_ID = "builtin_knowledge_search";
@@ -77,6 +86,7 @@ public class BuiltinToolExecutor {
     private final SessionFileService sessionFileService;
     private final KnowledgeSearchHook knowledgeSearchHook;
     private final SessionHistoryRecallService sessionHistoryRecallService;
+    private final MemoryService memoryService;
 
     public BuiltinToolExecutor(
             PreferenceService preferenceService,
@@ -86,6 +96,7 @@ public class BuiltinToolExecutor {
                 preferenceService,
                 sessionFileService,
                 knowledgeSearchHook != null ? knowledgeSearchHook.orElse(null) : null,
+                null,
                 null);
     }
 
@@ -94,19 +105,21 @@ public class BuiltinToolExecutor {
             PreferenceService preferenceService,
             SessionFileService sessionFileService,
             Optional<KnowledgeSearchHook> knowledgeSearchHook,
-            Optional<SessionHistoryRecallService> sessionHistoryRecallService) {
+            Optional<SessionHistoryRecallService> sessionHistoryRecallService,
+            Optional<MemoryService> memoryService) {
         this(
                 preferenceService,
                 sessionFileService,
                 knowledgeSearchHook != null ? knowledgeSearchHook.orElse(null) : null,
-                sessionHistoryRecallService != null ? sessionHistoryRecallService.orElse(null) : null);
+                sessionHistoryRecallService != null ? sessionHistoryRecallService.orElse(null) : null,
+                memoryService != null ? memoryService.orElse(null) : null);
     }
 
     BuiltinToolExecutor(
             PreferenceService preferenceService,
             SessionFileService sessionFileService,
             KnowledgeSearchHook knowledgeSearchHook) {
-        this(preferenceService, sessionFileService, knowledgeSearchHook, null);
+        this(preferenceService, sessionFileService, knowledgeSearchHook, null, null);
     }
 
     BuiltinToolExecutor(
@@ -114,10 +127,20 @@ public class BuiltinToolExecutor {
             SessionFileService sessionFileService,
             KnowledgeSearchHook knowledgeSearchHook,
             SessionHistoryRecallService sessionHistoryRecallService) {
+        this(preferenceService, sessionFileService, knowledgeSearchHook, sessionHistoryRecallService, null);
+    }
+
+    BuiltinToolExecutor(
+            PreferenceService preferenceService,
+            SessionFileService sessionFileService,
+            KnowledgeSearchHook knowledgeSearchHook,
+            SessionHistoryRecallService sessionHistoryRecallService,
+            MemoryService memoryService) {
         this.preferenceService = preferenceService;
         this.sessionFileService = sessionFileService;
         this.knowledgeSearchHook = knowledgeSearchHook;
         this.sessionHistoryRecallService = sessionHistoryRecallService;
+        this.memoryService = memoryService;
     }
 
     /**
@@ -134,8 +157,14 @@ public class BuiltinToolExecutor {
         String key = toolIdentifier != null ? toolIdentifier.trim() : "";
 
         return switch (key) {
-            case SAVE_USER_MEMORY_TOOL_ID, "save_user_memory" ->
+            case MEMORY_SAVE_TOOL_ID, "memory_save", SAVE_USER_MEMORY_TOOL_ID, "save_user_memory" ->
                     executeSaveUserMemory(context, safeArgs);
+            case MEMORY_SEARCH_TOOL_ID, "memory_search" ->
+                    executeMemorySearch(context, safeArgs);
+            case MEMORY_UPDATE_TOOL_ID, "memory_update" ->
+                    executeMemoryUpdate(context, safeArgs);
+            case MEMORY_DELETE_TOOL_ID, "memory_delete" ->
+                    executeMemoryDelete(context, safeArgs);
             case SESSION_FILE_LIST_TOOL_ID, "list_session_files" ->
                     executeListSessionFiles(context, safeArgs);
             case SESSION_FILE_READ_TOOL_ID, "read_session_file" ->
@@ -152,8 +181,8 @@ public class BuiltinToolExecutor {
 
     private BuiltinToolOutcome executeSaveUserMemory(
             BuiltinExecutionContext context, Map<String, Object> arguments) {
-        if (preferenceService == null) {
-            return BuiltinToolOutcome.error("user_memory_unavailable", "显式记忆能力未启用。");
+        if (memoryService == null && preferenceService == null) {
+            return BuiltinToolOutcome.error("user_memory_unavailable", "记忆能力未启用。");
         }
         Object rawContent = arguments.get("content");
         if (!(rawContent instanceof String content)) {
@@ -161,38 +190,192 @@ public class BuiltinToolExecutor {
                     "user_memory_content_invalid",
                     "记忆内容不合法，需为 1 到 500 个字符且不能包含非法控制字符。");
         }
+        String scope = arguments.get("scope") instanceof String s ? s : "personal";
+        String category = arguments.get("category") instanceof String c ? c : "fact";
+        Boolean pinned = arguments.get("pinned") instanceof Boolean b ? b : Boolean.FALSE;
+
+        if ("project".equalsIgnoreCase(scope.trim())
+                && (context.projectId() == null || context.projectId().isBlank())) {
+            return BuiltinToolOutcome.error(
+                    "memory_project_unavailable",
+                    "当前会话未绑定项目，无法保存项目级记忆；若需跨会话记住请使用 scope=personal。");
+        }
+
         try {
+            if (memoryService != null) {
+                SaveMemoryOutcome outcome =
+                        memoryService.saveMemory(
+                                context.ownerId(),
+                                content,
+                                scope,
+                                context.projectId(),
+                                category,
+                                pinned,
+                                UserMemorySource.CHAT_EXPLICIT,
+                                context.chatSessionId());
+                UserMemoryResponse memory = outcome.memory();
+                Map<String, Object> data = toMemoryDataMap(memory);
+                data.put("save_status", outcome.status().value());
+                String msg =
+                        outcome.status() == MemoryModels.SaveMemoryStatus.UNCHANGED
+                                ? "相同内容的记忆已存在，未重复创建。"
+                                : "已保存用户的长期记忆。";
+                return BuiltinToolOutcome.ok("user_memory_saved", msg, data);
+            }
             UserMemoryResponse memory =
                     preferenceService.createMemory(
                             context.ownerId(), content, UserMemorySource.CHAT_EXPLICIT);
-            Map<String, Object> data = new LinkedHashMap<>();
-            data.put("id", memory.id());
-            data.put("content", memory.content());
-            data.put("source", memory.source().value());
-            data.put("created_at", memory.createdAt() != null ? memory.createdAt().toString() : null);
-            data.put("updated_at", memory.updatedAt() != null ? memory.updatedAt().toString() : null);
+            Map<String, Object> data = toMemoryDataMap(memory);
             return BuiltinToolOutcome.ok("user_memory_saved", "已保存用户的显式备忘记忆。", data);
         } catch (DomainException e) {
-            return switch (e.getCode()) {
-                case "user_memory_disabled" ->
-                        BuiltinToolOutcome.error(
-                                "user_memory_disabled", "用户已关闭显式记忆功能，未保存该条记忆。");
-                case "user_memory_limit_reached" ->
-                        BuiltinToolOutcome.error(
-                                "user_memory_limit_reached",
-                                "用户的显式记忆数量已达上限，请提示用户在个人设置中清理后再保存。");
-                case "user_memory_content_invalid" ->
-                        BuiltinToolOutcome.error(
-                                "user_memory_content_invalid",
-                                "记忆内容不合法，需为 1 到 500 个字符且不能包含非法控制字符。");
-                default ->
-                        BuiltinToolOutcome.error(
-                                "user_memory_unavailable", "显式记忆暂时不可用，未保存该条记忆。");
-            };
+            return mapMemoryDomainError(e);
         } catch (Exception e) {
             return BuiltinToolOutcome.error(
-                    "user_memory_unavailable", "显式记忆暂时不可用，未保存该条记忆。");
+                    "user_memory_unavailable", "记忆服务暂时不可用，未保存该条记忆。");
         }
+    }
+
+    private BuiltinToolOutcome executeMemorySearch(
+            BuiltinExecutionContext context, Map<String, Object> arguments) {
+        if (memoryService == null) {
+            return BuiltinToolOutcome.error("user_memory_unavailable", "记忆检索能力未启用。");
+        }
+        Object rawQuery = arguments.get("query");
+        if (!(rawQuery instanceof String query) || query.isBlank()) {
+            return BuiltinToolOutcome.error("memory_query_invalid", "检索关键词不能为空。");
+        }
+        String scope = arguments.get("scope") instanceof String s ? s : "all";
+        String category = arguments.get("category") instanceof String c ? c : null;
+        int limit = MemoryModels.DEFAULT_TOOL_SEARCH_LIMIT;
+        if (arguments.get("limit") instanceof Number num) {
+            limit = Math.max(1, Math.min(MemoryModels.MAX_TOOL_SEARCH_LIMIT, num.intValue()));
+        }
+        try {
+            SearchMemoriesOutcome outcome =
+                    memoryService.searchMemories(
+                            context.ownerId(),
+                            context.projectId(),
+                            query,
+                            scope,
+                            category,
+                            null,
+                            limit,
+                            MemoryModels.TOOL_SEARCH_TIMEOUT_MS,
+                            true);
+            List<Map<String, Object>> items = new ArrayList<>(outcome.items().size());
+            for (UserMemoryResponse item : outcome.items()) {
+                items.add(toMemoryDataMap(item));
+            }
+            Map<String, Object> data = new LinkedHashMap<>();
+            data.put("items", items);
+            data.put("total", items.size());
+            data.put("degraded", outcome.degraded());
+            if (outcome.fallbackReason() != null) {
+                data.put("fallback_reason", outcome.fallbackReason());
+            }
+            return BuiltinToolOutcome.ok("memory_search_completed", "已完成记忆检索。", data);
+        } catch (DomainException e) {
+            return mapMemoryDomainError(e);
+        } catch (Exception e) {
+            return BuiltinToolOutcome.error("user_memory_unavailable", "记忆检索服务暂时不可用。");
+        }
+    }
+
+    private BuiltinToolOutcome executeMemoryUpdate(
+            BuiltinExecutionContext context, Map<String, Object> arguments) {
+        if (memoryService == null) {
+            return BuiltinToolOutcome.error("user_memory_unavailable", "记忆更新能力未启用。");
+        }
+        if (!memoryService.isMemoryEnabled(context.ownerId())) {
+            return BuiltinToolOutcome.error("user_memory_disabled", "用户已关闭记忆功能，无法更新记忆。");
+        }
+        Object rawId = arguments.get("memory_id");
+        if (!(rawId instanceof String memoryId) || memoryId.isBlank()) {
+            return BuiltinToolOutcome.error("memory_id_invalid", "必须提供有效的 memory_id。");
+        }
+        String content = arguments.get("content") instanceof String c ? c : null;
+        String category = arguments.get("category") instanceof String cat ? cat : null;
+        Boolean pinned = arguments.get("pinned") instanceof Boolean b ? b : null;
+        try {
+            UserMemoryResponse updated =
+                    memoryService.updateMemory(
+                            context.ownerId(), memoryId.trim(), content, category, pinned);
+            return BuiltinToolOutcome.ok("memory_updated", "已更新指定记忆。", toMemoryDataMap(updated));
+        } catch (DomainException e) {
+            return mapMemoryDomainError(e);
+        } catch (Exception e) {
+            return BuiltinToolOutcome.error("user_memory_unavailable", "记忆更新暂时不可用。");
+        }
+    }
+
+    private BuiltinToolOutcome executeMemoryDelete(
+            BuiltinExecutionContext context, Map<String, Object> arguments) {
+        if (memoryService == null) {
+            return BuiltinToolOutcome.error("user_memory_unavailable", "记忆删除能力未启用。");
+        }
+        if (!memoryService.isMemoryEnabled(context.ownerId())) {
+            return BuiltinToolOutcome.error("user_memory_disabled", "用户已关闭记忆功能，无法删除记忆。");
+        }
+        Object rawId = arguments.get("memory_id");
+        if (!(rawId instanceof String memoryId) || memoryId.isBlank()) {
+            return BuiltinToolOutcome.error("memory_id_invalid", "必须提供有效的 memory_id。");
+        }
+        try {
+            memoryService.deleteMemory(context.ownerId(), memoryId.trim());
+            return BuiltinToolOutcome.ok(
+                    "memory_deleted",
+                    "已删除指定记忆。",
+                    Map.of("memory_id", memoryId.trim(), "deleted", true));
+        } catch (DomainException e) {
+            return mapMemoryDomainError(e);
+        } catch (Exception e) {
+            return BuiltinToolOutcome.error("user_memory_unavailable", "记忆删除暂时不可用。");
+        }
+    }
+
+    private static Map<String, Object> toMemoryDataMap(UserMemoryResponse memory) {
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("id", memory.id());
+        data.put("content", memory.content());
+        data.put("scope", memory.scope());
+        if (memory.projectId() != null) {
+            data.put("project_id", memory.projectId());
+        }
+        if (memory.projectName() != null) {
+            data.put("project_name", memory.projectName());
+        }
+        data.put("category", memory.category());
+        data.put("pinned", memory.pinned());
+        data.put("source", memory.source() != null ? memory.source().value() : null);
+        data.put("created_at", memory.createdAt() != null ? memory.createdAt().toString() : null);
+        data.put("updated_at", memory.updatedAt() != null ? memory.updatedAt().toString() : null);
+        return data;
+    }
+
+    private static BuiltinToolOutcome mapMemoryDomainError(DomainException e) {
+        return switch (e.getCode()) {
+            case "user_memory_disabled" ->
+                    BuiltinToolOutcome.error("user_memory_disabled", "用户已关闭记忆功能，未执行该操作。");
+            case "user_memory_limit_reached" ->
+                    BuiltinToolOutcome.error(
+                            "user_memory_limit_reached",
+                            "用户的记忆数量已达上限（500 条），请提示用户在个人设置中清理后再保存。");
+            case "memory_pinned_limit_reached" ->
+                    BuiltinToolOutcome.error(
+                            "memory_pinned_limit_reached",
+                            "当前作用域常驻记忆数量已达上限（20 条），可先取消置顶或以 pinned=false 保存。");
+            case "user_memory_content_invalid" ->
+                    BuiltinToolOutcome.error(
+                            "user_memory_content_invalid",
+                            "记忆内容不合法，需为 1 到 500 个字符且不能包含非法控制字符。");
+            case "user_memory_not_found" ->
+                    BuiltinToolOutcome.error("user_memory_not_found", "未找到对应的记忆条目或无权访问。");
+            case "project_not_found" ->
+                    BuiltinToolOutcome.error("project_not_found", "当前项目不存在或已删除。");
+            case "memory_scope_invalid", "memory_category_invalid", "memory_update_empty" ->
+                    BuiltinToolOutcome.error(e.getCode(), "记忆参数不合法，请检查 scope、category 或更新字段。");
+            default -> BuiltinToolOutcome.error("user_memory_unavailable", "记忆服务暂时不可用。");
+        };
     }
 
     private BuiltinToolOutcome executeListSessionFiles(

@@ -67,7 +67,7 @@ function installPreferencesFetch(options: PreferencesMockOptions = {}) {
     updated_at: "2026-11-20T08:00:00Z",
   };
   let memories: UserMemory[] = [...(options.memories ?? [])];
-  let limit = options.limit ?? 50;
+  let limit = options.limit ?? 500;
   let totalOverride = options.totalOverride;
   let putError = options.putError ?? null;
   let putDelay = options.putDelay ?? null;
@@ -440,7 +440,7 @@ describe("工作偏好与显式记忆页面（/preferences）", () => {
 
     expect(await screen.findByText("周报金额统一用万元")).toBeInTheDocument();
     expect(screen.getByText("对话记住")).toBeInTheDocument();
-    expect(screen.getByText("已保存 1 / 50 条")).toBeInTheDocument();
+    expect(screen.getByText(/已保存 1 \/ 500 条/)).toBeInTheDocument();
 
     // 手动新增一条备忘。
     const addTextarea = screen.getByLabelText("手动添加显式备忘");
@@ -452,7 +452,7 @@ describe("工作偏好与显式记忆页面（/preferences）", () => {
     ).toBeInTheDocument();
     expect(screen.getByText("手动添加")).toBeInTheDocument();
     expect(addTextarea).toHaveValue("");
-    expect(screen.getByText("已保存 2 / 50 条")).toBeInTheDocument();
+    expect(screen.getByText(/已保存 2 \/ 500 条/)).toBeInTheDocument();
 
     // 原地编辑备忘。
     await user.click(
@@ -497,33 +497,33 @@ describe("工作偏好与显式记忆页面（/preferences）", () => {
     expect(screen.queryByText("周报金额统一用万元")).not.toBeInTheDocument();
   });
 
-  it("达到 45/50 展示琥珀预警，达到 50/50 禁用新增，并发 409 上限给出明确提示并刷新", async () => {
+  it("达到 450/500 展示琥珀预警，达到 500/500 禁用新增，并发 409 上限给出明确提示并刷新", async () => {
     const controller = installPreferencesFetch({
       memories: [makeMemory({ content: "已有备忘", id: "umem-existing" })],
-      totalOverride: 45,
+      totalOverride: 450,
     });
     const user = userEvent.setup();
 
     renderApp("/preferences");
 
-    expect(await screen.findByText("已保存 45 / 50 条")).toBeInTheDocument();
+    expect(await screen.findByText(/已保存 450 \/ 500 条/)).toBeInTheDocument();
     expect(screen.getByText("接近上限，建议精简")).toBeInTheDocument();
 
-    // 模拟并发写入触发 409 user_memory_limit_reached，随后列表刷新为 50 / 50 并禁用新增。
+    // 模拟并发写入触发 409 user_memory_limit_reached，随后列表刷新为 500 / 500 并禁用新增。
     controller.setCreateError({
       detail: "user_memory_limit_reached",
       status: 409,
     });
-    controller.setTotalOverride(50);
+    controller.setTotalOverride(500);
 
     const addTextarea = screen.getByLabelText("手动添加显式备忘");
     await user.type(addTextarea, "触发并发上限的新备忘");
     await user.click(screen.getByRole("button", { name: "添加备忘" }));
 
     expect(
-      await screen.findByText("显式备忘已达上限，请先删除旧备忘后再添加。"),
+      await screen.findByText("记忆数量已达上限（500 条），请先清理旧记忆后再添加。"),
     ).toBeInTheDocument();
-    expect(await screen.findByText("已保存 50 / 50 条")).toBeInTheDocument();
+    expect(await screen.findByText(/已保存 500 \/ 500 条/)).toBeInTheDocument();
     expect(screen.getByText("已达上限")).toBeInTheDocument();
     expect(addTextarea).toBeDisabled();
     expect(screen.getByRole("button", { name: "添加备忘" })).toBeDisabled();

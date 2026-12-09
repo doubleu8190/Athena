@@ -14,6 +14,8 @@ public final class PromptBoundarySanitizer {
     public static final String PROJECT_INSTRUCTIONS_TAG = "project_instructions";
     public static final String USER_WORK_PROFILE_TAG = "user_work_profile";
     public static final String USER_EXPLICIT_MEMORIES_TAG = "user_explicit_memories";
+    public static final String USER_PINNED_MEMORIES_TAG = "user_pinned_memories";
+    public static final String USER_RECALLED_MEMORIES_TAG = "user_recalled_memories";
     public static final String CONVERSATION_SUMMARY_TAG = "conversation_summary";
     public static final String TRANSCRIPT_TO_SUMMARIZE_TAG = "transcript_to_summarize";
 
@@ -23,6 +25,8 @@ public final class PromptBoundarySanitizer {
                     PROJECT_INSTRUCTIONS_TAG,
                     USER_WORK_PROFILE_TAG,
                     USER_EXPLICIT_MEMORIES_TAG,
+                    USER_PINNED_MEMORIES_TAG,
+                    USER_RECALLED_MEMORIES_TAG,
                     CONVERSATION_SUMMARY_TAG,
                     TRANSCRIPT_TO_SUMMARIZE_TAG,
                     "system");

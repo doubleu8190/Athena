@@ -7,7 +7,8 @@ import com.fasterxml.jackson.annotation.JsonValue;
  */
 public enum UserMemorySource {
     MANUAL("manual"),
-    CHAT_EXPLICIT("chat_explicit");
+    CHAT_EXPLICIT("chat_explicit"),
+    CHAT_AUTO("chat_auto");
 
     private final String value;
 

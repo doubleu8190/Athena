@@ -15,8 +15,13 @@ public class UserMemoryEntity {
     private String id;
 
     private String userId;
+    private String scope;
+    private String projectId;
+    private String category;
+    private Boolean pinned;
     private String content;
     private String source;
+    private String sourceSessionId;
     private Instant createdAt;
     private Instant updatedAt;
 
@@ -36,6 +41,38 @@ public class UserMemoryEntity {
         this.userId = userId;
     }
 
+    public String getScope() {
+        return scope;
+    }
+
+    public void setScope(String scope) {
+        this.scope = scope;
+    }
+
+    public String getProjectId() {
+        return projectId;
+    }
+
+    public void setProjectId(String projectId) {
+        this.projectId = projectId;
+    }
+
+    public String getCategory() {
+        return category;
+    }
+
+    public void setCategory(String category) {
+        this.category = category;
+    }
+
+    public Boolean getPinned() {
+        return pinned;
+    }
+
+    public void setPinned(Boolean pinned) {
+        this.pinned = pinned;
+    }
+
     public String getContent() {
         return content;
     }
@@ -50,6 +87,14 @@ public class UserMemoryEntity {
 
     public void setSource(String source) {
         this.source = source;
+    }
+
+    public String getSourceSessionId() {
+        return sourceSessionId;
+    }
+
+    public void setSourceSessionId(String sourceSessionId) {
+        this.sourceSessionId = sourceSessionId;
     }
 
     public Instant getCreatedAt() {

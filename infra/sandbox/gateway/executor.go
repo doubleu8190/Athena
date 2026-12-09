@@ -239,12 +239,16 @@ func (e *SandboxExecutor) Execute(ctx context.Context, req ExecuteRequest) (Exec
 	}
 	defer func() {
 		rmStart := time.Now()
-		if rmErr := e.removeContainerWithRetry(containerID); rmErr != nil {
+		rmCtx, cancelRm := context.WithTimeout(context.Background(), 5*time.Second)
+		rmErr := e.docker.RemoveContainer(rmCtx, containerID)
+		cancelRm()
+		if rmErr != nil {
 			e.metrics.removeFailures.Add(1)
 			e.pendingMu.Lock()
 			e.pendingRemoves[containerID] = struct{}{}
 			e.pendingMu.Unlock()
 			log.Printf("sandbox_gc_remove_failed container_id=%s err=%v", containerID, rmErr)
+			go e.retryRemoveBackground(containerID)
 		}
 		timings.removeMs = time.Since(rmStart).Milliseconds()
 	}()
@@ -450,27 +454,27 @@ func (e *SandboxExecutor) killContainerIndependent(containerID string) {
 	}
 }
 
-func (e *SandboxExecutor) removeContainerWithRetry(containerID string) error {
-	var lastErr error
-	for attempt := 0; attempt < 3; attempt++ {
-		if attempt > 0 {
-			backoff := e.removeRetryBackoff * time.Duration(1<<(attempt-1))
-			if backoff > 0 {
-				time.Sleep(backoff)
-			}
+func (e *SandboxExecutor) retryRemoveBackground(containerID string) {
+	for attempt := 0; attempt < 2; attempt++ {
+		backoff := e.removeRetryBackoff * time.Duration(1<<attempt)
+		if backoff > 0 {
+			time.Sleep(backoff)
 		}
 		rmCtx, cancelRm := context.WithTimeout(context.Background(), 10*time.Second)
 		err := e.docker.RemoveContainer(rmCtx, containerID)
 		cancelRm()
 		if err == nil {
-			return nil
+			e.metrics.orphansRemoved.Add(1)
+			e.pendingMu.Lock()
+			delete(e.pendingRemoves, containerID)
+			e.pendingMu.Unlock()
+			return
 		}
-		lastErr = err
+		log.Printf("sandbox_gc_bg_remove_failed container_id=%s attempt=%d err=%v", containerID, attempt+1, err)
 	}
-	return lastErr
 }
 
-func (e *SandboxExecutor) SweepOrphans(ctx context.Context, forceAll bool) int {
+func (e *SandboxExecutor) SweepOrphans(ctx context.Context) int {
 	removed := 0
 
 	// 1. Retry any previously failed container removals.
@@ -497,7 +501,8 @@ func (e *SandboxExecutor) SweepOrphans(ctx context.Context, forceAll bool) int {
 		}
 	}
 
-	// 2. Sweep managed containers from Docker daemon.
+	// 2. Sweep managed containers from Docker daemon (never force-kill fresh running containers
+	//    that may belong to sibling gateway replicas sharing the same Docker daemon).
 	listCtx, cancelList := context.WithTimeout(ctx, 10*time.Second)
 	containers, err := e.docker.ListSandboxContainers(listCtx)
 	cancelList()
@@ -506,8 +511,10 @@ func (e *SandboxExecutor) SweepOrphans(ctx context.Context, forceAll bool) int {
 		return removed
 	}
 
+	now := time.Now().Unix()
 	maxAge := int64(e.cfg.MaxTimeout.Seconds()+e.cfg.LifecycleOverhead.Seconds()) + 60
-	cutoff := time.Now().Unix() - maxAge
+	cutoff := now - maxAge
+	exitedCutoff := now - 30
 	for _, c := range containers {
 		createdAt := c.Created
 		if raw, ok := c.Labels["athena.created_at"]; ok {
@@ -515,7 +522,9 @@ func (e *SandboxExecutor) SweepOrphans(ctx context.Context, forceAll bool) int {
 				createdAt = parsed
 			}
 		}
-		if forceAll || (createdAt > 0 && createdAt < cutoff) {
+		isExpired := createdAt > 0 && createdAt < cutoff
+		isDeadExited := (c.State == "exited" || c.State == "dead") && createdAt > 0 && createdAt < exitedCutoff
+		if isExpired || isDeadExited {
 			rmCtx, cancelRm := context.WithTimeout(ctx, 10*time.Second)
 			if rmErr := e.docker.RemoveContainer(rmCtx, c.ID); rmErr == nil {
 				removed++

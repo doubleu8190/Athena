@@ -188,7 +188,14 @@ func newMockDockerClient(state *mockDockerState) *HTTPDDockerClient {
 			state.mu.Unlock()
 			w.WriteHeader(http.StatusNoContent)
 
-		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/containers/") && strings.HasSuffix(r.URL.Path, "/json"):
+		case r.Method == http.MethodGet && r.URL.Path == "/containers/json":
+			state.mu.Lock()
+			list := state.listedContainers
+			state.mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(list)
+
+		case r.Method == http.MethodGet && r.URL.Path != "/containers/json" && strings.HasPrefix(r.URL.Path, "/containers/") && strings.HasSuffix(r.URL.Path, "/json"):
 			parts := strings.Split(r.URL.Path, "/")
 			state.mu.Lock()
 			oomKilled := state.oomKilled
@@ -204,13 +211,6 @@ func newMockDockerClient(state *mockDockerState) *HTTPDDockerClient {
 					"ExitCode":  exitCode,
 				},
 			})
-
-		case r.Method == http.MethodGet && r.URL.Path == "/containers/json":
-			state.mu.Lock()
-			list := state.listedContainers
-			state.mu.Unlock()
-			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(list)
 
 		default:
 			w.WriteHeader(http.StatusNotFound)
@@ -476,7 +476,7 @@ func TestSweepOrphansRemovesStaleContainers(t *testing.T) {
 	cfg := baseTestConfig("http://docker.mock")
 	exec := NewSandboxExecutor(cfg, dockerClient)
 
-	removed := exec.SweepOrphans(context.Background(), false)
+	removed := exec.SweepOrphans(context.Background())
 	if removed != 1 {
 		t.Fatalf("expected 1 orphan removed, got %d", removed)
 	}
@@ -841,9 +841,10 @@ func TestExecuteClientCancelKillsRemovesAndReleasesSlot(t *testing.T) {
 }
 
 func TestExecuteRemoveRetriesAndSweepOrphansCleanup(t *testing.T) {
+	// 1. Synchronous remove fails once; background retry succeeds without blocking Execute response.
 	state := &mockDockerState{
 		rawLogs:                 makeMuxLogFrame(2, "ok"),
-		removeFailuresRemaining: 2, // fails twice, succeeds on 3rd attempt
+		removeFailuresRemaining: 1,
 	}
 	cfg := baseTestConfig("http://docker.mock")
 	exec := NewSandboxExecutor(cfg, newMockDockerClient(state))
@@ -856,16 +857,26 @@ func TestExecuteRemoveRetriesAndSweepOrphansCleanup(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Execute failed: %v", err)
 	}
+	deadline := time.Now().Add(500 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		state.mu.Lock()
+		removed := len(state.removedIDs)
+		state.mu.Unlock()
+		if removed == 1 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 	state.mu.Lock()
 	removed := len(state.removedIDs)
 	state.mu.Unlock()
 	if removed != 1 {
-		t.Fatalf("expected container removal to succeed on 3rd retry, removed=%d", removed)
+		t.Fatalf("expected background retry to remove container, removed=%d", removed)
 	}
 
-	// Persistent failure gets tracked and retried by SweepOrphans
+	// 2. Persistent failure (1 sync + 2 background retries fail) stays in pendingRemoves and is cleaned by SweepOrphans.
 	state.mu.Lock()
-	state.removeFailuresRemaining = 3 // all 3 retries in Execute fail
+	state.removeFailuresRemaining = 3
 	state.mu.Unlock()
 	_, err = exec.Execute(context.Background(), ExecuteRequest{
 		Runtime:      "python",
@@ -874,26 +885,43 @@ func TestExecuteRemoveRetriesAndSweepOrphansCleanup(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Execute failed: %v", err)
 	}
-	if exec.Metrics().removeFailures.Load() != 1 {
-		t.Fatalf("expected removeFailures=1, got %d", exec.Metrics().removeFailures.Load())
+	// Wait for background retries to finish exhausting the 3 failures.
+	bgDeadline := time.Now().Add(500 * time.Millisecond)
+	for time.Now().Before(bgDeadline) {
+		state.mu.Lock()
+		rem := state.removeFailuresRemaining
+		state.mu.Unlock()
+		if rem == 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
-	swept := exec.SweepOrphans(context.Background(), false)
+	if exec.Metrics().removeFailures.Load() != 2 {
+		t.Fatalf("expected removeFailures=2, got %d", exec.Metrics().removeFailures.Load())
+	}
+	swept := exec.SweepOrphans(context.Background())
 	if swept != 1 {
 		t.Fatalf("expected SweepOrphans to clean up pending failed removal, swept=%d", swept)
 	}
 }
 
-func TestSweepOrphansForceAllOnStartup(t *testing.T) {
+func TestSweepOrphansDoesNotKillRunningSiblingContainerButCleansOldExited(t *testing.T) {
 	now := time.Now().Unix()
 	state := &mockDockerState{
 		listedContainers: []ContainerSummary{
-			{ID: "fresh_leftover", Created: now - 1, Labels: map[string]string{"athena.sandbox.managed": "true"}},
+			{ID: "sibling_running", State: "running", Created: now - 5, Labels: map[string]string{"athena.sandbox.managed": "true"}},
+			{ID: "old_exited", State: "exited", Created: now - 60, Labels: map[string]string{"athena.sandbox.managed": "true"}},
 		},
 	}
 	exec := NewSandboxExecutor(baseTestConfig("http://docker.mock"), newMockDockerClient(state))
-	removed := exec.SweepOrphans(context.Background(), true)
+	removed := exec.SweepOrphans(context.Background())
 	if removed != 1 {
-		t.Fatalf("expected startup forceAll sweep to remove fresh_leftover, got %d", removed)
+		t.Fatalf("expected only old_exited to be removed, got %d", removed)
+	}
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	if len(state.removedIDs) != 1 || state.removedIDs[0] != "old_exited" {
+		t.Fatalf("expected [old_exited] removed, got %v", state.removedIDs)
 	}
 }
 

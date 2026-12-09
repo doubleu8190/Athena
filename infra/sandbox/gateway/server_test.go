@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -109,14 +110,15 @@ func TestServerAdmissionRejects50BurstBeforeReadingBody(t *testing.T) {
 	exec := NewSandboxExecutor(cfg, dockerClient)
 	handler := NewHTTPHandler(cfg, dockerClient, exec)
 
-	// Build a ~1.5 MiB valid JSON payload
-	largeScript := strings.Repeat("a", 1500*1024)
+	// Build a ~1.5 MiB valid JSON payload using InputFiles so admitted requests enter waitDelay
+	rawInput := bytes.Repeat([]byte("a"), 1100*1024)
 	payloadBytes, _ := json.Marshal(ExecuteRequest{
-		Runtime:      "bash",
-		InlineScript: largeScript,
+		Runtime:      "python",
+		InlineScript: "print(1)",
+		InputFiles: []InputFile{
+			{Filename: "big.txt", ContentBase64: base64.StdEncoding.EncodeToString(rawInput)},
+		},
 	})
-	// Note: inline_script > 64KB will fail validation (400) after decode, which is fine for testing
-	// that admission bounds inflight bytes & requests BEFORE decode and releases cleanly.
 	const totalRequests = 50
 	var okOr400 atomic.Int32
 	var rejected429 atomic.Int32
@@ -165,7 +167,7 @@ func TestServerChunkedBodyExceedingInflightBudgetReturns429(t *testing.T) {
 	exec := NewSandboxExecutor(cfg, dockerClient)
 	handler := NewHTTPHandler(cfg, dockerClient, exec)
 
-	largeBody := bytes.Repeat([]byte("x"), 700*1024)
+	largeBody := []byte(`{"runtime":"python","inline_script":"` + strings.Repeat("a", 700*1024) + `"}`)
 	req := httptest.NewRequest(http.MethodPost, "/v1/execute", io.NopCloser(bytes.NewReader(largeBody)))
 	req.ContentLength = -1 // simulate chunked encoding
 	req.Header.Set("X-Sandbox-Token", "secret-token")

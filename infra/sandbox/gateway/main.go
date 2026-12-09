@@ -46,8 +46,8 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	// Clean up stale sandbox containers at startup (forceAll=true) and on a background ticker.
-	if removed := executor.SweepOrphans(ctx, true); removed > 0 {
+	// Clean up expired or exited stale sandbox containers at startup and on a background ticker.
+	if removed := executor.SweepOrphans(ctx); removed > 0 {
 		log.Printf("sandbox_gc_startup_removed count=%d", removed)
 	}
 	go func() {
@@ -58,7 +58,7 @@ func main() {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				if removed := executor.SweepOrphans(ctx, false); removed > 0 {
+				if removed := executor.SweepOrphans(ctx); removed > 0 {
 					log.Printf("sandbox_gc_removed count=%d", removed)
 				}
 			}
@@ -93,7 +93,7 @@ func main() {
 			log.Printf("sandbox_gateway_shutdown_error: %v", shutErr)
 		}
 		cleanupCtx, cancelCleanup := context.WithTimeout(context.Background(), 10*time.Second)
-		if removed := executor.SweepOrphans(cleanupCtx, false); removed > 0 {
+		if removed := executor.SweepOrphans(cleanupCtx); removed > 0 {
 			log.Printf("sandbox_gc_shutdown_removed count=%d", removed)
 		}
 		cancelCleanup()

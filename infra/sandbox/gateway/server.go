@@ -34,21 +34,23 @@ func NewHTTPHandler(cfg Config, docker DockerClient, executor *SandboxExecutor) 
 		}
 		if err := executor.CheckRuntime(pingCtx); err != nil {
 			writeJSON(w, http.StatusServiceUnavailable, map[string]any{
-				"status":        "degraded",
-				"docker_ok":     true,
-				"runtime_ok":    false,
-				"runtime_image": cfg.RuntimeImage,
-				"oci_runtime":   cfg.OCIRuntime,
-				"error":         "sandbox_runtime_unavailable",
+				"status":              "degraded",
+				"docker_ok":           true,
+				"runtime_ok":          false,
+				"runtime_image":       cfg.RuntimeImage,
+				"oci_runtime":         cfg.OCIRuntime,
+				"require_oci_runtime": cfg.RequireOCIRuntime,
+				"error":               "sandbox_runtime_unavailable",
 			})
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
-			"status":        "ok",
-			"docker_ok":     true,
-			"runtime_ok":    true,
-			"runtime_image": cfg.RuntimeImage,
-			"oci_runtime":   cfg.OCIRuntime,
+			"status":              "ok",
+			"docker_ok":           true,
+			"runtime_ok":          true,
+			"runtime_image":       cfg.RuntimeImage,
+			"oci_runtime":         cfg.OCIRuntime,
+			"require_oci_runtime": cfg.RequireOCIRuntime,
 		})
 	})
 

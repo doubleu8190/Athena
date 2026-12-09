@@ -207,18 +207,6 @@ func envInt(key string, fallback, minVal, maxVal int) int {
 	return parsed
 }
 
-func envBool(key string, fallback bool) bool {
-	raw := strings.ToLower(strings.TrimSpace(os.Getenv(key)))
-	switch raw {
-	case "1", "true", "yes", "on":
-		return true
-	case "0", "false", "no", "off":
-		return false
-	default:
-		return fallback
-	}
-}
-
 func envInt64(key string, fallback, minVal, maxVal int64) int64 {
 	raw := strings.TrimSpace(os.Getenv(key))
 	if raw == "" {
@@ -235,18 +223,6 @@ func envInt64(key string, fallback, minVal, maxVal int64) int64 {
 		return maxVal
 	}
 	return parsed
-}
-
-func envBool(key string, fallback bool) bool {
-	raw := strings.ToLower(strings.TrimSpace(os.Getenv(key)))
-	switch raw {
-	case "1", "true", "yes", "on":
-		return true
-	case "0", "false", "no", "off":
-		return false
-	default:
-		return fallback
-	}
 }
 
 func envFloat(key string, fallback, minVal, maxVal float64) float64 {

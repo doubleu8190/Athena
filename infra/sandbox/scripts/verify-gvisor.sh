@@ -8,6 +8,7 @@ set -euo pipefail
 GATEWAY_URL="${GATEWAY_URL:-http://127.0.0.1:8090}"
 SANDBOX_TOKEN="${SANDBOX_TOKEN:-}"
 DOCKER_BIN="${DOCKER_BIN:-docker}"
+EXPECTED_OCI_RUNTIME="${EXPECTED_OCI_RUNTIME:-runsc}"
 
 if [[ -z "$SANDBOX_TOKEN" ]]; then
   echo "ERROR: SANDBOX_TOKEN is required" >&2
@@ -31,7 +32,35 @@ echo "Health: $health_json"
 if ! echo "$health_json" | grep -q '"runtime_ok":true'; then
   fail "health did not report runtime_ok=true"
 fi
-pass "Health & OCI runtime check"
+if ! echo "$health_json" | grep -q "\"oci_runtime\":\"${EXPECTED_OCI_RUNTIME}\""; then
+  fail "health did not report oci_runtime=${EXPECTED_OCI_RUNTIME}"
+fi
+if ! echo "$health_json" | grep -q '"require_oci_runtime":true'; then
+  fail "health did not report require_oci_runtime=true"
+fi
+pass "Health & OCI runtime check (${EXPECTED_OCI_RUNTIME})"
+
+if command -v "$DOCKER_BIN" >/dev/null 2>&1; then
+  echo "=== 1b. Live Container OCI Runtime Inspection ==="
+  exec_id="verify_rt_$(date +%s)"
+  post_exec "{\"execution_id\":\"${exec_id}\",\"runtime\":\"python\",\"timeout_seconds\":10,\"inline_script\":\"import time; time.sleep(3); print('rt_ok')\"}" >/tmp/verify_rt_resp.$$ &
+  bg_pid=$!
+  observed_rt=""
+  for _ in $(seq 1 20); do
+    cid=$("$DOCKER_BIN" ps -q --filter "label=athena.execution_id=${exec_id}" | head -n1 || true)
+    if [[ -n "$cid" ]]; then
+      observed_rt=$("$DOCKER_BIN" inspect --format '{{.HostConfig.Runtime}}' "$cid" 2>/dev/null || true)
+      break
+    fi
+    sleep 0.2
+  done
+  wait "$bg_pid" || true
+  rm -f /tmp/verify_rt_resp.$$
+  if [[ "$observed_rt" != "$EXPECTED_OCI_RUNTIME" ]]; then
+    fail "expected live container HostConfig.Runtime=${EXPECTED_OCI_RUNTIME}, got '${observed_rt}'"
+  fi
+  pass "Live container verified running under OCI runtime ${observed_rt}"
+fi
 
 echo "=== 2. Metrics Endpoint Check ==="
 metrics_out=$(curl -fsS -H "X-Sandbox-Token: ${SANDBOX_TOKEN}" "${GATEWAY_URL}/metrics")

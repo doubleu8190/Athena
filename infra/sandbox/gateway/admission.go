@@ -137,7 +137,7 @@ func (l *AdmissionLease) Release() {
 	l.ctrl.mu.Unlock()
 }
 
-func (l *AdmissionLease) WrapBody(r io.Reader) io.Reader {
+func (l *AdmissionLease) WrapBody(r io.ReadCloser) io.ReadCloser {
 	if l == nil {
 		return r
 	}
@@ -148,9 +148,13 @@ func (l *AdmissionLease) WrapBody(r io.Reader) io.Reader {
 }
 
 type budgetReader struct {
-	r         io.Reader
+	r         io.ReadCloser
 	lease     *AdmissionLease
 	bytesRead int64
+}
+
+func (b *budgetReader) Close() error {
+	return b.r.Close()
 }
 
 func (b *budgetReader) Read(p []byte) (int, error) {

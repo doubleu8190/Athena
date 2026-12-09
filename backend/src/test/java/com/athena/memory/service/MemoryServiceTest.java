@@ -259,6 +259,27 @@ class MemoryServiceTest {
     }
 
     @Test
+    void updateMemory_preservesUpdatedAtWhenOnlyPinnedOrCategoryChanges() {
+        Instant older = Instant.parse("2026-12-01T08:00:00Z");
+        UserMemoryEntity mem = entity("umem_pin_test", "u1", "personal", null, "fact", false, "预算上限 30 万");
+        mem.setUpdatedAt(older);
+        when(memoryMapper.selectOne(any())).thenReturn(mem);
+
+        // 仅置顶或改分类不刷新 updated_at
+        UserMemoryResponse pinnedOnly =
+                service.updateMemory("u1", "umem_pin_test", null, "decision", true);
+        assertThat(pinnedOnly.pinned()).isTrue();
+        assertThat(pinnedOnly.category()).isEqualTo("decision");
+        assertThat(pinnedOnly.updatedAt()).isEqualTo(older);
+
+        // 仅当正文实际变化时才刷新 updated_at
+        UserMemoryResponse contentChanged =
+                service.updateMemory("u1", "umem_pin_test", "预算上限 50 万", null, null);
+        assertThat(contentChanged.content()).isEqualTo("预算上限 50 万");
+        assertThat(contentChanged.updatedAt()).isEqualTo(NOW);
+    }
+
+    @Test
     void buildMemoryPromptContext_rendersPinnedAndRecalledWithIdsAndRespectsDisabled() {
         UserWorkProfileEntity disabled = new UserWorkProfileEntity();
         disabled.setMemoryEnabled(false);

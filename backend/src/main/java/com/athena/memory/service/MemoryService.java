@@ -320,8 +320,11 @@ public class MemoryService {
             ensurePinnedQuota(userId, rowScope, row.getProjectId());
         }
 
-        if (normalizedContent != null) {
+        boolean contentChanged =
+                normalizedContent != null && !normalizedContent.equals(row.getContent());
+        if (contentChanged) {
             row.setContent(normalizedContent);
+            row.setUpdatedAt(clock.instant());
         }
         if (normalizedCategory != null) {
             row.setCategory(normalizedCategory);
@@ -329,7 +332,6 @@ public class MemoryService {
         if (pinned != null) {
             row.setPinned(pinned);
         }
-        row.setUpdatedAt(clock.instant());
         memoryMapper.updateById(row);
 
         if (memoryIndexService != null) {

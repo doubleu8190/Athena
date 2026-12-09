@@ -52,7 +52,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 public class MemoryService {
 
     private static final DateTimeFormatter PROMPT_DATE_FORMATTER =
-            DateTimeFormatter.ISO_LOCAL_DATE.withZone(ZoneId.of("Asia/Shanghai"));
+            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss").withZone(ZoneId.of("Asia/Shanghai"));
 
     private final UserMemoryMapper memoryMapper;
     private final UserWorkProfileMapper profileMapper;

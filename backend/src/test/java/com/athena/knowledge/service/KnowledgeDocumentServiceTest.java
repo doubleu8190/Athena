@@ -239,9 +239,29 @@ class KnowledgeDocumentServiceTest {
         // retryVersion
         when(documentMapper.lockActiveById("kdoc_1")).thenReturn(d1);
         when(versionMapper.lockByIdAndDocumentId("kver_1", "kdoc_1")).thenReturn(v1);
+        when(versionMapper.findLatestVersionId("kdoc_1")).thenReturn("kver_1");
         KnowledgeVersionResponse retried = service.retryVersion("u1", "kb_1", "kdoc_1", "kver_1");
         assertThat(retried.state()).isEqualTo(DocumentState.QUEUED);
         assertThat(d1.getPendingVersionId()).isEqualTo("kver_1");
+
+        // retryVersion preserves chunkCount and warnings when chunks already exist
+        d1.setPendingVersionId(null);
+        v1.setState("failed");
+        v1.setChunkCount(2);
+        v1.setWarnings(List.of("ocr_low_confidence"));
+        KnowledgeVersionResponse retriedWithChunks =
+                service.retryVersion("u1", "kb_1", "kdoc_1", "kver_1");
+        assertThat(retriedWithChunks.chunkCount()).isEqualTo(2);
+        assertThat(retriedWithChunks.warnings()).containsExactly("ocr_low_confidence");
+
+        // retryVersion when superseded by a newer version -> not allowed
+        d1.setPendingVersionId(null);
+        v1.setState("failed");
+        when(versionMapper.findLatestVersionId("kdoc_1")).thenReturn("kver_2");
+        assertThatThrownBy(() -> service.retryVersion("u1", "kb_1", "kdoc_1", "kver_1"))
+                .isInstanceOf(DomainException.class)
+                .hasMessage("version_retry_not_allowed");
+        when(versionMapper.findLatestVersionId("kdoc_1")).thenReturn("kver_1");
 
         // retryVersion when already ready -> not allowed
         d1.setPendingVersionId(null);

@@ -26,6 +26,18 @@ public interface KnowledgeDocumentVersionMapper extends BaseMapper<KnowledgeDocu
             @Param("versionId") String versionId, @Param("documentId") String documentId);
 
     /**
+     * 查询文档最新版本 ID（按创建时间与 ID 倒序）。
+     */
+    @Select("""
+            SELECT id
+            FROM knowledge_document_versions
+            WHERE document_id = #{documentId}
+            ORDER BY created_at DESC, id DESC
+            LIMIT 1
+            """)
+    String findLatestVersionId(@Param("documentId") String documentId);
+
+    /**
      * 显式将版本推进到 ready 并清空 error_code。
      */
     @Update("""
@@ -59,14 +71,22 @@ public interface KnowledgeDocumentVersionMapper extends BaseMapper<KnowledgeDocu
             @Param("completedAt") Instant completedAt);
 
     /**
-     * 手动重试时显式重置版本状态并清空 error_code / completed_at。
+     * 手动重试时显式重置版本状态并清空 error_code / completed_at；若已有持久化切片则保留 chunk_count 与 warnings。
      */
     @Update("""
             UPDATE knowledge_document_versions
             SET state = 'queued',
                 error_code = NULL,
-                warnings = '[]'::jsonb,
-                chunk_count = 0,
+                warnings = CASE
+                    WHEN EXISTS (SELECT 1 FROM knowledge_chunks WHERE version_id = #{versionId})
+                    THEN warnings
+                    ELSE '[]'::jsonb
+                END,
+                chunk_count = CASE
+                    WHEN EXISTS (SELECT 1 FROM knowledge_chunks WHERE version_id = #{versionId})
+                    THEN chunk_count
+                    ELSE 0
+                END,
                 completed_at = NULL,
                 profile_id = #{profileId}
             WHERE id = #{versionId}

@@ -396,17 +396,23 @@ public class KnowledgeDocumentService {
         if (version == null) {
             throw new DomainException(HttpStatus.NOT_FOUND, "version_not_found");
         }
-        if (!DocumentState.FAILED.value().equals(version.getState())) {
+        String latestVersionId = versionMapper.findLatestVersionId(documentId);
+        if (!DocumentState.FAILED.value().equals(version.getState())
+                || !versionId.equals(latestVersionId)) {
             throw new DomainException(
                     HttpStatus.UNPROCESSABLE_ENTITY, "version_retry_not_allowed");
         }
 
         Instant now = clock.instant();
         String profileId = embeddingClient.profileId();
+        boolean hasPersistedChunks =
+                version.getChunkCount() != null && version.getChunkCount() > 0;
         version.setState(DocumentState.QUEUED.value());
         version.setErrorCode(null);
-        version.setWarnings(List.of());
-        version.setChunkCount(0);
+        if (!hasPersistedChunks) {
+            version.setWarnings(List.of());
+            version.setChunkCount(0);
+        }
         version.setCompletedAt(null);
         version.setProfileId(profileId);
         versionMapper.resetForRetry(version.getId(), documentId, profileId);

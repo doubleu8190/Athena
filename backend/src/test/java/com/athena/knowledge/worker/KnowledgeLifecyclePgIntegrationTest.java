@@ -152,6 +152,76 @@ class KnowledgeLifecyclePgIntegrationTest {
                 assertThat(v4Ready.get("state")).isEqualTo("ready");
                 assertThat(v4Ready.get("error_code")).isNull();
                 assertThat(v4Ready.get("completed_at")).isNotNull();
+
+                // 5. v5 失败后发布 v6，不能再重试旧失败版本 v5（避免覆盖当前版本 v6）
+                failEmbedding.set(true);
+                String v5Fail = replaceTextDoc(env.mvc(), "kb_1", docId, "Fifth version fails", "k-rep-4");
+                awaitJobState(jdbc, "ingest", v5Fail, "failed");
+
+                failEmbedding.set(false);
+                String v6Ok = replaceTextDoc(env.mvc(), "kb_1", docId, "Sixth version succeeds", "k-rep-5");
+                awaitJobState(jdbc, "ingest", v6Ok, "done");
+                assertDocumentPointers(jdbc, docId, v6Ok, null);
+
+                env.mvc().perform(post("/api/v1/knowledge-bases/kb_1/documents/" + docId + "/versions/" + v5Fail + "/retry")
+                                .requestAttr(AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR, memberContext()))
+                        .andExpect(status().isUnprocessableEntity());
+                assertDocumentPointers(jdbc, docId, v6Ok, null);
+            } finally {
+                env.worker().stop();
+            }
+        });
+    }
+
+    @Test
+    void retryAfterStagedChunks_preservesChunkCountAndWarnings() throws Exception {
+        withIsolatedSchema((ds, jdbc, factory) -> {
+            QdrantClient qdrant = mock(QdrantClient.class);
+            RemoteEmbeddingClient embedding = mock(RemoteEmbeddingClient.class);
+            when(embedding.profileId()).thenReturn("prof_pg");
+            when(embedding.isConfigured()).thenReturn(true);
+            when(embedding.embed(anyList())).thenAnswer(inv -> {
+                List<String> texts = inv.getArgument(0);
+                List<float[]> vectors = new ArrayList<>(texts.size());
+                for (int i = 0; i < texts.size(); i++) {
+                    vectors.add(new float[] {0.5f, 0.6f});
+                }
+                return vectors;
+            });
+
+            AtomicBoolean failUpsert = new AtomicBoolean(true);
+            doAnswer(inv -> {
+                if (failUpsert.get()) {
+                    throw new RuntimeException("simulated_qdrant_fatal");
+                }
+                return null;
+            }).when(qdrant).upsert(anyList());
+
+            Env env = wireEnv(ds, factory, qdrant, embedding);
+            env.worker().start();
+            try {
+                String docId = createTextDoc(env.mvc(), "kb_1", "StagedDoc", "Chunk reuse content", "k-stage-1");
+                String verId = latestVersionId(jdbc, docId);
+                awaitJobState(jdbc, "ingest", verId, "failed");
+
+                jdbc.update(
+                        "UPDATE knowledge_document_versions SET warnings = '[\"ocr_low_confidence\"]'::jsonb WHERE id = ?",
+                        verId);
+
+                failUpsert.set(false);
+                env.mvc().perform(post("/api/v1/knowledge-bases/kb_1/documents/" + docId + "/versions/" + verId + "/retry")
+                                .requestAttr(AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR, memberContext()))
+                        .andExpect(status().isAccepted());
+
+                awaitJobState(jdbc, "ingest", verId, "done");
+                awaitJobState(jdbc, "index_cleanup", "ver:" + verId, "done");
+
+                Map<String, Object> readyVer = jdbc.queryForMap(
+                        "SELECT state, chunk_count, warnings::text AS warnings FROM knowledge_document_versions WHERE id = ?",
+                        verId);
+                assertThat(readyVer.get("state")).isEqualTo("ready");
+                assertThat(((Number) readyVer.get("chunk_count")).intValue()).isEqualTo(1);
+                assertThat((String) readyVer.get("warnings")).contains("ocr_low_confidence");
             } finally {
                 env.worker().stop();
             }
@@ -446,7 +516,7 @@ class KnowledgeLifecyclePgIntegrationTest {
                     .load()
                     .migrate();
 
-            jdbc.update("INSERT INTO users(id,status,auth_provider,created_at,updated_at) VALUES('u1','active','local',now(),now())");
+            jdbc.update("INSERT INTO users(id,status,auth_provider,created_at,updated_at) VALUES('u1','active','mock',now(),now())");
             jdbc.update("INSERT INTO knowledge_bases(id,owner_id,name,visibility_scope,created_at,updated_at) VALUES('kb_1','u1','TestKB','personal',now(),now())");
 
             MybatisConfiguration configuration = new MybatisConfiguration();

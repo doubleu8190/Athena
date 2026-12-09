@@ -31,7 +31,6 @@ public class RunEventPublisher {
 
     private static final Logger log = LoggerFactory.getLogger(RunEventPublisher.class);
     private static final long DELTA_FRAME_OVERHEAD_BYTES = 96L;
-    private static final long EVENT_FRAME_OVERHEAD_BYTES = 128L;
 
     /**
      * KEYS: [1]=epochKey, [2]=metaKey, [3]=streamKey
@@ -78,26 +77,15 @@ public class RunEventPublisher {
                     String.class);
 
     /**
-     * KEYS: [1]=metaKey, [2]=streamKey
-     * ARGV: [1]=id, [2]=runId, [3]=sequence, [4]=type, [5]=createdAt, [6]=payloadJson, [7]=payloadBytes, [8]=maxPayloadBytes
+     * KEYS: [1]=streamKey
+     * ARGV: [1]=runId, [2]=sequence
      */
     private static final DefaultRedisScript<Long> APPEND_RUN_EVENT_SCRIPT =
             new DefaultRedisScript<>(
-                    "if redis.call('EXISTS', KEYS[1]) == 1 then "
-                            + "  local curBytes = tonumber(redis.call('HGET', KEYS[1], 'payload_bytes') or '0') or 0 "
-                            + "  local addBytes = tonumber(ARGV[7]) or 0 "
-                            + "  local maxBytes = tonumber(ARGV[8]) or 16777216 "
-                            + "  if curBytes + addBytes > maxBytes then return 0 end "
-                            + "  redis.call('HSET', KEYS[1], 'payload_bytes', tostring(curBytes + addBytes)) "
-                            + "end "
-                            + "redis.call('XADD', KEYS[2], '*', "
+                    "redis.call('XADD', KEYS[1], '*', "
                             + "  'kind', 'run_event', "
-                            + "  'id', ARGV[1], "
-                            + "  'run_id', ARGV[2], "
-                            + "  'sequence', ARGV[3], "
-                            + "  'type', ARGV[4], "
-                            + "  'created_at', ARGV[5], "
-                            + "  'payload_json', ARGV[6]) "
+                            + "  'run_id', ARGV[1], "
+                            + "  'sequence', ARGV[2]) "
                             + "return 1",
                     Long.class);
 
@@ -324,25 +312,11 @@ public class RunEventPublisher {
             return;
         }
         try {
-            String payloadJson =
-                    objectMapper.writeValueAsString(
-                            event.getPayload() != null ? event.getPayload() : Map.of());
-            long payloadBytes =
-                    payloadJson.getBytes(StandardCharsets.UTF_8).length
-                            + EVENT_FRAME_OVERHEAD_BYTES;
             redisTemplate.execute(
                     APPEND_RUN_EVENT_SCRIPT,
-                    List.of(
-                            RunStreamProtocol.metaKey(event.getRunId()),
-                            RunStreamProtocol.streamKey(event.getRunId())),
-                    event.getId(),
+                    List.of(RunStreamProtocol.streamKey(event.getRunId())),
                     event.getRunId(),
-                    Long.toString(event.getSequence()),
-                    event.getType(),
-                    event.getCreatedAt().toString(),
-                    payloadJson,
-                    Long.toString(payloadBytes),
-                    Long.toString(maxPayloadBytes));
+                    Long.toString(event.getSequence()));
         } catch (Exception e) {
             // Redis 异常不影响已提交的数据库事件，SSE 会通过周期对账从 PostgreSQL 补齐
             log.warn("run_event_redis_append_failed run_id={} err={}", event.getRunId(), e.getMessage());

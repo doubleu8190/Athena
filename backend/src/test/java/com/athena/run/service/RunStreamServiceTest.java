@@ -420,4 +420,128 @@ class RunStreamServiceTest {
         assertTrue(frames.get(1).contains("\"sequence\":9"));
         assertTrue(frames.get(1).contains("\"sequence\":10"));
     }
+
+    @Test
+    void xReadBatchSkipsDuplicateRunEventReplayWhenCursorAlreadyAdvanced() throws Exception {
+        RunStreamService sseService =
+                new RunStreamService(
+                        runMapper,
+                        runEventMapper,
+                        runReasoningMapper,
+                        conversationMessageMapper,
+                        (StringRedisTemplate) null,
+                        (BlockingRedisConnectionProvider) null,
+                        eventPublisher,
+                        new ObjectMapper(),
+                        Clock.fixed(now, ZoneOffset.UTC),
+                        projectionService,
+                        fastReconcileProps());
+
+        List<String> frames = new java.util.ArrayList<>();
+        SseEmitter emitter =
+                new SseEmitter() {
+                    @Override
+                    public void send(SseEventBuilder builder) {
+                        StringBuilder sb = new StringBuilder();
+                        for (var part : builder.build()) {
+                            sb.append(part.getData());
+                        }
+                        frames.add(sb.toString());
+                    }
+                };
+        RunStreamService.SseSession session =
+                new RunStreamService.SseSession(emitter, "run_1", "ses_1", "usr_1", 2L, 3L);
+        session.status = RunModels.STATUS_RUNNING;
+        session.streamInstanceId = "strminst_1";
+
+        RunEventEntity ev4 = new RunEventEntity();
+        ev4.setId("evt_4");
+        ev4.setRunId("run_1");
+        ev4.setSessionId("ses_1");
+        ev4.setSequence(4L);
+        ev4.setType("run_step");
+        ev4.setPayload(Map.of());
+        ev4.setCreatedAt(now);
+
+        RunEventEntity ev5 = new RunEventEntity();
+        ev5.setId("evt_5");
+        ev5.setRunId("run_1");
+        ev5.setSessionId("ses_1");
+        ev5.setSequence(5L);
+        ev5.setType("run_step");
+        ev5.setPayload(Map.of());
+        ev5.setCreatedAt(now);
+
+        when(runEventMapper.listAfterSequence("run_1", "ses_1", 3L, 100)).thenReturn(List.of(ev4, ev5));
+
+        byte[] keyBytes = RunStreamProtocol.streamKey("run_1").getBytes(StandardCharsets.UTF_8);
+        ByteRecord eventRec4 =
+                StreamRecords.rawBytes(
+                                Map.of(
+                                        "kind".getBytes(StandardCharsets.UTF_8),
+                                        "run_event".getBytes(StandardCharsets.UTF_8),
+                                        "sequence".getBytes(StandardCharsets.UTF_8),
+                                        "4".getBytes(StandardCharsets.UTF_8)))
+                        .withStreamKey(keyBytes)
+                        .withId(RecordId.of("100-0"));
+        ByteRecord eventRec5 =
+                StreamRecords.rawBytes(
+                                Map.of(
+                                        "kind".getBytes(StandardCharsets.UTF_8),
+                                        "run_event".getBytes(StandardCharsets.UTF_8),
+                                        "sequence".getBytes(StandardCharsets.UTF_8),
+                                        "5".getBytes(StandardCharsets.UTF_8)))
+                        .withStreamKey(keyBytes)
+                        .withId(RecordId.of("101-0"));
+
+        boolean needRebootstrap =
+                sseService.processXReadBatch(session, List.of(eventRec4, eventRec5));
+        assertFalse(needRebootstrap);
+        assertEquals(2, frames.size());
+        assertEquals(5L, session.cursor);
+        verify(runEventMapper, org.mockito.Mockito.times(1))
+                .listAfterSequence("run_1", "ses_1", 3L, 100);
+        verify(runEventMapper, org.mockito.Mockito.never())
+                .listAfterSequence("run_1", "ses_1", 5L, 100);
+    }
+
+    @Test
+    void buildReconcileSnapshotPayloadOmitsMessagesAndEventsWithoutQueryingHistory() {
+        RunStreamService sseService =
+                new RunStreamService(
+                        runMapper,
+                        runEventMapper,
+                        runReasoningMapper,
+                        conversationMessageMapper,
+                        (StringRedisTemplate) null,
+                        (BlockingRedisConnectionProvider) null,
+                        eventPublisher,
+                        JacksonConfig.sharedSnakeCaseMapper(),
+                        Clock.fixed(now, ZoneOffset.UTC),
+                        projectionService,
+                        fastReconcileProps());
+
+        RunEntity running = new RunEntity();
+        running.setId("run_rec");
+        running.setSessionId("ses_1");
+        running.setStatus(RunModels.STATUS_RUNNING);
+        running.setEventSequence(7L);
+        running.setHasReasoning(true);
+        when(runMapper.listByParentRunId("run_rec")).thenReturn(List.of());
+
+        Map<String, Object> payload =
+                sseService.buildReconcileSnapshotPayload(
+                        running, true, null, List.of(1, 2), "strminst_1");
+
+        assertEquals("reconcile", payload.get("snapshot_mode"));
+        assertEquals(RunModels.STATUS_RUNNING, payload.get("status"));
+        assertEquals(7L, payload.get("event_sequence"));
+        assertEquals(List.of(1, 2), payload.get("saved_reasoning_rounds"));
+        assertFalse(payload.containsKey("messages"));
+        assertFalse(payload.containsKey("events"));
+        verify(conversationMessageMapper, org.mockito.Mockito.never())
+                .listMainRunMessages(any(), any(), org.mockito.Mockito.anyInt());
+        verify(runEventMapper, org.mockito.Mockito.never())
+                .listAfterSequence(any(), any(), org.mockito.Mockito.anyLong(), org.mockito.Mockito.anyInt());
+    }
 }

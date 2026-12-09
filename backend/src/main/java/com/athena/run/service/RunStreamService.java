@@ -584,7 +584,10 @@ public class RunStreamService {
                 continue;
             }
             if (RunStreamProtocol.KIND_RUN_EVENT.equals(kind)) {
-                replayPersistedEvents(session, session.sessionId);
+                long seq = parseLongOr(fields.get("sequence"), 0L);
+                if (seq == 0L || seq > session.cursor) {
+                    replayPersistedEvents(session, session.sessionId);
+                }
                 continue;
             }
             long entryEpoch = parseLongOr(fields.get("execution_epoch"), -1L);
@@ -654,10 +657,8 @@ public class RunStreamService {
             sendSseFrame(
                     session,
                     "snapshot",
-                    buildSnapshotPayload(
+                    buildReconcileSnapshotPayload(
                             latest,
-                            session.sessionId,
-                            "reconcile",
                             cacheComplete,
                             meta != null ? meta.incompleteReason : null,
                             savedRounds != null ? savedRounds : List.of(),
@@ -685,10 +686,8 @@ public class RunStreamService {
             sendSseFrame(
                     session,
                     "snapshot",
-                    buildSnapshotPayload(
+                    buildReconcileSnapshotPayload(
                             latest,
-                            session.sessionId,
-                            "reconcile",
                             cacheComplete,
                             meta != null ? meta.incompleteReason : null,
                             savedRounds != null ? savedRounds : List.of(),
@@ -858,6 +857,31 @@ public class RunStreamService {
         payload.put("messages_before_sequence", messagesBeforeSequence);
         payload.put("events_complete", eventsComplete);
         payload.put("events_after_sequence", eventsAfterSequence);
+        SubagentProjectionBundle subagentBundle =
+                subagentProjectionService.projectForParentRun(run);
+        payload.put("subagent_tasks", subagentBundle.subagentTasks());
+        payload.put("pending_subagent_inputs", subagentBundle.pendingSubagentInputs());
+        payload.put("pending_subagent_approvals", subagentBundle.pendingSubagentApprovals());
+        return payload;
+    }
+
+    Map<String, Object> buildReconcileSnapshotPayload(
+            RunEntity run,
+            boolean cacheComplete,
+            String incompleteReason,
+            List<Integer> savedReasoningRounds,
+            String streamInstanceId) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("snapshot_mode", "reconcile");
+        payload.put("cache_complete", cacheComplete);
+        payload.put("incomplete_reason", incompleteReason);
+        payload.put("stream_instance_id", streamInstanceId);
+        payload.put("saved_reasoning_rounds", savedReasoningRounds);
+        payload.put("status", run.getStatus());
+        payload.put("event_sequence", run.getEventSequence() != null ? run.getEventSequence() : 0L);
+        payload.put("report_message_id", null);
+        payload.put("assistant_message_id", null);
+        payload.put("has_reasoning", run.getHasReasoning());
         SubagentProjectionBundle subagentBundle =
                 subagentProjectionService.projectForParentRun(run);
         payload.put("subagent_tasks", subagentBundle.subagentTasks());

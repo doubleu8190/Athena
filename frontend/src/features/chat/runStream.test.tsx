@@ -2046,4 +2046,90 @@ describe("fetch + eventsource-parser Run SSE hook", () => {
     });
     await waitFor(() => expect(result.current.reasoning).toEqual([]));
   });
+
+  it("轻量 reconcile 快照省略 messages/events 时保留已积累的消息与事件状态", () => {
+    let state = runStreamReducer(INITIAL_RUN_STREAM_STATE, {
+      runId: "run-1",
+      status: "running",
+      type: "start",
+    });
+    state = runStreamReducer(state, {
+      epoch: 1,
+      payload: {
+        ...snapshot("running"),
+        events: [
+          {
+            created_at: "2026-12-08T00:00:01Z",
+            id: "ev_1",
+            payload: {},
+            run_id: "run-1",
+            sequence: 1,
+            type: "started",
+          },
+        ],
+        messages: [
+          {
+            completed_at: "2026-12-08T00:00:00Z",
+            created_at: "2026-12-08T00:00:00Z",
+            id: "msg_user_1",
+            parts: [{ text: "hello", type: "text" }],
+            reply_to_message_id: null,
+            role: "user",
+            run_id: null,
+            sequence: 1,
+            session_id: "sess-1",
+            status: "completed",
+            text: "hello",
+          },
+        ],
+        messages_complete: true,
+        snapshot_mode: "reset",
+      },
+      type: "snapshot",
+    });
+    state = runStreamReducer(state, {
+      deltaSequence: 1,
+      epoch: 1,
+      roundNo: 1,
+      text: "进行中草稿",
+      type: "text_delta",
+    });
+
+    state = runStreamReducer(state, {
+      epoch: 1,
+      payload: {
+        ...snapshot("waiting_for_subagents"),
+        events: [],
+        messages: [],
+        messages_complete: false,
+        saved_reasoning_rounds: [1],
+        snapshot_mode: "reconcile",
+        subagent_tasks: [
+          {
+            created_at: "2026-12-08T00:00:02Z",
+            finished_at: null,
+            first_started_at: "2026-12-08T00:00:02Z",
+            parent_tool_call_id: "call_1",
+            safe_error_code: null,
+            status: "running",
+            sub_run_id: "sub_1",
+            subagent_name: "调研助手",
+            subagent_profile_id: "prof_1",
+            subagent_slug: "researcher",
+            task_index: 1,
+            task_summary: "检索",
+          },
+        ],
+      },
+      type: "snapshot",
+    });
+
+    expect(state.status).toBe("waiting_for_subagents");
+    expect(state.transientText).toBe("进行中草稿");
+    expect(state.messages.map((m) => m.id)).toEqual(["msg_user_1"]);
+    expect(state.messagesComplete).toBe(true);
+    expect(state.events.map((e) => e.id)).toEqual(["ev_1"]);
+    expect(state.savedReasoningRounds).toEqual([1]);
+    expect(state.subagentTasks.map((t) => t.sub_run_id)).toEqual(["sub_1"]);
+  });
 });

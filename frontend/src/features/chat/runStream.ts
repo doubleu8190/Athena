@@ -346,7 +346,9 @@ export function runStreamReducer(
           : null);
       return {
         ...state,
-        assistantMessageId: snapshotAssistantMessageId,
+        assistantMessageId: isReconcile
+          ? (snapshotAssistantMessageId ?? state.assistantMessageId)
+          : snapshotAssistantMessageId,
         bootstrapping: isReconcile
           ? state.bootstrapping
           : !terminalSnapshot && cacheComplete,
@@ -357,13 +359,22 @@ export function runStreamReducer(
           terminalSnapshot
             ? "closed"
             : "open",
-        events: action.payload.events,
+        events:
+          isReconcile && action.payload.events.length === 0
+            ? state.events
+            : action.payload.events,
         executionEpoch: action.epoch,
         hasSnapshot: true,
         incompleteReason,
         lastAppliedDeltaSeq: isReconcile ? state.lastAppliedDeltaSeq : 0,
-        messages: action.payload.messages,
-        messagesComplete: action.payload.messages_complete,
+        messages:
+          isReconcile && action.payload.messages.length === 0
+            ? state.messages
+            : action.payload.messages,
+        messagesComplete:
+          isReconcile && action.payload.messages.length === 0
+            ? state.messagesComplete
+            : action.payload.messages_complete,
         // 对账快照不清空尚未落盘的临时正文；重置/切代次快照重置临时文本；终态快照交由控制器对账后显式 settle。
         transientText: isReconcile
           ? state.transientText
@@ -377,7 +388,9 @@ export function runStreamReducer(
         pendingSubagentApprovals:
           action.payload.pending_subagent_approvals ?? [],
         pendingSubagentInputs: action.payload.pending_subagent_inputs ?? [],
-        reportMessageId: snapshotReportMessageId,
+        reportMessageId: isReconcile
+          ? (snapshotReportMessageId ?? state.reportMessageId)
+          : snapshotReportMessageId,
         savedReasoningRounds,
         status: authoritativeStatus,
         subagentTasks: action.payload.subagent_tasks ?? [],

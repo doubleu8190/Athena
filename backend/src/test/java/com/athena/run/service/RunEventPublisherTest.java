@@ -68,15 +68,9 @@ class RunEventPublisherTest {
         verify(redisTemplate, times(1))
                 .execute(
                         any(RedisScript.class),
-                        eq(List.of(RunStreamProtocol.metaKey("run_1"), RunStreamProtocol.streamKey("run_1"))),
-                        eq(evt.getId()),
+                        eq(List.of(RunStreamProtocol.streamKey("run_1"))),
                         eq("run_1"),
-                        eq("5"),
-                        eq("run_completed"),
-                        eq(NOW.toString()),
-                        any(String.class),
-                        any(String.class),
-                        any(String.class));
+                        eq("5"));
 
         // Inside active transaction -> defers publish until afterCommit
         TransactionSynchronizationManager.initSynchronization();
@@ -84,13 +78,13 @@ class RunEventPublisherTest {
         RunEventEntity txEvt = publisher.publish("run_1", "sess_1", "step_done", null);
         assertThat(txEvt.getPayload()).isEmpty();
         verify(redisTemplate, times(1))
-                .execute(any(RedisScript.class), anyList(), any(), any(), any(), any(), any(), any(), any(), any());
+                .execute(any(RedisScript.class), anyList(), any(), any());
 
         for (TransactionSynchronization sync : TransactionSynchronizationManager.getSynchronizations()) {
             sync.afterCommit();
         }
         verify(redisTemplate, times(2))
-                .execute(any(RedisScript.class), anyList(), any(), any(), any(), any(), any(), any(), any(), any());
+                .execute(any(RedisScript.class), anyList(), any(), any());
     }
 
     @Test

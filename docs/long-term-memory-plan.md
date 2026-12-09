@@ -21,9 +21,9 @@
 5. **模型工具权限与审批**：
    - `memory_search`、`memory_save`（兼容旧别名 `save_user_memory`）、`memory_update`：**免审批**，允许模型主动检索、新增与更新。
    - `memory_delete`：**强制需用户审批**（复用现有 Tool Approval 机制），防止模型误删重要记忆。
-6. **极简数据模型与去重**：
+6. **极简数据模型与去重/冲突兜底**：
    - 单表扁平结构，不维护多版本历史表与遗忘指纹表。
-   - 上下文注入时为每条记忆附带 ID（`[umem_xxx]`），模型可直接据此调用 `memory_update` 或 `memory_delete`。
+   - 上下文注入时为每条记忆附带 ID 与更新日期（`[umem_xxx | YYYY-MM-DD]`），模型可直接据此调用 `memory_update` 或 `memory_delete`；若同时召回矛盾记忆，以日期较新者为准并按需更新旧条目。
    - `memory_save` 在同 `(user_id, scope, project_id)` 作用域内执行归一化精确文本去重，重复内容返回 `unchanged`。
 7. **项目删除生命周期**：
    - 软删除项目时，同步清理该项目下的所有项目记忆及 Qdrant 向量，不影响个人全局记忆。

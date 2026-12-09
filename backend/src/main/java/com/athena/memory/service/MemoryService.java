@@ -26,6 +26,8 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -48,6 +50,9 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
  */
 @Service
 public class MemoryService {
+
+    private static final DateTimeFormatter PROMPT_DATE_FORMATTER =
+            DateTimeFormatter.ISO_LOCAL_DATE.withZone(ZoneId.of("Asia/Shanghai"));
 
     private final UserMemoryMapper memoryMapper;
     private final UserWorkProfileMapper profileMapper;
@@ -804,7 +809,8 @@ public class MemoryService {
         if (safeText.isEmpty()) {
             return null;
         }
-        return "- [" + row.getId() + "] (" + scopeLabel + "/" + catLabel + ") " + safeText;
+        String idTag = formatPromptIdTag(row.getId(), row.getUpdatedAt());
+        return "- [" + idTag + "] (" + scopeLabel + "/" + catLabel + ") " + safeText;
     }
 
     private static String formatPromptMemoryLine(UserMemoryResponse item) {
@@ -822,7 +828,15 @@ public class MemoryService {
         if (safeText.isEmpty()) {
             return null;
         }
-        return "- [" + item.id() + "] (" + scopeLabel + "/" + catLabel + ") " + safeText;
+        String idTag = formatPromptIdTag(item.id(), item.updatedAt());
+        return "- [" + idTag + "] (" + scopeLabel + "/" + catLabel + ") " + safeText;
+    }
+
+    private static String formatPromptIdTag(String id, Instant updatedAt) {
+        if (updatedAt == null) {
+            return id;
+        }
+        return id + " | " + PROMPT_DATE_FORMATTER.format(updatedAt);
     }
 
     static int estimateTokens(String text) {

@@ -283,10 +283,10 @@ class MemoryServiceTest {
         String ctx = service.buildMemoryPromptContext("u1", "proj_1", "预算多少");
         assertThat(ctx)
                 .contains("<user_pinned_memories>")
-                .contains("[umem_pin]")
+                .contains("[umem_pin | 2026-12-09]")
                 .contains("先给结论")
                 .contains("<user_recalled_memories>")
-                .contains("[umem_rec]")
+                .contains("[umem_rec | 2026-12-09]")
                 .contains("预算上限 50 万");
     }
 

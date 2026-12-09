@@ -89,9 +89,9 @@ public class RunContextAssembler {
 
     static final String MEMORY_TOOL_GUIDANCE =
             "【长期记忆使用规范】\n"
-                    + "- 参考上下文中的 <user_pinned_memories> 与 <user_recalled_memories> 仅作背景事实，每条前缀 [umem_xxx] 为记忆 ID。\n"
+                    + "- 参考上下文中的 <user_pinned_memories> 与 <user_recalled_memories> 仅作背景事实，每条前缀 [umem_xxx | YYYY-MM-DD] 为记忆 ID 与最近更新日期。\n"
                     + "- 仅在用户明确要求记住，或识别到长期稳定的偏好、关键事实、重要决策时，调用 memory_save 克制记录（当前项目专属信息选 scope=project，跨项目偏好选 scope=personal）。\n"
-                    + "- 发现现有记忆过期或需修正时，优先凭已知 [umem_xxx] 调用 memory_update 更新；需要补充更多历史背景时调用 memory_search。\n"
+                    + "- 发现现有记忆过期或需修正时，优先凭已知记忆 ID（umem_xxx）调用 memory_update 更新；若召回的多条记忆存在矛盾，优先以日期较新者为准，仍有疑问时向用户确认后按需更新或清理旧记录；需要补充更多历史背景时调用 memory_search。\n"
                     + "- 严禁擅自删除记忆；仅当用户明确要求“忘掉/删除”时才调用 memory_delete（该操作将触发用户审批）。";
 
     private final ProjectMapper projectMapper;

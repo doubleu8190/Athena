@@ -19,20 +19,24 @@ import (
 )
 
 type mockDockerState struct {
-	mu               sync.Mutex
-	pingErr          bool
-	createdSpecs     []ContainerCreateRequest
-	putArchives      [][]byte
-	putArchivePaths  []string
-	startedIDs       []string
-	killedIDs        []string
-	removedIDs       []string
-	waitDelay        time.Duration
-	waitStatusCode   int64
-	rawLogs          []byte
-	outputsTar       []byte
-	outputsNotFound  bool
-	listedContainers []ContainerSummary
+	mu                      sync.Mutex
+	pingErr                 bool
+	runtimes                []string
+	createdSpecs            []ContainerCreateRequest
+	putArchives             [][]byte
+	putArchivePaths         []string
+	startedIDs              []string
+	killedIDs               []string
+	removedIDs              []string
+	removeFailuresRemaining int
+	attachDelay             time.Duration
+	waitDelay               time.Duration
+	waitStatusCode          int64
+	oomKilled               bool
+	rawLogs                 []byte
+	outputsTar              []byte
+	outputsNotFound         bool
+	listedContainers        []ContainerSummary
 }
 
 type handlerRoundTripper struct {
@@ -62,6 +66,23 @@ func newMockDockerClient(state *mockDockerState) *HTTPDDockerClient {
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write([]byte("OK"))
 
+		case r.Method == http.MethodGet && r.URL.Path == "/info":
+			state.mu.Lock()
+			runtimes := state.runtimes
+			if runtimes == nil {
+				runtimes = []string{"runc", "runsc"}
+			}
+			state.mu.Unlock()
+			rtMap := make(map[string]any, len(runtimes))
+			for _, rt := range runtimes {
+				rtMap[rt] = map[string]any{"path": rt}
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"Runtimes":       rtMap,
+				"DefaultRuntime": "runc",
+			})
+
 		case r.Method == http.MethodPost && r.URL.Path == "/containers/create":
 			var spec ContainerCreateRequest
 			if err := json.NewDecoder(r.Body).Decode(&spec); err != nil {
@@ -85,10 +106,18 @@ func newMockDockerClient(state *mockDockerState) *HTTPDDockerClient {
 
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/attach"):
 			state.mu.Lock()
+			attachDelay := state.attachDelay
 			logs := append([]byte(nil), state.rawLogs...)
 			tarData := append([]byte(nil), state.outputsTar...)
 			notFound := state.outputsNotFound
 			state.mu.Unlock()
+			if attachDelay > 0 {
+				select {
+				case <-time.After(attachDelay):
+				case <-r.Context().Done():
+					return
+				}
+			}
 			w.Header().Set("Content-Type", "application/vnd.docker.raw-stream")
 			w.WriteHeader(http.StatusOK)
 			if len(logs) > 0 {
@@ -149,9 +178,32 @@ func newMockDockerClient(state *mockDockerState) *HTTPDDockerClient {
 		case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/containers/"):
 			parts := strings.Split(r.URL.Path, "/")
 			state.mu.Lock()
+			if state.removeFailuresRemaining > 0 {
+				state.removeFailuresRemaining--
+				state.mu.Unlock()
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
 			state.removedIDs = append(state.removedIDs, parts[2])
 			state.mu.Unlock()
 			w.WriteHeader(http.StatusNoContent)
+
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/containers/") && strings.HasSuffix(r.URL.Path, "/json"):
+			parts := strings.Split(r.URL.Path, "/")
+			state.mu.Lock()
+			oomKilled := state.oomKilled
+			exitCode := state.waitStatusCode
+			state.mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"Id": parts[2],
+				"State": map[string]any{
+					"Status":    "exited",
+					"Running":   false,
+					"OOMKilled": oomKilled,
+					"ExitCode":  exitCode,
+				},
+			})
 
 		case r.Method == http.MethodGet && r.URL.Path == "/containers/json":
 			state.mu.Lock()
@@ -424,7 +476,7 @@ func TestSweepOrphansRemovesStaleContainers(t *testing.T) {
 	cfg := baseTestConfig("http://docker.mock")
 	exec := NewSandboxExecutor(cfg, dockerClient)
 
-	removed := exec.SweepOrphans(context.Background())
+	removed := exec.SweepOrphans(context.Background(), false)
 	if removed != 1 {
 		t.Fatalf("expected 1 orphan removed, got %d", removed)
 	}
@@ -656,5 +708,246 @@ func TestBuildWorkspaceTarSkipsReservedOutputsAndInputsFromZip(t *testing.T) {
 	}
 	if !seenFiles["scripts/run.py"] || !seenFiles["params.json"] {
 		t.Fatalf("expected scripts/run.py and generated params.json, got %+v", seenFiles)
+	}
+}
+
+func TestExecuteConfiguresLogRotationAndNprocUlimit(t *testing.T) {
+	state := &mockDockerState{
+		rawLogs: makeMuxLogFrame(2, "ok\n"),
+	}
+	cfg := baseTestConfig("http://docker.mock")
+	cfg.LogDriver = "json-file"
+	cfg.LogMaxSize = "10m"
+	cfg.LogMaxFile = "2"
+	cfg.PidsLimit = 64
+	exec := NewSandboxExecutor(cfg, newMockDockerClient(state))
+
+	_, err := exec.Execute(context.Background(), ExecuteRequest{
+		Runtime:      "python",
+		InlineScript: "print(1)",
+	})
+	if err != nil {
+		t.Fatalf("Execute failed: %v", err)
+	}
+	if len(state.createdSpecs) != 1 {
+		t.Fatalf("expected 1 created spec, got %d", len(state.createdSpecs))
+	}
+	hc := state.createdSpecs[0].HostConfig
+	if hc.LogConfig == nil || hc.LogConfig.Type != "json-file" || hc.LogConfig.Config["max-size"] != "10m" || hc.LogConfig.Config["max-file"] != "2" {
+		t.Fatalf("unexpected LogConfig: %+v", hc.LogConfig)
+	}
+	hasNproc := false
+	for _, u := range hc.Ulimits {
+		if u.Name == "nproc" && u.Soft == 64 && u.Hard == 64 {
+			hasNproc = true
+		}
+	}
+	if !hasNproc {
+		t.Fatalf("expected nproc ulimit=64, got %+v", hc.Ulimits)
+	}
+}
+
+func TestExecuteKillsContainerOnLogStreamBudgetExceeded(t *testing.T) {
+	var logs bytes.Buffer
+	logs.Write(makeMuxLogFrame(2, strings.Repeat("A", 3000)))
+	logs.Write(makeMuxLogFrame(2, strings.Repeat("B", 3000)))
+
+	state := &mockDockerState{
+		rawLogs: logs.Bytes(),
+	}
+	cfg := baseTestConfig("http://docker.mock")
+	cfg.MaxOutputBytes = 1024
+	cfg.MaxLogStreamBytes = 4096
+	exec := NewSandboxExecutor(cfg, newMockDockerClient(state))
+
+	resp, err := exec.Execute(context.Background(), ExecuteRequest{
+		Runtime:      "python",
+		InlineScript: "print('spam')",
+	})
+	if err != nil {
+		t.Fatalf("Execute failed: %v", err)
+	}
+	if !resp.Truncated || resp.TerminationReason != "log_limit_exceeded" {
+		t.Fatalf("expected truncated & log_limit_exceeded, got %+v", resp)
+	}
+	// Give async kill goroutine a moment to record
+	deadline := time.Now().Add(500 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		state.mu.Lock()
+		killed := len(state.killedIDs)
+		state.mu.Unlock()
+		if killed > 0 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("expected KillContainer to be called on log stream overflow")
+}
+
+func TestExecuteAttachHandshakeTimeoutReleasesSlotAndRemovesContainer(t *testing.T) {
+	state := &mockDockerState{
+		attachDelay: 2 * time.Second,
+	}
+	cfg := baseTestConfig("http://docker.mock")
+	cfg.MaxConcurrency = 1
+	cfg.AttachTimeout = 80 * time.Millisecond
+	exec := NewSandboxExecutor(cfg, newMockDockerClient(state))
+
+	_, err := exec.Execute(context.Background(), ExecuteRequest{
+		Runtime:      "python",
+		InlineScript: "print(1)",
+	})
+	if err == nil {
+		t.Fatalf("expected attach timeout error")
+	}
+	if len(exec.sem) != 0 {
+		t.Fatalf("expected semaphore slot to be released, len=%d", len(exec.sem))
+	}
+	state.mu.Lock()
+	removed := len(state.removedIDs)
+	state.mu.Unlock()
+	if removed != 1 {
+		t.Fatalf("expected container to be removed on attach timeout, removed=%d", removed)
+	}
+}
+
+func TestExecuteClientCancelKillsRemovesAndReleasesSlot(t *testing.T) {
+	state := &mockDockerState{
+		waitDelay: 2 * time.Second,
+	}
+	cfg := baseTestConfig("http://docker.mock")
+	cfg.MaxConcurrency = 1
+	exec := NewSandboxExecutor(cfg, newMockDockerClient(state))
+
+	ctx, cancel := context.WithTimeout(context.Background(), 80*time.Millisecond)
+	defer cancel()
+	_, err := exec.Execute(ctx, ExecuteRequest{
+		Runtime:      "python",
+		InlineScript: "import time; time.sleep(5)",
+	})
+	if err == nil {
+		t.Fatalf("expected error on client context cancel")
+	}
+	if len(exec.sem) != 0 {
+		t.Fatalf("expected semaphore slot released, len=%d", len(exec.sem))
+	}
+	state.mu.Lock()
+	killed := len(state.killedIDs)
+	removed := len(state.removedIDs)
+	state.mu.Unlock()
+	if killed == 0 || removed == 0 {
+		t.Fatalf("expected kill and remove on client cancel, killed=%d removed=%d", killed, removed)
+	}
+}
+
+func TestExecuteRemoveRetriesAndSweepOrphansCleanup(t *testing.T) {
+	state := &mockDockerState{
+		rawLogs:                 makeMuxLogFrame(2, "ok"),
+		removeFailuresRemaining: 2, // fails twice, succeeds on 3rd attempt
+	}
+	cfg := baseTestConfig("http://docker.mock")
+	exec := NewSandboxExecutor(cfg, newMockDockerClient(state))
+	exec.removeRetryBackoff = 5 * time.Millisecond
+
+	_, err := exec.Execute(context.Background(), ExecuteRequest{
+		Runtime:      "python",
+		InlineScript: "print(1)",
+	})
+	if err != nil {
+		t.Fatalf("Execute failed: %v", err)
+	}
+	state.mu.Lock()
+	removed := len(state.removedIDs)
+	state.mu.Unlock()
+	if removed != 1 {
+		t.Fatalf("expected container removal to succeed on 3rd retry, removed=%d", removed)
+	}
+
+	// Persistent failure gets tracked and retried by SweepOrphans
+	state.mu.Lock()
+	state.removeFailuresRemaining = 3 // all 3 retries in Execute fail
+	state.mu.Unlock()
+	_, err = exec.Execute(context.Background(), ExecuteRequest{
+		Runtime:      "python",
+		InlineScript: "print(2)",
+	})
+	if err != nil {
+		t.Fatalf("Execute failed: %v", err)
+	}
+	if exec.Metrics().removeFailures.Load() != 1 {
+		t.Fatalf("expected removeFailures=1, got %d", exec.Metrics().removeFailures.Load())
+	}
+	swept := exec.SweepOrphans(context.Background(), false)
+	if swept != 1 {
+		t.Fatalf("expected SweepOrphans to clean up pending failed removal, swept=%d", swept)
+	}
+}
+
+func TestSweepOrphansForceAllOnStartup(t *testing.T) {
+	now := time.Now().Unix()
+	state := &mockDockerState{
+		listedContainers: []ContainerSummary{
+			{ID: "fresh_leftover", Created: now - 1, Labels: map[string]string{"athena.sandbox.managed": "true"}},
+		},
+	}
+	exec := NewSandboxExecutor(baseTestConfig("http://docker.mock"), newMockDockerClient(state))
+	removed := exec.SweepOrphans(context.Background(), true)
+	if removed != 1 {
+		t.Fatalf("expected startup forceAll sweep to remove fresh_leftover, got %d", removed)
+	}
+}
+
+func TestExecuteRejectsWhenRequiredOCIRuntimeMissing(t *testing.T) {
+	state := &mockDockerState{
+		runtimes: []string{"runc"},
+	}
+	cfg := baseTestConfig("http://docker.mock")
+	cfg.OCIRuntime = "runsc"
+	cfg.RequireOCIRuntime = true
+	exec := NewSandboxExecutor(cfg, newMockDockerClient(state))
+
+	_, err := exec.Execute(context.Background(), ExecuteRequest{
+		Runtime:      "python",
+		InlineScript: "print(1)",
+	})
+	if !errors.Is(err, ErrRuntimeUnavailable) {
+		t.Fatalf("expected ErrRuntimeUnavailable when runsc missing, got %v", err)
+	}
+}
+
+func TestExecuteDetectsOOMKilledAndStagingFailed(t *testing.T) {
+	// 1. OOMKilled
+	oomState := &mockDockerState{
+		waitStatusCode: 137,
+		oomKilled:      true,
+		rawLogs:        makeMuxLogFrame(2, ""),
+	}
+	execOOM := NewSandboxExecutor(baseTestConfig("http://docker.mock"), newMockDockerClient(oomState))
+	resp, err := execOOM.Execute(context.Background(), ExecuteRequest{
+		Runtime:      "python",
+		InlineScript: "x = bytearray(10**9)",
+	})
+	if err != nil {
+		t.Fatalf("Execute OOM failed: %v", err)
+	}
+	if !resp.OOMKilled || resp.TerminationReason != "oom_killed" {
+		t.Fatalf("expected OOMKilled=true and termination_reason=oom_killed, got %+v", resp)
+	}
+
+	// 2. Staging failed (exit 125 + sandbox_staging_failed:)
+	stageState := &mockDockerState{
+		waitStatusCode: 125,
+		rawLogs:        makeMuxLogFrame(2, "sandbox_staging_failed: failed to copy input files into /workspace\n"),
+	}
+	execStage := NewSandboxExecutor(baseTestConfig("http://docker.mock"), newMockDockerClient(stageState))
+	respStage, err := execStage.Execute(context.Background(), ExecuteRequest{
+		Runtime:      "python",
+		InlineScript: "print(1)",
+	})
+	if err != nil {
+		t.Fatalf("Execute staging_failed failed: %v", err)
+	}
+	if respStage.TerminationReason != "staging_failed" || respStage.ExitCode != 125 {
+		t.Fatalf("expected termination_reason=staging_failed exit=125, got %+v", respStage)
 	}
 }

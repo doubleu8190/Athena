@@ -60,3 +60,48 @@ func TestLoadConfigReadsAuthTokenFromFile(t *testing.T) {
 		t.Fatalf("expected AuthToken=file-secret-token, got %q", cfg.AuthToken)
 	}
 }
+
+func TestLoadConfigRequiresOCIRuntimeWhenEnforced(t *testing.T) {
+	t.Setenv("SANDBOX_AUTH_TOKEN", "test-token")
+	t.Setenv("SANDBOX_REQUIRE_OCI_RUNTIME", "true")
+	t.Setenv("SANDBOX_OCI_RUNTIME", "")
+
+	if _, err := LoadConfig(); err == nil {
+		t.Fatalf("expected LoadConfig to fail when SANDBOX_REQUIRE_OCI_RUNTIME=true and SANDBOX_OCI_RUNTIME is empty")
+	}
+
+	t.Setenv("SANDBOX_OCI_RUNTIME", "runsc")
+	cfg, err := LoadConfig()
+	if err != nil {
+		t.Fatalf("expected LoadConfig to succeed with SANDBOX_OCI_RUNTIME=runsc, got %v", err)
+	}
+	if !cfg.RequireOCIRuntime || cfg.OCIRuntime != "runsc" {
+		t.Fatalf("unexpected runtime config: %+v", cfg)
+	}
+}
+
+func TestLoadConfigAdmissionAndLogBudgets(t *testing.T) {
+	t.Setenv("SANDBOX_AUTH_TOKEN", "test-token")
+	t.Setenv("SANDBOX_MAX_CONCURRENCY", "4")
+	t.Setenv("SANDBOX_MAX_INFLIGHT_REQUESTS", "12")
+	t.Setenv("SANDBOX_MAX_INFLIGHT_BYTES", "300000000")
+	t.Setenv("SANDBOX_LOG_DRIVER", "local")
+	t.Setenv("SANDBOX_LOG_MAX_SIZE", "5m")
+	t.Setenv("SANDBOX_LOG_MAX_FILE", "3")
+	t.Setenv("SANDBOX_MAX_LOG_STREAM_BYTES", "4194304")
+	t.Setenv("SANDBOX_MAX_STAGING_BYTES", "67108864")
+
+	cfg, err := LoadConfig()
+	if err != nil {
+		t.Fatalf("LoadConfig failed: %v", err)
+	}
+	if cfg.MaxInflightRequests != 12 || cfg.MaxInflightBytes != 300000000 {
+		t.Fatalf("unexpected admission config: req=%d bytes=%d", cfg.MaxInflightRequests, cfg.MaxInflightBytes)
+	}
+	if cfg.LogDriver != "local" || cfg.LogMaxSize != "5m" || cfg.LogMaxFile != "3" {
+		t.Fatalf("unexpected log config: driver=%s size=%s file=%s", cfg.LogDriver, cfg.LogMaxSize, cfg.LogMaxFile)
+	}
+	if cfg.MaxLogStreamBytes != 4194304 || cfg.MaxStagingBytes != 67108864 {
+		t.Fatalf("unexpected stream/staging limits: log=%d staging=%d", cfg.MaxLogStreamBytes, cfg.MaxStagingBytes)
+	}
+}

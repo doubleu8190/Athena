@@ -17,6 +17,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 )
@@ -63,6 +64,8 @@ type ExecuteResponse struct {
 	ExecutionID        string         `json:"execution_id"`
 	ExitCode           int64          `json:"exit_code"`
 	TimedOut           bool           `json:"timed_out"`
+	OOMKilled          bool           `json:"oom_killed,omitempty"`
+	TerminationReason  string         `json:"termination_reason,omitempty"`
 	Output             string         `json:"output"`
 	Truncated          bool           `json:"truncated"`
 	Artifacts          []ArtifactFile `json:"artifacts"`
@@ -71,102 +74,240 @@ type ExecuteResponse struct {
 }
 
 type SandboxExecutor struct {
-	cfg    Config
-	docker DockerClient
-	sem    chan struct{}
+	cfg                Config
+	docker             DockerClient
+	sem                chan struct{}
+	metrics            *GatewayMetrics
+	admission          *AdmissionController
+	removeRetryBackoff time.Duration
+
+	pendingMu      sync.Mutex
+	pendingRemoves map[string]struct{}
+
+	runtimeMu        sync.Mutex
+	runtimeCheckedAt time.Time
+	runtimeErr       error
 }
 
 func NewSandboxExecutor(cfg Config, docker DockerClient) *SandboxExecutor {
+	cfg = cfg.withDefaults()
+	metrics := NewGatewayMetrics()
+	admission := NewAdmissionController(cfg.MaxInflightRequests, cfg.MaxInflightBytes, metrics)
 	return &SandboxExecutor{
-		cfg:    cfg,
-		docker: docker,
-		sem:    make(chan struct{}, cfg.MaxConcurrency),
+		cfg:                cfg,
+		docker:             docker,
+		sem:                make(chan struct{}, cfg.MaxConcurrency),
+		metrics:            metrics,
+		admission:          admission,
+		removeRetryBackoff: 200 * time.Millisecond,
+		pendingRemoves:     make(map[string]struct{}),
 	}
 }
 
-func (e *SandboxExecutor) Execute(ctx context.Context, req ExecuteRequest) (ExecuteResponse, error) {
-	norm, err := e.validateAndNormalize(req)
+func (e *SandboxExecutor) Admission() *AdmissionController {
+	return e.admission
+}
+
+func (e *SandboxExecutor) Metrics() *GatewayMetrics {
+	return e.metrics
+}
+
+// CheckRuntime verifies that the configured OCI runtime (e.g. runsc) is registered
+// on the Docker daemon when RequireOCIRuntime is enabled. Results are cached briefly (10s).
+func (e *SandboxExecutor) CheckRuntime(ctx context.Context) error {
+	if !e.cfg.RequireOCIRuntime {
+		return nil
+	}
+	if strings.TrimSpace(e.cfg.OCIRuntime) == "" {
+		return fmt.Errorf("%w: SANDBOX_OCI_RUNTIME is empty", ErrRuntimeUnavailable)
+	}
+
+	e.runtimeMu.Lock()
+	if !e.runtimeCheckedAt.IsZero() && time.Since(e.runtimeCheckedAt) < 10*time.Second {
+		cachedErr := e.runtimeErr
+		e.runtimeMu.Unlock()
+		return cachedErr
+	}
+	e.runtimeMu.Unlock()
+
+	checkCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	info, err := e.docker.GetInfo(checkCtx)
+	cancel()
+
+	var checkErr error
 	if err != nil {
+		checkErr = fmt.Errorf("%w: %v", ErrRuntimeUnavailable, err)
+	} else if _, ok := info.Runtimes[e.cfg.OCIRuntime]; !ok {
+		checkErr = fmt.Errorf("%w: oci runtime %q not available on docker daemon", ErrRuntimeUnavailable, e.cfg.OCIRuntime)
+	}
+
+	e.runtimeMu.Lock()
+	e.runtimeCheckedAt = time.Now()
+	e.runtimeErr = checkErr
+	e.runtimeMu.Unlock()
+	return checkErr
+}
+
+func stageCtx(parent context.Context, maxDur time.Duration) (context.Context, context.CancelFunc) {
+	if maxDur <= 0 {
+		return context.WithCancel(parent)
+	}
+	return context.WithTimeout(parent, maxDur)
+}
+
+func (e *SandboxExecutor) Execute(ctx context.Context, req ExecuteRequest) (ExecuteResponse, error) {
+	startAll := time.Now()
+	var timings execTimings
+	execIDForLog := strings.TrimSpace(req.ExecutionID)
+	outcome := "error"
+	var exitCodeForLog int64 = -1
+
+	defer func() {
+		timings.totalMs = time.Since(startAll).Milliseconds()
+		log.Printf(
+			"sandbox_exec_summary execution_id=%s status=%s exit_code=%d queue_ms=%d create_ms=%d put_ms=%d attach_ms=%d start_ms=%d run_ms=%d collect_ms=%d remove_ms=%d total_ms=%d tar_bytes=%d log_bytes=%d artifact_count=%d",
+			execIDForLog, outcome, exitCodeForLog,
+			timings.queueMs, timings.createMs, timings.putMs, timings.attachMs,
+			timings.startMs, timings.runMs, timings.collectMs, timings.removeMs, timings.totalMs,
+			timings.tarBytes, timings.logBytes, timings.artifactCount,
+		)
+	}()
+
+	if err := e.CheckRuntime(ctx); err != nil {
+		outcome = "runtime_unavailable"
 		return ExecuteResponse{}, err
 	}
+
+	norm, err := e.validateAndNormalize(req)
+	if err != nil {
+		outcome = "invalid"
+		return ExecuteResponse{}, err
+	}
+	execIDForLog = norm.executionID
 
 	tarBytes, effectiveEntrypoint, err := buildWorkspaceTar(norm)
 	if err != nil {
+		outcome = "invalid"
 		return ExecuteResponse{}, err
 	}
+	timings.tarBytes = len(tarBytes)
+	if int64(len(tarBytes)) > e.cfg.MaxStagingBytes {
+		outcome = "invalid"
+		return ExecuteResponse{}, fmt.Errorf("%w: staging archive exceeds %d bytes", ErrInvalidRequest, e.cfg.MaxStagingBytes)
+	}
+
+	overallDeadline := time.Now().Add(norm.timeout + e.cfg.LifecycleOverhead)
+	execCtx, cancelExec := context.WithDeadline(ctx, overallDeadline)
+	defer cancelExec()
 
 	// Acquire bounded concurrency slot
-	acquireTimer := time.NewTimer(defaultConcurrencyWait)
+	queueStart := time.Now()
+	acquireTimer := time.NewTimer(e.cfg.ConcurrencyWait)
 	select {
 	case e.sem <- struct{}{}:
 		acquireTimer.Stop()
-		defer func() { <-e.sem }()
+		timings.queueMs = time.Since(queueStart).Milliseconds()
+		e.metrics.activeContainers.Add(1)
+		defer func() {
+			e.metrics.activeContainers.Add(-1)
+			<-e.sem
+		}()
 	case <-acquireTimer.C:
+		timings.queueMs = time.Since(queueStart).Milliseconds()
+		outcome = "busy"
 		return ExecuteResponse{}, ErrBusy
-	case <-ctx.Done():
+	case <-execCtx.Done():
 		acquireTimer.Stop()
-		return ExecuteResponse{}, ctx.Err()
+		timings.queueMs = time.Since(queueStart).Milliseconds()
+		if errors.Is(execCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
+			outcome = "busy"
+			return ExecuteResponse{}, ErrBusy
+		}
+		return ExecuteResponse{}, execCtx.Err()
 	}
 
 	containerName := buildContainerName(norm.executionID)
 	spec := e.buildContainerSpec(norm, effectiveEntrypoint)
 
-	createCtx, cancelCreate := context.WithTimeout(ctx, 15*time.Second)
+	createStart := time.Now()
+	createCtx, cancelCreate := stageCtx(execCtx, 15*time.Second)
 	containerID, err := e.docker.CreateContainer(createCtx, containerName, spec)
 	cancelCreate()
+	timings.createMs = time.Since(createStart).Milliseconds()
 	if err != nil {
 		return ExecuteResponse{}, err
 	}
 	defer func() {
-		rmCtx, cancelRm := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancelRm()
-		if rmErr := e.docker.RemoveContainer(rmCtx, containerID); rmErr != nil {
+		rmStart := time.Now()
+		if rmErr := e.removeContainerWithRetry(containerID); rmErr != nil {
+			e.metrics.removeFailures.Add(1)
+			e.pendingMu.Lock()
+			e.pendingRemoves[containerID] = struct{}{}
+			e.pendingMu.Unlock()
 			log.Printf("sandbox_gc_remove_failed container_id=%s err=%v", containerID, rmErr)
 		}
+		timings.removeMs = time.Since(rmStart).Milliseconds()
 	}()
 
-	putCtx, cancelPut := context.WithTimeout(ctx, 30*time.Second)
+	putStart := time.Now()
+	putCtx, cancelPut := stageCtx(execCtx, 30*time.Second)
 	err = e.docker.PutArchive(putCtx, containerID, "/sandbox-in", bytes.NewReader(tarBytes))
 	cancelPut()
+	timings.putMs = time.Since(putStart).Milliseconds()
 	if err != nil {
 		return ExecuteResponse{}, err
 	}
 
-	attachCtx, cancelAttach := context.WithCancel(context.Background())
+	attachStart := time.Now()
+	attachCtx, cancelAttach := context.WithCancel(execCtx)
 	defer cancelAttach()
-	attachStream, attachErr := e.docker.AttachContainer(attachCtx, containerID)
+	attachStream, attachErr := e.docker.AttachContainer(attachCtx, containerID, e.cfg.AttachTimeout)
+	timings.attachMs = time.Since(attachStart).Milliseconds()
 	if attachErr != nil {
 		return ExecuteResponse{}, attachErr
 	}
 	defer attachStream.Close()
 
 	type attachResult struct {
-		logs           string
-		logTruncated   bool
-		stdoutTar      []byte
-		stdoutOverflow bool
-		err            error
+		logs             string
+		logTruncated     bool
+		logLimitExceeded bool
+		stdoutTar        []byte
+		stdoutOverflow   bool
+		totalLogBytes    int64
+		err              error
 	}
 	attachDone := make(chan attachResult, 1)
 	maxStdoutTarBytes := e.cfg.MaxArtifactsTotalByte + 2*1024*1024
+	onLogLimit := func() {
+		e.metrics.logLimitKills.Add(1)
+		log.Printf("sandbox_log_limit_exceeded execution_id=%s container_id=%s limit=%d", norm.executionID, containerID, e.cfg.MaxLogStreamBytes)
+		go e.killContainerIndependent(containerID)
+	}
 	go func() {
-		logs, logTrunc, stdoutTar, stdoutOver, streamErr := demuxAttachStream(
+		logs, logTrunc, logLimitEx, stdoutTar, stdoutOver, totalLogBytes, streamErr := demuxAttachStream(
 			attachStream,
 			e.cfg.MaxOutputBytes,
+			e.cfg.MaxLogStreamBytes,
 			maxStdoutTarBytes,
+			onLogLimit,
 		)
 		attachDone <- attachResult{
-			logs:           logs,
-			logTruncated:   logTrunc,
-			stdoutTar:      stdoutTar,
-			stdoutOverflow: stdoutOver,
-			err:            streamErr,
+			logs:             logs,
+			logTruncated:     logTrunc,
+			logLimitExceeded: logLimitEx,
+			stdoutTar:        stdoutTar,
+			stdoutOverflow:   stdoutOver,
+			totalLogBytes:    totalLogBytes,
+			err:              streamErr,
 		}
 	}()
 
-	startCtx, cancelStart := context.WithTimeout(ctx, 15*time.Second)
+	startStage := time.Now()
+	startCtx, cancelStart := stageCtx(execCtx, 15*time.Second)
 	err = e.docker.StartContainer(startCtx, containerID)
 	cancelStart()
+	timings.startMs = time.Since(startStage).Milliseconds()
 	if err != nil {
 		cancelAttach()
 		_ = attachStream.Close()
@@ -174,21 +315,20 @@ func (e *SandboxExecutor) Execute(ctx context.Context, req ExecuteRequest) (Exec
 		return ExecuteResponse{}, err
 	}
 
-	waitCtx, cancelWait := context.WithTimeout(ctx, norm.timeout)
+	runStart := time.Now()
+	waitCtx, cancelWait := stageCtx(execCtx, norm.timeout)
 	statusCode, waitErr := e.docker.WaitContainer(waitCtx, containerID)
 	cancelWait()
+	timings.runMs = time.Since(runStart).Milliseconds()
 
 	timedOut := false
 	if waitErr != nil {
 		if errors.Is(waitErr, context.DeadlineExceeded) && ctx.Err() == nil {
 			timedOut = true
 			statusCode = -1
-			killCtx, cancelKill := context.WithTimeout(context.Background(), 5*time.Second)
-			if killErr := e.docker.KillContainer(killCtx, containerID); killErr != nil {
-				log.Printf("sandbox_kill_failed container_id=%s err=%v", containerID, killErr)
-			}
-			cancelKill()
+			e.killContainerIndependent(containerID)
 		} else {
+			e.killContainerIndependent(containerID)
 			cancelAttach()
 			_ = attachStream.Close()
 			<-attachDone
@@ -206,11 +346,12 @@ func (e *SandboxExecutor) Execute(ctx context.Context, req ExecuteRequest) (Exec
 		_ = attachStream.Close()
 		attached = <-attachDone
 	}
+	timings.logBytes = attached.totalLogBytes
 
 	output := attached.logs
 	logTruncated := attached.logTruncated
-	if output == "" && attached.err != nil {
-		logCtx, cancelLog := context.WithTimeout(context.Background(), 10*time.Second)
+	if output == "" && attached.err != nil && !attached.logLimitExceeded {
+		logCtx, cancelLog := context.WithTimeout(context.Background(), 5*time.Second)
 		fallbackOut, fallbackTrunc, logErr := e.docker.GetLogs(logCtx, containerID, e.cfg.MaxOutputBytes)
 		cancelLog()
 		if logErr != nil {
@@ -221,11 +362,34 @@ func (e *SandboxExecutor) Execute(ctx context.Context, req ExecuteRequest) (Exec
 		}
 	}
 
-	var artifacts []ArtifactFile
-	var artifactsTruncated bool
+	var oomKilled bool
+	var terminationReason string
 	var warnings []string
 
-	if !timedOut && len(attached.stdoutTar) > 0 {
+	if attached.logLimitExceeded {
+		terminationReason = "log_limit_exceeded"
+		warnings = append(warnings, "log_limit_exceeded")
+	} else if timedOut {
+		terminationReason = "timeout"
+	} else if statusCode != 0 {
+		inspectCtx, cancelInspect := context.WithTimeout(context.Background(), 3*time.Second)
+		inspect, inspectErr := e.docker.InspectContainer(inspectCtx, containerID)
+		cancelInspect()
+		if inspectErr == nil && inspect.State.OOMKilled {
+			oomKilled = true
+			terminationReason = "oom_killed"
+			warnings = append(warnings, "oom_killed")
+		} else if statusCode == 125 && strings.Contains(output, "sandbox_staging_failed:") {
+			terminationReason = "staging_failed"
+			warnings = append(warnings, "staging_failed")
+		}
+	}
+
+	var artifacts []ArtifactFile
+	var artifactsTruncated bool
+
+	collectStart := time.Now()
+	if !timedOut && !oomKilled && !attached.logLimitExceeded && terminationReason != "staging_failed" && len(attached.stdoutTar) > 0 {
 		var parseWarnings []string
 		var artErr error
 		artifacts, artifactsTruncated, parseWarnings, artErr = extractArtifactsFromTar(
@@ -243,15 +407,33 @@ func (e *SandboxExecutor) Execute(ctx context.Context, req ExecuteRequest) (Exec
 		}
 		warnings = append(warnings, parseWarnings...)
 	}
+	timings.collectMs = time.Since(collectStart).Milliseconds()
 
 	if artifacts == nil {
 		artifacts = []ArtifactFile{}
+	}
+	timings.artifactCount = len(artifacts)
+	exitCodeForLog = statusCode
+
+	switch {
+	case oomKilled:
+		outcome = "oom"
+	case terminationReason == "staging_failed":
+		outcome = "staging_failed"
+	case timedOut:
+		outcome = "timeout"
+	case attached.logLimitExceeded:
+		outcome = "ok"
+	default:
+		outcome = "ok"
 	}
 
 	return ExecuteResponse{
 		ExecutionID:        norm.executionID,
 		ExitCode:           statusCode,
 		TimedOut:           timedOut,
+		OOMKilled:          oomKilled,
+		TerminationReason:  terminationReason,
 		Output:             output,
 		Truncated:          logTruncated,
 		Artifacts:          artifacts,
@@ -260,18 +442,72 @@ func (e *SandboxExecutor) Execute(ctx context.Context, req ExecuteRequest) (Exec
 	}, nil
 }
 
-func (e *SandboxExecutor) SweepOrphans(ctx context.Context) int {
+func (e *SandboxExecutor) killContainerIndependent(containerID string) {
+	killCtx, cancelKill := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancelKill()
+	if killErr := e.docker.KillContainer(killCtx, containerID); killErr != nil {
+		log.Printf("sandbox_kill_failed container_id=%s err=%v", containerID, killErr)
+	}
+}
+
+func (e *SandboxExecutor) removeContainerWithRetry(containerID string) error {
+	var lastErr error
+	for attempt := 0; attempt < 3; attempt++ {
+		if attempt > 0 {
+			backoff := e.removeRetryBackoff * time.Duration(1<<(attempt-1))
+			if backoff > 0 {
+				time.Sleep(backoff)
+			}
+		}
+		rmCtx, cancelRm := context.WithTimeout(context.Background(), 10*time.Second)
+		err := e.docker.RemoveContainer(rmCtx, containerID)
+		cancelRm()
+		if err == nil {
+			return nil
+		}
+		lastErr = err
+	}
+	return lastErr
+}
+
+func (e *SandboxExecutor) SweepOrphans(ctx context.Context, forceAll bool) int {
+	removed := 0
+
+	// 1. Retry any previously failed container removals.
+	e.pendingMu.Lock()
+	pendingIDs := make([]string, 0, len(e.pendingRemoves))
+	for id := range e.pendingRemoves {
+		pendingIDs = append(pendingIDs, id)
+	}
+	e.pendingMu.Unlock()
+
+	for _, id := range pendingIDs {
+		rmCtx, cancelRm := context.WithTimeout(ctx, 10*time.Second)
+		rmErr := e.docker.RemoveContainer(rmCtx, id)
+		cancelRm()
+		if rmErr == nil {
+			removed++
+			e.metrics.orphansRemoved.Add(1)
+			e.pendingMu.Lock()
+			delete(e.pendingRemoves, id)
+			e.pendingMu.Unlock()
+		} else {
+			e.metrics.orphansRemoveFailed.Add(1)
+			log.Printf("sandbox_gc_pending_remove_failed container_id=%s err=%v", id, rmErr)
+		}
+	}
+
+	// 2. Sweep managed containers from Docker daemon.
 	listCtx, cancelList := context.WithTimeout(ctx, 10*time.Second)
 	containers, err := e.docker.ListSandboxContainers(listCtx)
 	cancelList()
 	if err != nil {
 		log.Printf("sandbox_gc_list_failed err=%v", err)
-		return 0
+		return removed
 	}
 
-	maxAge := int64(e.cfg.MaxTimeout.Seconds()) + 120
+	maxAge := int64(e.cfg.MaxTimeout.Seconds()+e.cfg.LifecycleOverhead.Seconds()) + 60
 	cutoff := time.Now().Unix() - maxAge
-	removed := 0
 	for _, c := range containers {
 		createdAt := c.Created
 		if raw, ok := c.Labels["athena.created_at"]; ok {
@@ -279,11 +515,16 @@ func (e *SandboxExecutor) SweepOrphans(ctx context.Context) int {
 				createdAt = parsed
 			}
 		}
-		if createdAt > 0 && createdAt < cutoff {
+		if forceAll || (createdAt > 0 && createdAt < cutoff) {
 			rmCtx, cancelRm := context.WithTimeout(ctx, 10*time.Second)
 			if rmErr := e.docker.RemoveContainer(rmCtx, c.ID); rmErr == nil {
 				removed++
+				e.metrics.orphansRemoved.Add(1)
+				e.pendingMu.Lock()
+				delete(e.pendingRemoves, c.ID)
+				e.pendingMu.Unlock()
 			} else {
+				e.metrics.orphansRemoveFailed.Add(1)
 				log.Printf("sandbox_gc_orphan_remove_failed container_id=%s err=%v", c.ID, rmErr)
 			}
 			cancelRm()
@@ -430,6 +671,19 @@ func (e *SandboxExecutor) buildContainerSpec(norm normalizedRequest, effectiveEn
 		workspaceMB = 256
 	}
 
+	var logCfg *LogConfig
+	if e.cfg.LogDriver == "none" {
+		logCfg = &LogConfig{Type: "none"}
+	} else {
+		logCfg = &LogConfig{
+			Type: e.cfg.LogDriver,
+			Config: map[string]string{
+				"max-size": e.cfg.LogMaxSize,
+				"max-file": e.cfg.LogMaxFile,
+			},
+		}
+	}
+
 	hostCfg := HostConfig{
 		NetworkMode:    "none",
 		ReadonlyRootfs: true,
@@ -447,8 +701,10 @@ func (e *SandboxExecutor) buildContainerSpec(norm normalizedRequest, effectiveEn
 		Ulimits: []Ulimit{
 			{Name: "fsize", Soft: fsizeBytes, Hard: fsizeBytes},
 			{Name: "nofile", Soft: e.cfg.NoFile, Hard: e.cfg.NoFile},
+			{Name: "nproc", Soft: e.cfg.PidsLimit, Hard: e.cfg.PidsLimit},
 		},
-		Runtime: e.cfg.OCIRuntime,
+		Runtime:   e.cfg.OCIRuntime,
+		LogConfig: logCfg,
 	}
 
 	return ContainerCreateRequest{

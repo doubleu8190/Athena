@@ -34,11 +34,20 @@ func main() {
 
 	executor := NewSandboxExecutor(cfg, dockerClient)
 
+	if cfg.RequireOCIRuntime {
+		rtCtx, cancelRt := context.WithTimeout(context.Background(), 5*time.Second)
+		rtErr := executor.CheckRuntime(rtCtx)
+		cancelRt()
+		if rtErr != nil {
+			log.Fatalf("sandbox_gateway_runtime_error: %v", rtErr)
+		}
+	}
+
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	// Clean up stale sandbox containers at startup and on a background ticker.
-	if removed := executor.SweepOrphans(ctx); removed > 0 {
+	// Clean up stale sandbox containers at startup (forceAll=true) and on a background ticker.
+	if removed := executor.SweepOrphans(ctx, true); removed > 0 {
 		log.Printf("sandbox_gc_startup_removed count=%d", removed)
 	}
 	go func() {
@@ -49,7 +58,7 @@ func main() {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				if removed := executor.SweepOrphans(ctx); removed > 0 {
+				if removed := executor.SweepOrphans(ctx, false); removed > 0 {
 					log.Printf("sandbox_gc_removed count=%d", removed)
 				}
 			}
@@ -61,13 +70,13 @@ func main() {
 		Handler:           NewHTTPHandler(cfg, dockerClient, executor),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       60 * time.Second,
-		WriteTimeout:      cfg.MaxTimeout + 45*time.Second,
+		WriteTimeout:      cfg.MaxTimeout + cfg.LifecycleOverhead + 45*time.Second,
 		IdleTimeout:       90 * time.Second,
 	}
 
 	errCh := make(chan error, 1)
 	go func() {
-		log.Printf("sandbox_gateway_listening addr=%s image=%s oci_runtime=%s", cfg.ListenAddr, cfg.RuntimeImage, cfg.OCIRuntime)
+		log.Printf("sandbox_gateway_listening addr=%s image=%s oci_runtime=%s require_oci_runtime=%v", cfg.ListenAddr, cfg.RuntimeImage, cfg.OCIRuntime, cfg.RequireOCIRuntime)
 		if listenErr := srv.ListenAndServe(); listenErr != nil && listenErr != http.ErrServerClosed {
 			errCh <- listenErr
 		}
@@ -83,6 +92,11 @@ func main() {
 		if shutErr := srv.Shutdown(shutdownCtx); shutErr != nil {
 			log.Printf("sandbox_gateway_shutdown_error: %v", shutErr)
 		}
+		cleanupCtx, cancelCleanup := context.WithTimeout(context.Background(), 10*time.Second)
+		if removed := executor.SweepOrphans(cleanupCtx, false); removed > 0 {
+			log.Printf("sandbox_gc_shutdown_removed count=%d", removed)
+		}
+		cancelCleanup()
 	}
 }
 

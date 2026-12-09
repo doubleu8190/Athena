@@ -10,17 +10,25 @@ export LANG="${LANG:-C.UTF-8}"
 export LC_ALL="${LC_ALL:-C.UTF-8}"
 export NODE_NO_WARNINGS="${NODE_NO_WARNINGS:-1}"
 
-# 1. Stage read-only /sandbox-in into quota-enforced tmpfs /workspace
+# 1. Reserve container stdout (fd 3) exclusively for the post-execution artifact tar stream
+#    and route all script + staging stdout/stderr to container stderr (fd 2) so logs stream live.
+exec 3>&1 1>&2
+
+# 2. Stage read-only /sandbox-in into quota-enforced tmpfs /workspace (fail explicitly on any error)
 mkdir -p /workspace/inputs /workspace/outputs /tmp/matplotlib
-if [[ -d /sandbox-in ]]; then
-  cp -RP /sandbox-in/. /workspace/ 2>/dev/null || true
-  chmod -R u+rwX /workspace 2>/dev/null || true
+if [[ -d /sandbox-in ]] && [[ -n "$(ls -A /sandbox-in 2>/dev/null)" ]]; then
+  if ! cp -RP /sandbox-in/. /workspace/; then
+    echo "sandbox_staging_failed: failed to copy input files into /workspace"
+    exec 3>&-
+    exit 125
+  fi
+  if ! chmod -R u+rwX /workspace; then
+    echo "sandbox_staging_failed: failed to adjust permissions in /workspace"
+    exec 3>&-
+    exit 125
+  fi
 fi
 mkdir -p /workspace/inputs /workspace/outputs /tmp/matplotlib
-
-# 2. Reserve container stdout (fd 3) exclusively for the post-execution artifact tar stream
-#    and route all script stdout + stderr to container stderr (fd 2) so logs stream live.
-exec 3>&1 1>&2
 
 RUNTIME="${ATHENA_SANDBOX_RUNTIME:-auto}"
 ENTRYPOINT="${ATHENA_SANDBOX_ENTRYPOINT:-}"

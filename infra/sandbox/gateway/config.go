@@ -26,8 +26,19 @@ type Config struct {
 	DefaultTimeout        time.Duration
 	MaxTimeout            time.Duration
 	MaxConcurrency        int
+	MaxInflightRequests   int
+	MaxInflightBytes      int64
+	ConcurrencyWait       time.Duration
+	LifecycleOverhead     time.Duration
+	AttachTimeout         time.Duration
 	MaxRequestBytes       int64
 	MaxOutputBytes        int
+	MaxLogStreamBytes     int64
+	MaxStagingBytes       int64
+	LogDriver             string
+	LogMaxSize            string
+	LogMaxFile            string
+	RequireOCIRuntime     bool
 	MaxArtifactFiles      int
 	MaxArtifactFileBytes  int64
 	MaxArtifactsTotalByte int64
@@ -58,13 +69,23 @@ func LoadConfig() (Config, error) {
 		return Config{}, err
 	}
 
+	maxConcurrency := envInt("SANDBOX_MAX_CONCURRENCY", 4, 1, 64)
+	maxRequestBytes := envInt64("SANDBOX_MAX_REQUEST_BYTES", 112*1024*1024, 1024*1024, 256*1024*1024)
+	maxOutputBytes := envInt("SANDBOX_MAX_OUTPUT_BYTES", 512*1024, 1024, 8*1024*1024)
+	ociRuntime := strings.TrimSpace(os.Getenv("SANDBOX_OCI_RUNTIME"))
+	requireOCIRuntime := envBool("SANDBOX_REQUIRE_OCI_RUNTIME", false)
+	if requireOCIRuntime && ociRuntime == "" {
+		return Config{}, errors.New("SANDBOX_OCI_RUNTIME is required when SANDBOX_REQUIRE_OCI_RUNTIME=true")
+	}
+
 	cfg := Config{
 		ListenAddr:            envString("LISTEN_ADDR", ":8090"),
 		DockerHost:            envString("DOCKER_HOST", "unix:///var/run/docker.sock"),
 		DockerAPIVersion:      strings.TrimPrefix(strings.TrimSpace(os.Getenv("DOCKER_API_VERSION")), "/"),
 		AuthToken:             authToken,
 		RuntimeImage:          envString("SANDBOX_RUNTIME_IMAGE", "athena-sandbox-runtime:latest"),
-		OCIRuntime:            strings.TrimSpace(os.Getenv("SANDBOX_OCI_RUNTIME")),
+		OCIRuntime:            ociRuntime,
+		RequireOCIRuntime:     requireOCIRuntime,
 		MemoryMB:              envInt64("SANDBOX_MEMORY_MB", 768, 64, 32768),
 		WorkspaceMB:           envInt64("SANDBOX_WORKSPACE_MB", 256, 16, 4096),
 		CPUs:                  envFloat("SANDBOX_CPUS", 1.0, 0.1, 32.0),
@@ -74,15 +95,69 @@ func LoadConfig() (Config, error) {
 		NoFile:                envInt64("SANDBOX_NOFILE", 256, 32, 8192),
 		DefaultTimeout:        time.Duration(defaultTimeoutSec) * time.Second,
 		MaxTimeout:            time.Duration(maxTimeoutSec) * time.Second,
-		MaxConcurrency:        envInt("SANDBOX_MAX_CONCURRENCY", 4, 1, 64),
-		MaxRequestBytes:       envInt64("SANDBOX_MAX_REQUEST_BYTES", 112*1024*1024, 1024*1024, 256*1024*1024),
-		MaxOutputBytes:        envInt("SANDBOX_MAX_OUTPUT_BYTES", 512*1024, 1024, 8*1024*1024),
+		MaxConcurrency:        maxConcurrency,
+		MaxInflightRequests:   envInt("SANDBOX_MAX_INFLIGHT_REQUESTS", maxConcurrency*2, maxConcurrency, 256),
+		MaxInflightBytes:      envInt64("SANDBOX_MAX_INFLIGHT_BYTES", 256*1024*1024, maxRequestBytes, 2*1024*1024*1024),
+		ConcurrencyWait:       time.Duration(envInt("SANDBOX_CONCURRENCY_WAIT_SECONDS", 5, 1, 60)) * time.Second,
+		LifecycleOverhead:     time.Duration(envInt("SANDBOX_LIFECYCLE_OVERHEAD_SECONDS", 30, 5, 300)) * time.Second,
+		AttachTimeout:         time.Duration(envInt("SANDBOX_ATTACH_TIMEOUT_SECONDS", 10, 1, 60)) * time.Second,
+		MaxRequestBytes:       maxRequestBytes,
+		MaxOutputBytes:        maxOutputBytes,
+		MaxLogStreamBytes:     envInt64("SANDBOX_MAX_LOG_STREAM_BYTES", 8*1024*1024, int64(maxOutputBytes), 128*1024*1024),
+		MaxStagingBytes:       envInt64("SANDBOX_MAX_STAGING_BYTES", 128*1024*1024, 1024*1024, 512*1024*1024),
+		LogDriver:             envString("SANDBOX_LOG_DRIVER", "json-file"),
+		LogMaxSize:            envString("SANDBOX_LOG_MAX_SIZE", "10m"),
+		LogMaxFile:            envString("SANDBOX_LOG_MAX_FILE", "2"),
 		MaxArtifactFiles:      envInt("SANDBOX_MAX_ARTIFACT_FILES", 10, 1, 100),
 		MaxArtifactFileBytes:  envInt64("SANDBOX_MAX_ARTIFACT_FILE_BYTES", 20*1024*1024, 1024, 100*1024*1024),
 		MaxArtifactsTotalByte: maxArtifactsTotalByte,
 		GCInterval:            time.Duration(envInt("SANDBOX_GC_INTERVAL_SECONDS", 60, 5, 3600)) * time.Second,
 	}
-	return cfg, nil
+	return cfg.withDefaults(), nil
+}
+
+// withDefaults fills zero-valued fields so test configs constructed directly get safe defaults.
+func (c Config) withDefaults() Config {
+	if c.MaxConcurrency <= 0 {
+		c.MaxConcurrency = 4
+	}
+	if c.MaxInflightRequests <= 0 {
+		c.MaxInflightRequests = c.MaxConcurrency * 2
+	}
+	if c.MaxRequestBytes <= 0 {
+		c.MaxRequestBytes = 112 * 1024 * 1024
+	}
+	if c.MaxInflightBytes <= 0 {
+		c.MaxInflightBytes = max(256*1024*1024, c.MaxRequestBytes)
+	}
+	if c.ConcurrencyWait <= 0 {
+		c.ConcurrencyWait = 5 * time.Second
+	}
+	if c.LifecycleOverhead <= 0 {
+		c.LifecycleOverhead = 30 * time.Second
+	}
+	if c.AttachTimeout <= 0 {
+		c.AttachTimeout = 10 * time.Second
+	}
+	if c.MaxOutputBytes <= 0 {
+		c.MaxOutputBytes = 512 * 1024
+	}
+	if c.MaxLogStreamBytes <= 0 {
+		c.MaxLogStreamBytes = max(8*1024*1024, int64(c.MaxOutputBytes))
+	}
+	if c.MaxStagingBytes <= 0 {
+		c.MaxStagingBytes = 128 * 1024 * 1024
+	}
+	if strings.TrimSpace(c.LogDriver) == "" {
+		c.LogDriver = "json-file"
+	}
+	if strings.TrimSpace(c.LogMaxSize) == "" {
+		c.LogMaxSize = "10m"
+	}
+	if strings.TrimSpace(c.LogMaxFile) == "" {
+		c.LogMaxFile = "2"
+	}
+	return c
 }
 
 // resolveUnifiedMaxArtifactsTotalBytes reads SANDBOX_MAX_ARTIFACTS_TOTAL_BYTES and/or
@@ -132,6 +207,18 @@ func envInt(key string, fallback, minVal, maxVal int) int {
 	return parsed
 }
 
+func envBool(key string, fallback bool) bool {
+	raw := strings.ToLower(strings.TrimSpace(os.Getenv(key)))
+	switch raw {
+	case "1", "true", "yes", "on":
+		return true
+	case "0", "false", "no", "off":
+		return false
+	default:
+		return fallback
+	}
+}
+
 func envInt64(key string, fallback, minVal, maxVal int64) int64 {
 	raw := strings.TrimSpace(os.Getenv(key))
 	if raw == "" {
@@ -150,6 +237,18 @@ func envInt64(key string, fallback, minVal, maxVal int64) int64 {
 	return parsed
 }
 
+func envBool(key string, fallback bool) bool {
+	raw := strings.ToLower(strings.TrimSpace(os.Getenv(key)))
+	switch raw {
+	case "1", "true", "yes", "on":
+		return true
+	case "0", "false", "no", "off":
+		return false
+	default:
+		return fallback
+	}
+}
+
 func envFloat(key string, fallback, minVal, maxVal float64) float64 {
 	raw := strings.TrimSpace(os.Getenv(key))
 	if raw == "" {
@@ -166,4 +265,16 @@ func envFloat(key string, fallback, minVal, maxVal float64) float64 {
 		return maxVal
 	}
 	return parsed
+}
+
+func envBool(key string, fallback bool) bool {
+	raw := strings.ToLower(strings.TrimSpace(os.Getenv(key)))
+	switch raw {
+	case "1", "true", "yes", "on":
+		return true
+	case "0", "false", "no", "off":
+		return false
+	default:
+		return fallback
+	}
 }

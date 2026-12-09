@@ -3,8 +3,12 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -88,5 +92,123 @@ func TestServerAuthHealthAndConcurrencyLimit(t *testing.T) {
 		}
 	case <-time.After(7 * time.Second):
 		t.Fatal("timed out waiting for 429 response")
+	}
+}
+
+func TestServerAdmissionRejects50BurstBeforeReadingBody(t *testing.T) {
+	state := &mockDockerState{
+		rawLogs:   makeMuxLogFrame(2, "ok"),
+		waitDelay: 40 * time.Millisecond,
+	}
+	dockerClient := newMockDockerClient(state)
+
+	cfg := baseTestConfig("http://docker.mock")
+	cfg.MaxConcurrency = 2
+	cfg.MaxInflightRequests = 4
+	cfg.MaxInflightBytes = 4 * 1024 * 1024 // 4 MiB inflight cap
+	exec := NewSandboxExecutor(cfg, dockerClient)
+	handler := NewHTTPHandler(cfg, dockerClient, exec)
+
+	// Build a ~1.5 MiB valid JSON payload
+	largeScript := strings.Repeat("a", 1500*1024)
+	payloadBytes, _ := json.Marshal(ExecuteRequest{
+		Runtime:      "bash",
+		InlineScript: largeScript,
+	})
+	// Note: inline_script > 64KB will fail validation (400) after decode, which is fine for testing
+	// that admission bounds inflight bytes & requests BEFORE decode and releases cleanly.
+	const totalRequests = 50
+	var okOr400 atomic.Int32
+	var rejected429 atomic.Int32
+	var wg sync.WaitGroup
+	wg.Add(totalRequests)
+	for i := 0; i < totalRequests; i++ {
+		go func() {
+			defer wg.Done()
+			req := httptest.NewRequest(http.MethodPost, "/v1/execute", bytes.NewReader(payloadBytes))
+			req.ContentLength = int64(len(payloadBytes))
+			req.Header.Set("X-Sandbox-Token", "secret-token")
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			if rec.Code == http.StatusTooManyRequests {
+				rejected429.Add(1)
+			} else {
+				okOr400.Add(1)
+			}
+		}()
+	}
+	wg.Wait()
+
+	if rejected429.Load() == 0 {
+		t.Fatalf("expected some of the 50 burst requests to be rejected with 429, got 0")
+	}
+
+	inflightReq, inflightBytes, peakReq, peakBytes := exec.Admission().Snapshot()
+	if inflightReq != 0 || inflightBytes != 0 {
+		t.Fatalf("expected inflight counters to return to 0, got req=%d bytes=%d", inflightReq, inflightBytes)
+	}
+	if peakReq > cfg.MaxInflightRequests {
+		t.Fatalf("peak inflight requests %d exceeded budget %d", peakReq, cfg.MaxInflightRequests)
+	}
+	if peakBytes > cfg.MaxInflightBytes {
+		t.Fatalf("peak inflight bytes %d exceeded budget %d", peakBytes, cfg.MaxInflightBytes)
+	}
+}
+
+func TestServerChunkedBodyExceedingInflightBudgetReturns429(t *testing.T) {
+	state := &mockDockerState{rawLogs: makeMuxLogFrame(2, "ok")}
+	dockerClient := newMockDockerClient(state)
+
+	cfg := baseTestConfig("http://docker.mock")
+	cfg.MaxInflightRequests = 4
+	cfg.MaxInflightBytes = 512 * 1024 // 512 KiB
+	exec := NewSandboxExecutor(cfg, dockerClient)
+	handler := NewHTTPHandler(cfg, dockerClient, exec)
+
+	largeBody := bytes.Repeat([]byte("x"), 700*1024)
+	req := httptest.NewRequest(http.MethodPost, "/v1/execute", io.NopCloser(bytes.NewReader(largeBody)))
+	req.ContentLength = -1 // simulate chunked encoding
+	req.Header.Set("X-Sandbox-Token", "secret-token")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("expected 429 for chunked body exceeding inflight budget, got %d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestServerHealthRuntimeCheckAndMetricsAuth(t *testing.T) {
+	state := &mockDockerState{
+		rawLogs:  makeMuxLogFrame(2, "ok"),
+		runtimes: []string{"runc"}, // runsc intentionally missing
+	}
+	dockerClient := newMockDockerClient(state)
+
+	cfg := baseTestConfig("http://docker.mock")
+	cfg.OCIRuntime = "runsc"
+	cfg.RequireOCIRuntime = true
+	exec := NewSandboxExecutor(cfg, dockerClient)
+	handler := NewHTTPHandler(cfg, dockerClient, exec)
+
+	// Health must return 503 when runsc is required but missing
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/health", nil))
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("expected 503 when runsc missing, got %d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// Metrics requires X-Sandbox-Token
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 on /metrics without token, got %d", rec.Code)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+	req.Header.Set("X-Sandbox-Token", "secret-token")
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "sandbox_inflight_requests") {
+		t.Fatalf("expected 200 with prometheus metrics, got %d body=%s", rec.Code, rec.Body.String())
 	}
 }

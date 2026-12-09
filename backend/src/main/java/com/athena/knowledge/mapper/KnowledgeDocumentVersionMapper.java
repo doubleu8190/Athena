@@ -1,9 +1,11 @@
 package com.athena.knowledge.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import java.time.Instant;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
 import com.athena.knowledge.entity.KnowledgeDocumentVersionEntity;
 
 /**
@@ -22,4 +24,56 @@ public interface KnowledgeDocumentVersionMapper extends BaseMapper<KnowledgeDocu
             """)
     KnowledgeDocumentVersionEntity lockByIdAndDocumentId(
             @Param("versionId") String versionId, @Param("documentId") String documentId);
+
+    /**
+     * 显式将版本推进到 ready 并清空 error_code。
+     */
+    @Update("""
+            UPDATE knowledge_document_versions
+            SET state = 'ready',
+                error_code = NULL,
+                completed_at = #{completedAt}
+            WHERE id = #{versionId}
+              AND document_id = #{documentId}
+            """)
+    int markReady(
+            @Param("versionId") String versionId,
+            @Param("documentId") String documentId,
+            @Param("completedAt") Instant completedAt);
+
+    /**
+     * 显式将版本推进到 failed 并记录错误码。
+     */
+    @Update("""
+            UPDATE knowledge_document_versions
+            SET state = 'failed',
+                error_code = #{errorCode},
+                completed_at = #{completedAt}
+            WHERE id = #{versionId}
+              AND document_id = #{documentId}
+            """)
+    int markFailed(
+            @Param("versionId") String versionId,
+            @Param("documentId") String documentId,
+            @Param("errorCode") String errorCode,
+            @Param("completedAt") Instant completedAt);
+
+    /**
+     * 手动重试时显式重置版本状态并清空 error_code / completed_at。
+     */
+    @Update("""
+            UPDATE knowledge_document_versions
+            SET state = 'queued',
+                error_code = NULL,
+                warnings = '[]'::jsonb,
+                chunk_count = 0,
+                completed_at = NULL,
+                profile_id = #{profileId}
+            WHERE id = #{versionId}
+              AND document_id = #{documentId}
+            """)
+    int resetForRetry(
+            @Param("versionId") String versionId,
+            @Param("documentId") String documentId,
+            @Param("profileId") String profileId);
 }

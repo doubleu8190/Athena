@@ -1,6 +1,7 @@
 package com.athena.knowledge.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import java.time.Instant;
 import java.util.List;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -26,11 +27,23 @@ public interface KnowledgeJobMapper extends BaseMapper<KnowledgeJobEntity> {
      * 查询当前可抢占（待执行、待重试或租约已过期）的任务所属 owner_id 候选列表。
      */
     @Select("""
-            SELECT owner_id
-            FROM knowledge_jobs
-            WHERE (state IN ('queued', 'retry') AND next_attempt_at <= clock_timestamp())
-               OR (state = 'processing' AND lease_until <= clock_timestamp())
-            ORDER BY next_attempt_at ASC, created_at ASC
+            SELECT j.owner_id
+            FROM knowledge_jobs j
+            WHERE (
+                (j.state IN ('queued', 'retry') AND j.next_attempt_at <= clock_timestamp())
+                OR (j.state = 'processing' AND j.lease_until <= clock_timestamp())
+            )
+              AND NOT (
+                  j.kind IN ('ingest', 'reindex')
+                  AND EXISTS (
+                      SELECT 1
+                      FROM knowledge_jobs c
+                      WHERE c.kind = 'index_cleanup'
+                        AND c.target_id = 'ver:' || j.target_id
+                        AND c.state IN ('queued', 'retry', 'processing')
+                  )
+              )
+            ORDER BY j.next_attempt_at ASC, j.created_at ASC
             LIMIT 100
             """)
     List<String> findClaimableOwnerIds();
@@ -51,18 +64,42 @@ public interface KnowledgeJobMapper extends BaseMapper<KnowledgeJobEntity> {
      * 使用 PostgreSQL FOR UPDATE SKIP LOCKED 抢占指定 owner 的下一条可执行任务。
      */
     @Select("""
-            SELECT *
-            FROM knowledge_jobs
-            WHERE owner_id = #{ownerId}
+            SELECT j.*
+            FROM knowledge_jobs j
+            WHERE j.owner_id = #{ownerId}
               AND (
-                  (state IN ('queued', 'retry') AND next_attempt_at <= clock_timestamp())
-                  OR (state = 'processing' AND lease_until <= clock_timestamp())
+                  (j.state IN ('queued', 'retry') AND j.next_attempt_at <= clock_timestamp())
+                  OR (j.state = 'processing' AND j.lease_until <= clock_timestamp())
               )
-            ORDER BY next_attempt_at ASC, created_at ASC
-            FOR UPDATE SKIP LOCKED
+              AND NOT (
+                  j.kind IN ('ingest', 'reindex')
+                  AND EXISTS (
+                      SELECT 1
+                      FROM knowledge_jobs c
+                      WHERE c.kind = 'index_cleanup'
+                        AND c.target_id = 'ver:' || j.target_id
+                        AND c.state IN ('queued', 'retry', 'processing')
+                  )
+              )
+            ORDER BY j.next_attempt_at ASC, j.created_at ASC
+            FOR UPDATE OF j SKIP LOCKED
             LIMIT 1
             """)
     KnowledgeJobEntity claimNextJobForOwner(@Param("ownerId") String ownerId);
+
+    /**
+     * 检查指定版本是否存在未完成的向量清理任务（用于与重试写入互斥）。
+     */
+    @Select("""
+            SELECT EXISTS (
+                SELECT 1
+                FROM knowledge_jobs
+                WHERE kind = 'index_cleanup'
+                  AND target_id = 'ver:' || #{versionId}
+                  AND state IN ('queued', 'retry', 'processing')
+            )
+            """)
+    boolean hasActiveVersionCleanup(@Param("versionId") String versionId);
 
     /**
      * 加行锁读取任务（用于心跳续期、发布与失败状态回写）。
@@ -86,4 +123,71 @@ public interface KnowledgeJobMapper extends BaseMapper<KnowledgeJobEntity> {
             @Param("jobId") String jobId,
             @Param("fencingToken") int fencingToken,
             @Param("leaseSeconds") int leaseSeconds);
+
+    /**
+     * 显式将任务置为 done 并清空 lease_until 与 error_code。
+     */
+    @Update("""
+            UPDATE knowledge_jobs
+            SET state = 'done',
+                lease_until = NULL,
+                error_code = NULL,
+                updated_at = #{updatedAt}
+            WHERE id = #{id}
+            """)
+    int markDone(@Param("id") String id, @Param("updatedAt") Instant updatedAt);
+
+    /**
+     * 显式将任务置为 retry 并清空 lease_until。
+     */
+    @Update("""
+            UPDATE knowledge_jobs
+            SET state = 'retry',
+                lease_until = NULL,
+                next_attempt_at = #{nextAttemptAt},
+                error_code = #{errorCode},
+                updated_at = #{updatedAt}
+            WHERE id = #{id}
+            """)
+    int markRetry(
+            @Param("id") String id,
+            @Param("nextAttemptAt") Instant nextAttemptAt,
+            @Param("errorCode") String errorCode,
+            @Param("updatedAt") Instant updatedAt);
+
+    /**
+     * 显式将任务置为 failed 并清空 lease_until。
+     */
+    @Update("""
+            UPDATE knowledge_jobs
+            SET state = 'failed',
+                lease_until = NULL,
+                error_code = #{errorCode},
+                updated_at = #{updatedAt}
+            WHERE id = #{id}
+            """)
+    int markFailed(
+            @Param("id") String id,
+            @Param("errorCode") String errorCode,
+            @Param("updatedAt") Instant updatedAt);
+
+    /**
+     * 显式重新入队任务（如标题变更触发重索引）并清空 lease_until。
+     */
+    @Update("""
+            UPDATE knowledge_jobs
+            SET state = 'queued',
+                attempt = #{attempt},
+                lease_until = NULL,
+                next_attempt_at = #{nextAttemptAt},
+                error_code = #{errorCode},
+                updated_at = #{updatedAt}
+            WHERE id = #{id}
+            """)
+    int requeueJob(
+            @Param("id") String id,
+            @Param("attempt") int attempt,
+            @Param("nextAttemptAt") Instant nextAttemptAt,
+            @Param("errorCode") String errorCode,
+            @Param("updatedAt") Instant updatedAt);
 }

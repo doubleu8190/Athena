@@ -1,10 +1,12 @@
 package com.athena.knowledge.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import java.time.Instant;
 import java.util.List;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
 import com.athena.knowledge.entity.KnowledgeDocumentEntity;
 
 /**
@@ -71,4 +73,36 @@ public interface KnowledgeDocumentMapper extends BaseMapper<KnowledgeDocumentEnt
             @Param("ownerId") String ownerId,
             @Param("baseId") String baseId,
             @Param("documentId") String documentId);
+
+    /**
+     * 显式发布版本并清空 pending_version_id（避免 MyBatis-Plus updateById 忽略 null 字段）。
+     */
+    @Update("""
+            UPDATE knowledge_documents
+            SET active_version_id = #{activeVersionId},
+                pending_version_id = NULL,
+                updated_at = #{updatedAt}
+            WHERE id = #{id}
+              AND pending_version_id = #{expectedPendingVersionId}
+            """)
+    int publishVersion(
+            @Param("id") String id,
+            @Param("activeVersionId") String activeVersionId,
+            @Param("expectedPendingVersionId") String expectedPendingVersionId,
+            @Param("updatedAt") Instant updatedAt);
+
+    /**
+     * 显式清空 pending_version_id。
+     */
+    @Update("""
+            UPDATE knowledge_documents
+            SET pending_version_id = NULL,
+                updated_at = #{updatedAt}
+            WHERE id = #{id}
+              AND pending_version_id = #{expectedPendingVersionId}
+            """)
+    int clearPendingVersion(
+            @Param("id") String id,
+            @Param("expectedPendingVersionId") String expectedPendingVersionId,
+            @Param("updatedAt") Instant updatedAt);
 }

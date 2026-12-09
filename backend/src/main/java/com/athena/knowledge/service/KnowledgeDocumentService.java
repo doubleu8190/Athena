@@ -402,13 +402,14 @@ public class KnowledgeDocumentService {
         }
 
         Instant now = clock.instant();
+        String profileId = embeddingClient.profileId();
         version.setState(DocumentState.QUEUED.value());
         version.setErrorCode(null);
         version.setWarnings(List.of());
         version.setChunkCount(0);
         version.setCompletedAt(null);
-        version.setProfileId(embeddingClient.profileId());
-        versionMapper.updateById(version);
+        version.setProfileId(profileId);
+        versionMapper.resetForRetry(version.getId(), documentId, profileId);
 
         doc.setPendingVersionId(version.getId());
         doc.setUpdatedAt(now);

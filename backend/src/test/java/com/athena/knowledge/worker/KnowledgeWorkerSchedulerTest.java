@@ -8,6 +8,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -199,12 +200,9 @@ class KnowledgeWorkerSchedulerTest {
 
         CountDownLatch done = new CountDownLatch(1);
         doAnswer(inv -> {
-            KnowledgeJobEntity updated = inv.getArgument(0);
-            if ("done".equals(updated.getState())) {
-                done.countDown();
-            }
+            done.countDown();
             return 1;
-        }).when(jobMapper).updateById(any(KnowledgeJobEntity.class));
+        }).when(jobMapper).markDone(eq("kjob_ingest"), any());
 
         scheduler.start();
         scheduler.pollAndDispatch();
@@ -235,12 +233,9 @@ class KnowledgeWorkerSchedulerTest {
 
         CountDownLatch done = new CountDownLatch(1);
         doAnswer(inv -> {
-            KnowledgeJobEntity updated = inv.getArgument(0);
-            if ("done".equals(updated.getState())) {
-                done.countDown();
-            }
+            done.countDown();
             return 1;
-        }).when(jobMapper).updateById(any(KnowledgeJobEntity.class));
+        }).when(jobMapper).markDone(eq("kjob_clean"), any());
 
         scheduler.start();
         scheduler.pollAndDispatch();
@@ -292,12 +287,9 @@ class KnowledgeWorkerSchedulerTest {
 
         CountDownLatch retried = new CountDownLatch(1);
         doAnswer(inv -> {
-            KnowledgeJobEntity updated = inv.getArgument(0);
-            if ("retry".equals(updated.getState())) {
-                retried.countDown();
-            }
+            retried.countDown();
             return 1;
-        }).when(jobMapper).updateById(any(KnowledgeJobEntity.class));
+        }).when(jobMapper).markRetry(eq("kjob_retry"), any(), anyString(), any());
 
         scheduler.start();
         scheduler.pollAndDispatch();
@@ -329,12 +321,9 @@ class KnowledgeWorkerSchedulerTest {
 
         CountDownLatch failed = new CountDownLatch(1);
         doAnswer(inv -> {
-            KnowledgeDocumentEntity updatedDoc = inv.getArgument(0);
-            if (updatedDoc.getPendingVersionId() == null) {
-                failed.countDown();
-            }
+            failed.countDown();
             return 1;
-        }).when(documentMapper).updateById(any(KnowledgeDocumentEntity.class));
+        }).when(documentMapper).clearPendingVersion(eq("kdoc_r"), eq("kver_f"), any());
 
         scheduler.pollAndDispatch();
         assertThat(failed.await(5, TimeUnit.SECONDS)).isTrue();
@@ -363,12 +352,9 @@ class KnowledgeWorkerSchedulerTest {
 
         CountDownLatch retried = new CountDownLatch(1);
         doAnswer(inv -> {
-            KnowledgeJobEntity updated = inv.getArgument(0);
-            if ("retry".equals(updated.getState())) {
-                retried.countDown();
-            }
+            retried.countDown();
             return 1;
-        }).when(jobMapper).updateById(any(KnowledgeJobEntity.class));
+        }).when(jobMapper).markRetry(eq("kjob_clean_err"), any(), anyString(), any());
 
         scheduler.start();
         scheduler.pollAndDispatch();
@@ -410,12 +396,9 @@ class KnowledgeWorkerSchedulerTest {
 
         CountDownLatch done = new CountDownLatch(1);
         doAnswer(inv -> {
-            KnowledgeJobEntity updated = inv.getArgument(0);
-            if ("done".equals(updated.getState())) {
-                done.countDown();
-            }
+            done.countDown();
             return 1;
-        }).when(jobMapper).updateById(any(KnowledgeJobEntity.class));
+        }).when(jobMapper).markDone(eq("kjob_del"), any());
 
         scheduler.start();
         scheduler.pollAndDispatch();
@@ -462,17 +445,76 @@ class KnowledgeWorkerSchedulerTest {
 
         CountDownLatch requeued = new CountDownLatch(1);
         doAnswer(inv -> {
-            KnowledgeJobEntity updated = inv.getArgument(0);
-            if ("queued".equals(updated.getState())) {
-                requeued.countDown();
-            }
+            requeued.countDown();
             return 1;
-        }).when(jobMapper).updateById(any(KnowledgeJobEntity.class));
+        }).when(jobMapper).requeueJob(eq("kjob_reidx"), eq(0), any(), eq("knowledge_index_title_changed"), any());
 
         scheduler.start();
         scheduler.pollAndDispatch();
         assertThat(requeued.await(5, TimeUnit.SECONDS)).isTrue();
         assertThat(job.getAttempt()).isZero();
         assertThat(job.getErrorCode()).isEqualTo("knowledge_index_title_changed");
+    }
+
+    @Test
+    void claimNextJob_finalizesExpiredIngestJobAtMaxAttemptsAndEnqueuesCleanup() {
+        KnowledgeJobEntity expiredJob = new KnowledgeJobEntity();
+        expiredJob.setId("kjob_oom");
+        expiredJob.setOwnerId("u1");
+        expiredJob.setKind("ingest");
+        expiredJob.setTargetId("kver_oom");
+        expiredJob.setState("processing");
+        expiredJob.setAttempt(3);
+        expiredJob.setFencingToken(3);
+        expiredJob.setLeaseUntil(java.time.Instant.now().minusSeconds(30));
+
+        KnowledgeDocumentVersionEntity ver = new KnowledgeDocumentVersionEntity();
+        ver.setId("kver_oom");
+        ver.setDocumentId("kdoc_oom");
+        ver.setState("processing");
+
+        KnowledgeDocumentEntity doc = new KnowledgeDocumentEntity();
+        doc.setId("kdoc_oom");
+        doc.setKnowledgeBaseId("kb_1");
+        doc.setPendingVersionId("kver_oom");
+
+        when(jobMapper.findClaimableOwnerIds()).thenReturn(List.of("u1"));
+        when(jobMapper.countActiveProcessingByOwner("u1")).thenReturn(0L);
+        when(jobMapper.claimNextJobForOwner("u1")).thenReturn(expiredJob);
+        when(versionMapper.selectById("kver_oom")).thenReturn(ver);
+        when(documentMapper.selectById("kdoc_oom")).thenReturn(doc);
+        when(baseMapper.lockActiveById("kb_1")).thenReturn(new KnowledgeBaseEntity());
+        when(documentMapper.lockById("kdoc_oom")).thenReturn(doc);
+        when(jobMapper.lockById("kjob_oom")).thenReturn(expiredJob);
+        when(versionMapper.lockByIdAndDocumentId("kver_oom", "kdoc_oom")).thenReturn(ver);
+
+        assertThat(scheduler.claimNextJob()).isNull();
+
+        verify(jobMapper).markFailed(eq("kjob_oom"), eq("knowledge_lease_exhausted"), any());
+        verify(versionMapper).markFailed(eq("kver_oom"), eq("kdoc_oom"), eq("knowledge_lease_exhausted"), any());
+        verify(documentMapper).clearPendingVersion(eq("kdoc_oom"), eq("kver_oom"), any());
+        verify(stageMapper).deleteVersion("kver_oom");
+        verify(knowledgeService).enqueueIndexJob(eq("u1"), eq("index_cleanup"), eq("ver:kver_oom"), any());
+    }
+
+    @Test
+    void claimNextJob_waitsWhenVersionIndexCleanupIsActive() {
+        KnowledgeJobEntity retryJob = new KnowledgeJobEntity();
+        retryJob.setId("kjob_retry_wait");
+        retryJob.setOwnerId("u1");
+        retryJob.setKind("ingest");
+        retryJob.setTargetId("kver_busy");
+        retryJob.setState("queued");
+        retryJob.setAttempt(0);
+        retryJob.setFencingToken(0);
+
+        when(jobMapper.findClaimableOwnerIds()).thenReturn(List.of("u1"));
+        when(jobMapper.countActiveProcessingByOwner("u1")).thenReturn(0L);
+        when(jobMapper.claimNextJobForOwner("u1")).thenReturn(retryJob);
+        when(jobMapper.hasActiveVersionCleanup("kver_busy")).thenReturn(true);
+
+        assertThat(scheduler.claimNextJob()).isNull();
+        verify(jobMapper, never()).updateById(any(KnowledgeJobEntity.class));
+        verify(versionMapper, never()).selectById(anyString());
     }
 }

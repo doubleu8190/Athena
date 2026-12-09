@@ -432,7 +432,7 @@ class RunStreamServiceTest {
                         (StringRedisTemplate) null,
                         (BlockingRedisConnectionProvider) null,
                         eventPublisher,
-                        new ObjectMapper(),
+                        JacksonConfig.sharedSnakeCaseMapper(),
                         Clock.fixed(now, ZoneOffset.UTC),
                         projectionService,
                         fastReconcileProps());

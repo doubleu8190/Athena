@@ -657,8 +657,10 @@ public class RunStreamService {
             sendSseFrame(
                     session,
                     "snapshot",
-                    buildReconcileSnapshotPayload(
+                    buildSnapshotPayload(
                             latest,
+                            session.sessionId,
+                            "reconcile",
                             cacheComplete,
                             meta != null ? meta.incompleteReason : null,
                             savedRounds != null ? savedRounds : List.of(),

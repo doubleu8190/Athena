@@ -86,6 +86,8 @@ public class RunEntity {
     private String subagentSystemPrompt;
     private Integer maxLlmRequests;
     private Integer timeoutSeconds;
+    private String origin;
+    private String evalTrialId;
 
     public String getId() {
         return id;
@@ -431,6 +433,22 @@ public class RunEntity {
         this.timeoutSeconds = timeoutSeconds;
     }
 
+    public String getOrigin() {
+        return origin;
+    }
+
+    public void setOrigin(String origin) {
+        this.origin = origin;
+    }
+
+    public String getEvalTrialId() {
+        return evalTrialId;
+    }
+
+    public void setEvalTrialId(String evalTrialId) {
+        this.evalTrialId = evalTrialId;
+    }
+
     /**
      * 构造处于 queued 初始状态的 Run 实体并填充公共初始字段。
      */
@@ -475,6 +493,7 @@ public class RunEntity {
         run.setUsage(Map.of());
         run.setRootRunId(rootRunId != null ? rootRunId : id);
         run.setDepth(depth);
+        run.setOrigin("user");
         return run;
     }
 }

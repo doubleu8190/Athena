@@ -43,6 +43,7 @@ public class RunToolCallEntity {
     private Map<String, Object> safeSkillProjection;
 
     private Long round;
+    private Boolean mocked;
 
     public String getId() {
         return id;
@@ -226,5 +227,13 @@ public class RunToolCallEntity {
 
     public void setRound(Long round) {
         this.round = round;
+    }
+
+    public Boolean getMocked() {
+        return mocked;
+    }
+
+    public void setMocked(Boolean mocked) {
+        this.mocked = mocked;
     }
 }

@@ -92,7 +92,7 @@ public interface RunMapper extends BaseMapper<RunEntity> {
                     + "updated_at = #{now} "
                     + "WHERE id = ("
                     + "    SELECT id FROM runs "
-                    + "    WHERE status = 'queued' "
+                    + "    WHERE status = 'queued' AND origin = 'user' "
                     + "    ORDER BY queued_at ASC, id ASC "
                     + "    FOR UPDATE SKIP LOCKED "
                     + "    LIMIT 1"
@@ -100,6 +100,29 @@ public interface RunMapper extends BaseMapper<RunEntity> {
                     + "RETURNING *")
     @ResultMap("mybatis-plus_RunEntity")
     RunEntity claimNextQueuedRun(
+            @Param("workerId") String workerId,
+            @Param("now") Instant now,
+            @Param("leaseExpiresAt") Instant leaseExpiresAt,
+            @Param("executionDeadlineAt") Instant executionDeadlineAt);
+
+    /**
+     * 抢占指定的评测 Run（origin = 'eval'），供 EvalTrialRunner 同步驱动执行。
+     */
+    @Select(
+            "UPDATE runs SET "
+                    + "status = 'running', "
+                    + "execution_epoch = execution_epoch + 1, "
+                    + "worker_id = #{workerId}, "
+                    + "lease_expires_at = #{leaseExpiresAt}, "
+                    + "execution_started_at = #{now}, "
+                    + "execution_deadline_at = #{executionDeadlineAt}, "
+                    + "first_started_at = COALESCE(first_started_at, #{now}), "
+                    + "updated_at = #{now} "
+                    + "WHERE id = #{runId} AND status = 'queued' AND origin = 'eval' "
+                    + "RETURNING *")
+    @ResultMap("mybatis-plus_RunEntity")
+    RunEntity claimEvalRunById(
+            @Param("runId") String runId,
             @Param("workerId") String workerId,
             @Param("now") Instant now,
             @Param("leaseExpiresAt") Instant leaseExpiresAt,

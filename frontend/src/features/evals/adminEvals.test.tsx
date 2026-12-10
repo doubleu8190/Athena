@@ -1,0 +1,168 @@
+import { screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
+
+import { TEST_ADMIN } from "../../test/adminFixtures";
+import { getRequestUrl } from "../../test/fixtures";
+import { jsonResponse, renderApp } from "../../test/testUtils";
+
+function requestUrl(input: RequestInfo | URL): URL {
+  return new URL(getRequestUrl(input), "http://localhost");
+}
+
+describe("AdminEvalsPage", () => {
+  it("renders datasets, cases, and runs report view", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = requestUrl(input);
+      const method = (init?.method ?? "GET").toUpperCase();
+
+      if (url.pathname === "/api/v1/auth/me") {
+        return jsonResponse(TEST_ADMIN);
+      }
+      if (url.pathname === "/api/v1/projects") {
+        return jsonResponse({ items: [], total: 0, page: 1, page_size: 20 });
+      }
+      if (url.pathname === "/api/v1/sessions") {
+        return jsonResponse({ items: [], total: 0, page: 1, page_size: 20 });
+      }
+      if (url.pathname === "/api/v1/admin/evals/datasets" && method === "GET") {
+        return jsonResponse({
+          items: [
+            {
+              id: "eds_1",
+              slug: "smoke-eval",
+              name: "核心冒烟集",
+              description: "端到端回归",
+              latest_version_no: 1,
+              draft_dirty: false,
+              tags: ["smoke"],
+              created_by: TEST_ADMIN.id,
+              created_at: "2026-12-10T00:00:00Z",
+              updated_at: "2026-12-10T00:00:00Z",
+            },
+          ],
+          total: 1,
+          page: 1,
+          page_size: 20,
+        });
+      }
+      if (url.pathname === "/api/v1/admin/evals/datasets/eds_1/cases" && method === "GET") {
+        return jsonResponse({
+          items: [
+            {
+              id: "ecase_1",
+              dataset_id: "eds_1",
+              case_key: "kb_refund_01",
+              title: "退货政策查询",
+              category: "rag",
+              severity: "critical",
+              enabled: true,
+              context_setup: {},
+              turns: [{ role: "user", content: "超过15天还能退货吗？" }],
+              tool_mocks: [],
+              approval_policy: {},
+              graders: [{ type: "rule", name: "kw", rule: "contains_keywords" }],
+              source_session_id: null,
+              sort_order: 0,
+              created_at: "2026-12-10T00:00:00Z",
+              updated_at: "2026-12-10T00:00:00Z",
+            },
+          ],
+          total: 1,
+        });
+      }
+      if (url.pathname === "/api/v1/admin/evals/runs" && method === "GET") {
+        return jsonResponse({
+          items: [
+            {
+              id: "erun_1",
+              name: "Nightly Smoke",
+              dataset_id: "eds_1",
+              dataset_version_id: "edv_1",
+              baseline_run_id: null,
+              is_baseline: false,
+              target_config: {},
+              judge_config: {},
+              trials_per_case: 1,
+              concurrency_limit: 2,
+              budget_config: {},
+              status: "COMPLETED",
+              summary_metrics: {
+                total_trials: 1,
+                completed_trials: 1,
+                passed_trials: 1,
+                failed_trials: 0,
+                pass_rate: 1.0,
+                case_pass_at_k: 1.0,
+                case_pass_pow_k: 1.0,
+                p95_latency_ms: 1200,
+              },
+              trigger_source: "web",
+              git_commit: null,
+              triggered_by: TEST_ADMIN.id,
+              started_at: "2026-12-10T00:00:00Z",
+              finished_at: "2026-12-10T00:00:05Z",
+              created_at: "2026-12-10T00:00:00Z",
+              updated_at: "2026-12-10T00:00:05Z",
+            },
+          ],
+          total: 1,
+          page: 1,
+          page_size: 20,
+        });
+      }
+      if (url.pathname === "/api/v1/admin/evals/runs/erun_1/trials" && method === "GET") {
+        return jsonResponse({
+          items: [
+            {
+              id: "etrial_1",
+              eval_run_id: "erun_1",
+              case_id: "ecase_1",
+              case_key: "kb_refund_01",
+              case_title: "退货政策查询",
+              version_case_id: "evc_1",
+              trial_index: 1,
+              session_id: "sess_eval_1",
+              run_ids: ["run_1"],
+              status: "COMPLETED",
+              latency_ms: 1200,
+              input_tokens: 100,
+              output_tokens: 50,
+              total_cost_usd: 0,
+              trajectory_summary: {},
+              auto_score: 1.0,
+              auto_passed: true,
+              human_override_score: null,
+              human_override_passed: null,
+              final_passed: true,
+              error_message: null,
+              created_at: "2026-12-10T00:00:00Z",
+              finished_at: "2026-12-10T00:00:05Z",
+            },
+          ],
+          total: 1,
+          page: 1,
+          page_size: 50,
+        });
+      }
+      return jsonResponse({}, 404);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderApp(["/admin/evals"]);
+
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "评测系统" }),
+    ).toBeInTheDocument();
+    expect(await screen.findByText("核心冒烟集")).toBeInTheDocument();
+    expect(await screen.findByText("退货政策查询")).toBeInTheDocument();
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "实验运行与报告" }));
+
+    expect(await screen.findByText("Nightly Smoke")).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByText("100.0%")).toBeInTheDocument();
+    });
+  });
+});

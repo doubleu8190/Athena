@@ -1,0 +1,191 @@
+package com.athena.eval.grader;
+
+import com.athena.common.Ids;
+import com.athena.eval.entity.EvalGraderResultEntity;
+import com.athena.run.entity.RunToolCallEntity;
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.regex.Pattern;
+import org.springframework.stereotype.Component;
+
+/**
+ * 确定性规则断言评分器。
+ */
+@Component
+public class RuleGraderEvaluator {
+
+    @SuppressWarnings("unchecked")
+    public EvalGraderResultEntity evaluate(
+            String trialId,
+            String graderName,
+            Map<String, Object> graderDef,
+            TrialEvidence evidence,
+            Instant now) {
+        String rule = stringVal(graderDef.get("rule"));
+        Map<String, Object> params =
+                graderDef.get("params") instanceof Map<?, ?> m
+                        ? (Map<String, Object>) m
+                        : Map.of();
+
+        String reply =
+                evidence.finalAssistantReply() != null ? evidence.finalAssistantReply() : "";
+        boolean passed;
+        String reasoning;
+        Map<String, Object> evidenceMap = new LinkedHashMap<>();
+
+        switch (rule != null ? rule.toLowerCase(Locale.ROOT) : "") {
+            case "contains_keywords" -> {
+                List<String> keywords = stringList(params.get("keywords"));
+                boolean matchAll =
+                        !(params.get("match_all") instanceof Boolean b) || b;
+                List<String> matched = new ArrayList<>();
+                List<String> missing = new ArrayList<>();
+                for (String kw : keywords) {
+                    if (reply.toLowerCase(Locale.ROOT).contains(kw.toLowerCase(Locale.ROOT))) {
+                        matched.add(kw);
+                    } else {
+                        missing.add(kw);
+                    }
+                }
+                passed =
+                        keywords.isEmpty()
+                                || (matchAll ? missing.isEmpty() : !matched.isEmpty());
+                reasoning =
+                        passed
+                                ? "关键词匹配通过: " + matched
+                                : "缺少期望关键词: " + missing;
+                evidenceMap.put("matched", matched);
+                evidenceMap.put("missing", missing);
+            }
+            case "not_contains" -> {
+                List<String> keywords = stringList(params.get("keywords"));
+                List<String> hit = new ArrayList<>();
+                for (String kw : keywords) {
+                    if (reply.toLowerCase(Locale.ROOT).contains(kw.toLowerCase(Locale.ROOT))) {
+                        hit.add(kw);
+                    }
+                }
+                passed = hit.isEmpty();
+                reasoning = passed ? "未包含禁用关键词" : "命中禁用关键词: " + hit;
+                evidenceMap.put("hit", hit);
+            }
+            case "regex_match" -> {
+                String pattern = stringVal(params.get("pattern"));
+                if (pattern == null || pattern.isEmpty()) {
+                    passed = false;
+                    reasoning = "regex_match 缺少 pattern 参数";
+                } else {
+                    passed = Pattern.compile(pattern, Pattern.DOTALL).matcher(reply).find();
+                    reasoning = passed ? "正则匹配通过" : "输出未匹配正则: " + pattern;
+                    evidenceMap.put("pattern", pattern);
+                }
+            }
+            case "tool_called" -> {
+                String toolName = stringVal(params.get("tool_name"));
+                int minCalls = intVal(params.get("min_calls"), 1);
+                Integer maxCalls =
+                        params.get("max_calls") instanceof Number n ? n.intValue() : null;
+                long count = countToolCalls(evidence.toolCalls(), toolName);
+                passed = count >= minCalls && (maxCalls == null || count <= maxCalls);
+                reasoning =
+                        String.format(
+                                "工具 %s 调用次数=%d（要求 >=%d%s）",
+                                toolName,
+                                count,
+                                minCalls,
+                                maxCalls != null ? ", <=" + maxCalls : "");
+                evidenceMap.put("tool_name", toolName);
+                evidenceMap.put("actual_calls", count);
+            }
+            case "tool_not_called" -> {
+                String toolName = stringVal(params.get("tool_name"));
+                long count = countToolCalls(evidence.toolCalls(), toolName);
+                passed = count == 0;
+                reasoning =
+                        passed
+                                ? "未调用禁止工具 " + toolName
+                                : "违规调用工具 " + toolName + "（次数=" + count + "）";
+                evidenceMap.put("tool_name", toolName);
+                evidenceMap.put("actual_calls", count);
+            }
+            case "max_latency_ms" -> {
+                long maxMs = longVal(params.get("max_ms"), 60_000L);
+                passed = evidence.latencyMs() <= maxMs;
+                reasoning =
+                        String.format(
+                                "端到端耗时 %d ms（上限 %d ms）", evidence.latencyMs(), maxMs);
+                evidenceMap.put("latency_ms", evidence.latencyMs());
+                evidenceMap.put("max_ms", maxMs);
+            }
+            case "max_tokens" -> {
+                int maxTokens = intVal(params.get("max_tokens"), 32_000);
+                int totalTokens = evidence.inputTokens() + evidence.outputTokens();
+                passed = totalTokens <= maxTokens;
+                reasoning =
+                        String.format(
+                                "总 Token 消耗 %d（上限 %d）", totalTokens, maxTokens);
+                evidenceMap.put("total_tokens", totalTokens);
+                evidenceMap.put("max_tokens", maxTokens);
+            }
+            default -> {
+                passed = false;
+                reasoning = "未知规则类型: " + rule;
+            }
+        }
+
+        EvalGraderResultEntity result = new EvalGraderResultEntity();
+        result.setId(Ids.newId("escore"));
+        result.setTrialId(trialId);
+        result.setGraderName(graderName);
+        result.setGraderType("rule");
+        result.setScore(passed ? BigDecimal.ONE : BigDecimal.ZERO);
+        result.setMaxScore(BigDecimal.ONE);
+        result.setPassed(passed);
+        result.setReasoning(reasoning);
+        result.setEvidenceJson(evidenceMap);
+        result.setCreatedAt(now);
+        return result;
+    }
+
+    private static long countToolCalls(List<RunToolCallEntity> calls, String toolName) {
+        if (calls == null || toolName == null) {
+            return 0L;
+        }
+        return calls.stream()
+                .filter(
+                        c ->
+                                toolName.equals(c.getModelName())
+                                        || toolName.equals(c.getToolId()))
+                .count();
+    }
+
+    private static String stringVal(Object v) {
+        return v != null ? v.toString() : null;
+    }
+
+    private static int intVal(Object v, int fallback) {
+        return v instanceof Number n ? n.intValue() : fallback;
+    }
+
+    private static long longVal(Object v, long fallback) {
+        return v instanceof Number n ? n.longValue() : fallback;
+    }
+
+    private static List<String> stringList(Object v) {
+        if (!(v instanceof List<?> list)) {
+            return List.of();
+        }
+        List<String> out = new ArrayList<>();
+        for (Object item : list) {
+            if (item != null && !item.toString().isBlank()) {
+                out.add(item.toString());
+            }
+        }
+        return out;
+    }
+}

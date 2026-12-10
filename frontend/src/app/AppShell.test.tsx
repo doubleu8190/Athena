@@ -645,7 +645,7 @@ describe("单层可折叠主应用壳层（AppShell）", () => {
     window.localStorage.removeItem(SIDEBAR_COLLAPSED_STORAGE_KEY);
     deptView.unmount();
 
-    // 3. 超级管理员：非 /admin 路径默认折叠「管理后台」，进入 /admin/* 自动展开全部 6 项，绝无 AdminSubnav。
+    // 3. 超级管理员：非 /admin 路径默认折叠「管理后台」，进入 /admin/* 自动展开全部 7 项，绝无 AdminSubnav。
     installShellFetch({ user: makeSuperAdmin() });
     const user = userEvent.setup();
     const adminView = renderApp("/chat");
@@ -659,7 +659,7 @@ describe("单层可折叠主应用壳层（AppShell）", () => {
 
     await user.click(adminTrigger);
     const adminGroup = screen.getByRole("group", { name: "管理后台" });
-    expect(within(adminGroup).getAllByRole("link")).toHaveLength(6);
+    expect(within(adminGroup).getAllByRole("link")).toHaveLength(7);
     expect(
       within(adminGroup).getByRole("link", { name: "模型与压缩策略" }),
     ).toHaveAttribute("href", "/admin/models");
@@ -678,6 +678,9 @@ describe("单层可折叠主应用壳层（AppShell）", () => {
     expect(
       within(adminGroup).getByRole("link", { name: "子智能体" }),
     ).toHaveAttribute("href", "/admin/subagents");
+    expect(
+      within(adminGroup).getByRole("link", { name: "评测系统" }),
+    ).toHaveAttribute("href", "/admin/evals");
 
     // 点击进入 /admin/models 后仍无 AdminSubnav 且仅 1 个 Brand。
     await user.click(

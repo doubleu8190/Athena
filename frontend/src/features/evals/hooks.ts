@@ -1,0 +1,149 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+
+import {
+  cancelEvalRun,
+  createEvalCase,
+  createEvalDataset,
+  createEvalRun,
+  deleteEvalCase,
+  deleteEvalDataset,
+  getEvalTrialDetail,
+  listEvalCases,
+  listEvalDatasets,
+  listEvalRuns,
+  listEvalTrials,
+  publishEvalDatasetVersion,
+} from "./api";
+import type { EvalCaseCreateInput, EvalDatasetCreateInput, EvalRunCreateInput } from "./model";
+
+export const evalQueryKeys = {
+  datasets: (page: number) => ["admin", "evals", "datasets", page] as const,
+  cases: (datasetId: string | null) =>
+    ["admin", "evals", "cases", datasetId] as const,
+  runs: (datasetId?: string) =>
+    ["admin", "evals", "runs", datasetId ?? "all"] as const,
+  trials: (runId: string | null) =>
+    ["admin", "evals", "trials", runId] as const,
+  trialDetail: (trialId: string | null) =>
+    ["admin", "evals", "trial-detail", trialId] as const,
+};
+
+export function useEvalDatasets(page = 1) {
+  return useQuery({
+    queryKey: evalQueryKeys.datasets(page),
+    queryFn: () => listEvalDatasets(page),
+  });
+}
+
+export function useEvalCases(datasetId: string | null) {
+  return useQuery({
+    queryKey: evalQueryKeys.cases(datasetId),
+    queryFn: () => listEvalCases(datasetId!),
+    enabled: Boolean(datasetId),
+  });
+}
+
+export function useEvalRuns(datasetId?: string) {
+  return useQuery({
+    queryKey: evalQueryKeys.runs(datasetId),
+    queryFn: () => listEvalRuns(datasetId),
+    refetchInterval: (query) => {
+      const items = query.state.data?.items ?? [];
+      const hasActive = items.some(
+        (r) => r.status === "QUEUED" || r.status === "RUNNING",
+      );
+      return hasActive ? 3000 : false;
+    },
+  });
+}
+
+export function useEvalTrials(runId: string | null) {
+  return useQuery({
+    queryKey: evalQueryKeys.trials(runId),
+    queryFn: () => listEvalTrials(runId!),
+    enabled: Boolean(runId),
+  });
+}
+
+export function useEvalTrialDetail(trialId: string | null) {
+  return useQuery({
+    queryKey: evalQueryKeys.trialDetail(trialId),
+    queryFn: () => getEvalTrialDetail(trialId!),
+    enabled: Boolean(trialId),
+  });
+}
+
+export function useCreateEvalDatasetMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: EvalDatasetCreateInput) => createEvalDataset(input),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["admin", "evals", "datasets"] });
+    },
+  });
+}
+
+export function useDeleteEvalDatasetMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (datasetId: string) => deleteEvalDataset(datasetId),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["admin", "evals", "datasets"] });
+    },
+  });
+}
+
+export function usePublishEvalDatasetMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ datasetId, changelog }: { datasetId: string; changelog?: string }) =>
+      publishEvalDatasetVersion(datasetId, changelog),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["admin", "evals", "datasets"] });
+    },
+  });
+}
+
+export function useCreateEvalCaseMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ datasetId, input }: { datasetId: string; input: EvalCaseCreateInput }) =>
+      createEvalCase(datasetId, input),
+    onSuccess: (_data, vars) => {
+      void qc.invalidateQueries({ queryKey: evalQueryKeys.cases(vars.datasetId) });
+      void qc.invalidateQueries({ queryKey: ["admin", "evals", "datasets"] });
+    },
+  });
+}
+
+export function useDeleteEvalCaseMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (caseId: string) => deleteEvalCase(caseId),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["admin", "evals", "cases"] });
+      void qc.invalidateQueries({ queryKey: ["admin", "evals", "datasets"] });
+    },
+  });
+}
+
+export function useCreateEvalRunMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: EvalRunCreateInput) => createEvalRun(input),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["admin", "evals", "runs"] });
+      void qc.invalidateQueries({ queryKey: ["admin", "evals", "datasets"] });
+    },
+  });
+}
+
+export function useCancelEvalRunMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (runId: string) => cancelEvalRun(runId),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["admin", "evals", "runs"] });
+    },
+  });
+}

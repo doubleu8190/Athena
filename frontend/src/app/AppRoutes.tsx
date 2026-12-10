@@ -82,6 +82,11 @@ const AdminSubagentsPage = lazy(() =>
     default: m.AdminSubagentsPage,
   })),
 );
+const AdminEvalsPage = lazy(() =>
+  import("../features/evals/AdminEvalsPage").then((m) => ({
+    default: m.AdminEvalsPage,
+  })),
+);
 
 function RouteLoadingFallback() {
   return (
@@ -166,6 +171,7 @@ export function AppRoutes() {
                   />
                   <Route element={<AdminToolsPage />} path="tools" />
                   <Route element={<AdminSubagentsPage />} path="subagents" />
+                  <Route element={<AdminEvalsPage />} path="evals" />
                 </Route>
               </Route>
             </Route>

@@ -17,6 +17,7 @@ export type ShellAdminIconKey =
   | "tools"
   | "skills"
   | "subagents"
+  | "evals"
   | "dept-knowledge";
 
 export interface ShellAdminNavItem {
@@ -42,6 +43,7 @@ export const SUPER_ADMIN_NAVIGATION: ShellAdminNavItem[] = [
   { icon: "tools", label: "工具审批策略", to: "/admin/tools" },
   { icon: "skills", label: "企业与部门技能", to: "/admin/skills" },
   { icon: "subagents", label: "子智能体", to: "/admin/subagents" },
+  { icon: "evals", label: "评测系统", to: "/admin/evals" },
 ];
 
 /** 部门管理员仅展示其管辖范围内的技能与部门知识库入口。 */

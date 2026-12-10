@@ -1,0 +1,24 @@
+package com.athena.eval.service;
+
+import com.athena.security.model.AuthContext;
+import com.athena.security.model.UserRole;
+import com.athena.web.DomainException;
+import org.springframework.http.HttpStatus;
+
+/**
+ * 评测模块统一权限校验：仅允许超级管理员访问与操作。
+ */
+public final class EvalAuthHelper {
+
+    private EvalAuthHelper() {}
+
+    public static String requireSuperAdmin(AuthContext actor) {
+        if (actor == null || actor.user() == null) {
+            throw new DomainException(HttpStatus.UNAUTHORIZED, "not_authenticated");
+        }
+        if (actor.user().role() != UserRole.SUPER_ADMIN) {
+            throw new DomainException(HttpStatus.FORBIDDEN, "super_admin_required");
+        }
+        return actor.user().id();
+    }
+}

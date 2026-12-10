@@ -174,6 +174,28 @@ public class RunService {
             String ownerId,
             String authSessionId,
             RunSubmitRequest req) {
+        return createRunInternal(sessionId, ownerId, authSessionId, req, "user", null);
+    }
+
+    /**
+     * 为评测 Trial 创建逻辑隔离的 Run（origin = 'eval'，不会被线上 RunWorkerScheduler 抢占）。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public RunResponse createEvalRun(
+            String sessionId,
+            String ownerId,
+            String evalTrialId,
+            RunSubmitRequest req) {
+        return createRunInternal(sessionId, ownerId, null, req, "eval", evalTrialId);
+    }
+
+    private RunResponse createRunInternal(
+            String sessionId,
+            String ownerId,
+            String authSessionId,
+            RunSubmitRequest req,
+            String origin,
+            String evalTrialId) {
         if (req == null
                 || req.requestId() == null
                 || req.requestId().isBlank()
@@ -251,6 +273,8 @@ public class RunService {
                         0,
                         now);
         run.setSkillSnapshot(skillSnapshot);
+        run.setOrigin(origin);
+        run.setEvalTrialId(evalTrialId);
         runMapper.insert(run);
 
         recordRunRequest(

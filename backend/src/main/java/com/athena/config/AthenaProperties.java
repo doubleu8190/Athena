@@ -30,6 +30,7 @@ public class AthenaProperties {
     private HttpClientProperties httpClient = new HttpClientProperties();
     private SecurityProperties security = new SecurityProperties();
     private RunStreamProperties runStream = new RunStreamProperties();
+    private EvalProperties eval = new EvalProperties();
 
     public boolean isProduction() {
         return "production".equalsIgnoreCase(env != null ? env.trim() : "");
@@ -1040,6 +1041,62 @@ public class AthenaProperties {
 
         public void setEpochRetentionDays(int epochRetentionDays) {
             this.epochRetentionDays = epochRetentionDays;
+        }
+    }
+
+    public EvalProperties getEval() {
+        return eval;
+    }
+
+    public void setEval(EvalProperties eval) {
+        this.eval = eval;
+    }
+
+    public static class EvalProperties {
+        private boolean enabled = true;
+        private int maxConcurrency = 4;
+        private long pollIntervalMs = 1500;
+        private int defaultTrialTimeoutSeconds = 120;
+        private int defaultConcurrencyLimit = 2;
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public int getMaxConcurrency() {
+            return maxConcurrency;
+        }
+
+        public void setMaxConcurrency(int maxConcurrency) {
+            this.maxConcurrency = maxConcurrency;
+        }
+
+        public long getPollIntervalMs() {
+            return pollIntervalMs;
+        }
+
+        public void setPollIntervalMs(long pollIntervalMs) {
+            this.pollIntervalMs = pollIntervalMs;
+        }
+
+        public int getDefaultTrialTimeoutSeconds() {
+            return defaultTrialTimeoutSeconds;
+        }
+
+        public void setDefaultTrialTimeoutSeconds(int defaultTrialTimeoutSeconds) {
+            this.defaultTrialTimeoutSeconds = defaultTrialTimeoutSeconds;
+        }
+
+        public int getDefaultConcurrencyLimit() {
+            return defaultConcurrencyLimit;
+        }
+
+        public void setDefaultConcurrencyLimit(int defaultConcurrencyLimit) {
+            this.defaultConcurrencyLimit = defaultConcurrencyLimit;
         }
     }
 }

@@ -1,0 +1,950 @@
+import {
+  CheckCircle2,
+  FlaskConical,
+  Play,
+  Plus,
+  Trash2,
+  UploadCloud,
+  XCircle,
+} from "lucide-react";
+import { useState } from "react";
+
+import { formatDateTime } from "../../shared/lib/format";
+import {
+  ADMIN_CARD_ACTIONS_CLASS,
+  ADMIN_CARD_CLASS,
+  ADMIN_CARD_HEADING_CLASS,
+  ADMIN_CARD_LIST_CLASS,
+  ADMIN_DATA_COUNT_CLASS,
+  ADMIN_DETAIL_GRID_CLASS,
+  ADMIN_MUTED_CLASS,
+  ADMIN_SECTION_CLASS,
+  ADMIN_SECTION_HEADING_CLASS,
+  ADMIN_TITLE_LINE_CLASS,
+  Badge,
+  Button,
+  Dialog,
+  DialogBody,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  EmptyState,
+  InlineAlert,
+  Input,
+  PAGE_DESC_CLASS,
+  PAGE_HEADING_CLASS,
+  PAGE_HEADING_COPY_CLASS,
+  PAGE_LOADING_CLASS,
+  PAGE_SHELL_CLASS,
+  PAGE_TITLE_CLASS,
+  Textarea,
+  cn,
+} from "../../shared/ui";
+import { adminErrorMessage } from "../admin/errorMessages";
+import {
+  useCancelEvalRunMutation,
+  useCreateEvalCaseMutation,
+  useCreateEvalDatasetMutation,
+  useCreateEvalRunMutation,
+  useDeleteEvalCaseMutation,
+  useDeleteEvalDatasetMutation,
+  useEvalCases,
+  useEvalDatasets,
+  useEvalRuns,
+  useEvalTrialDetail,
+  useEvalTrials,
+  usePublishEvalDatasetMutation,
+} from "./hooks";
+import {
+  evalRunStatusBadge,
+  formatPercent,
+  type EvalCaseGraderDef,
+  type EvalCaseSeverity,
+  type EvalDataset,
+  type EvalRun,
+} from "./model";
+
+type EvalsTab = "datasets" | "runs";
+
+export function AdminEvalsPage() {
+  const [activeTab, setActiveTab] = useState<EvalsTab>("datasets");
+  const [selectedDatasetId, setSelectedDatasetId] = useState<string | null>(null);
+  const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
+  const [selectedTrialId, setSelectedTrialId] = useState<string | null>(null);
+
+  const [createDatasetOpen, setCreateDatasetOpen] = useState(false);
+  const [createCaseOpen, setCreateCaseOpen] = useState(false);
+  const [createRunOpen, setCreateRunOpen] = useState(false);
+
+  const datasetsQuery = useEvalDatasets(1);
+  const datasets = datasetsQuery.data?.items ?? [];
+  const activeDataset: EvalDataset | null =
+    datasets.find((d) => d.id === selectedDatasetId) ?? datasets[0] ?? null;
+
+  const casesQuery = useEvalCases(activeDataset?.id ?? null);
+  const runsQuery = useEvalRuns();
+  const runs = runsQuery.data?.items ?? [];
+  const activeRun: EvalRun | null =
+    runs.find((r) => r.id === selectedRunId) ?? runs[0] ?? null;
+  const trialsQuery = useEvalTrials(activeRun?.id ?? null);
+  const trialDetailQuery = useEvalTrialDetail(selectedTrialId);
+
+  const deleteDatasetMutation = useDeleteEvalDatasetMutation();
+  const publishDatasetMutation = usePublishEvalDatasetMutation();
+  const deleteCaseMutation = useDeleteEvalCaseMutation();
+  const cancelRunMutation = useCancelEvalRunMutation();
+
+  return (
+    <div className={PAGE_SHELL_CLASS}>
+      <header className={PAGE_HEADING_CLASS}>
+        <div className={PAGE_HEADING_COPY_CLASS}>
+          <h1 className={PAGE_TITLE_CLASS}>评测系统</h1>
+          <p className={PAGE_DESC_CLASS}>
+            管理端到端 Agent 评测集版本快照，发起多轮回归实验并查看规则与 LLM Judge 评分报告。
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            variant={activeTab === "datasets" ? "primary" : "secondary"}
+            onClick={() => setActiveTab("datasets")}
+          >
+            评测集与用例
+          </Button>
+          <Button
+            type="button"
+            variant={activeTab === "runs" ? "primary" : "secondary"}
+            onClick={() => setActiveTab("runs")}
+          >
+            实验运行与报告
+          </Button>
+          <Button
+            type="button"
+            variant="primary"
+            onClick={() => setCreateRunOpen(true)}
+            disabled={datasets.length === 0}
+          >
+            <Play className="h-4 w-4" aria-hidden="true" />
+            发起评测
+          </Button>
+        </div>
+      </header>
+
+      {activeTab === "datasets" ? (
+        <div className="grid gap-6 lg:grid-cols-[320px_1fr]">
+          {/* 左侧评测集列表 */}
+          <section className={ADMIN_SECTION_CLASS}>
+            <div className={ADMIN_SECTION_HEADING_CLASS}>
+              <div>
+                <h2 className="text-sm font-semibold text-text-primary">评测集</h2>
+                <span className={ADMIN_DATA_COUNT_CLASS}>共 {datasets.length} 个</span>
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => setCreateDatasetOpen(true)}
+              >
+                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                新建
+              </Button>
+            </div>
+
+            {datasetsQuery.isLoading ? (
+              <p className={PAGE_LOADING_CLASS}>加载评测集中…</p>
+            ) : datasets.length === 0 ? (
+              <EmptyState
+                icon="book"
+                title="暂无评测集"
+                description="创建一个评测集并添加端到端对话用例。"
+              />
+            ) : (
+              <ul className={ADMIN_CARD_LIST_CLASS}>
+                {datasets.map((ds) => {
+                  const isSelected = activeDataset?.id === ds.id;
+                  return (
+                    <li key={ds.id}>
+                      <div
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => setSelectedDatasetId(ds.id)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            setSelectedDatasetId(ds.id);
+                          }
+                        }}
+                        className={cn(
+                          ADMIN_CARD_CLASS,
+                          "cursor-pointer transition-colors",
+                          isSelected && "border-brand bg-brand/5",
+                        )}
+                      >
+                        <div className={ADMIN_CARD_HEADING_CLASS}>
+                          <div className={ADMIN_TITLE_LINE_CLASS}>
+                            <span className="font-medium text-text-primary">
+                              {ds.name}
+                            </span>
+                            <Badge variant="neutral">v{ds.latest_version_no}</Badge>
+                            {ds.draft_dirty ? (
+                              <Badge variant="warning">未发布</Badge>
+                            ) : null}
+                          </div>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            aria-label={`删除评测集 ${ds.name}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              deleteDatasetMutation.mutate(ds.id);
+                            }}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                          </Button>
+                        </div>
+                        <p className="mt-1 font-mono text-xs text-text-muted">
+                          {ds.slug}
+                        </p>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </section>
+
+          {/* 右侧用例列表 */}
+          <section className={ADMIN_SECTION_CLASS}>
+            {activeDataset ? (
+              <>
+                <div className={ADMIN_SECTION_HEADING_CLASS}>
+                  <div>
+                    <h2 className="text-sm font-semibold text-text-primary">
+                      {activeDataset.name} — 用例草稿
+                    </h2>
+                    <p className={ADMIN_MUTED_CLASS}>
+                      {activeDataset.description || "无描述"} · 当前发布版本 v
+                      {activeDataset.latest_version_no}
+                    </p>
+                  </div>
+                  <div className={ADMIN_CARD_ACTIONS_CLASS}>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      onClick={() =>
+                        publishDatasetMutation.mutate({
+                          datasetId: activeDataset.id,
+                          changelog: "手动发布快照",
+                        })
+                      }
+                      disabled={publishDatasetMutation.isPending}
+                    >
+                      <UploadCloud className="h-3.5 w-3.5" aria-hidden="true" />
+                      发布版本
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={() => setCreateCaseOpen(true)}
+                    >
+                      <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                      添加用例
+                    </Button>
+                  </div>
+                </div>
+
+                {publishDatasetMutation.isError ? (
+                  <InlineAlert variant="danger">
+                    {adminErrorMessage(publishDatasetMutation.error)}
+                  </InlineAlert>
+                ) : null}
+
+                {casesQuery.isLoading ? (
+                  <p className={PAGE_LOADING_CLASS}>加载用例中…</p>
+                ) : (casesQuery.data?.items ?? []).length === 0 ? (
+                  <EmptyState
+                    icon="book"
+                    title="暂无测试用例"
+                    description="点击右上角「添加用例」录入单轮或多轮对话及评分标准。"
+                  />
+                ) : (
+                  <ul className={ADMIN_CARD_LIST_CLASS}>
+                    {(casesQuery.data?.items ?? []).map((item) => (
+                      <li key={item.id} className={ADMIN_CARD_CLASS}>
+                        <div className={ADMIN_CARD_HEADING_CLASS}>
+                          <div className={ADMIN_TITLE_LINE_CLASS}>
+                            <span className="font-medium text-text-primary">
+                              {item.title}
+                            </span>
+                            <Badge variant="neutral">{item.severity}</Badge>
+                            {item.category ? (
+                              <Badge variant="info">{item.category}</Badge>
+                            ) : null}
+                          </div>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            aria-label={`删除用例 ${item.title}`}
+                            onClick={() => deleteCaseMutation.mutate(item.id)}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                          </Button>
+                        </div>
+                        <div className={ADMIN_DETAIL_GRID_CLASS}>
+                          <div>
+                            <span className={ADMIN_MUTED_CLASS}>Key: </span>
+                            <span className="font-mono text-xs">{item.case_key}</span>
+                          </div>
+                          <div>
+                            <span className={ADMIN_MUTED_CLASS}>轮次: </span>
+                            <span>{item.turns.length} 轮</span>
+                          </div>
+                          <div>
+                            <span className={ADMIN_MUTED_CLASS}>评分器: </span>
+                            <span>{item.graders.length} 项</span>
+                          </div>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </>
+            ) : (
+              <EmptyState
+                icon="book"
+                title="请选择或创建一个评测集"
+                description="左侧选择评测集后即可管理其测试用例与版本快照。"
+              />
+            )}
+          </section>
+        </div>
+      ) : (
+        <div className="space-y-6">
+          {/* 实验 Run 列表 */}
+          <section className={ADMIN_SECTION_CLASS}>
+            <div className={ADMIN_SECTION_HEADING_CLASS}>
+              <h2 className="text-sm font-semibold text-text-primary">实验运行记录</h2>
+              <span className={ADMIN_DATA_COUNT_CLASS}>共 {runs.length} 次</span>
+            </div>
+
+            {runsQuery.isLoading ? (
+              <p className={PAGE_LOADING_CLASS}>加载实验记录中…</p>
+            ) : runs.length === 0 ? (
+              <EmptyState
+                icon="spark"
+                title="暂无评测运行记录"
+                description="点击右上角「发起评测」启动第一次端到端回归。"
+              />
+            ) : (
+              <ul className={ADMIN_CARD_LIST_CLASS}>
+                {runs.map((run) => {
+                  const badge = evalRunStatusBadge(run.status);
+                  const isSelected = activeRun?.id === run.id;
+                  const m = run.summary_metrics ?? {};
+                  return (
+                    <li
+                      key={run.id}
+                      onClick={() => {
+                        setSelectedRunId(run.id);
+                        setSelectedTrialId(null);
+                      }}
+                      className={cn(
+                        ADMIN_CARD_CLASS,
+                        "cursor-pointer transition-colors",
+                        isSelected && "border-brand bg-brand/5",
+                      )}
+                    >
+                      <div className={ADMIN_CARD_HEADING_CLASS}>
+                        <div className={ADMIN_TITLE_LINE_CLASS}>
+                          <FlaskConical className="h-4 w-4 text-brand" aria-hidden="true" />
+                          <span className="font-medium text-text-primary">{run.name}</span>
+                          <Badge variant={badge.variant}>{badge.label}</Badge>
+                          <Badge variant="neutral">x{run.trials_per_case}</Badge>
+                        </div>
+                        <div className={ADMIN_CARD_ACTIONS_CLASS}>
+                          {run.status === "QUEUED" || run.status === "RUNNING" ? (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="secondary"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                cancelRunMutation.mutate(run.id);
+                              }}
+                            >
+                              取消
+                            </Button>
+                          ) : null}
+                        </div>
+                      </div>
+                      <div className={ADMIN_DETAIL_GRID_CLASS}>
+                        <div>
+                          <span className={ADMIN_MUTED_CLASS}>通过率: </span>
+                          <strong>{formatPercent(m.pass_rate)}</strong>
+                          <span className={ADMIN_MUTED_CLASS}>
+                            {" "}
+                            ({m.passed_trials ?? 0}/{m.total_trials ?? 0})
+                          </span>
+                        </div>
+                        <div>
+                          <span className={ADMIN_MUTED_CLASS}>pass@k / pass^k: </span>
+                          <span>
+                            {formatPercent(m.case_pass_at_k)} / {formatPercent(m.case_pass_pow_k)}
+                          </span>
+                        </div>
+                        <div>
+                          <span className={ADMIN_MUTED_CLASS}>P95 延迟: </span>
+                          <span>{m.p95_latency_ms ?? 0} ms</span>
+                        </div>
+                        <div>
+                          <span className={ADMIN_MUTED_CLASS}>创建时间: </span>
+                          <span>{formatDateTime(run.created_at)}</span>
+                        </div>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </section>
+
+          {/* Trial 列表与详情 */}
+          {activeRun ? (
+            <div className="grid gap-6 lg:grid-cols-[1fr_1fr]">
+              <section className={ADMIN_SECTION_CLASS}>
+                <div className={ADMIN_SECTION_HEADING_CLASS}>
+                  <h2 className="text-sm font-semibold text-text-primary">
+                    Trial 明细（{activeRun.name}）
+                  </h2>
+                </div>
+                {trialsQuery.isLoading ? (
+                  <p className={PAGE_LOADING_CLASS}>加载 Trial 中…</p>
+                ) : (
+                  <ul className={ADMIN_CARD_LIST_CLASS}>
+                    {(trialsQuery.data?.items ?? []).map((t) => (
+                      <li
+                        key={t.id}
+                        onClick={() => setSelectedTrialId(t.id)}
+                        className={cn(
+                          ADMIN_CARD_CLASS,
+                          "cursor-pointer transition-colors",
+                          selectedTrialId === t.id && "border-brand bg-brand/5",
+                        )}
+                      >
+                        <div className={ADMIN_CARD_HEADING_CLASS}>
+                          <div className={ADMIN_TITLE_LINE_CLASS}>
+                            {t.final_passed === true ? (
+                              <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                            ) : t.final_passed === false ? (
+                              <XCircle className="h-4 w-4 text-rose-600" />
+                            ) : null}
+                            <span className="font-medium text-text-primary">
+                              {t.case_title || t.case_key}
+                            </span>
+                            <Badge variant="neutral">#{t.trial_index}</Badge>
+                          </div>
+                          <Badge
+                            variant={
+                              t.final_passed === true
+                                ? "success"
+                                : t.final_passed === false
+                                  ? "danger"
+                                  : "neutral"
+                            }
+                          >
+                            {t.status}
+                          </Badge>
+                        </div>
+                        <p className="mt-1 text-xs text-text-muted">
+                          得分: {t.auto_score ?? "—"} · 耗时: {t.latency_ms ?? 0} ms ·
+                          Tokens: {t.input_tokens + t.output_tokens}
+                        </p>
+                        {t.error_message ? (
+                          <p className="mt-1 text-xs text-rose-600">{t.error_message}</p>
+                        ) : null}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+
+              <section className={ADMIN_SECTION_CLASS}>
+                <div className={ADMIN_SECTION_HEADING_CLASS}>
+                  <h2 className="text-sm font-semibold text-text-primary">
+                    轨迹与评分详情
+                  </h2>
+                </div>
+                {!selectedTrialId ? (
+                  <EmptyState
+                    icon="book"
+                    title="选择一个 Trial"
+                    description="点击左侧任意 Trial 查看对话记录、工具轨迹与 Grader 得分明细。"
+                  />
+                ) : trialDetailQuery.isLoading ? (
+                  <p className={PAGE_LOADING_CLASS}>加载详情中…</p>
+                ) : trialDetailQuery.data ? (
+                  <div className="space-y-4">
+                    <div className="space-y-2">
+                      <h3 className="text-xs font-semibold uppercase tracking-wide text-text-muted">
+                        评分器明细
+                      </h3>
+                      {trialDetailQuery.data.grader_results.length === 0 ? (
+                        <p className={ADMIN_MUTED_CLASS}>无评分器明细</p>
+                      ) : (
+                        trialDetailQuery.data.grader_results.map((gr) => (
+                          <div key={gr.id} className={ADMIN_CARD_CLASS}>
+                            <div className={ADMIN_CARD_HEADING_CLASS}>
+                              <span className="font-medium text-text-primary">
+                                {gr.grader_name} ({gr.grader_type})
+                              </span>
+                              <Badge variant={gr.passed ? "success" : "danger"}>
+                                {gr.score} / {gr.max_score}
+                              </Badge>
+                            </div>
+                            {gr.reasoning ? (
+                              <p className="mt-1 text-xs text-text-secondary">
+                                {gr.reasoning}
+                              </p>
+                            ) : null}
+                          </div>
+                        ))
+                      )}
+                    </div>
+
+                    <div className="space-y-2">
+                      <h3 className="text-xs font-semibold uppercase tracking-wide text-text-muted">
+                        工具调用轨迹 ({trialDetailQuery.data.tool_calls.length})
+                      </h3>
+                      {trialDetailQuery.data.tool_calls.map((tc) => (
+                        <div key={tc.id} className={ADMIN_CARD_CLASS}>
+                          <div className={ADMIN_CARD_HEADING_CLASS}>
+                            <span className="font-mono text-xs">
+                              {tc.model_name || tc.tool_id}
+                            </span>
+                            <div className="flex gap-1">
+                              {tc.mocked ? <Badge variant="warning">MOCKED</Badge> : null}
+                              <Badge variant="neutral">{tc.status}</Badge>
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className="space-y-2">
+                      <h3 className="text-xs font-semibold uppercase tracking-wide text-text-muted">
+                        对话内容
+                      </h3>
+                      {trialDetailQuery.data.messages.map((msg) => (
+                        <div key={msg.id} className={ADMIN_CARD_CLASS}>
+                          <div className="mb-1 text-xs font-semibold text-text-muted">
+                            {msg.role}
+                          </div>
+                          <p className="whitespace-pre-wrap text-xs text-text-primary">
+                            {msg.content}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+              </section>
+            </div>
+          ) : null}
+        </div>
+      )}
+
+      <CreateDatasetDialog
+        open={createDatasetOpen}
+        onOpenChange={setCreateDatasetOpen}
+        onCreated={(ds) => setSelectedDatasetId(ds.id)}
+      />
+
+      {activeDataset ? (
+        <CreateCaseDialog
+          datasetId={activeDataset.id}
+          open={createCaseOpen}
+          onOpenChange={setCreateCaseOpen}
+        />
+      ) : null}
+
+      <CreateRunDialog
+        datasets={datasets}
+        defaultDatasetId={activeDataset?.id}
+        open={createRunOpen}
+        onOpenChange={setCreateRunOpen}
+        onCreated={(run) => {
+          setSelectedRunId(run.id);
+          setActiveTab("runs");
+        }}
+      />
+    </div>
+  );
+}
+
+function CreateDatasetDialog({
+  open,
+  onOpenChange,
+  onCreated,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onCreated: (dataset: EvalDataset) => void;
+}) {
+  const [slug, setSlug] = useState("");
+  const [name, setName] = useState("");
+  const [description, setDescription] = useState("");
+  const mutation = useCreateEvalDatasetMutation();
+
+  function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    mutation.mutate(
+      { slug, name, description: description || undefined },
+      {
+        onSuccess: (created) => {
+          setSlug("");
+          setName("");
+          setDescription("");
+          onCreated(created);
+          onOpenChange(false);
+        },
+      },
+    );
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>新建评测集</DialogTitle>
+          <DialogDescription>创建用于组织测试用例和版本快照的评测集。</DialogDescription>
+        </DialogHeader>
+        <form onSubmit={handleSubmit}>
+          <DialogBody className="space-y-3">
+            {mutation.isError ? (
+              <InlineAlert variant="danger">{adminErrorMessage(mutation.error)}</InlineAlert>
+            ) : null}
+            <div>
+              <label className="mb-1 block text-xs font-medium">Slug（唯一英文标识）</label>
+              <Input
+                required
+                placeholder="例如: athena-agent-smoke"
+                value={slug}
+                onChange={(e) => setSlug(e.target.value)}
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium">名称</label>
+              <Input
+                required
+                placeholder="例如: Athena 核心回归集"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium">描述</label>
+              <Textarea
+                rows={2}
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+              />
+            </div>
+          </DialogBody>
+          <DialogFooter>
+            <Button type="button" variant="secondary" onClick={() => onOpenChange(false)}>
+              取消
+            </Button>
+            <Button type="submit" disabled={mutation.isPending}>
+              创建
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function CreateCaseDialog({
+  datasetId,
+  open,
+  onOpenChange,
+}: {
+  datasetId: string;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const [caseKey, setCaseKey] = useState("");
+  const [title, setTitle] = useState("");
+  const [severity, setSeverity] = useState<EvalCaseSeverity>("normal");
+  const [promptText, setPromptText] = useState("");
+  const [keywords, setKeywords] = useState("");
+  const [judgeRubric, setJudgeRubric] = useState("");
+  const mutation = useCreateEvalCaseMutation();
+
+  function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    const turns = promptText
+      .split("\n---\n")
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .map((content) => ({ role: "user", content }));
+
+    const graders: EvalCaseGraderDef[] = [];
+    const kwList = keywords
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (kwList.length > 0) {
+      graders.push({
+        type: "rule",
+        name: "contains_expected_keywords",
+        rule: "contains_keywords",
+        params: { keywords: kwList, match_all: true },
+      });
+    }
+    if (judgeRubric.trim()) {
+      graders.push({
+        type: "llm_judge",
+        name: "llm_rubric_judge",
+        rubric: judgeRubric.trim(),
+        pass_threshold: 0.7,
+      });
+    }
+
+    mutation.mutate(
+      {
+        datasetId,
+        input: {
+          case_key: caseKey,
+          title,
+          severity,
+          turns,
+          graders,
+        },
+      },
+      {
+        onSuccess: () => {
+          setCaseKey("");
+          setTitle("");
+          setPromptText("");
+          setKeywords("");
+          setJudgeRubric("");
+          onOpenChange(false);
+        },
+      },
+    );
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent size="lg">
+        <DialogHeader>
+          <DialogTitle>添加测试用例</DialogTitle>
+          <DialogDescription>
+            多轮对话请用单独一行 <code>---</code> 分隔不同轮次的用户输入。
+          </DialogDescription>
+        </DialogHeader>
+        <form onSubmit={handleSubmit}>
+          <DialogBody className="space-y-3">
+            {mutation.isError ? (
+              <InlineAlert variant="danger">{adminErrorMessage(mutation.error)}</InlineAlert>
+            ) : null}
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-xs font-medium">Case Key</label>
+                <Input
+                  required
+                  placeholder="rag_policy_01"
+                  value={caseKey}
+                  onChange={(e) => setCaseKey(e.target.value)}
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium">严重度</label>
+                <select
+                  className="h-9 w-full rounded-lg border border-border-default bg-canvas px-3 text-sm"
+                  value={severity}
+                  onChange={(e) => setSeverity(e.target.value as EvalCaseSeverity)}
+                >
+                  <option value="normal">normal</option>
+                  <option value="critical">critical</option>
+                  <option value="smoke">smoke</option>
+                </select>
+              </div>
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium">用例标题</label>
+              <Input
+                required
+                placeholder="查询退货政策并回答"
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium">用户输入脚本</label>
+              <Textarea
+                required
+                rows={4}
+                placeholder="输入第一轮提问；多轮请用 --- 分隔"
+                value={promptText}
+                onChange={(e) => setPromptText(e.target.value)}
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium">
+                期望包含关键词（逗号分隔，可选）
+              </label>
+              <Input
+                placeholder="例如: 15天, 退货"
+                value={keywords}
+                onChange={(e) => setKeywords(e.target.value)}
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium">
+                LLM Judge 评分标准 Rubric（可选）
+              </label>
+              <Textarea
+                rows={3}
+                placeholder="例如: 必须准确引用知识库政策，不得编造条款。"
+                value={judgeRubric}
+                onChange={(e) => setJudgeRubric(e.target.value)}
+              />
+            </div>
+          </DialogBody>
+          <DialogFooter>
+            <Button type="button" variant="secondary" onClick={() => onOpenChange(false)}>
+              取消
+            </Button>
+            <Button type="submit" disabled={mutation.isPending}>
+              保存用例
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function CreateRunDialog({
+  datasets,
+  defaultDatasetId,
+  open,
+  onOpenChange,
+  onCreated,
+}: {
+  datasets: EvalDataset[];
+  defaultDatasetId?: string;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onCreated: (run: EvalRun) => void;
+}) {
+  const [datasetId, setDatasetId] = useState(defaultDatasetId ?? datasets[0]?.id ?? "");
+  const [name, setName] = useState("");
+  const [trialsPerCase, setTrialsPerCase] = useState(1);
+  const [modelProfileId, setModelProfileId] = useState("");
+  const mutation = useCreateEvalRunMutation();
+
+  const effectiveDatasetId = datasetId || defaultDatasetId || datasets[0]?.id || "";
+
+  function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!effectiveDatasetId) {
+      return;
+    }
+    mutation.mutate(
+      {
+        dataset_id: effectiveDatasetId,
+        name: name.trim() || undefined,
+        trials_per_case: trialsPerCase,
+        target_config: modelProfileId.trim()
+          ? { model_profile_id: modelProfileId.trim() }
+          : {},
+      },
+      {
+        onSuccess: (created) => {
+          setName("");
+          onCreated(created);
+          onOpenChange(false);
+        },
+      },
+    );
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>发起评测实验</DialogTitle>
+          <DialogDescription>
+            若评测集草稿有未发布变更，系统将自动冻结生成新版本快照后执行。
+          </DialogDescription>
+        </DialogHeader>
+        <form onSubmit={handleSubmit}>
+          <DialogBody className="space-y-3">
+            {mutation.isError ? (
+              <InlineAlert variant="danger">{adminErrorMessage(mutation.error)}</InlineAlert>
+            ) : null}
+            <div>
+              <label className="mb-1 block text-xs font-medium">评测集</label>
+              <select
+                className="h-9 w-full rounded-lg border border-border-default bg-canvas px-3 text-sm"
+                value={effectiveDatasetId}
+                onChange={(e) => setDatasetId(e.target.value)}
+              >
+                {datasets.map((ds) => (
+                  <option key={ds.id} value={ds.id}>
+                    {ds.name} (v{ds.latest_version_no})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium">实验名称</label>
+              <Input
+                placeholder="例如: Prompt v2 回归验证"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+              />
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-xs font-medium">每用例采样次数 (1-10)</label>
+                <Input
+                  type="number"
+                  min={1}
+                  max={10}
+                  value={trialsPerCase}
+                  onChange={(e) => setTrialsPerCase(Number(e.target.value) || 1)}
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium">
+                  覆写模型 Profile ID（可选）
+                </label>
+                <Input
+                  placeholder="留空则使用默认模型"
+                  value={modelProfileId}
+                  onChange={(e) => setModelProfileId(e.target.value)}
+                />
+              </div>
+            </div>
+          </DialogBody>
+          <DialogFooter>
+            <Button type="button" variant="secondary" onClick={() => onOpenChange(false)}>
+              取消
+            </Button>
+            <Button type="submit" disabled={mutation.isPending || !effectiveDatasetId}>
+              开始评测
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}

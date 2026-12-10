@@ -20,6 +20,8 @@ public class SessionEntity {
     private Instant createdAt;
     private Instant updatedAt;
     private Instant deletedTime;
+    private String origin;
+    private String evalTrialId;
 
     public String getId() {
         return id;
@@ -83,5 +85,21 @@ public class SessionEntity {
 
     public void setDeletedTime(Instant deletedTime) {
         this.deletedTime = deletedTime;
+    }
+
+    public String getOrigin() {
+        return origin;
+    }
+
+    public void setOrigin(String origin) {
+        this.origin = origin;
+    }
+
+    public String getEvalTrialId() {
+        return evalTrialId;
+    }
+
+    public void setEvalTrialId(String evalTrialId) {
+        this.evalTrialId = evalTrialId;
     }
 }

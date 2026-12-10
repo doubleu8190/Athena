@@ -72,6 +72,7 @@ public class SessionService {
         entity.setCreatedAt(now);
         entity.setUpdatedAt(now);
         entity.setDeletedTime(null);
+        entity.setOrigin("user");
         sessionMapper.insert(entity);
         return SessionResponse.fromEntity(entity);
     }
@@ -130,6 +131,7 @@ public class SessionService {
 
         LambdaQueryWrapper<SessionEntity> wrapper = new LambdaQueryWrapper<SessionEntity>()
                 .eq(SessionEntity::getOwnerId, owner)
+                .eq(SessionEntity::getOrigin, "user")
                 .isNull(SessionEntity::getDeletedTime);
         if (normalizedProjectId != null) {
             wrapper.eq(SessionEntity::getProjectId, normalizedProjectId);

@@ -2,24 +2,42 @@ package com.athena.cli;
 
 import com.athena.auth.service.AuthService;
 import com.athena.auth.service.AuthService.BootstrapSuperAdminResult;
+import com.athena.config.JacksonConfig;
+import com.athena.eval.entity.EvalDatasetEntity;
+import com.athena.eval.entity.EvalRunEntity;
+import com.athena.eval.entity.EvalTrialEntity;
+import com.athena.eval.mapper.EvalTrialMapper;
+import com.athena.eval.model.EvalModels.EvalRunCreateRequest;
+import com.athena.eval.model.EvalModels.EvalRunResponse;
+import com.athena.eval.service.EvalDatasetService;
+import com.athena.eval.service.EvalRunService;
+import com.athena.eval.worker.EvalTrialRunner;
 import com.athena.file.mapper.SessionFileMapper;
+import com.athena.org.entity.UserEntity;
+import com.athena.org.mapper.UserMapper;
 import com.athena.org.model.OrgModels.FeishuSyncResponse;
 import com.athena.org.service.OrgService;
 import com.athena.security.model.AuthUser;
+import com.athena.security.model.UserRole;
 import com.athena.storage.ObjectStorageService;
 import com.athena.storage.ObjectStorageService.ObjectItem;
 import com.athena.web.DomainException;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -69,10 +87,29 @@ public class OpsCliRunner implements ApplicationRunner, ExitCodeGenerator {
 
     private volatile int exitCode = 0;
     private com.athena.knowledge.service.KnowledgeReindexService knowledgeReindexService;
+    private EvalDatasetService evalDatasetService;
+    private EvalRunService evalRunService;
+    private EvalTrialMapper evalTrialMapper;
+    private EvalTrialRunner evalTrialRunner;
+    private UserMapper userMapper;
 
     @Autowired
     void setKnowledgeReindexService(com.athena.knowledge.service.KnowledgeReindexService service) {
         this.knowledgeReindexService = service;
+    }
+
+    @Autowired(required = false)
+    void setEvalDependencies(
+            EvalDatasetService evalDatasetService,
+            EvalRunService evalRunService,
+            EvalTrialMapper evalTrialMapper,
+            EvalTrialRunner evalTrialRunner,
+            UserMapper userMapper) {
+        this.evalDatasetService = evalDatasetService;
+        this.evalRunService = evalRunService;
+        this.evalTrialMapper = evalTrialMapper;
+        this.evalTrialRunner = evalTrialRunner;
+        this.userMapper = userMapper;
     }
 
     @Autowired
@@ -153,6 +190,7 @@ public class OpsCliRunner implements ApplicationRunner, ExitCodeGenerator {
                     }
                     yield 0;
                 }
+                case "eval-run" -> runEval(args);
                 default -> {
                     err.println("error: unknown cli subcommand: " + subcommand);
                     yield 2;
@@ -408,6 +446,134 @@ public class OpsCliRunner implements ApplicationRunner, ExitCodeGenerator {
         } catch (NumberFormatException e) {
             throw new IllegalArgumentException("invalid integer option --" + name + ": " + raw);
         }
+    }
+
+    private int runEval(ApplicationArguments args) throws IOException {
+        if (evalDatasetService == null
+                || evalRunService == null
+                || evalTrialMapper == null
+                || evalTrialRunner == null) {
+            err.println("error: eval components are not initialized");
+            return 2;
+        }
+        String datasetSlug = singleOption(args, "dataset");
+        if (datasetSlug == null || datasetSlug.isBlank()) {
+            throw new IllegalArgumentException("--dataset=<slug> is required");
+        }
+        String versionOpt = singleOption(args, "version");
+        Integer versionNo = null;
+        if (versionOpt != null && !versionOpt.isBlank() && !"latest".equalsIgnoreCase(versionOpt)) {
+            versionNo = Integer.parseInt(versionOpt.trim());
+        }
+        int trials = parseIntOption(args, "trials", 1);
+        String modelProfileId = singleOption(args, "model-profile");
+        String judgeModelProfileId = singleOption(args, "judge-model-profile");
+        String runName = singleOption(args, "name");
+        String reportOut = singleOption(args, "report-out");
+        String gateStr = singleOption(args, "gate-pass-rate");
+        Double gatePassRate =
+                gateStr != null && !gateStr.isBlank() ? Double.parseDouble(gateStr.trim()) : null;
+
+        String actorId = singleOption(args, "actor-id");
+        if (actorId == null || actorId.isBlank()) {
+            if (userMapper == null) {
+                throw new IllegalArgumentException("--actor-id is required");
+            }
+            UserEntity admin =
+                    userMapper.selectOne(
+                            new LambdaQueryWrapper<UserEntity>()
+                                    .eq(UserEntity::getRole, UserRole.SUPER_ADMIN.value())
+                                    .eq(UserEntity::getStatus, "active")
+                                    .last("LIMIT 1"));
+            if (admin == null) {
+                throw new IllegalArgumentException("no active super_admin found; pass --actor-id");
+            }
+            actorId = admin.getId();
+        }
+
+        EvalDatasetEntity dataset = evalDatasetService.requireDatasetBySlug(datasetSlug);
+        Map<String, Object> targetConfig = new HashMap<>();
+        if (modelProfileId != null && !modelProfileId.isBlank()) {
+            targetConfig.put("model_profile_id", modelProfileId.trim());
+        }
+        Map<String, Object> judgeConfig = new HashMap<>();
+        if (judgeModelProfileId != null && !judgeModelProfileId.isBlank()) {
+            judgeConfig.put("model_profile_id", judgeModelProfileId.trim());
+        }
+
+        EvalRunResponse created =
+                evalRunService.createRunForActor(
+                        actorId,
+                        new EvalRunCreateRequest(
+                                dataset.getId(),
+                                null,
+                                runName != null ? runName : "CLI " + dataset.getSlug(),
+                                null,
+                                targetConfig,
+                                judgeConfig,
+                                trials,
+                                1,
+                                Map.of(),
+                                singleOption(args, "git-commit")),
+                        "cli",
+                        versionNo);
+
+        List<EvalTrialEntity> pending =
+                evalTrialMapper.selectList(
+                        new LambdaQueryWrapper<EvalTrialEntity>()
+                                .eq(EvalTrialEntity::getEvalRunId, created.id())
+                                .orderByAsc(EvalTrialEntity::getCreatedAt)
+                                .orderByAsc(EvalTrialEntity::getId));
+        for (EvalTrialEntity t : pending) {
+            t.setStatus("RUNNING");
+            evalTrialMapper.updateById(t);
+            evalTrialRunner.executeTrial(t);
+        }
+
+        EvalRunEntity finished = evalRunService.requireRun(created.id());
+        Map<String, Object> metrics =
+                finished.getSummaryMetricsJson() != null
+                        ? finished.getSummaryMetricsJson()
+                        : Map.of();
+        double passRate =
+                metrics.get("pass_rate") instanceof Number n ? n.doubleValue() : 0.0;
+
+        out.println("eval_run_id=" + finished.getId());
+        out.println("status=" + finished.getStatus());
+        out.println("pass_rate=" + passRate);
+        out.println("metrics=" + JacksonConfig.sharedSnakeCaseMapper().writeValueAsString(metrics));
+
+        if (reportOut != null && !reportOut.isBlank()) {
+            Path dir = Path.of(reportOut.trim());
+            Files.createDirectories(dir);
+            Files.writeString(
+                    dir.resolve("summary.json"),
+                    JacksonConfig.sharedSnakeCaseMapper()
+                            .writerWithDefaultPrettyPrinter()
+                            .writeValueAsString(EvalRunResponse.fromEntity(finished)),
+                    StandardCharsets.UTF_8);
+            String md =
+                    "# Eval Report: "
+                            + finished.getName()
+                            + "\n\n- Run ID: `"
+                            + finished.getId()
+                            + "`\n- Status: `"
+                            + finished.getStatus()
+                            + "`\n- Pass Rate: `"
+                            + passRate
+                            + "`\n";
+            Files.writeString(dir.resolve("summary.md"), md, StandardCharsets.UTF_8);
+        }
+
+        if (!"COMPLETED".equals(finished.getStatus())) {
+            return 2;
+        }
+        if (gatePassRate != null && passRate < gatePassRate) {
+            err.println(
+                    "eval_gate_failed: pass_rate=" + passRate + " < gate=" + gatePassRate);
+            return 1;
+        }
+        return 0;
     }
 
     private static final class MaintenanceCounters {

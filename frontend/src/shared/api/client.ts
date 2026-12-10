@@ -493,6 +493,43 @@ async function performRawRequest(
   return { identityEpoch, response };
 }
 
+export interface ApiJsonOptions {
+  method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+  body?: unknown;
+  headers?: HeadersInit;
+}
+
+/** 通用 JSON 请求封装（用于尚未生成到 schema.ts 的新后端端点，完整复用鉴权与身份校验）。 */
+export async function apiJson<T>(
+  path: string,
+  options: ApiJsonOptions = {},
+): Promise<T> {
+  const headers = new Headers(options.headers);
+  if (options.body !== undefined && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+  const { identityEpoch, response } = await performRawRequest(path, {
+    method: options.method ?? "GET",
+    headers,
+    body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+  });
+
+  if (response.status === 204) {
+    return undefined as T;
+  }
+  assertJsonContentType(response);
+
+  let payload: T;
+  try {
+    payload = (await response.json()) as T;
+  } catch (error) {
+    assertAuthIdentityCurrent(identityEpoch);
+    throw new ApiError(response.status, "invalid_response", { cause: error });
+  }
+  assertAuthIdentityCurrent(identityEpoch);
+  return payload;
+}
+
 export async function apiMultipart<T>(
   path: string,
   body: FormData,

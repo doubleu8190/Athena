@@ -4,6 +4,7 @@ import {
   Bot,
   ChevronRight,
   FileText,
+  FlaskConical,
   Folder,
   Plug,
   Plus,
@@ -48,6 +49,8 @@ function AdminItemIcon({ icon }: { icon: ShellAdminIconKey }) {
       return <Sparkles aria-hidden="true" className={className} />;
     case "subagents":
       return <Bot aria-hidden="true" className={className} />;
+    case "evals":
+      return <FlaskConical aria-hidden="true" className={className} />;
     case "dept-knowledge":
       return <BookMarked aria-hidden="true" className={className} />;
   }

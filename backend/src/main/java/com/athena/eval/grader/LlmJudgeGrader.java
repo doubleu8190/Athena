@@ -100,10 +100,14 @@ public class LlmJudgeGrader {
                     || !Double.isFinite(node.get("score").asDouble())) {
                 throw new IllegalStateException("llm_judge_missing_numeric_score");
             }
+            double rawScore = node.get("score").asDouble();
+            if (!Double.isFinite(rawScore) || rawScore < 0.0 || rawScore > 1.0) {
+                throw new IllegalStateException("llm_judge_score_out_of_range");
+            }
             if (node.has("passed") && !node.get("passed").isBoolean()) {
                 throw new IllegalStateException("llm_judge_invalid_passed_flag");
             }
-            double score = Math.max(0.0, Math.min(1.0, node.get("score").asDouble()));
+            double score = rawScore;
             boolean passed =
                     node.has("passed")
                             ? node.get("passed").asBoolean() && score >= passThreshold

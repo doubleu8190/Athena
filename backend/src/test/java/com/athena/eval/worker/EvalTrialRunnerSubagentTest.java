@@ -151,6 +151,72 @@ class EvalTrialRunnerSubagentTest {
         assertThat(trial.getFinalPassed()).isTrue();
         assertThat(trial.getInputTokens()).isEqualTo(130);
         assertThat(trial.getOutputTokens()).isEqualTo(60);
+        verify(runMapper).failUnfinishedEvalRuns(eq("etrial_1"), eq("eval_trial_terminated"), any());
         verify(evalRunService).refreshRunSummary("erun_1");
+    }
+
+    @Test
+    void terminatesUnfinishedRunsWhenSubagentExecutionTimesOut() {
+        EvalRunMapper evalRunMapper = mock(EvalRunMapper.class);
+        EvalTrialMapper evalTrialMapper = mock(EvalTrialMapper.class);
+        EvalVersionCaseMapper versionCaseMapper = mock(EvalVersionCaseMapper.class);
+        EvalRunService evalRunService = mock(EvalRunService.class);
+        RunService runService = mock(RunService.class);
+        RunMapper runMapper = mock(RunMapper.class);
+
+        AthenaProperties props = new AthenaProperties();
+        props.getEval().setDefaultTrialTimeoutSeconds(0);
+
+        EvalTrialRunner runner =
+                new EvalTrialRunner(
+                        evalRunMapper,
+                        evalTrialMapper,
+                        versionCaseMapper,
+                        evalRunService,
+                        mock(EvalGraderEngine.class),
+                        mock(SessionMapper.class),
+                        runService,
+                        runMapper,
+                        mock(RunExecutor.class),
+                        mock(ConversationMessageMapper.class),
+                        mock(RunToolCallMapper.class),
+                        mock(UserMemoryMapper.class),
+                        Optional.empty(),
+                        Optional.empty(),
+                        Optional.empty(),
+                        props,
+                        Clock.systemUTC());
+
+        EvalRunEntity evalRun = new EvalRunEntity();
+        evalRun.setId("erun_timeout");
+        evalRun.setStatus("RUNNING");
+        evalRun.setTriggeredBy("admin_1");
+        when(evalRunMapper.selectById("erun_timeout")).thenReturn(evalRun);
+
+        EvalVersionCaseEntity vc = new EvalVersionCaseEntity();
+        vc.setId("evc_timeout");
+        vc.setCaseKey("timeout_case");
+        vc.setPayloadJson(Map.of("turns", List.of("hello")));
+        when(versionCaseMapper.selectById("evc_timeout")).thenReturn(vc);
+
+        RunResponse parentRunResp = mock(RunResponse.class);
+        when(parentRunResp.id()).thenReturn("run_parent_timeout");
+        when(runService.createEvalRun(any(), eq("admin_1"), eq("etrial_timeout"), any()))
+                .thenReturn(parentRunResp);
+        when(mock(RunToolCallMapper.class).selectList(any())).thenReturn(List.of());
+
+        EvalTrialEntity trial = new EvalTrialEntity();
+        trial.setId("etrial_timeout");
+        trial.setEvalRunId("erun_timeout");
+        trial.setVersionCaseId("evc_timeout");
+        trial.setTrialIndex(1);
+
+        runner.executeTrial(trial);
+
+        assertThat(trial.getStatus()).isEqualTo("FAILED");
+        assertThat(trial.getErrorMessage()).isEqualTo("eval_trial_timeout");
+        verify(runMapper)
+                .failUnfinishedEvalRuns(eq("etrial_timeout"), eq("eval_trial_terminated"), any());
+        verify(evalRunService).refreshRunSummary("erun_timeout");
     }
 }

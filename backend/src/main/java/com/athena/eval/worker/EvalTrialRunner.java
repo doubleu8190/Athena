@@ -279,6 +279,7 @@ public class EvalTrialRunner {
             log.warn("eval_trial_execution_failed trial_id={} err={}", trialId, ex.getMessage(), ex);
             markTrialFailed(trial, ex.getClass().getSimpleName() + ": " + ex.getMessage(), startNs);
         } finally {
+            terminateUnfinishedEvalRuns(trialId);
             cleanupEvalMemories(trialId);
             evalRunService.refreshRunSummary(evalRunId);
         }
@@ -496,6 +497,17 @@ public class EvalTrialRunner {
         trial.setErrorMessage(error);
         trial.setFinishedAt(clock.instant());
         evalTrialMapper.updateById(trial);
+    }
+
+    private void terminateUnfinishedEvalRuns(String trialId) {
+        try {
+            runMapper.failUnfinishedEvalRuns(trialId, "eval_trial_terminated", clock.instant());
+        } catch (Exception ex) {
+            log.warn(
+                    "terminate_unfinished_eval_runs_failed trial_id={} err={}",
+                    trialId,
+                    ex.getMessage());
+        }
     }
 
     private void cleanupEvalMemories(String trialId) {

@@ -129,6 +129,23 @@ public interface RunMapper extends BaseMapper<RunEntity> {
             @Param("executionDeadlineAt") Instant executionDeadlineAt);
 
     /**
+     * 终结指定评测 Trial 下尚未进入终态的所有父/子 Run（防止超时或异常退出后遗留不可调度的孤儿 Run）。
+     */
+    @Update(
+            "UPDATE runs SET "
+                    + "status = 'failed', "
+                    + "safe_error_code = #{errorCode}, "
+                    + "finished_at = COALESCE(finished_at, #{now}), "
+                    + "updated_at = #{now} "
+                    + "WHERE eval_trial_id = #{evalTrialId} AND origin = 'eval' "
+                    + "AND status IN ('queued', 'running', 'waiting_for_input', "
+                    + "'waiting_for_approval', 'waiting_for_subagents', 'cancelling')")
+    int failUnfinishedEvalRuns(
+            @Param("evalTrialId") String evalTrialId,
+            @Param("errorCode") String errorCode,
+            @Param("now") Instant now);
+
+    /**
      * 租约心跳续期（仅当仍归属当前 worker 且代次未变化时生效）。
      */
     @Update(

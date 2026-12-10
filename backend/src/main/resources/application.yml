@@ -136,7 +136,6 @@ athena:
     max-concurrency: ${ATHENA_EVAL_MAX_CONCURRENCY:4}
     poll-interval-ms: ${ATHENA_EVAL_POLL_INTERVAL_MS:1500}
     default-trial-timeout-seconds: ${ATHENA_EVAL_DEFAULT_TRIAL_TIMEOUT_SECONDS:120}
-    default-concurrency-limit: ${ATHENA_EVAL_DEFAULT_CONCURRENCY_LIMIT:2}
   guardrails:
     enabled: ${ATHENA_GUARDRAILS_ENABLED:true}
   http-client:

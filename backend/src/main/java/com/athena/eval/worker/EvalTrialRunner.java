@@ -500,8 +500,11 @@ public class EvalTrialRunner {
     }
 
     private void terminateUnfinishedEvalRuns(String trialId) {
+        Instant now = clock.instant();
         try {
-            runMapper.failUnfinishedEvalRuns(trialId, "eval_trial_terminated", clock.instant());
+            runMapper.failUnfinishedEvalRuns(trialId, "eval_trial_terminated", now);
+            runMapper.failUnfinishedEvalToolCalls(trialId, "eval_trial_terminated", now);
+            runMapper.closePendingEvalInputRequests(trialId, now);
         } catch (Exception ex) {
             log.warn(
                     "terminate_unfinished_eval_runs_failed trial_id={} err={}",

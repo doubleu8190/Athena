@@ -117,7 +117,6 @@ export interface EvalRun {
   target_config: Record<string, unknown>;
   judge_config: Record<string, unknown>;
   trials_per_case: number;
-  concurrency_limit: number;
   budget_config: Record<string, unknown>;
   status: string;
   summary_metrics: EvalRunSummaryMetrics;
@@ -141,7 +140,6 @@ export interface EvalRunCreateInput {
   dataset_id: string;
   name?: string;
   trials_per_case?: number;
-  concurrency_limit?: number;
   target_config?: Record<string, unknown>;
   judge_config?: Record<string, unknown>;
 }

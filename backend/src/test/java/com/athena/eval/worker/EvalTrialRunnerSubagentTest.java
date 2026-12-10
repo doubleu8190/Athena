@@ -217,6 +217,10 @@ class EvalTrialRunnerSubagentTest {
         assertThat(trial.getErrorMessage()).isEqualTo("eval_trial_timeout");
         verify(runMapper)
                 .failUnfinishedEvalRuns(eq("etrial_timeout"), eq("eval_trial_terminated"), any());
+        verify(runMapper)
+                .failUnfinishedEvalToolCalls(
+                        eq("etrial_timeout"), eq("eval_trial_terminated"), any());
+        verify(runMapper).closePendingEvalInputRequests(eq("etrial_timeout"), any());
         verify(evalRunService).refreshRunSummary("erun_timeout");
     }
 }

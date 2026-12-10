@@ -11,7 +11,7 @@
 | 维度 | 决策内容 |
 | --- | --- |
 | **1. 核心定位** | 面向 Athena 平台的**端到端 Agent 评测**，覆盖多轮对话、工具/Skill/Subagent/MCP 调用、知识库 RAG 问答、记忆读写（`memory_*`）与沙盒产物。 |
-| **2. 交互形态** | **混合形态**：内置于 Athena 管理后台（Web UI 维护评测集、查看报告/Diff 与人工复核）+ **CLI / REST API 接口**（复用 `com.athena.cli.OpsCliRunner` 与 `/api/v1/admin/evals/...`，支持本地与 CI 自动化回归）。 |
+| **2. 交互形态** | **混合形态**：内置于 Athena 管理后台（Web UI 维护评测集、查看报告/Diff 与人工复核）+ **Admin REST API 接口**（`/api/v1/admin/evals/...`，供 CI/自动化脚本远程触发与轮询，由 `EvalWorkerScheduler` 统一调度执行）。 |
 | **3. 权限边界** | **仅管理员（`admin` / `super_admin`）可见与操作**：评测管理、运行、人工复核及线上会话脱敏导入统一归口管理后台，防止普通用户越权访问他人会话或触发高额 Token 费用。 |
 | **4. 用例形态** | **单轮 + 固定脚本多轮对话**：支持为每条用例配置测试项目、关联知识库、默认 Skill、输入附件与预设用户记忆（`initial_memories`）。 |
 | **5. 工具与审批** | **真实执行 + 按用例 Tool Mock**：默认真实执行内置工具、沙盒与只读 MCP；支持按用例配置 Tool Mock/Stub（拦截写操作或外部依赖）；审批中断（`WAITING_APPROVAL`）与用户输入中断（`WAITING_USER_INPUT`）按用例策略自动处理并记录轨迹。 |
@@ -30,7 +30,7 @@
 flowchart TB
     subgraph Entry["接入层（Admin Only）"]
         UI["管理后台 Web UI<br/>(frontend/src/features/evals)"]
-        CLI["OpsCliRunner / CI<br/>(eval-run / eval-import / eval-export)"]
+        CLI["CI / 自动化脚本<br/>(HTTP 调用 Admin REST API)"]
     end
 
     subgraph EvalCore["评测核心模块 (com.athena.eval)"]
@@ -53,8 +53,6 @@ flowchart TB
 
     UI --> API
     CLI --> API
-    CLI --> DS
-    CLI --> RS
     API --> DS
     API --> RS
     RS --> EW
@@ -181,11 +179,10 @@ flowchart TB
 | `target_config_json` | `JSONB NOT NULL DEFAULT '{}'` | 待测对象覆写配置（模型/Prompt/Skill/RAG 参数） |
 | `judge_config_json` | `JSONB NOT NULL DEFAULT '{}'` | LLM Judge 模型与默认参数 |
 | `trials_per_case` | `INTEGER NOT NULL DEFAULT 1` | 每条用例重复采样次数 $N$（1–10） |
-| `concurrency_limit` | `INTEGER NOT NULL DEFAULT 4` | 本次 Run 的并发度上限 |
 | `budget_config_json` | `JSONB NOT NULL DEFAULT '{}'` | 超时、最大 Token、最大费用 USD 熔断阈值 |
 | `status` | `VARCHAR(24) NOT NULL` | `QUEUED` / `RUNNING` / `COMPLETED` / `FAILED` / `CANCELLED` / `BUDGET_EXCEEDED` |
 | `summary_metrics_json` | `JSONB NOT NULL DEFAULT '{}'` | 聚合指标（pass_rate, pass_at_k, pass_pow_k, mean_score, p50/p95_latency, total_tokens, total_cost_usd） |
-| `trigger_source` | `VARCHAR(16) NOT NULL` | `web` / `cli` / `ci` |
+| `trigger_source` | `VARCHAR(16) NOT NULL` | `web` / `api` / `ci` |
 | `git_commit` | `VARCHAR(64) NULL` | 可选 CI 传入的 commit SHA |
 | `triggered_by` | `VARCHAR(128) NOT NULL` | 发起管理员 ID |
 | `started_at` / `finished_at` / `created_at` | `TIMESTAMPTZ` | 时间戳 |
@@ -317,8 +314,7 @@ cases:
 
 ### 4.1 独立并发调度与预算熔断（`EvalWorkerScheduler`）
 
-- 借鉴 `RunWorkerScheduler` 的虚拟线程 + `Semaphore` 模式，在 `athena.eval` 下配置全局并发上限（如 `athena.eval.max-concurrency: 8`）与轮询间隔。
-- 每个 `EvalRun` 拥有自身的 `concurrency_limit`（受全局上限钳制），避免单次大批量回归占满 LLM API 配额或数据库连接池。
+- 借鉴 `RunWorkerScheduler` 的虚拟线程 + `Semaphore` 模式，在 `athena.eval` 下统一配置全局并发上限（如 `athena.eval.max-concurrency: 4`）与轮询间隔，由 `EvalWorkerScheduler` 唯一消费所有待执行 Trial，避免单次大批量回归占满 LLM API 配额或数据库连接池。
 - **熔断护栏**：
   - 单 Trial 超时（默认 120s，可配）→ 终止当前 Run 并标记 `TIMEOUT`。
   - 单 Trial 最大工具步数 / 多轮轮次上限，防止死循环。
@@ -400,7 +396,7 @@ cases:
 
 ---
 
-## 6. API 与 CLI / CI 门禁契约
+## 6. Admin REST API 与 CI 门禁契约
 
 ### 6.1 管理后台 REST API（`/api/v1/admin/evals`）
 
@@ -425,34 +421,16 @@ cases:
 | | `GET /api/v1/admin/evals/trials/{trialId}` | 获取完整多轮对话、工具/Mock/审批轨迹与 Grader 明细 |
 | | `POST /api/v1/admin/evals/trials/{trialId}/human-review` | 提交人工复核分数、通过判定与评语 |
 
-### 6.2 运维与 CI CLI 契约（`OpsCliRunner`）
+### 6.2 CI 自动化触发与门禁契约
 
-在 `com.athena.cli.OpsCliRunner` 中扩展以下子命令（同时提供轻量 HTTP 客户端脚本模式，方便无直连数据库权限的 CI Runner 调用上述 Admin API）：
+CI 流水线通过上述 Admin REST API（使用管理员凭据）触发与轮询评测任务，统一由服务端 `EvalWorkerScheduler` 执行，不再在离线 CLI 中本地运行评测：
 
-1. **`eval-run`（触发评测并执行门禁判定）**：
-   ```bash
-   java -jar athena-backend.jar --athena.cli=eval-run \
-     --dataset=athena-enterprise-agent-smoke \
-     --version=latest \
-     --config=evals/overrides/prompt-v3.yaml \
-     --baseline=latest-baseline \
-     --trials=3 \
-     --gate-pass-rate=0.85 \
-     --fail-on-critical-regression \
-     --report-format=markdown,junit \
-     --report-out=./eval-report/
-   ```
-   - **退出码约定**：
-     - `0`：全部门禁条件通过（达到 `gate-pass-rate` 且无阻断性回归）。
-     - `1`：门禁未通过（总通过率低于阈值，或 `critical` 用例相对 Baseline 发生回归）。
-     - `2`：系统异常、参数错误、超时或触发预算熔断。
-   - **报告产物**：输出 `summary.md`（可直接粘贴至 PR Comment）、`results.json` 与 `junit.xml`（供 GitHub Actions / GitLab CI 展示测试明细）。
-
-2. **`eval-import` / `eval-export`（与 Git 仓库双向同步）**：
-   ```bash
-   java -jar athena-backend.jar --athena.cli=eval-export --dataset=athena-enterprise-agent-smoke --out=evals/smoke.yaml
-   java -jar athena-backend.jar --athena.cli=eval-import --file=evals/smoke.yaml --publish
-   ```
+1. **触发与轮询**：调用 `POST /api/v1/admin/evals/runs`（`trigger_source = "ci"`）创建实验，轮询 `GET /api/v1/admin/evals/runs/{runId}` 直至终态。
+2. **门禁判定**：
+   - 若 `status != "COMPLETED"` 或 `summary_metrics.error_trials > 0`：判定为执行异常（建议 CI 退出码 `2`）。
+   - 若 `summary_metrics.pass_rate < gate_pass_rate` 或关键用例相对 Baseline 发生回归：判定为门禁未通过（建议 CI 退出码 `1`）。
+   - 否则通过（退出码 `0`）。
+3. **数据集导入导出**：通过 `GET /api/v1/admin/evals/datasets/{id}/export` 与 `POST /api/v1/admin/evals/datasets/import` 与 Git 仓库双向同步。
 
 ---
 
@@ -483,13 +461,13 @@ cases:
 - 评测集 CRUD、草稿冻结为不可变版本快照。
 - `EvalWorkerScheduler` 与 `EvalTrialRunner`：支持单轮与固定多轮对话、用例级隔离记忆空间自动初始化与清理。
 - 基础 Rule Graders（关键词、正则、工具调用、最大延迟/Token）+ LLM-as-a-Judge（结构化打分）。
-- 管理后台基础页面（评测集列表/用例编辑、发起 Run、查看 Run 报告与 Trial 详情）+ `OpsCliRunner` 的 `eval-run` 基础门禁命令。
+- 管理后台基础页面（评测集列表/用例编辑、发起 Run、查看 Run 报告与 Trial 详情）与 Admin REST API。
 
 ### Phase 2：Agent 深度能力与实验对比
 - `EvalToolMockDecorator`（在 `AthenaToolExecutionBridge` 层拦截并标记 `mocked = true`）与 `approval_policy` 审批/用户输入自动处理。
 - `EvalExecutionOverrides` 全量透传（支持覆写模型、System Prompt、Skill、MCP、RAG 参数）。
 - 多次采样聚合（`mean_score`、`pass@k`、`pass^k`）与预算熔断护栏。
-- Web 端 Baseline 锁定与逐条回归 Diff 对比视图；JSON/YAML 双向导入导出与 `eval-import` / `eval-export` CLI。
+- Web 端 Baseline 锁定与逐条回归 Diff 对比视图；JSON/YAML 双向导入导出 API。
 
 ### Phase 3：人工校准与生产闭环
 - 人工复核工作台（改分、评语、Judge 一致率统计）。

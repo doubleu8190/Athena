@@ -1,3 +1,4 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   CheckCircle2,
   FlaskConical,
@@ -43,6 +44,7 @@ import {
   cn,
 } from "../../shared/ui";
 import { adminErrorMessage } from "../admin/errorMessages";
+import { compareEvalRuns, listEvalRuns, setEvalBaseline } from "./api";
 import {
   useCancelEvalRunMutation,
   useCreateEvalCaseMutation,
@@ -364,6 +366,7 @@ export function AdminEvalsPage() {
                           <span className="font-medium text-text-primary">{run.name}</span>
                           <Badge variant={badge.variant}>{badge.label}</Badge>
                           <Badge variant="neutral">x{run.trials_per_case}</Badge>
+                          {run.is_baseline && <Badge variant="neutral">推荐基线</Badge>}
                         </div>
                         <div className={ADMIN_CARD_ACTIONS_CLASS}>
                           {run.status === "QUEUED" || run.status === "RUNNING" ? (
@@ -411,6 +414,10 @@ export function AdminEvalsPage() {
               </ul>
             )}
           </section>
+
+          {activeRun?.status === "COMPLETED" && (
+            <RunComparisonPanel key={activeRun.id} run={activeRun} runs={runs} />
+          )}
 
           {/* Trial 列表与详情 */}
           {activeRun ? (
@@ -848,6 +855,9 @@ function CreateRunDialog({
   const [name, setName] = useState("");
   const [trialsPerCase, setTrialsPerCase] = useState(1);
   const [modelProfileId, setModelProfileId] = useState("");
+  const [targetConfig, setTargetConfig] = useState("");
+  const [budgetConfig, setBudgetConfig] = useState("");
+  const [configError, setConfigError] = useState("");
   const mutation = useCreateEvalRunMutation();
 
   const effectiveDatasetId = datasetId || defaultDatasetId || datasets[0]?.id || "";
@@ -857,18 +867,33 @@ function CreateRunDialog({
     if (!effectiveDatasetId) {
       return;
     }
+    let target: Record<string, unknown>;
+    let budget: Record<string, unknown>;
+    try {
+      target = parseEvalConfig(targetConfig);
+      budget = parseEvalConfig(budgetConfig);
+      setConfigError("");
+    } catch {
+      setConfigError("配置覆写和预算必须是 JSON 对象。");
+      return;
+    }
     mutation.mutate(
       {
         dataset_id: effectiveDatasetId,
         name: name.trim() || undefined,
         trials_per_case: trialsPerCase,
         target_config: modelProfileId.trim()
-          ? { model_profile_id: modelProfileId.trim() }
-          : {},
+          ? { ...target, model_profile_id: modelProfileId.trim() }
+          : target,
+        budget_config: budget,
       },
       {
         onSuccess: (created) => {
           setName("");
+          setModelProfileId("");
+          setTargetConfig("");
+          setBudgetConfig("");
+          setConfigError("");
           onCreated(created);
           onOpenChange(false);
         },
@@ -934,6 +959,28 @@ function CreateRunDialog({
                 />
               </div>
             </div>
+            <details className="space-y-2">
+              <summary className="cursor-pointer text-sm">配置覆写与预算</summary>
+              <label className="block text-xs font-medium">
+                目标配置（JSON）
+                <Textarea
+                  rows={3}
+                  value={targetConfig}
+                  placeholder={'{"temperature": 0, "top_k": 5}'}
+                  onChange={(event) => setTargetConfig(event.target.value)}
+                />
+              </label>
+              <label className="block text-xs font-medium">
+                预算（JSON）
+                <Textarea
+                  rows={3}
+                  value={budgetConfig}
+                  placeholder={'{"max_tokens": 20000, "trial_timeout_seconds": 120}'}
+                  onChange={(event) => setBudgetConfig(event.target.value)}
+                />
+              </label>
+            </details>
+            {configError && <InlineAlert variant="danger">{configError}</InlineAlert>}
           </DialogBody>
           <DialogFooter>
             <Button type="button" variant="secondary" onClick={() => onOpenChange(false)}>
@@ -946,5 +993,157 @@ function CreateRunDialog({
         </form>
       </DialogContent>
     </Dialog>
+  );
+}
+
+function parseEvalConfig(text: string): Record<string, unknown> {
+  const value: unknown = text.trim() ? JSON.parse(text) : {};
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error("Invalid eval configuration");
+  }
+  return value as Record<string, unknown>;
+}
+
+const comparisonLabels = {
+  ADDED: "新增用例",
+  REMOVED: "移除用例",
+  REGRESSED: "通过率下降",
+  IMPROVED: "通过率上升",
+  PASSING: "全部通过",
+  FAILING: "通过率未变",
+};
+
+function RunComparisonPanel({ run, runs }: { run: EvalRun; runs: EvalRun[] }) {
+  const [selectedBaseline, setSelectedBaseline] = useState<string>();
+  const [regressionsOnly, setRegressionsOnly] = useState(false);
+  const queryClient = useQueryClient();
+  const datasetRunsQuery = useQuery({
+    queryKey: ["admin", "evals", "runs", run.dataset_id, "candidates"],
+    queryFn: () => listEvalRuns(run.dataset_id, 1, 100),
+  });
+  const recommendedBaseline = datasetRunsQuery.data?.recommended_baseline ?? null;
+  const candidatePool = datasetRunsQuery.data?.items ?? runs;
+  const mergedPool =
+    recommendedBaseline && !candidatePool.some((item) => item.id === recommendedBaseline.id)
+      ? [recommendedBaseline, ...candidatePool]
+      : candidatePool;
+  const candidates = mergedPool.filter(
+    (candidate) =>
+      candidate.id !== run.id &&
+      candidate.dataset_id === run.dataset_id &&
+      candidate.status === "COMPLETED",
+  );
+  const defaultRecommendedId =
+    recommendedBaseline &&
+    recommendedBaseline.id !== run.id &&
+    recommendedBaseline.dataset_id === run.dataset_id &&
+    recommendedBaseline.status === "COMPLETED"
+      ? recommendedBaseline.id
+      : candidates.find((candidate) => candidate.is_baseline)?.id;
+  const baseline =
+    selectedBaseline ??
+    run.baseline_run_id ??
+    defaultRecommendedId ??
+    "";
+  const baselineMutation = useMutation({
+    mutationFn: () => setEvalBaseline(run.id, !run.is_baseline),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["admin", "evals", "runs"] }),
+  });
+  const comparison = useQuery({
+    queryKey: ["admin", "evals", "diff", run.id, baseline],
+    queryFn: () => compareEvalRuns(run.id, baseline),
+    enabled: Boolean(baseline),
+  });
+  const cases = comparison.data?.cases.filter(
+    (item) => !regressionsOnly || item.change === "REGRESSED",
+  );
+  return (
+    <section className={ADMIN_SECTION_CLASS}>
+      <div className={ADMIN_SECTION_HEADING_CLASS}>
+        <h2 className="text-sm font-semibold text-text-primary">逐条回归对比</h2>
+        <Button
+          type="button"
+          size="sm"
+          variant="secondary"
+          disabled={baselineMutation.isPending}
+          onClick={() => baselineMutation.mutate()}
+        >
+          {run.is_baseline ? "取消推荐基线" : "设为推荐基线"}
+        </Button>
+      </div>
+      {baselineMutation.isError ? (
+        <InlineAlert variant="danger">{adminErrorMessage(baselineMutation.error)}</InlineAlert>
+      ) : null}
+      <div className="flex flex-wrap items-center gap-4">
+        <label>
+          对比基线
+          <select
+            className="ml-2 rounded border bg-transparent p-1"
+            value={baseline}
+            onChange={(event) => setSelectedBaseline(event.target.value)}
+          >
+            <option value="">选择实验</option>
+            {baseline && !candidates.some((candidate) => candidate.id === baseline) && (
+              <option value={baseline}>{baseline}</option>
+            )}
+            {candidates.map((candidate) => (
+              <option key={candidate.id} value={candidate.id}>
+                {candidate.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          <input
+            type="checkbox"
+            checked={regressionsOnly}
+            onChange={(event) => setRegressionsOnly(event.target.checked)}
+          />{" "}
+          只看回归
+        </label>
+      </div>
+      {comparison.isFetching && <p>加载对比结果中…</p>}
+      {comparison.isError ? (
+        <InlineAlert variant="danger">{adminErrorMessage(comparison.error)}</InlineAlert>
+      ) : null}
+      {cases?.length === 0 && <p>没有符合筛选的用例</p>}
+      {cases && cases.length > 0 && (
+        <div className="overflow-auto">
+          <table className="w-full text-left text-sm">
+            <thead>
+              <tr>
+                <th>用例</th>
+                <th>变化</th>
+                <th>通过率</th>
+                <th>平均分</th>
+                <th>平均延迟（ms）</th>
+                <th>平均 Token</th>
+              </tr>
+            </thead>
+            <tbody>
+              {cases.map(({ case_id, change, baseline: before, current: after }) => (
+                <tr key={case_id}>
+                  <th scope="row">{(after ?? before)?.title}</th>
+                  <td>{comparisonLabels[change]}</td>
+                  <td>
+                    {before ? formatPercent(before.pass_rate) : "—"} →{" "}
+                    {after ? formatPercent(after.pass_rate) : "—"}
+                  </td>
+                  <td>
+                    {before?.mean_score ?? "—"} → {after?.mean_score ?? "—"}
+                  </td>
+                  <td>
+                    {before?.mean_latency_ms ?? "—"} → {after?.mean_latency_ms ?? "—"}
+                  </td>
+                  <td>
+                    {before?.mean_tokens ?? "—"} → {after?.mean_tokens ?? "—"}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
   );
 }

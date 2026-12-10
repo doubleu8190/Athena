@@ -12,6 +12,18 @@ function requestUrl(input: RequestInfo | URL): URL {
 
 describe("AdminEvalsPage", () => {
   it("renders datasets, cases, and runs report view", async () => {
+    let baselineEnabled = false;
+    const metrics = {
+      case_key: "kb_refund_01",
+      title: "退货政策查询",
+      samples: 2,
+      pass_rate: 1,
+      pass_at_k: true,
+      pass_pow_k: true,
+      mean_score: 1,
+      mean_latency_ms: 1200,
+      mean_tokens: 150,
+    };
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = requestUrl(input);
       const method = (init?.method ?? "GET").toUpperCase();
@@ -80,7 +92,7 @@ describe("AdminEvalsPage", () => {
               dataset_id: "eds_1",
               dataset_version_id: "edv_1",
               baseline_run_id: null,
-              is_baseline: false,
+              is_baseline: baselineEnabled,
               target_config: {},
               judge_config: {},
               trials_per_case: 1,
@@ -104,10 +116,34 @@ describe("AdminEvalsPage", () => {
               created_at: "2026-12-10T00:00:00Z",
               updated_at: "2026-12-10T00:00:05Z",
             },
+            {
+              id: "erun_2",
+              name: "上次实验",
+              dataset_id: "eds_1",
+              status: "COMPLETED",
+              trials_per_case: 2,
+              created_at: "2026-12-09T00:00:00Z",
+              summary_metrics: {},
+            },
           ],
-          total: 1,
+          total: 2,
           page: 1,
           page_size: 20,
+        });
+      }
+      if (url.pathname === "/api/v1/admin/evals/runs/erun_1/baseline" && method === "POST") {
+        baselineEnabled = JSON.parse(String(init?.body)).enabled;
+        return jsonResponse({ id: "erun_1", is_baseline: baselineEnabled });
+      }
+      if (url.pathname === "/api/v1/admin/evals/runs/erun_1/diff") {
+        expect(url.searchParams.get("baseline")).toBe("erun_2");
+        return jsonResponse({
+          run_id: "erun_1",
+          baseline_run_id: "erun_2",
+          cases: [
+            { case_id: "c1", change: "REGRESSED", baseline: metrics, current: { ...metrics, pass_rate: 0 } },
+            { case_id: "c2", change: "PASSING", baseline: metrics, current: { ...metrics, title: "稳定用例" } },
+          ],
         });
       }
       if (url.pathname === "/api/v1/admin/evals/runs/erun_1/trials" && method === "GET") {
@@ -163,5 +199,128 @@ describe("AdminEvalsPage", () => {
     await waitFor(() => {
       expect(screen.getByText("100.0%")).toBeInTheDocument();
     });
+
+    await user.selectOptions(screen.getByLabelText("对比基线"), "erun_2");
+    expect(await screen.findByText("通过率下降")).toBeInTheDocument();
+    expect(screen.getByText("稳定用例")).toBeInTheDocument();
+    await user.click(screen.getByRole("checkbox", { name: "只看回归" }));
+    expect(screen.queryByText("稳定用例")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "设为推荐基线" }));
+    expect(await screen.findByRole("button", { name: "取消推荐基线" })).toBeInTheDocument();
+  });
+
+  it("auto-selects and lists an older recommended baseline outside the 100-run page", async () => {
+    const metrics = {
+      case_key: "kb_refund_01",
+      title: "退货政策查询",
+      samples: 1,
+      pass_rate: 1,
+      pass_at_k: true,
+      pass_pow_k: true,
+      mean_score: 1,
+      mean_latency_ms: 900,
+      mean_tokens: 120,
+    };
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = requestUrl(input);
+      const method = (init?.method ?? "GET").toUpperCase();
+
+      if (url.pathname === "/api/v1/auth/me") {
+        return jsonResponse(TEST_ADMIN);
+      }
+      if (url.pathname === "/api/v1/projects" || url.pathname === "/api/v1/sessions") {
+        return jsonResponse({ items: [], total: 0, page: 1, page_size: 20 });
+      }
+      if (url.pathname === "/api/v1/admin/evals/datasets" && method === "GET") {
+        return jsonResponse({ items: [], total: 0, page: 1, page_size: 20 });
+      }
+      if (url.pathname === "/api/v1/admin/evals/runs" && method === "GET") {
+        const isDatasetQuery = url.searchParams.get("dataset_id") === "eds_1";
+        return jsonResponse({
+          items: [
+            {
+              id: "erun_101",
+              name: "Latest Run",
+              dataset_id: "eds_1",
+              dataset_version_id: "edv_1",
+              baseline_run_id: null,
+              is_baseline: false,
+              target_config: {},
+              judge_config: {},
+              trials_per_case: 1,
+              budget_config: {},
+              status: "COMPLETED",
+              summary_metrics: { pass_rate: 1, passed_trials: 1, total_trials: 1 },
+              trigger_source: "web",
+              git_commit: null,
+              triggered_by: TEST_ADMIN.id,
+              started_at: "2026-12-10T00:00:00Z",
+              finished_at: "2026-12-10T00:00:05Z",
+              created_at: "2026-12-10T00:00:00Z",
+              updated_at: "2026-12-10T00:00:05Z",
+            },
+          ],
+          total: 101,
+          page: 1,
+          page_size: isDatasetQuery ? 100 : 20,
+          recommended_baseline: isDatasetQuery
+            ? {
+                id: "erun_001",
+                name: "历史推荐基线 v1",
+                dataset_id: "eds_1",
+                dataset_version_id: "edv_1",
+                baseline_run_id: null,
+                is_baseline: true,
+                target_config: {},
+                judge_config: {},
+                trials_per_case: 1,
+                budget_config: {},
+                status: "COMPLETED",
+                summary_metrics: { pass_rate: 1, passed_trials: 1, total_trials: 1 },
+                trigger_source: "web",
+                git_commit: null,
+                triggered_by: TEST_ADMIN.id,
+                started_at: "2026-11-01T00:00:00Z",
+                finished_at: "2026-11-01T00:00:05Z",
+                created_at: "2026-11-01T00:00:00Z",
+                updated_at: "2026-11-01T00:00:05Z",
+              }
+            : null,
+        });
+      }
+      if (url.pathname === "/api/v1/admin/evals/runs/erun_101/trials" && method === "GET") {
+        return jsonResponse({ items: [], total: 0, page: 1, page_size: 50 });
+      }
+      if (url.pathname === "/api/v1/admin/evals/runs/erun_101/diff" && method === "GET") {
+        expect(url.searchParams.get("baseline")).toBe("erun_001");
+        return jsonResponse({
+          run_id: "erun_101",
+          baseline_run_id: "erun_001",
+          cases: [
+            {
+              case_id: "c1",
+              change: "REGRESSED",
+              baseline: metrics,
+              current: { ...metrics, pass_rate: 0 },
+            },
+          ],
+        });
+      }
+      return jsonResponse({}, 404);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderApp(["/admin/evals"]);
+
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "实验运行与报告" }));
+
+    const select = (await screen.findByLabelText("对比基线")) as HTMLSelectElement;
+    await waitFor(() => {
+      expect(select.value).toBe("erun_001");
+    });
+    expect(screen.getByRole("option", { name: "历史推荐基线 v1" })).toBeInTheDocument();
+    expect(await screen.findByText("通过率下降")).toBeInTheDocument();
   });
 });

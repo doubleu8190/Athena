@@ -9,6 +9,7 @@ import type {
   EvalDatasetVersion,
   EvalRun,
   EvalRunCreateInput,
+  EvalRunComparison,
   EvalRunListResponse,
   EvalTrialDetailResponse,
   EvalTrialListResponse,
@@ -116,4 +117,15 @@ export function getEvalTrialDetail(
   trialId: string,
 ): Promise<EvalTrialDetailResponse> {
   return apiJson(`/admin/evals/trials/${encodeURIComponent(trialId)}`);
+}
+
+export function setEvalBaseline(runId: string, enabled: boolean): Promise<EvalRun> {
+  return apiJson(`/admin/evals/runs/${encodeURIComponent(runId)}/baseline`, {
+    method: "POST",
+    body: { enabled },
+  });
+}
+
+export function compareEvalRuns(runId: string, baselineId: string): Promise<EvalRunComparison> {
+  return apiJson(`/admin/evals/runs/${encodeURIComponent(runId)}/diff?baseline=${encodeURIComponent(baselineId)}`);
 }

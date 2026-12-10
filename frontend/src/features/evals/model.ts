@@ -134,6 +134,7 @@ export interface EvalRunListResponse {
   total: number;
   page: number;
   page_size: number;
+  recommended_baseline?: EvalRun | null;
 }
 
 export interface EvalRunCreateInput {
@@ -142,6 +143,7 @@ export interface EvalRunCreateInput {
   trials_per_case?: number;
   target_config?: Record<string, unknown>;
   judge_config?: Record<string, unknown>;
+  budget_config?: Record<string, unknown>;
 }
 
 export interface EvalTrial {
@@ -244,4 +246,27 @@ export function formatPercent(value: number | undefined | null): string {
     return "—";
   }
   return `${(value * 100).toFixed(1)}%`;
+}
+
+export interface EvalCaseMetrics {
+  case_key: string;
+  title: string;
+  samples: number;
+  pass_rate: number;
+  pass_at_k: boolean;
+  pass_pow_k: boolean;
+  mean_score: number;
+  mean_latency_ms: number;
+  mean_tokens: number;
+}
+
+export interface EvalRunComparison {
+  run_id: string;
+  baseline_run_id: string;
+  cases: {
+    case_id: string;
+    change: "ADDED" | "REMOVED" | "REGRESSED" | "IMPROVED" | "PASSING" | "FAILING";
+    baseline: EvalCaseMetrics | null;
+    current: EvalCaseMetrics | null;
+  }[];
 }

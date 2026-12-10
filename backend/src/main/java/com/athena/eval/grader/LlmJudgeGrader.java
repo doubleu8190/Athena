@@ -93,12 +93,19 @@ public class LlmJudgeGrader {
             CompleteResult completion = llmClient.complete(runtime, req);
             String raw = completion != null ? completion.content() : "";
             JsonNode node = parseJsonLenient(raw);
-            double score =
-                    node.has("score") && node.get("score").isNumber()
-                            ? Math.max(0.0, Math.min(1.0, node.get("score").asDouble()))
-                            : 0.0;
+            if (node == null
+                    || !node.isObject()
+                    || !node.has("score")
+                    || !node.get("score").isNumber()
+                    || !Double.isFinite(node.get("score").asDouble())) {
+                throw new IllegalStateException("llm_judge_missing_numeric_score");
+            }
+            if (node.has("passed") && !node.get("passed").isBoolean()) {
+                throw new IllegalStateException("llm_judge_invalid_passed_flag");
+            }
+            double score = Math.max(0.0, Math.min(1.0, node.get("score").asDouble()));
             boolean passed =
-                    node.has("passed") && node.get("passed").isBoolean()
+                    node.has("passed")
                             ? node.get("passed").asBoolean() && score >= passThreshold
                             : score >= passThreshold;
             String reasoning =

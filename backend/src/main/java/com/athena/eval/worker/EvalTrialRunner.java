@@ -182,9 +182,9 @@ public class EvalTrialRunner {
                             ? properties.getEval().getDefaultTrialTimeoutSeconds()
                             : 120;
 
+            Instant trialDeadline = clock.instant().plusSeconds(timeoutSeconds);
             List<String> runIds = new ArrayList<>();
-            int totalInputTokens = 0;
-            int totalOutputTokens = 0;
+            int[] tokenTotals = new int[] {0, 0};
             String lastError = null;
 
             for (int i = 0; i < userTurns.size(); i++) {
@@ -201,39 +201,15 @@ public class EvalTrialRunner {
                         runService.createEvalRun(sessionId, ownerId, trialId, req);
                 runIds.add(created.id());
 
-                Instant claimNow = clock.instant();
-                RunEntity claimed =
-                        runMapper.claimEvalRunById(
-                                created.id(),
-                                "eval-worker-" + trialId,
-                                claimNow,
-                                claimNow.plusSeconds(Math.max(60, timeoutSeconds)),
-                                claimNow.plusSeconds(timeoutSeconds));
-                if (claimed == null) {
-                    lastError = "failed_to_claim_eval_run";
-                    break;
-                }
-                runExecutor.execute(claimed, false);
-
-                RunEntity finished = runMapper.selectById(created.id());
-                if (finished == null) {
-                    lastError = "eval_run_disappeared";
-                    break;
-                }
-                if (finished.getUsage() != null) {
-                    totalInputTokens += intVal(finished.getUsage().get("input_tokens"));
-                    totalOutputTokens += intVal(finished.getUsage().get("output_tokens"));
-                }
-                if (!"completed".equals(finished.getStatus())) {
-                    lastError =
-                            "run_ended_with_status:"
-                                    + finished.getStatus()
-                                    + (finished.getSafeErrorCode() != null
-                                            ? "(" + finished.getSafeErrorCode() + ")"
-                                            : "");
+                lastError =
+                        executeEvalRunToTerminal(
+                                created.id(), trialId, trialDeadline, timeoutSeconds, tokenTotals);
+                if (lastError != null) {
                     break;
                 }
             }
+            int totalInputTokens = tokenTotals[0];
+            int totalOutputTokens = tokenTotals[1];
 
             long latencyMs = (System.nanoTime() - startNs) / 1_000_000L;
             List<RunToolCallEntity> toolCalls =
@@ -305,6 +281,83 @@ public class EvalTrialRunner {
         } finally {
             cleanupEvalMemories(trialId);
             evalRunService.refreshRunSummary(evalRunId);
+        }
+    }
+
+    /**
+     * 自驱动执行指定评测 Run（含其派生的子 Agent Run），直到进入非 waiting_for_subagents 的终态。
+     */
+    private String executeEvalRunToTerminal(
+            String runId,
+            String trialId,
+            Instant deadline,
+            int timeoutSeconds,
+            int[] tokenTotals) {
+        while (true) {
+            if (clock.instant().isAfter(deadline)) {
+                return "eval_trial_timeout";
+            }
+            Instant claimNow = clock.instant();
+            RunEntity claimed =
+                    runMapper.claimEvalRunById(
+                            runId,
+                            "eval-worker-" + trialId,
+                            claimNow,
+                            claimNow.plusSeconds(Math.max(60, timeoutSeconds)),
+                            deadline);
+            if (claimed == null) {
+                return "failed_to_claim_eval_run";
+            }
+            runExecutor.execute(claimed, false);
+
+            RunEntity current = runMapper.selectById(runId);
+            if (current == null) {
+                return "eval_run_disappeared";
+            }
+            if (!"waiting_for_subagents".equals(current.getStatus())) {
+                if (current.getUsage() != null) {
+                    tokenTotals[0] += intVal(current.getUsage().get("input_tokens"));
+                    tokenTotals[1] += intVal(current.getUsage().get("output_tokens"));
+                }
+                if ("completed".equals(current.getStatus())) {
+                    return null;
+                }
+                return "run_ended_with_status:"
+                        + current.getStatus()
+                        + (current.getSafeErrorCode() != null
+                                ? "(" + current.getSafeErrorCode() + ")"
+                                : "");
+            }
+
+            // 父 Run 正在等待子 Agent：在评测线程内依次执行全部 queued 子 Run，再恢复父 Run
+            List<RunEntity> children = runMapper.listByParentRunId(runId);
+            boolean executedAnyChild = false;
+            if (children != null) {
+                for (RunEntity child : children) {
+                    if ("queued".equals(child.getStatus())) {
+                        executedAnyChild = true;
+                        executeEvalRunToTerminal(
+                                child.getId(), trialId, deadline, timeoutSeconds, tokenTotals);
+                    }
+                }
+            }
+            RunEntity afterChildren = runMapper.selectById(runId);
+            if (afterChildren == null) {
+                return "eval_run_disappeared";
+            }
+            if ("queued".equals(afterChildren.getStatus())) {
+                continue;
+            }
+            if ("completed".equals(afterChildren.getStatus())) {
+                if (afterChildren.getUsage() != null) {
+                    tokenTotals[0] += intVal(afterChildren.getUsage().get("input_tokens"));
+                    tokenTotals[1] += intVal(afterChildren.getUsage().get("output_tokens"));
+                }
+                return null;
+            }
+            if (!executedAnyChild) {
+                return "run_ended_with_status:" + afterChildren.getStatus();
+            }
         }
     }
 

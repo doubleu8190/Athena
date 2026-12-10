@@ -104,7 +104,20 @@ public class OpenAiStreamingClient {
             Integer maxTokens,
             Double temperature,
             Integer timeoutSeconds,
-            Integer totalTimeoutSeconds) {
+            Integer totalTimeoutSeconds,
+            Double topP,
+            String reasoningEffort) {
+
+        public ChatCompletionRequest(
+                List<ChatMessage> messages,
+                List<Map<String, Object>> tools,
+                String toolChoice,
+                Integer maxTokens,
+                Double temperature,
+                Integer timeoutSeconds,
+                Integer totalTimeoutSeconds) {
+            this(messages, tools, toolChoice, maxTokens, temperature, timeoutSeconds, totalTimeoutSeconds, null, null);
+        }
 
         public ChatCompletionRequest(
                 List<ChatMessage> messages,
@@ -513,6 +526,12 @@ public class OpenAiStreamingClient {
             b.temperature(req.temperature());
         } else if (runtime.temperature() != null) {
             b.temperature(runtime.temperature());
+        }
+        if (req.topP() != null) {
+            b.topP(req.topP());
+        }
+        if (req.reasoningEffort() != null) {
+            b.putAdditionalBodyProperty("reasoning_effort", JsonValue.from(req.reasoningEffort()));
         }
         if (stream) {
             b.streamOptions(ChatCompletionStreamOptions.builder().includeUsage(true).build());

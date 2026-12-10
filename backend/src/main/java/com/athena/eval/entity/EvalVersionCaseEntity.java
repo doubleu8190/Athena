@@ -1,11 +1,11 @@
 package com.athena.eval.entity;
 
-import com.athena.config.typehandler.JsonbMapTypeHandler;
+import com.athena.eval.model.EvalCaseModels.EvalCasePayload;
+import com.athena.eval.typehandler.EvalCasePayloadTypeHandler;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
-import java.util.Map;
 
 /**
  * 评测集版本冻结用例快照实体（映射 eval_version_cases）。
@@ -24,8 +24,8 @@ public class EvalVersionCaseEntity {
     private String severity;
     private Integer sortOrder;
 
-    @TableField(typeHandler = JsonbMapTypeHandler.class)
-    private Map<String, Object> payloadJson;
+    @TableField(value = "payload_json", typeHandler = EvalCasePayloadTypeHandler.class)
+    private EvalCasePayload payload;
 
     public String getId() {
         return id;
@@ -91,11 +91,11 @@ public class EvalVersionCaseEntity {
         this.sortOrder = sortOrder;
     }
 
-    public Map<String, Object> getPayloadJson() {
-        return payloadJson;
+    public EvalCasePayload getPayload() {
+        return payload;
     }
 
-    public void setPayloadJson(Map<String, Object> payloadJson) {
-        this.payloadJson = payloadJson;
+    public void setPayload(EvalCasePayload payloadJson) {
+        this.payload = payloadJson;
     }
 }

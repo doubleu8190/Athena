@@ -104,6 +104,12 @@ public class KnowledgeSearchService {
             int limit,
             int contextBudget,
             boolean skipAccessCheck) {
+        return search(ownerId, baseIds, query, limit, contextBudget, skipAccessCheck, true, null);
+    }
+
+    public SearchResult search(
+            String ownerId, List<String> baseIds, String query, int limit, int contextBudget,
+            boolean skipAccessCheck, boolean rerankEnabled, Double scoreThreshold) {
         String owner = KnowledgeService.requireText(ownerId, "owner_id_required");
         String normalizedQuery = query != null ? query.trim() : "";
         if (normalizedQuery.isEmpty()
@@ -204,7 +210,11 @@ public class KnowledgeSearchService {
                 candidates.size() - ordered.size(),
                 TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started));
 
-        List<SearchHit> reranked = rerankOrFallback(normalizedQuery, ordered, limit, channels, degraded);
+        List<SearchHit> reranked = rerankEnabled
+                ? rerankOrFallback(normalizedQuery, ordered, limit, channels, degraded, scoreThreshold) : ordered;
+        if (scoreThreshold != null && Double.isFinite(scoreThreshold) && !channels.contains("rerank")) {
+            reranked = reranked.stream().filter(hit -> hit.rank() >= scoreThreshold).toList();
+        }
         List<SearchHit> merged = mergeAdjacentHits(reranked);
         List<SearchHit> bounded = applyContextBudget(merged, contextBudget);
 
@@ -283,7 +293,8 @@ public class KnowledgeSearchService {
     }
 
     private List<SearchHit> rerankOrFallback(
-            String query, List<SearchHit> hits, int limit, List<String> channels, List<String> degraded) {
+            String query, List<SearchHit> hits, int limit, List<String> channels, List<String> degraded,
+            Double scoreThreshold) {
         if (rerankClient == null || !rerankClient.isConfigured() || hits.isEmpty()) {
             return hits;
         }
@@ -295,7 +306,7 @@ public class KnowledgeSearchService {
         long startNanos = System.nanoTime();
         try {
             List<RerankItem> results = rerankClient.rerank(query, documents, count);
-            Double minScore = rerankClient.getMinScore();
+            Double minScore = scoreThreshold != null ? scoreThreshold : rerankClient.getMinScore();
             List<SearchHit> reranked = new ArrayList<>(results.size());
             for (RerankItem item : results) {
                 if (minScore != null && Double.isFinite(minScore) && item.relevanceScore() < minScore) {

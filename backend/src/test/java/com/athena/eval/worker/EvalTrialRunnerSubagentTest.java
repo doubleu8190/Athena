@@ -9,6 +9,17 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import org.junit.jupiter.api.Test;
+
 import com.athena.config.AthenaProperties;
 import com.athena.eval.entity.EvalRunEntity;
 import com.athena.eval.entity.EvalTrialEntity;
@@ -18,341 +29,604 @@ import com.athena.eval.grader.EvalGraderEngine.GradingOutcome;
 import com.athena.eval.mapper.EvalRunMapper;
 import com.athena.eval.mapper.EvalTrialMapper;
 import com.athena.eval.mapper.EvalVersionCaseMapper;
+import com.athena.eval.model.EvalCaseModels.ApprovalPolicy;
+import com.athena.eval.model.EvalCaseModels.ContextSetup;
+import com.athena.eval.model.EvalCaseModels.EvalCasePayload;
+import com.athena.eval.model.EvalCaseModels.EvalTurn;
 import com.athena.eval.service.EvalRunService;
 import com.athena.message.entity.ConversationMessageEntity;
 import com.athena.message.mapper.ConversationMessageMapper;
+import com.athena.message.model.MessagePart;
 import com.athena.preference.mapper.UserMemoryMapper;
 import com.athena.run.entity.RunEntity;
 import com.athena.run.mapper.RunMapper;
 import com.athena.run.mapper.RunToolCallMapper;
 import com.athena.run.model.RunModels.RunResponse;
+import com.athena.run.model.RunSnapshotModels.RunUsage;
 import com.athena.run.service.RunService;
+import com.athena.run.worker.RunExecutionOptions;
 import com.athena.run.worker.RunExecutor;
 import com.athena.session.mapper.SessionMapper;
-import java.math.BigDecimal;
-import java.time.Clock;
-import java.time.Instant;
-import java.time.ZoneOffset;
-import java.util.List;
-import java.util.Map;
-import java.util.Optional;
-import java.util.concurrent.atomic.AtomicInteger;
-import org.junit.jupiter.api.Test;
 
 class EvalTrialRunnerSubagentTest {
 
-    private static final Instant NOW = Instant.parse("2026-12-10T08:00:00Z");
+        private static final Instant NOW = Instant.parse("2026-12-10T08:00:00Z");
 
-    @Test
-    void drivesQueuedSubagentAndResumesParentRunToCompletion() {
-        EvalRunMapper evalRunMapper = mock(EvalRunMapper.class);
-        EvalTrialMapper evalTrialMapper = mock(EvalTrialMapper.class);
-        EvalVersionCaseMapper versionCaseMapper = mock(EvalVersionCaseMapper.class);
-        EvalRunService evalRunService = mock(EvalRunService.class);
-        EvalGraderEngine graderEngine = mock(EvalGraderEngine.class);
-        SessionMapper sessionMapper = mock(SessionMapper.class);
-        RunService runService = mock(RunService.class);
-        RunMapper runMapper = mock(RunMapper.class);
-        RunExecutor runExecutor = mock(RunExecutor.class);
-        ConversationMessageMapper messageMapper = mock(ConversationMessageMapper.class);
-        RunToolCallMapper toolCallMapper = mock(RunToolCallMapper.class);
+        @Test
+        void drivesQueuedSubagentAndResumesParentRunToCompletion() {
+                EvalRunMapper evalRunMapper = mock(EvalRunMapper.class);
+                EvalTrialMapper evalTrialMapper = mock(EvalTrialMapper.class);
+                EvalVersionCaseMapper versionCaseMapper = mock(EvalVersionCaseMapper.class);
+                EvalRunService evalRunService = mock(EvalRunService.class);
+                EvalGraderEngine graderEngine = mock(EvalGraderEngine.class);
+                SessionMapper sessionMapper = mock(SessionMapper.class);
+                RunService runService = mock(RunService.class);
+                RunMapper runMapper = mock(RunMapper.class);
+                RunExecutor runExecutor = mock(RunExecutor.class);
+                ConversationMessageMapper messageMapper = mock(ConversationMessageMapper.class);
+                RunToolCallMapper toolCallMapper = mock(RunToolCallMapper.class);
 
-        EvalTrialRunner runner =
-                new EvalTrialRunner(
-                        evalRunMapper,
-                        evalTrialMapper,
-                        versionCaseMapper,
-                        evalRunService,
-                        graderEngine,
-                        sessionMapper,
-                        runService,
-                        runMapper,
-                        runExecutor,
-                        messageMapper,
-                        toolCallMapper,
-                        mock(UserMemoryMapper.class),
-                        Optional.empty(),
-                        Optional.empty(),
-                        Optional.empty(),
-                        new AthenaProperties(),
-                        Clock.fixed(NOW, ZoneOffset.UTC));
+                EvalTrialRunner runner = new EvalTrialRunner(
+                                evalRunMapper,
+                                evalTrialMapper,
+                                versionCaseMapper,
+                                evalRunService,
+                                graderEngine,
+                                sessionMapper,
+                                runService,
+                                runMapper,
+                                runExecutor,
+                                messageMapper,
+                                toolCallMapper,
+                                mock(UserMemoryMapper.class),
+                                Optional.empty(),
+                                Optional.empty(),
+                                Optional.empty(),
+                                new AthenaProperties(),
+                                Clock.fixed(NOW, ZoneOffset.UTC));
 
-        EvalRunEntity evalRun = new EvalRunEntity();
-        evalRun.setId("erun_1");
-        evalRun.setStatus("RUNNING");
-        evalRun.setTriggeredBy("admin_1");
-        when(evalRunMapper.selectById("erun_1")).thenReturn(evalRun);
+                EvalRunEntity evalRun = new EvalRunEntity();
+                evalRun.setId("erun_1");
+                evalRun.setStatus("RUNNING");
+                evalRun.setTriggeredBy("admin_1");
+                when(evalRunMapper.selectById("erun_1")).thenReturn(evalRun);
 
-        EvalVersionCaseEntity vc = new EvalVersionCaseEntity();
-        vc.setId("evc_1");
-        vc.setCaseKey("subagent_case");
-        vc.setPayloadJson(Map.of("turns", List.of("请帮我调研")));
-        when(versionCaseMapper.selectById("evc_1")).thenReturn(vc);
+                EvalVersionCaseEntity vc = new EvalVersionCaseEntity();
+                vc.setId("evc_1");
+                vc.setCaseKey("subagent_case");
+                vc.setPayload(
+                                new EvalCasePayload(
+                                                null,
+                                                "subagent_case",
+                                                null,
+                                                null,
+                                                null,
+                                                ContextSetup.EMPTY,
+                                                List.of(EvalTurn.user("请帮我调研")),
+                                                List.of(),
+                                                ApprovalPolicy.EMPTY,
+                                                List.of()));
+                when(versionCaseMapper.selectById("evc_1")).thenReturn(vc);
 
-        RunResponse parentRunResp = mock(RunResponse.class);
-        when(parentRunResp.id()).thenReturn("run_parent");
-        when(runService.createEvalRun(any(), eq("admin_1"), eq("etrial_1"), any()))
-                .thenReturn(parentRunResp);
+                RunResponse parentRunResp = mock(RunResponse.class);
+                when(parentRunResp.id()).thenReturn("run_parent");
+                when(runService.createEvalRun(any(), eq("admin_1"), eq("etrial_1"), any()))
+                                .thenReturn(parentRunResp);
 
-        RunEntity parentRun = new RunEntity();
-        parentRun.setId("run_parent");
-        parentRun.setStatus("queued");
-        parentRun.setUsage(Map.of("input_tokens", 100, "output_tokens", 40));
+                RunEntity parentRun = new RunEntity();
+                parentRun.setId("run_parent");
+                parentRun.setStatus("queued");
+                parentRun.setUsage(RunUsage.of(100L, 40L, true));
 
-        RunEntity childRun = new RunEntity();
-        childRun.setId("run_child");
-        childRun.setParentRunId("run_parent");
-        childRun.setStatus("queued");
-        childRun.setUsage(Map.of("input_tokens", 30, "output_tokens", 20));
+                RunEntity childRun = new RunEntity();
+                childRun.setId("run_child");
+                childRun.setParentRunId("run_parent");
+                childRun.setStatus("queued");
+                childRun.setUsage(RunUsage.of(30L, 20L, true));
 
-        when(runMapper.claimEvalRunById(eq("run_parent"), any(), any(), any(), any()))
-                .thenReturn(parentRun);
-        when(runMapper.claimEvalRunById(eq("run_child"), any(), any(), any(), any()))
-                .thenReturn(childRun);
-        when(runMapper.selectById("run_parent")).thenReturn(parentRun);
-        when(runMapper.selectById("run_child")).thenReturn(childRun);
-        when(runMapper.listByParentRunId("run_parent")).thenReturn(List.of(childRun));
+                when(runMapper.claimEvalRunById(eq("run_parent"), any(), any(), any(), any()))
+                                .thenReturn(parentRun);
+                when(runMapper.claimEvalRunById(eq("run_child"), any(), any(), any(), any()))
+                                .thenReturn(childRun);
+                when(runMapper.selectById("run_parent")).thenReturn(parentRun);
+                when(runMapper.selectById("run_child")).thenReturn(childRun);
+                when(runMapper.listByParentRunId("run_parent")).thenReturn(List.of(childRun));
 
-        AtomicInteger parentExecCount = new AtomicInteger();
-        doAnswer(
-                        inv -> {
-                            RunEntity r = inv.getArgument(0);
-                            if ("run_parent".equals(r.getId())) {
-                                if (parentExecCount.incrementAndGet() == 1) {
-                                    r.setStatus("waiting_for_subagents");
-                                } else {
-                                    r.setStatus("completed");
-                                }
-                            } else if ("run_child".equals(r.getId())) {
-                                r.setStatus("completed");
-                                // 模拟子 Run 结束后将父 Run 重新置为 queued
-                                parentRun.setStatus("queued");
-                            }
-                            return null;
-                        })
-                .when(runExecutor)
-                .execute(any(), eq(false));
+                var executionOptions = new ArrayList<RunExecutionOptions>();
+                AtomicInteger parentExecCount = new AtomicInteger();
+                doAnswer(
+                                inv -> {
+                                        executionOptions.add(inv.getArgument(2));
+                                        RunEntity r = inv.getArgument(0);
+                                        if ("run_parent".equals(r.getId())) {
+                                                if (parentExecCount.incrementAndGet() == 1) {
+                                                        r.setStatus("waiting_for_subagents");
+                                                } else {
+                                                        r.setStatus("completed");
+                                                }
+                                        } else if ("run_child".equals(r.getId())) {
+                                                r.setStatus("completed");
+                                                // 模拟子 Run 结束后将父 Run 重新置为 queued
+                                                parentRun.setStatus("queued");
+                                        }
+                                        return null;
+                                })
+                                .when(runExecutor)
+                                .execute(any(), eq(false), any());
 
-        when(toolCallMapper.selectList(any())).thenReturn(List.of());
-        ConversationMessageEntity reply = new ConversationMessageEntity();
-        reply.setParts(List.of(Map.of("type", "text", "text", "子 Agent 已完成调研")));
-        when(messageMapper.selectList(any())).thenReturn(List.of(reply));
-        when(graderEngine.evaluateAndPersist(any()))
-                .thenReturn(new GradingOutcome(BigDecimal.ONE, true, List.of()));
+                when(toolCallMapper.selectList(any())).thenReturn(List.of());
+                ConversationMessageEntity reply = new ConversationMessageEntity();
+                reply.setParts(MessagePart.textParts("子 Agent 已完成调研"));
+                when(messageMapper.selectList(any())).thenReturn(List.of(reply));
+                when(graderEngine.evaluateAndPersist(any()))
+                                .thenReturn(new GradingOutcome(BigDecimal.ONE, true, List.of()));
 
-        EvalTrialEntity trial = new EvalTrialEntity();
-        trial.setId("etrial_1");
-        trial.setEvalRunId("erun_1");
-        trial.setVersionCaseId("evc_1");
-        trial.setTrialIndex(1);
+                EvalTrialEntity trial = new EvalTrialEntity();
+                trial.setId("etrial_1");
+                trial.setEvalRunId("erun_1");
+                trial.setVersionCaseId("evc_1");
+                trial.setTrialIndex(1);
 
-        runner.executeTrial(trial);
+                runner.executeTrial(trial);
+                assertThat(executionOptions).hasSize(3).allSatisfy(
+                                options -> assertThat(options).isSameAs(executionOptions.getFirst()));
 
-        assertThat(trial.getStatus()).isEqualTo("COMPLETED");
-        assertThat(trial.getFinalPassed()).isTrue();
-        assertThat(trial.getInputTokens()).isEqualTo(130);
-        assertThat(trial.getOutputTokens()).isEqualTo(60);
-        verify(runMapper).failUnfinishedEvalRuns(eq("etrial_1"), eq("eval_trial_terminated"), any());
-        verify(evalRunService).refreshRunSummary("erun_1");
-    }
+                assertThat(trial.getStatus()).isEqualTo("COMPLETED");
+                assertThat(trial.getFinalPassed()).isTrue();
+                assertThat(trial.getInputTokens()).isEqualTo(130);
+                assertThat(trial.getOutputTokens()).isEqualTo(60);
+                verify(runMapper).failUnfinishedEvalRuns(eq("etrial_1"), eq("eval_trial_terminated"), any());
+                verify(evalRunService).refreshRunSummary("erun_1");
+        }
 
-    @Test
-    void terminatesUnfinishedRunsWhenSubagentExecutionTimesOut() {
-        EvalRunMapper evalRunMapper = mock(EvalRunMapper.class);
-        EvalTrialMapper evalTrialMapper = mock(EvalTrialMapper.class);
-        EvalVersionCaseMapper versionCaseMapper = mock(EvalVersionCaseMapper.class);
-        EvalRunService evalRunService = mock(EvalRunService.class);
-        RunService runService = mock(RunService.class);
-        RunMapper runMapper = mock(RunMapper.class);
+        @Test
+        void terminatesUnfinishedRunsWhenSubagentExecutionTimesOut() {
+                EvalRunMapper evalRunMapper = mock(EvalRunMapper.class);
+                EvalTrialMapper evalTrialMapper = mock(EvalTrialMapper.class);
+                EvalVersionCaseMapper versionCaseMapper = mock(EvalVersionCaseMapper.class);
+                EvalRunService evalRunService = mock(EvalRunService.class);
+                RunService runService = mock(RunService.class);
+                RunMapper runMapper = mock(RunMapper.class);
 
-        AthenaProperties props = new AthenaProperties();
-        props.getEval().setDefaultTrialTimeoutSeconds(0);
+                AthenaProperties props = new AthenaProperties();
+                props.getEval().setDefaultTrialTimeoutSeconds(0);
 
-        EvalTrialRunner runner =
-                new EvalTrialRunner(
-                        evalRunMapper,
-                        evalTrialMapper,
-                        versionCaseMapper,
-                        evalRunService,
-                        mock(EvalGraderEngine.class),
-                        mock(SessionMapper.class),
-                        runService,
-                        runMapper,
-                        mock(RunExecutor.class),
-                        mock(ConversationMessageMapper.class),
-                        mock(RunToolCallMapper.class),
-                        mock(UserMemoryMapper.class),
-                        Optional.empty(),
-                        Optional.empty(),
-                        Optional.empty(),
-                        props,
-                        Clock.systemUTC());
+                EvalTrialRunner runner = new EvalTrialRunner(
+                                evalRunMapper,
+                                evalTrialMapper,
+                                versionCaseMapper,
+                                evalRunService,
+                                mock(EvalGraderEngine.class),
+                                mock(SessionMapper.class),
+                                runService,
+                                runMapper,
+                                mock(RunExecutor.class),
+                                mock(ConversationMessageMapper.class),
+                                mock(RunToolCallMapper.class),
+                                mock(UserMemoryMapper.class),
+                                Optional.empty(),
+                                Optional.empty(),
+                                Optional.empty(),
+                                props,
+                                Clock.systemUTC());
 
-        EvalRunEntity evalRun = new EvalRunEntity();
-        evalRun.setId("erun_timeout");
-        evalRun.setStatus("RUNNING");
-        evalRun.setTriggeredBy("admin_1");
-        when(evalRunMapper.selectById("erun_timeout")).thenReturn(evalRun);
+                EvalRunEntity evalRun = new EvalRunEntity();
+                evalRun.setId("erun_timeout");
+                evalRun.setStatus("RUNNING");
+                evalRun.setTriggeredBy("admin_1");
+                when(evalRunMapper.selectById("erun_timeout")).thenReturn(evalRun);
 
-        EvalVersionCaseEntity vc = new EvalVersionCaseEntity();
-        vc.setId("evc_timeout");
-        vc.setCaseKey("timeout_case");
-        vc.setPayloadJson(Map.of("turns", List.of("hello")));
-        when(versionCaseMapper.selectById("evc_timeout")).thenReturn(vc);
+                EvalVersionCaseEntity vc = new EvalVersionCaseEntity();
+                vc.setId("evc_timeout");
+                vc.setCaseKey("timeout_case");
+                vc.setPayload(
+                                new EvalCasePayload(
+                                                null,
+                                                "timeout_case",
+                                                null,
+                                                null,
+                                                null,
+                                                ContextSetup.EMPTY,
+                                                List.of(EvalTurn.user("hello")),
+                                                List.of(),
+                                                ApprovalPolicy.EMPTY,
+                                                List.of()));
+                when(versionCaseMapper.selectById("evc_timeout")).thenReturn(vc);
 
-        RunResponse parentRunResp = mock(RunResponse.class);
-        when(parentRunResp.id()).thenReturn("run_parent_timeout");
-        when(runService.createEvalRun(any(), eq("admin_1"), eq("etrial_timeout"), any()))
-                .thenReturn(parentRunResp);
-        when(mock(RunToolCallMapper.class).selectList(any())).thenReturn(List.of());
+                RunResponse parentRunResp = mock(RunResponse.class);
+                when(parentRunResp.id()).thenReturn("run_parent_timeout");
+                when(runService.createEvalRun(any(), eq("admin_1"), eq("etrial_timeout"), any()))
+                                .thenReturn(parentRunResp);
+                when(mock(RunToolCallMapper.class).selectList(any())).thenReturn(List.of());
 
-        EvalTrialEntity trial = new EvalTrialEntity();
-        trial.setId("etrial_timeout");
-        trial.setEvalRunId("erun_timeout");
-        trial.setVersionCaseId("evc_timeout");
-        trial.setTrialIndex(1);
+                EvalTrialEntity trial = new EvalTrialEntity();
+                trial.setId("etrial_timeout");
+                trial.setEvalRunId("erun_timeout");
+                trial.setVersionCaseId("evc_timeout");
+                trial.setTrialIndex(1);
 
-        runner.executeTrial(trial);
+                runner.executeTrial(trial);
 
-        assertThat(trial.getStatus()).isEqualTo("FAILED");
-        assertThat(trial.getErrorMessage()).isEqualTo("eval_trial_timeout");
-        verify(runMapper)
-                .failUnfinishedEvalRuns(eq("etrial_timeout"), eq("eval_trial_terminated"), any());
-        verify(runMapper)
-                .failUnfinishedEvalToolCalls(
-                        eq("etrial_timeout"), eq("eval_trial_terminated"), any());
-        verify(runMapper).closePendingEvalInputRequests(eq("etrial_timeout"), any());
-        verify(evalRunService).refreshRunSummary("erun_timeout");
-    }
+                assertThat(trial.getStatus()).isEqualTo("TIMEOUT");
+                assertThat(trial.getErrorMessage()).isEqualTo("eval_trial_timeout");
+                verify(runMapper)
+                                .failUnfinishedEvalRuns(eq("etrial_timeout"), eq("eval_trial_terminated"), any());
+                verify(runMapper)
+                                .failUnfinishedEvalToolCalls(
+                                                eq("etrial_timeout"), eq("eval_trial_terminated"), any());
+                verify(runMapper).closePendingEvalInputRequests(eq("etrial_timeout"), any());
+                verify(evalRunService).refreshRunSummary("erun_timeout");
+        }
 
-    @Test
-    void clampsSubagentDeadlineToEarlierOfTrialAndSubagentTimeout() {
-        EvalRunMapper evalRunMapper = mock(EvalRunMapper.class);
-        EvalTrialMapper evalTrialMapper = mock(EvalTrialMapper.class);
-        EvalVersionCaseMapper versionCaseMapper = mock(EvalVersionCaseMapper.class);
-        EvalRunService evalRunService = mock(EvalRunService.class);
-        EvalGraderEngine graderEngine = mock(EvalGraderEngine.class);
-        SessionMapper sessionMapper = mock(SessionMapper.class);
-        RunService runService = mock(RunService.class);
-        RunMapper runMapper = mock(RunMapper.class);
-        RunExecutor runExecutor = mock(RunExecutor.class);
-        ConversationMessageMapper messageMapper = mock(ConversationMessageMapper.class);
-        RunToolCallMapper toolCallMapper = mock(RunToolCallMapper.class);
+        @Test
+        void clampsSubagentDeadlineToEarlierOfTrialAndSubagentTimeout() {
+                EvalRunMapper evalRunMapper = mock(EvalRunMapper.class);
+                EvalTrialMapper evalTrialMapper = mock(EvalTrialMapper.class);
+                EvalVersionCaseMapper versionCaseMapper = mock(EvalVersionCaseMapper.class);
+                EvalRunService evalRunService = mock(EvalRunService.class);
+                EvalGraderEngine graderEngine = mock(EvalGraderEngine.class);
+                SessionMapper sessionMapper = mock(SessionMapper.class);
+                RunService runService = mock(RunService.class);
+                RunMapper runMapper = mock(RunMapper.class);
+                RunExecutor runExecutor = mock(RunExecutor.class);
+                ConversationMessageMapper messageMapper = mock(ConversationMessageMapper.class);
+                RunToolCallMapper toolCallMapper = mock(RunToolCallMapper.class);
 
-        AthenaProperties props = new AthenaProperties();
-        props.getEval().setDefaultTrialTimeoutSeconds(120);
+                AthenaProperties props = new AthenaProperties();
+                props.getEval().setDefaultTrialTimeoutSeconds(120);
 
-        EvalTrialRunner runner =
-                new EvalTrialRunner(
-                        evalRunMapper,
-                        evalTrialMapper,
-                        versionCaseMapper,
-                        evalRunService,
-                        graderEngine,
-                        sessionMapper,
-                        runService,
-                        runMapper,
-                        runExecutor,
-                        messageMapper,
-                        toolCallMapper,
-                        mock(UserMemoryMapper.class),
-                        Optional.empty(),
-                        Optional.empty(),
-                        Optional.empty(),
-                        props,
-                        Clock.fixed(NOW, ZoneOffset.UTC));
+                EvalTrialRunner runner = new EvalTrialRunner(
+                                evalRunMapper,
+                                evalTrialMapper,
+                                versionCaseMapper,
+                                evalRunService,
+                                graderEngine,
+                                sessionMapper,
+                                runService,
+                                runMapper,
+                                runExecutor,
+                                messageMapper,
+                                toolCallMapper,
+                                mock(UserMemoryMapper.class),
+                                Optional.empty(),
+                                Optional.empty(),
+                                Optional.empty(),
+                                props,
+                                Clock.fixed(NOW, ZoneOffset.UTC));
 
-        EvalRunEntity evalRun = new EvalRunEntity();
-        evalRun.setId("erun_clamp");
-        evalRun.setStatus("RUNNING");
-        evalRun.setTriggeredBy("admin_1");
-        when(evalRunMapper.selectById("erun_clamp")).thenReturn(evalRun);
+                EvalRunEntity evalRun = new EvalRunEntity();
+                evalRun.setId("erun_clamp");
+                evalRun.setStatus("RUNNING");
+                evalRun.setTriggeredBy("admin_1");
+                when(evalRunMapper.selectById("erun_clamp")).thenReturn(evalRun);
 
-        EvalVersionCaseEntity vc = new EvalVersionCaseEntity();
-        vc.setId("evc_clamp");
-        vc.setCaseKey("clamp_case");
-        vc.setPayloadJson(Map.of("turns", List.of("请并行调用子 Agent")));
-        when(versionCaseMapper.selectById("evc_clamp")).thenReturn(vc);
+                EvalVersionCaseEntity vc = new EvalVersionCaseEntity();
+                vc.setId("evc_clamp");
+                vc.setCaseKey("clamp_case");
+                vc.setPayload(
+                                new EvalCasePayload(
+                                                null,
+                                                "clamp_case",
+                                                null,
+                                                null,
+                                                null,
+                                                ContextSetup.EMPTY,
+                                                List.of(EvalTurn.user("请并行调用子 Agent")),
+                                                List.of(),
+                                                ApprovalPolicy.EMPTY,
+                                                List.of()));
+                when(versionCaseMapper.selectById("evc_clamp")).thenReturn(vc);
 
-        RunResponse parentRunResp = mock(RunResponse.class);
-        when(parentRunResp.id()).thenReturn("run_parent");
-        when(runService.createEvalRun(any(), eq("admin_1"), eq("etrial_clamp"), any()))
-                .thenReturn(parentRunResp);
+                RunResponse parentRunResp = mock(RunResponse.class);
+                when(parentRunResp.id()).thenReturn("run_parent");
+                when(runService.createEvalRun(any(), eq("admin_1"), eq("etrial_clamp"), any()))
+                                .thenReturn(parentRunResp);
 
-        RunEntity parentRun = new RunEntity();
-        parentRun.setId("run_parent");
-        parentRun.setStatus("queued");
+                RunEntity parentRun = new RunEntity();
+                parentRun.setId("run_parent");
+                parentRun.setStatus("queued");
 
-        RunEntity shortChild = new RunEntity();
-        shortChild.setId("run_child_short");
-        shortChild.setParentRunId("run_parent");
-        shortChild.setStatus("queued");
-        shortChild.setTimeoutSeconds(10);
+                RunEntity shortChild = new RunEntity();
+                shortChild.setId("run_child_short");
+                shortChild.setParentRunId("run_parent");
+                shortChild.setStatus("queued");
+                shortChild.setTimeoutSeconds(10);
 
-        RunEntity longChild = new RunEntity();
-        longChild.setId("run_child_long");
-        longChild.setParentRunId("run_parent");
-        longChild.setStatus("queued");
-        longChild.setTimeoutSeconds(300);
+                RunEntity longChild = new RunEntity();
+                longChild.setId("run_child_long");
+                longChild.setParentRunId("run_parent");
+                longChild.setStatus("queued");
+                longChild.setTimeoutSeconds(300);
 
-        when(runMapper.claimEvalRunById(eq("run_parent"), any(), any(), any(), any()))
-                .thenReturn(parentRun);
-        when(runMapper.claimEvalRunById(eq("run_child_short"), any(), any(), any(), any()))
-                .thenReturn(shortChild);
-        when(runMapper.claimEvalRunById(eq("run_child_long"), any(), any(), any(), any()))
-                .thenReturn(longChild);
-        when(runMapper.selectById("run_parent")).thenReturn(parentRun);
-        when(runMapper.selectById("run_child_short")).thenReturn(shortChild);
-        when(runMapper.selectById("run_child_long")).thenReturn(longChild);
-        when(runMapper.listByParentRunId("run_parent"))
-                .thenReturn(List.of(shortChild, longChild));
+                when(runMapper.claimEvalRunById(eq("run_parent"), any(), any(), any(), any()))
+                                .thenReturn(parentRun);
+                when(runMapper.claimEvalRunById(eq("run_child_short"), any(), any(), any(), any()))
+                                .thenReturn(shortChild);
+                when(runMapper.claimEvalRunById(eq("run_child_long"), any(), any(), any(), any()))
+                                .thenReturn(longChild);
+                when(runMapper.selectById("run_parent")).thenReturn(parentRun);
+                when(runMapper.selectById("run_child_short")).thenReturn(shortChild);
+                when(runMapper.selectById("run_child_long")).thenReturn(longChild);
+                when(runMapper.listByParentRunId("run_parent"))
+                                .thenReturn(List.of(shortChild, longChild));
 
-        AtomicInteger parentExecCount = new AtomicInteger();
-        doAnswer(
-                        inv -> {
-                            RunEntity r = inv.getArgument(0);
-                            if ("run_parent".equals(r.getId())) {
-                                if (parentExecCount.incrementAndGet() == 1) {
-                                    r.setStatus("waiting_for_subagents");
-                                } else {
-                                    r.setStatus("completed");
-                                }
-                            } else if ("run_child_short".equals(r.getId())) {
-                                r.setStatus("completed");
-                            } else if ("run_child_long".equals(r.getId())) {
-                                r.setStatus("completed");
-                                parentRun.setStatus("queued");
-                            }
-                            return null;
-                        })
-                .when(runExecutor)
-                .execute(any(), eq(false));
+                AtomicInteger parentExecCount = new AtomicInteger();
+                doAnswer(
+                                inv -> {
+                                        RunEntity r = inv.getArgument(0);
+                                        if ("run_parent".equals(r.getId())) {
+                                                if (parentExecCount.incrementAndGet() == 1) {
+                                                        r.setStatus("waiting_for_subagents");
+                                                } else {
+                                                        r.setStatus("completed");
+                                                }
+                                        } else if ("run_child_short".equals(r.getId())) {
+                                                r.setStatus("completed");
+                                        } else if ("run_child_long".equals(r.getId())) {
+                                                r.setStatus("completed");
+                                                parentRun.setStatus("queued");
+                                        }
+                                        return null;
+                                })
+                                .when(runExecutor)
+                                .execute(any(), eq(false), any());
 
-        when(toolCallMapper.selectList(any())).thenReturn(List.of());
-        ConversationMessageEntity reply = new ConversationMessageEntity();
-        reply.setParts(List.of(Map.of("type", "text", "text", "全部子 Agent 已完成")));
-        when(messageMapper.selectList(any())).thenReturn(List.of(reply));
-        when(graderEngine.evaluateAndPersist(any()))
-                .thenReturn(new GradingOutcome(BigDecimal.ONE, true, List.of()));
+                when(toolCallMapper.selectList(any())).thenReturn(List.of());
+                ConversationMessageEntity reply = new ConversationMessageEntity();
+                reply.setParts(MessagePart.textParts("全部子 Agent 已完成"));
+                when(messageMapper.selectList(any())).thenReturn(List.of(reply));
+                when(graderEngine.evaluateAndPersist(any()))
+                                .thenReturn(new GradingOutcome(BigDecimal.ONE, true, List.of()));
 
-        EvalTrialEntity trial = new EvalTrialEntity();
-        trial.setId("etrial_clamp");
-        trial.setEvalRunId("erun_clamp");
-        trial.setVersionCaseId("evc_clamp");
-        trial.setTrialIndex(1);
+                EvalTrialEntity trial = new EvalTrialEntity();
+                trial.setId("etrial_clamp");
+                trial.setEvalRunId("erun_clamp");
+                trial.setVersionCaseId("evc_clamp");
+                trial.setTrialIndex(1);
 
-        runner.executeTrial(trial);
+                runner.executeTrial(trial);
 
-        assertThat(trial.getStatus()).isEqualTo("COMPLETED");
-        assertThat(trial.getFinalPassed()).isTrue();
-        verify(runMapper)
-                .claimEvalRunById(
-                        eq("run_child_short"), any(), eq(NOW), any(), eq(NOW.plusSeconds(10)));
-        verify(runMapper)
-                .claimEvalRunById(
-                        eq("run_child_long"), any(), eq(NOW), any(), eq(NOW.plusSeconds(120)));
-        verify(runMapper, atLeastOnce())
-                .claimEvalRunById(
-                        eq("run_parent"), any(), eq(NOW), any(), eq(NOW.plusSeconds(120)));
-    }
+                assertThat(trial.getStatus()).isEqualTo("COMPLETED");
+                assertThat(trial.getFinalPassed()).isTrue();
+                verify(runMapper)
+                                .claimEvalRunById(
+                                                eq("run_child_short"), any(), eq(NOW), any(), eq(NOW.plusSeconds(10)));
+                verify(runMapper)
+                                .claimEvalRunById(
+                                                eq("run_child_long"), any(), eq(NOW), any(), eq(NOW.plusSeconds(120)));
+                verify(runMapper, atLeastOnce())
+                                .claimEvalRunById(
+                                                eq("run_parent"), any(), eq(NOW), any(), eq(NOW.plusSeconds(120)));
+        }
+
+        @Test
+        void preservesChildApprovalFailureInsteadOfFailingToClaimParent() {
+                EvalRunMapper evalRunMapper = mock(EvalRunMapper.class);
+                EvalTrialMapper evalTrialMapper = mock(EvalTrialMapper.class);
+                EvalVersionCaseMapper versionCaseMapper = mock(EvalVersionCaseMapper.class);
+                EvalRunService evalRunService = mock(EvalRunService.class);
+                EvalGraderEngine graderEngine = mock(EvalGraderEngine.class);
+                SessionMapper sessionMapper = mock(SessionMapper.class);
+                RunService runService = mock(RunService.class);
+                RunMapper runMapper = mock(RunMapper.class);
+                RunExecutor runExecutor = mock(RunExecutor.class);
+                ConversationMessageMapper messageMapper = mock(ConversationMessageMapper.class);
+                RunToolCallMapper toolCallMapper = mock(RunToolCallMapper.class);
+                EvalInterruptHandler interruptHandler = mock(EvalInterruptHandler.class);
+
+                EvalTrialRunner runner = new EvalTrialRunner(
+                                evalRunMapper,
+                                evalTrialMapper,
+                                versionCaseMapper,
+                                evalRunService,
+                                graderEngine,
+                                sessionMapper,
+                                runService,
+                                runMapper,
+                                runExecutor,
+                                messageMapper,
+                                toolCallMapper,
+                                mock(UserMemoryMapper.class),
+                                Optional.empty(),
+                                Optional.empty(),
+                                Optional.empty(),
+                                new AthenaProperties(),
+                                Clock.fixed(NOW, ZoneOffset.UTC),
+                                Optional.of(interruptHandler));
+
+                EvalRunEntity evalRun = new EvalRunEntity();
+                evalRun.setId("erun_sub_approval_fail");
+                evalRun.setStatus("RUNNING");
+                evalRun.setTriggeredBy("admin_1");
+                when(evalRunMapper.selectById("erun_sub_approval_fail")).thenReturn(evalRun);
+
+                EvalVersionCaseEntity vc = new EvalVersionCaseEntity();
+                vc.setId("evc_sub_approval_fail");
+                vc.setCaseKey("sub_approval_fail");
+                vc.setPayload(
+                                new EvalCasePayload(
+                                                null,
+                                                "sub_approval_fail",
+                                                null,
+                                                null,
+                                                null,
+                                                ContextSetup.EMPTY,
+                                                List.of(EvalTurn.user("委派子助手执行敏感操作")),
+                                                List.of(),
+                                                new ApprovalPolicy("fail", null, List.of(), List.of()),
+                                                List.of()));
+                when(versionCaseMapper.selectById("evc_sub_approval_fail")).thenReturn(vc);
+
+                RunResponse parentRunResp = mock(RunResponse.class);
+                when(parentRunResp.id()).thenReturn("run_parent");
+                when(runService.createEvalRun(any(), eq("admin_1"), eq("etrial_sub_approval_fail"), any()))
+                                .thenReturn(parentRunResp);
+
+                RunEntity parentRun = new RunEntity();
+                parentRun.setId("run_parent");
+                parentRun.setStatus("queued");
+
+                RunEntity childRun = new RunEntity();
+                childRun.setId("run_child");
+                childRun.setParentRunId("run_parent");
+                childRun.setStatus("queued");
+
+                when(runMapper.claimEvalRunById(eq("run_parent"), any(), any(), any(), any()))
+                                .thenAnswer(inv -> "queued".equals(parentRun.getStatus()) ? parentRun : null);
+                when(runMapper.claimEvalRunById(eq("run_child"), any(), any(), any(), any()))
+                                .thenAnswer(inv -> "queued".equals(childRun.getStatus()) ? childRun : null);
+                when(runMapper.selectById("run_parent")).thenReturn(parentRun);
+                when(runMapper.selectById("run_child")).thenReturn(childRun);
+                when(runMapper.listByParentRunId("run_parent")).thenReturn(List.of(childRun));
+                when(interruptHandler.resolve(eq(childRun), any(), any(), any())).thenReturn(false);
+
+                doAnswer(
+                                inv -> {
+                                        RunEntity r = inv.getArgument(0);
+                                        if ("run_parent".equals(r.getId())) {
+                                                r.setStatus("waiting_for_subagents");
+                                        } else if ("run_child".equals(r.getId())) {
+                                                r.setStatus("waiting_for_approval");
+                                        }
+                                        return null;
+                                })
+                                .when(runExecutor)
+                                .execute(any(), eq(false), any());
+
+                when(toolCallMapper.selectList(any())).thenReturn(List.of());
+                when(messageMapper.selectList(any())).thenReturn(List.of());
+
+                EvalTrialEntity trial = new EvalTrialEntity();
+                trial.setId("etrial_sub_approval_fail");
+                trial.setEvalRunId("erun_sub_approval_fail");
+                trial.setVersionCaseId("evc_sub_approval_fail");
+                trial.setTrialIndex(1);
+
+                runner.executeTrial(trial);
+
+                assertThat(trial.getStatus()).isEqualTo("FAILED");
+                assertThat(trial.getErrorMessage()).isEqualTo("run_ended_with_status:waiting_for_approval");
+                verify(runMapper, org.mockito.Mockito.times(1))
+                                .claimEvalRunById(eq("run_parent"), any(), any(), any(), any());
+        }
+
+        @Test
+        void resumesParentWhenFailedChildTerminatedAndRequeuedParent() {
+                EvalRunMapper evalRunMapper = mock(EvalRunMapper.class);
+                EvalTrialMapper evalTrialMapper = mock(EvalTrialMapper.class);
+                EvalVersionCaseMapper versionCaseMapper = mock(EvalVersionCaseMapper.class);
+                EvalRunService evalRunService = mock(EvalRunService.class);
+                EvalGraderEngine graderEngine = mock(EvalGraderEngine.class);
+                SessionMapper sessionMapper = mock(SessionMapper.class);
+                RunService runService = mock(RunService.class);
+                RunMapper runMapper = mock(RunMapper.class);
+                RunExecutor runExecutor = mock(RunExecutor.class);
+                ConversationMessageMapper messageMapper = mock(ConversationMessageMapper.class);
+                RunToolCallMapper toolCallMapper = mock(RunToolCallMapper.class);
+
+                EvalTrialRunner runner = new EvalTrialRunner(
+                                evalRunMapper,
+                                evalTrialMapper,
+                                versionCaseMapper,
+                                evalRunService,
+                                graderEngine,
+                                sessionMapper,
+                                runService,
+                                runMapper,
+                                runExecutor,
+                                messageMapper,
+                                toolCallMapper,
+                                mock(UserMemoryMapper.class),
+                                Optional.empty(),
+                                Optional.empty(),
+                                Optional.empty(),
+                                new AthenaProperties(),
+                                Clock.fixed(NOW, ZoneOffset.UTC));
+
+                EvalRunEntity evalRun = new EvalRunEntity();
+                evalRun.setId("erun_sub_fail_resume");
+                evalRun.setStatus("RUNNING");
+                evalRun.setTriggeredBy("admin_1");
+                when(evalRunMapper.selectById("erun_sub_fail_resume")).thenReturn(evalRun);
+
+                EvalVersionCaseEntity vc = new EvalVersionCaseEntity();
+                vc.setId("evc_sub_fail_resume");
+                vc.setCaseKey("sub_fail_resume");
+                vc.setPayload(
+                                new EvalCasePayload(
+                                                null,
+                                                "sub_fail_resume",
+                                                null,
+                                                null,
+                                                null,
+                                                ContextSetup.EMPTY,
+                                                List.of(EvalTurn.user("委派子助手调研")),
+                                                List.of(),
+                                                ApprovalPolicy.EMPTY,
+                                                List.of()));
+                when(versionCaseMapper.selectById("evc_sub_fail_resume")).thenReturn(vc);
+
+                RunResponse parentRunResp = mock(RunResponse.class);
+                when(parentRunResp.id()).thenReturn("run_parent");
+                when(runService.createEvalRun(any(), eq("admin_1"), eq("etrial_sub_fail_resume"), any()))
+                                .thenReturn(parentRunResp);
+
+                RunEntity parentRun = new RunEntity();
+                parentRun.setId("run_parent");
+                parentRun.setStatus("queued");
+
+                RunEntity childRun = new RunEntity();
+                childRun.setId("run_child");
+                childRun.setParentRunId("run_parent");
+                childRun.setStatus("queued");
+
+                when(runMapper.claimEvalRunById(eq("run_parent"), any(), any(), any(), any()))
+                                .thenAnswer(inv -> "queued".equals(parentRun.getStatus()) ? parentRun : null);
+                when(runMapper.claimEvalRunById(eq("run_child"), any(), any(), any(), any()))
+                                .thenAnswer(inv -> "queued".equals(childRun.getStatus()) ? childRun : null);
+                when(runMapper.selectById("run_parent")).thenReturn(parentRun);
+                when(runMapper.selectById("run_child")).thenReturn(childRun);
+                when(runMapper.listByParentRunId("run_parent")).thenReturn(List.of(childRun));
+
+                AtomicInteger parentExecCount = new AtomicInteger();
+                doAnswer(
+                                inv -> {
+                                        RunEntity r = inv.getArgument(0);
+                                        if ("run_parent".equals(r.getId())) {
+                                                if (parentExecCount.incrementAndGet() == 1) {
+                                                        r.setStatus("waiting_for_subagents");
+                                                } else {
+                                                        r.setStatus("completed");
+                                                }
+                                        } else if ("run_child".equals(r.getId())) {
+                                                r.setStatus("failed");
+                                                r.setSafeErrorCode("llm_timeout");
+                                                // 子 Run 终结并回填结果后，父 Run 恢复为 queued
+                                                parentRun.setStatus("queued");
+                                        }
+                                        return null;
+                                })
+                                .when(runExecutor)
+                                .execute(any(), eq(false), any());
+
+                when(toolCallMapper.selectList(any())).thenReturn(List.of());
+                ConversationMessageEntity reply = new ConversationMessageEntity();
+                reply.setParts(MessagePart.textParts("子助手超时，已采用兜底结论"));
+                when(messageMapper.selectList(any())).thenReturn(List.of(reply));
+                when(graderEngine.evaluateAndPersist(any()))
+                                .thenReturn(new GradingOutcome(BigDecimal.ONE, true, List.of()));
+
+                EvalTrialEntity trial = new EvalTrialEntity();
+                trial.setId("etrial_sub_fail_resume");
+                trial.setEvalRunId("erun_sub_fail_resume");
+                trial.setVersionCaseId("evc_sub_fail_resume");
+                trial.setTrialIndex(1);
+
+                runner.executeTrial(trial);
+
+                assertThat(trial.getStatus()).isEqualTo("COMPLETED");
+                assertThat(trial.getFinalPassed()).isTrue();
+                verify(runMapper, org.mockito.Mockito.times(2))
+                                .claimEvalRunById(eq("run_parent"), any(), any(), any(), any());
+        }
 }

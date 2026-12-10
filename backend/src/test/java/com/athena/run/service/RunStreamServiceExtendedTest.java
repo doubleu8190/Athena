@@ -14,6 +14,7 @@ import com.athena.config.AthenaProperties;
 import com.athena.config.RedisStreamConfig.BlockingRedisConnectionProvider;
 import com.athena.message.entity.ConversationMessageEntity;
 import com.athena.message.mapper.ConversationMessageMapper;
+import com.athena.message.model.MessagePart;
 import com.athena.run.entity.RunEntity;
 import com.athena.run.entity.RunEventEntity;
 import com.athena.run.mapper.RunEventMapper;
@@ -121,7 +122,7 @@ class RunStreamServiceExtendedTest {
         msg1.setStatus("completed");
         msg1.setSequence(2L);
         msg1.setRunId("run_1");
-        msg1.setParts(List.of(Map.of("type", "text", "text", "hello")));
+        msg1.setParts(MessagePart.textParts("hello"));
         msg1.setCreatedAt(NOW);
         msg1.setCompletedAt(NOW);
         when(conversationMessageMapper.listMainRunMessages("ses_1", null, 201))

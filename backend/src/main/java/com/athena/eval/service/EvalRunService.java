@@ -1,33 +1,5 @@
 package com.athena.eval.service;
 
-import com.athena.common.Ids;
-import com.athena.config.AthenaProperties;
-import com.athena.eval.entity.EvalDatasetVersionEntity;
-import com.athena.eval.entity.EvalGraderResultEntity;
-import com.athena.eval.entity.EvalRunEntity;
-import com.athena.eval.entity.EvalTrialEntity;
-import com.athena.eval.entity.EvalVersionCaseEntity;
-import com.athena.eval.mapper.EvalGraderResultMapper;
-import com.athena.eval.mapper.EvalRunMapper;
-import com.athena.eval.mapper.EvalTrialMapper;
-import com.athena.eval.mapper.EvalVersionCaseMapper;
-import com.athena.eval.model.EvalModels.EvalRunCreateRequest;
-import com.athena.eval.model.EvalModels.EvalRunListResponse;
-import com.athena.eval.model.EvalModels.EvalRunResponse;
-import com.athena.eval.model.EvalModels.EvalTrialDetailResponse;
-import com.athena.eval.model.EvalModels.EvalTrialListResponse;
-import com.athena.eval.model.EvalModels.EvalTrialResponse;
-import com.athena.eval.model.EvalModels.GraderResultResponse;
-import com.athena.eval.model.EvalModels.TrialMessageView;
-import com.athena.eval.model.EvalModels.TrialToolCallView;
-import com.athena.message.entity.ConversationMessageEntity;
-import com.athena.message.mapper.ConversationMessageMapper;
-import com.athena.run.entity.RunToolCallEntity;
-import com.athena.run.mapper.RunToolCallMapper;
-import com.athena.security.model.AuthContext;
-import com.athena.web.DomainException;
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Clock;
@@ -39,11 +11,53 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.stream.Collectors;
+
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+
+import com.athena.common.Ids;
+import com.athena.config.AthenaProperties;
+import com.athena.eval.entity.EvalDatasetVersionEntity;
+import com.athena.eval.entity.EvalGraderResultEntity;
+import com.athena.eval.entity.EvalRunEntity;
+import com.athena.eval.entity.EvalTrialEntity;
+import com.athena.eval.entity.EvalVersionCaseEntity;
+import com.athena.eval.mapper.EvalGraderResultMapper;
+import com.athena.eval.mapper.EvalRunMapper;
+import com.athena.eval.mapper.EvalTrialMapper;
+import com.athena.eval.mapper.EvalVersionCaseMapper;
+import com.athena.eval.model.EvalModels.CaseComparison;
+import com.athena.eval.model.EvalModels.CaseMetrics;
+import com.athena.eval.model.EvalModels.EvalRunCreateRequest;
+import com.athena.eval.model.EvalModels.EvalRunListResponse;
+import com.athena.eval.model.EvalModels.EvalRunResponse;
+import com.athena.eval.model.EvalModels.EvalTrialDetailResponse;
+import com.athena.eval.model.EvalModels.EvalTrialListResponse;
+import com.athena.eval.model.EvalModels.EvalTrialResponse;
+import com.athena.eval.model.EvalModels.GraderResultResponse;
+import com.athena.eval.model.EvalModels.RunComparison;
+import com.athena.eval.model.EvalModels.TrialMessageView;
+import com.athena.eval.model.EvalModels.TrialToolCallView;
+import com.athena.eval.model.EvalRunModels.BudgetConfig;
+import com.athena.eval.model.EvalRunModels.JudgeConfig;
+import com.athena.eval.model.EvalRunModels.RunSummaryMetrics;
+import com.athena.eval.model.EvalRunModels.TargetConfig;
+import com.athena.eval.model.EvalTrialModels.TrajectorySummary;
+import com.athena.eval.worker.EvalExecutionOverrides;
+import com.athena.message.entity.ConversationMessageEntity;
+import com.athena.message.mapper.ConversationMessageMapper;
+import com.athena.message.model.MessageModels;
+import com.athena.run.entity.RunToolCallEntity;
+import com.athena.run.mapper.RunToolCallMapper;
+import com.athena.security.model.AuthContext;
+import com.athena.web.DomainException;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 
 /**
  * 评测实验任务（EvalRun）、Trial 编排与聚合指标计算服务。
@@ -52,8 +66,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class EvalRunService {
 
     private static final int MAX_PAGE_SIZE = 100;
-    private static final Set<String> TERMINAL_TRIAL_STATUSES =
-            Set.of("COMPLETED", "FAILED", "TIMEOUT", "CANCELLED");
+    private static final Set<String> TERMINAL_TRIAL_STATUSES = Set.of("COMPLETED", "FAILED", "TIMEOUT", "CANCELLED");
 
     private final EvalDatasetService datasetService;
     private final EvalVersionCaseMapper versionCaseMapper;
@@ -108,56 +121,48 @@ public class EvalRunService {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "eval_run_trials_invalid");
         }
 
-        EvalDatasetVersionEntity version =
-                datasetService.resolveVersionForRun(
-                        actorId, request.datasetId().trim(), request.datasetVersionId(), requestedVersionNo);
+        EvalDatasetVersionEntity version = datasetService.resolveVersionForRun(
+                actorId, request.datasetId().trim(), request.datasetVersionId(), requestedVersionNo);
 
-        List<EvalVersionCaseEntity> versionCases =
-                versionCaseMapper.selectList(
-                        new LambdaQueryWrapper<EvalVersionCaseEntity>()
-                                .eq(EvalVersionCaseEntity::getDatasetVersionId, version.getId())
-                                .orderByAsc(EvalVersionCaseEntity::getSortOrder)
-                                .orderByAsc(EvalVersionCaseEntity::getId));
+        List<EvalVersionCaseEntity> versionCases = versionCaseMapper.selectList(
+                new LambdaQueryWrapper<EvalVersionCaseEntity>()
+                        .eq(EvalVersionCaseEntity::getDatasetVersionId, version.getId())
+                        .orderByAsc(EvalVersionCaseEntity::getSortOrder)
+                        .orderByAsc(EvalVersionCaseEntity::getId));
         if (versionCases.isEmpty()) {
             throw new DomainException(
                     HttpStatus.UNPROCESSABLE_ENTITY, "eval_dataset_version_empty");
         }
 
+        validateBudget(request.budgetConfig());
+        EvalExecutionOverrides.validate(request.targetConfig());
+
         Instant now = clock.instant();
         String runId = Ids.newId("erun");
-        String runName =
-                request.name() != null && !request.name().isBlank()
-                        ? request.name().trim()
-                        : "Eval v" + version.getVersionNo();
-        String source =
-                triggerSource != null && Set.of("web", "api", "ci").contains(triggerSource)
-                        ? triggerSource
-                        : "web";
+        String runName = request.name() != null && !request.name().isBlank()
+                ? request.name().trim()
+                : "Eval v" + version.getVersionNo();
+        String source = triggerSource != null && Set.of("web", "api", "ci").contains(triggerSource)
+                ? triggerSource
+                : "web";
 
         EvalRunEntity run = new EvalRunEntity();
         run.setId(runId);
         run.setName(runName);
         run.setDatasetId(version.getDatasetId());
         run.setDatasetVersionId(version.getId());
-        run.setBaselineRunId(request.baselineRunId());
+        EvalRunEntity baseline = findBaseline(version.getDatasetId(), request.baselineRunId());
+        run.setBaselineRunId(baseline == null ? null : baseline.getId());
         run.setIsBaseline(false);
-        run.setTargetConfigJson(
-                request.targetConfig() != null ? request.targetConfig() : Map.of());
-        run.setJudgeConfigJson(request.judgeConfig() != null ? request.judgeConfig() : Map.of());
+        run.setTargetConfig(
+                request.targetConfig() != null ? request.targetConfig() : TargetConfig.EMPTY);
+        run.setJudgeConfig(
+                request.judgeConfig() != null ? request.judgeConfig() : JudgeConfig.EMPTY);
         run.setTrialsPerCase(trialsPerCase);
-        run.setBudgetConfigJson(
-                request.budgetConfig() != null ? request.budgetConfig() : Map.of());
+        run.setBudgetConfig(
+                request.budgetConfig() != null ? request.budgetConfig() : BudgetConfig.EMPTY);
         run.setStatus("QUEUED");
-        run.setSummaryMetricsJson(
-                Map.of(
-                        "total_trials",
-                        versionCases.size() * trialsPerCase,
-                        "completed_trials",
-                        0,
-                        "passed_trials",
-                        0,
-                        "failed_trials",
-                        0));
+        run.setSummaryMetrics(RunSummaryMetrics.initial(versionCases.size() * trialsPerCase));
         run.setTriggerSource(source);
         run.setGitCommit(request.gitCommit());
         run.setTriggeredBy(actorId);
@@ -179,7 +184,7 @@ public class EvalRunService {
                 trial.setInputTokens(0);
                 trial.setOutputTokens(0);
                 trial.setTotalCostUsd(BigDecimal.ZERO);
-                trial.setTrajectorySummaryJson(Map.of());
+                trial.setTrajectorySummary(TrajectorySummary.EMPTY);
                 trial.setCreatedAt(now);
                 trials.add(trial);
             }
@@ -194,16 +199,24 @@ public class EvalRunService {
         if (page < 1 || pageSize < 1 || pageSize > MAX_PAGE_SIZE) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "invalid_pagination");
         }
+        String normalizedDatasetId = datasetId != null && !datasetId.isBlank() ? datasetId.trim() : null;
         LambdaQueryWrapper<EvalRunEntity> wrapper = new LambdaQueryWrapper<>();
-        if (datasetId != null && !datasetId.isBlank()) {
-            wrapper.eq(EvalRunEntity::getDatasetId, datasetId.trim());
+        if (normalizedDatasetId != null) {
+            wrapper.eq(EvalRunEntity::getDatasetId, normalizedDatasetId);
         }
         wrapper.orderByDesc(EvalRunEntity::getCreatedAt).orderByDesc(EvalRunEntity::getId);
 
         Page<EvalRunEntity> result = evalRunMapper.selectPage(new Page<>(page, pageSize), wrapper);
-        List<EvalRunResponse> items =
-                result.getRecords().stream().map(EvalRunResponse::fromEntity).toList();
-        return new EvalRunListResponse(items, result.getTotal(), page, pageSize);
+        List<EvalRunResponse> items = result.getRecords().stream().map(EvalRunResponse::fromEntity).toList();
+        EvalRunEntity recommendedBaseline = normalizedDatasetId != null
+                ? findBaseline(normalizedDatasetId, null)
+                : null;
+        return new EvalRunListResponse(
+                items,
+                result.getTotal(),
+                page,
+                pageSize,
+                recommendedBaseline != null ? EvalRunResponse.fromEntity(recommendedBaseline) : null);
     }
 
     public EvalRunResponse getRun(AuthContext actor, String runId) {
@@ -214,6 +227,7 @@ public class EvalRunService {
     @Transactional(rollbackFor = Exception.class)
     public EvalRunResponse cancelRun(AuthContext actor, String runId) {
         EvalAuthHelper.requireSuperAdmin(actor);
+        evalRunMapper.lockRun(runId);
         EvalRunEntity run = requireRun(runId);
         if (Set.of("COMPLETED", "FAILED", "CANCELLED", "BUDGET_EXCEEDED").contains(run.getStatus())) {
             return EvalRunResponse.fromEntity(run);
@@ -223,7 +237,11 @@ public class EvalRunService {
         run.setStatus("CANCELLED");
         run.setFinishedAt(now);
         run.setUpdatedAt(now);
-        evalRunMapper.updateById(run);
+        evalRunMapper.update(null, new LambdaUpdateWrapper<EvalRunEntity>()
+                .eq(EvalRunEntity::getId, runId)
+                .set(EvalRunEntity::getStatus, run.getStatus())
+                .set(EvalRunEntity::getFinishedAt, now)
+                .set(EvalRunEntity::getUpdatedAt, now));
         refreshRunSummary(runId);
         return EvalRunResponse.fromEntity(requireRun(runId));
     }
@@ -235,28 +253,25 @@ public class EvalRunService {
         if (page < 1 || pageSize < 1 || pageSize > MAX_PAGE_SIZE) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "invalid_pagination");
         }
-        LambdaQueryWrapper<EvalTrialEntity> wrapper =
-                new LambdaQueryWrapper<EvalTrialEntity>().eq(EvalTrialEntity::getEvalRunId, runId);
+        LambdaQueryWrapper<EvalTrialEntity> wrapper = new LambdaQueryWrapper<EvalTrialEntity>()
+                .eq(EvalTrialEntity::getEvalRunId, runId);
         if (status != null && !status.isBlank()) {
             wrapper.eq(EvalTrialEntity::getStatus, status.trim().toUpperCase());
         }
         wrapper.orderByAsc(EvalTrialEntity::getCreatedAt).orderByAsc(EvalTrialEntity::getId);
-        Page<EvalTrialEntity> result =
-                evalTrialMapper.selectPage(new Page<>(page, pageSize), wrapper);
+        Page<EvalTrialEntity> result = evalTrialMapper.selectPage(new Page<>(page, pageSize), wrapper);
 
         Map<String, EvalVersionCaseEntity> versionCaseMap = loadVersionCaseMap(result.getRecords());
-        List<EvalTrialResponse> items =
-                result.getRecords().stream()
-                        .map(
-                                t -> {
-                                    EvalVersionCaseEntity vc =
-                                            versionCaseMap.get(t.getVersionCaseId());
-                                    return EvalTrialResponse.fromEntity(
-                                            t,
-                                            vc != null ? vc.getCaseKey() : t.getCaseId(),
-                                            vc != null ? vc.getTitle() : "");
-                                })
-                        .toList();
+        List<EvalTrialResponse> items = result.getRecords().stream()
+                .map(
+                        t -> {
+                            EvalVersionCaseEntity vc = versionCaseMap.get(t.getVersionCaseId());
+                            return EvalTrialResponse.fromEntity(
+                                    t,
+                                    vc != null ? vc.getCaseKey() : t.getCaseId(),
+                                    vc != null ? vc.getTitle() : "");
+                        })
+                .toList();
         return new EvalTrialListResponse(items, result.getTotal(), page, pageSize);
     }
 
@@ -267,62 +282,53 @@ public class EvalRunService {
             throw new DomainException(HttpStatus.NOT_FOUND, "eval_trial_not_found");
         }
         EvalVersionCaseEntity vc = versionCaseMapper.selectById(trial.getVersionCaseId());
-        EvalTrialResponse trialResp =
-                EvalTrialResponse.fromEntity(
-                        trial,
-                        vc != null ? vc.getCaseKey() : trial.getCaseId(),
-                        vc != null ? vc.getTitle() : "");
+        EvalTrialResponse trialResp = EvalTrialResponse.fromEntity(
+                trial,
+                vc != null ? vc.getCaseKey() : trial.getCaseId(),
+                vc != null ? vc.getTitle() : "");
 
         List<TrialMessageView> messages = List.of();
         List<TrialToolCallView> toolCalls = List.of();
         if (trial.getSessionId() != null) {
-            List<ConversationMessageEntity> msgRows =
-                    messageMapper.selectList(
-                            new LambdaQueryWrapper<ConversationMessageEntity>()
-                                    .eq(ConversationMessageEntity::getSessionId, trial.getSessionId())
-                                    .orderByAsc(ConversationMessageEntity::getSequence));
-            messages =
-                    msgRows.stream()
-                            .map(
-                                    m ->
-                                            new TrialMessageView(
-                                                    m.getId(),
-                                                    m.getRole(),
-                                                    extractTextFromParts(m.getParts()),
-                                                    m.getSequence(),
-                                                    m.getCreatedAt()))
-                            .toList();
+            List<ConversationMessageEntity> msgRows = messageMapper.selectList(
+                    new LambdaQueryWrapper<ConversationMessageEntity>()
+                            .eq(ConversationMessageEntity::getSessionId, trial.getSessionId())
+                            .orderByAsc(ConversationMessageEntity::getSequence));
+            messages = msgRows.stream()
+                    .map(
+                            m -> new TrialMessageView(
+                                    m.getId(),
+                                    m.getRole(),
+                                    MessageModels.extractText(m.getParts()),
+                                    m.getSequence(),
+                                    m.getCreatedAt()))
+                    .toList();
 
-            List<RunToolCallEntity> tcRows =
-                    toolCallMapper.selectList(
-                            new LambdaQueryWrapper<RunToolCallEntity>()
-                                    .eq(RunToolCallEntity::getSessionId, trial.getSessionId())
-                                    .orderByAsc(RunToolCallEntity::getOrdinal));
-            toolCalls =
-                    tcRows.stream()
-                            .map(
-                                    tc ->
-                                            new TrialToolCallView(
-                                                    tc.getId(),
-                                                    tc.getToolId(),
-                                                    tc.getModelName(),
-                                                    tc.getStatus(),
-                                                    Boolean.TRUE.equals(tc.getMocked()),
-                                                    tc.getOutcome() != null
-                                                            ? tc.getOutcome()
-                                                            : Map.of(),
-                                                    tc.getStartedAt(),
-                                                    tc.getFinishedAt()))
-                            .toList();
+            List<RunToolCallEntity> tcRows = toolCallMapper.selectList(
+                    new LambdaQueryWrapper<RunToolCallEntity>()
+                            .eq(RunToolCallEntity::getSessionId, trial.getSessionId())
+                            .orderByAsc(RunToolCallEntity::getOrdinal));
+            toolCalls = tcRows.stream()
+                    .map(
+                            tc -> new TrialToolCallView(
+                                    tc.getId(),
+                                    tc.getToolId(),
+                                    tc.getModelName(),
+                                    tc.getStatus(),
+                                    Boolean.TRUE.equals(tc.getMocked()),
+                                    tc.getOutcome() != null
+                                            ? tc.getOutcome()
+                                            : Map.of(),
+                                    tc.getStartedAt(),
+                                    tc.getFinishedAt()))
+                    .toList();
         }
 
-        List<EvalGraderResultEntity> graderRows =
-                graderResultMapper.selectList(
-                        new LambdaQueryWrapper<EvalGraderResultEntity>()
-                                .eq(EvalGraderResultEntity::getTrialId, trialId)
-                                .orderByAsc(EvalGraderResultEntity::getCreatedAt));
-        List<GraderResultResponse> graderResults =
-                graderRows.stream().map(GraderResultResponse::fromEntity).toList();
+        List<EvalGraderResultEntity> graderRows = graderResultMapper.selectList(
+                new LambdaQueryWrapper<EvalGraderResultEntity>()
+                        .eq(EvalGraderResultEntity::getTrialId, trialId)
+                        .orderByAsc(EvalGraderResultEntity::getCreatedAt));
+        List<GraderResultResponse> graderResults = graderRows.stream().map(GraderResultResponse::fromEntity).toList();
 
         return new EvalTrialDetailResponse(trialResp, messages, toolCalls, graderResults);
     }
@@ -331,15 +337,15 @@ public class EvalRunService {
      * 重新汇总 EvalRun 的聚合指标并在全部 Trial 终态时流转 Run 状态。
      */
     @Transactional(rollbackFor = Exception.class)
-    public synchronized void refreshRunSummary(String evalRunId) {
+    public void refreshRunSummary(String evalRunId) {
+        evalRunMapper.lockRun(evalRunId);
         EvalRunEntity run = evalRunMapper.selectById(evalRunId);
         if (run == null) {
             return;
         }
-        List<EvalTrialEntity> trials =
-                evalTrialMapper.selectList(
-                        new LambdaQueryWrapper<EvalTrialEntity>()
-                                .eq(EvalTrialEntity::getEvalRunId, evalRunId));
+        List<EvalTrialEntity> trials = evalTrialMapper.selectList(
+                new LambdaQueryWrapper<EvalTrialEntity>()
+                        .eq(EvalTrialEntity::getEvalRunId, evalRunId));
 
         int totalTrials = trials.size();
         int completedTrials = 0;
@@ -390,12 +396,10 @@ public class EvalRunService {
         int casePassAtK = 0;
         int casePassPowK = 0;
         for (List<EvalTrialEntity> caseTrials : byCase.values()) {
-            boolean anyPassed =
-                    caseTrials.stream().anyMatch(t -> Boolean.TRUE.equals(t.getFinalPassed()));
-            boolean allPassed =
-                    !caseTrials.isEmpty()
-                            && caseTrials.stream()
-                                    .allMatch(t -> Boolean.TRUE.equals(t.getFinalPassed()));
+            boolean anyPassed = caseTrials.stream().anyMatch(t -> Boolean.TRUE.equals(t.getFinalPassed()));
+            boolean allPassed = !caseTrials.isEmpty()
+                    && caseTrials.stream()
+                            .allMatch(t -> Boolean.TRUE.equals(t.getFinalPassed()));
             if (anyPassed) {
                 casePassAtK++;
             }
@@ -404,40 +408,50 @@ public class EvalRunService {
             }
         }
 
+        BudgetConfig budget = run.getBudgetConfig();
+        if (Set.of("QUEUED", "RUNNING").contains(run.getStatus())
+                && (exceedsTokens(budget, totalInputTokens + totalOutputTokens)
+                        || exceedsCost(budget, totalCost))) {
+            int cancelled = evalTrialMapper.cancelPendingTrials(evalRunId);
+            completedTrials += cancelled;
+            failedTrials += cancelled;
+            run.setStatus("BUDGET_EXCEEDED");
+            run.setFinishedAt(clock.instant());
+        }
+
         double passRate = completedTrials > 0 ? (double) passedTrials / completedTrials : 0.0;
         double passAtKRate = caseCount > 0 ? (double) casePassAtK / caseCount : 0.0;
         double passPowKRate = caseCount > 0 ? (double) casePassPowK / caseCount : 0.0;
-        double meanScore =
-                scores.isEmpty()
-                        ? 0.0
-                        : scores.stream()
-                                .mapToDouble(BigDecimal::doubleValue)
-                                .average()
-                                .orElse(0.0);
+        double meanScore = scores.isEmpty()
+                ? 0.0
+                : scores.stream()
+                        .mapToDouble(BigDecimal::doubleValue)
+                        .average()
+                        .orElse(0.0);
 
         Collections.sort(latencies);
         long p50Latency = percentile(latencies, 0.50);
         long p95Latency = percentile(latencies, 0.95);
 
-        Map<String, Object> summary = new LinkedHashMap<>();
-        summary.put("total_trials", totalTrials);
-        summary.put("completed_trials", completedTrials);
-        summary.put("passed_trials", passedTrials);
-        summary.put("failed_trials", failedTrials);
-        summary.put("error_trials", errorTrials);
-        summary.put("pass_rate", round4(passRate));
-        summary.put("case_count", caseCount);
-        summary.put("case_pass_at_k", round4(passAtKRate));
-        summary.put("case_pass_pow_k", round4(passPowKRate));
-        summary.put("mean_score", round4(meanScore));
-        summary.put("p50_latency_ms", p50Latency);
-        summary.put("p95_latency_ms", p95Latency);
-        summary.put("total_input_tokens", totalInputTokens);
-        summary.put("total_output_tokens", totalOutputTokens);
-        summary.put("total_cost_usd", totalCost);
+        RunSummaryMetrics summary = new RunSummaryMetrics(
+                totalTrials,
+                completedTrials,
+                passedTrials,
+                failedTrials,
+                errorTrials,
+                round4(passRate),
+                caseCount,
+                round4(passAtKRate),
+                round4(passPowKRate),
+                round4(meanScore),
+                p50Latency,
+                p95Latency,
+                totalInputTokens,
+                totalOutputTokens,
+                totalCost);
 
         Instant now = clock.instant();
-        run.setSummaryMetricsJson(summary);
+        run.setSummaryMetrics(summary);
         run.setUpdatedAt(now);
         if (!"CANCELLED".equals(run.getStatus()) && !"BUDGET_EXCEEDED".equals(run.getStatus())) {
             if (allTerminal) {
@@ -453,7 +467,141 @@ public class EvalRunService {
                 }
             }
         }
-        evalRunMapper.updateById(run);
+        EvalRunEntity update = new EvalRunEntity();
+        update.setId(evalRunId);
+        update.setStatus(run.getStatus());
+        update.setStartedAt(run.getStartedAt());
+        update.setFinishedAt(run.getFinishedAt());
+        update.setUpdatedAt(now);
+        update.setSummaryMetrics(summary);
+        evalRunMapper.updateById(update);
+    }
+
+    private static void validateBudget(BudgetConfig budget) {
+        if (budget == null) {
+            return;
+        }
+        if ((budget.maxTokens() != null && budget.maxTokens() < 0)
+                || (budget.maxCostUsd() != null && budget.maxCostUsd().signum() < 0)
+                || (budget.inputCostPerMillionTokens() != null
+                        && budget.inputCostPerMillionTokens().signum() < 0)
+                || (budget.outputCostPerMillionTokens() != null
+                        && budget.outputCostPerMillionTokens().signum() < 0)
+                || (budget.trialTimeoutSeconds() != null && budget.trialTimeoutSeconds() <= 0)
+                || (budget.maxTurns() != null && budget.maxTurns() <= 0)
+                || (budget.maxToolCalls() != null && budget.maxToolCalls() <= 0)) {
+            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "eval_budget_invalid");
+        }
+        if (budget.maxCostUsd() != null
+                && (budget.inputCostPerMillionTokens() == null
+                        || budget.outputCostPerMillionTokens() == null)) {
+            throw new DomainException(
+                    HttpStatus.UNPROCESSABLE_ENTITY, "eval_budget_token_rates_required");
+        }
+    }
+
+    private static boolean exceedsTokens(BudgetConfig budget, long totalTokens) {
+        return budget != null && budget.maxTokens() != null && totalTokens > budget.maxTokens();
+    }
+
+    private static boolean exceedsCost(BudgetConfig budget, BigDecimal totalCost) {
+        return budget != null
+                && budget.maxCostUsd() != null
+                && totalCost.compareTo(budget.maxCostUsd()) > 0;
+    }
+
+    @SuppressWarnings("null")
+    private EvalRunEntity findBaseline(String datasetId, String baselineId) {
+        if (baselineId == null || baselineId.isBlank()) {
+            return evalRunMapper.selectOne(new LambdaQueryWrapper<EvalRunEntity>()
+                    .eq(EvalRunEntity::getDatasetId, datasetId)
+                    .eq(EvalRunEntity::getIsBaseline, true)
+                    .eq(EvalRunEntity::getStatus, "COMPLETED"));
+        }
+        EvalRunEntity baseline = requireRun(baselineId);
+        if (!datasetId.equals(baseline.getDatasetId()) || !"COMPLETED".equals(baseline.getStatus())) {
+            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "eval_baseline_invalid");
+        }
+        return baseline;
+    }
+
+    @SuppressWarnings("null")
+    @Transactional(rollbackFor = Exception.class)
+    public EvalRunResponse setBaseline(AuthContext actor, String runId, boolean enabled) {
+        EvalAuthHelper.requireSuperAdmin(actor);
+        EvalRunEntity run = requireRun(runId);
+        evalRunMapper.lockDataset(run.getDatasetId());
+        if (enabled) {
+            findBaseline(run.getDatasetId(), runId);
+            evalRunMapper.update(null, new LambdaUpdateWrapper<EvalRunEntity>()
+                    .eq(EvalRunEntity::getDatasetId, run.getDatasetId())
+                    .eq(EvalRunEntity::getIsBaseline, true)
+                    .set(EvalRunEntity::getIsBaseline, false)
+                    .set(EvalRunEntity::getUpdatedAt, clock.instant()));
+        }
+        evalRunMapper.update(null, new LambdaUpdateWrapper<EvalRunEntity>()
+                .eq(EvalRunEntity::getId, runId)
+                .set(EvalRunEntity::getIsBaseline, enabled)
+                .set(EvalRunEntity::getUpdatedAt, clock.instant()));
+        return EvalRunResponse.fromEntity(requireRun(runId));
+    }
+
+    public RunComparison compareRuns(AuthContext actor, String runId, String baselineId) {
+        EvalAuthHelper.requireSuperAdmin(actor);
+        EvalRunEntity run = requireRun(runId);
+        EvalRunEntity baseline = findBaseline(run.getDatasetId(),
+                baselineId == null ? run.getBaselineRunId() : baselineId);
+        if (baseline == null || !"COMPLETED".equals(run.getStatus())) {
+            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "eval_comparison_unavailable");
+        }
+        Map<String, CaseMetrics> current = caseMetrics(runId);
+        Map<String, CaseMetrics> previous = caseMetrics(baseline.getId());
+        var caseIds = new TreeSet<>(current.keySet());
+        caseIds.addAll(previous.keySet());
+        List<CaseComparison> cases = new ArrayList<>(caseIds.size());
+        for (String caseId : caseIds) {
+            CaseMetrics before = previous.get(caseId);
+            CaseMetrics after = current.get(caseId);
+            String change;
+            if (before == null) {
+                change = "ADDED";
+            } else if (after == null) {
+                change = "REMOVED";
+            } else if (after.passRate() < before.passRate()) {
+                change = "REGRESSED";
+            } else if (after.passRate() > before.passRate()) {
+                change = "IMPROVED";
+            } else {
+                change = after.passPowK() ? "PASSING" : "FAILING";
+            }
+            cases.add(new CaseComparison(caseId, change, before, after));
+        }
+        return new RunComparison(runId, baseline.getId(), cases);
+    }
+
+    @SuppressWarnings("null")
+    private Map<String, CaseMetrics> caseMetrics(String runId) {
+        List<EvalTrialEntity> trials = evalTrialMapper.selectList(new LambdaQueryWrapper<EvalTrialEntity>()
+                .eq(EvalTrialEntity::getEvalRunId, runId));
+        Map<String, EvalVersionCaseEntity> versions = loadVersionCaseMap(trials);
+        Map<String, CaseMetrics> metrics = new LinkedHashMap<>();
+        for (var entry : trials.stream().collect(Collectors.groupingBy(EvalTrialEntity::getCaseId)).entrySet()) {
+            List<EvalTrialEntity> samples = entry.getValue();
+            EvalVersionCaseEntity version = versions.get(samples.getFirst().getVersionCaseId());
+            long passed = samples.stream().filter(t -> Boolean.TRUE.equals(t.getFinalPassed())).count();
+            double score = samples.stream().map(EvalTrialEntity::getAutoScore).filter(Objects::nonNull)
+                    .mapToDouble(BigDecimal::doubleValue).average().orElse(0);
+            double latency = samples.stream().map(EvalTrialEntity::getLatencyMs).filter(Objects::nonNull)
+                    .mapToLong(Long::longValue).average().orElse(0);
+            long tokens = samples.stream().mapToLong(t -> Objects.requireNonNullElse(t.getInputTokens(), 0)
+                    + (long) Objects.requireNonNullElse(t.getOutputTokens(), 0)).sum();
+            String caseKey = version != null ? version.getCaseKey() : entry.getKey();
+            String title = version != null ? version.getTitle() : "";
+            metrics.put(entry.getKey(), new CaseMetrics(caseKey, title,
+                    samples.size(), (double) passed / samples.size(), passed > 0, passed == samples.size(),
+                    round4(score), Math.round(latency), Math.round((double) tokens / samples.size())));
+        }
+        return metrics;
     }
 
     public EvalRunEntity requireRun(String runId) {
@@ -467,16 +615,16 @@ public class EvalRunService {
         return entity;
     }
 
+    @SuppressWarnings("null")
     private Map<String, EvalVersionCaseEntity> loadVersionCaseMap(List<EvalTrialEntity> trials) {
-        Set<String> ids =
-                trials.stream()
-                        .map(EvalTrialEntity::getVersionCaseId)
-                        .filter(Objects::nonNull)
-                        .collect(Collectors.toSet());
+        Set<String> ids = trials.stream()
+                .map(EvalTrialEntity::getVersionCaseId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
         if (ids.isEmpty()) {
             return Map.of();
         }
-        return versionCaseMapper.selectBatchIds(ids).stream()
+        return versionCaseMapper.selectByIds(ids).stream()
                 .collect(Collectors.toMap(EvalVersionCaseEntity::getId, v -> v));
     }
 
@@ -491,25 +639,5 @@ public class EvalRunService {
 
     private static double round4(double value) {
         return BigDecimal.valueOf(value).setScale(4, RoundingMode.HALF_UP).doubleValue();
-    }
-
-    @SuppressWarnings("unchecked")
-    private static String extractTextFromParts(List<Object> parts) {
-        if (parts == null || parts.isEmpty()) {
-            return "";
-        }
-        StringBuilder sb = new StringBuilder();
-        for (Object part : parts) {
-            if (part instanceof Map<?, ?> map) {
-                Object type = map.get("type");
-                if ("text".equals(type) && map.get("text") instanceof String text) {
-                    if (!sb.isEmpty()) {
-                        sb.append('\n');
-                    }
-                    sb.append(text);
-                }
-            }
-        }
-        return sb.toString();
     }
 }

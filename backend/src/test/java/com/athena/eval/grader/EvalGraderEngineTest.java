@@ -7,6 +7,11 @@ import static org.mockito.Mockito.when;
 
 import com.athena.eval.grader.EvalGraderEngine.GradingOutcome;
 import com.athena.eval.mapper.EvalGraderResultMapper;
+import com.athena.eval.model.EvalCaseModels.ApprovalPolicy;
+import com.athena.eval.model.EvalCaseModels.ContextSetup;
+import com.athena.eval.model.EvalCaseModels.EvalCasePayload;
+import com.athena.eval.model.EvalCaseModels.GraderSpec;
+import com.athena.eval.model.EvalRunModels.JudgeConfig;
 import com.athena.llm.client.OpenAiStreamingClient;
 import com.athena.llm.client.OpenAiStreamingClient.CompleteResult;
 import com.athena.llm.client.OpenAiStreamingClient.UsageInfo;
@@ -16,10 +21,23 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
-import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 class EvalGraderEngineTest {
+
+    private static EvalCasePayload judgePayload() {
+        return new EvalCasePayload(
+                null,
+                null,
+                null,
+                null,
+                null,
+                ContextSetup.EMPTY,
+                List.of(),
+                List.of(),
+                ApprovalPolicy.EMPTY,
+                List.of(GraderSpec.llmJudge("judge_1", "check")));
+    }
 
     @Test
     void marksGraderErrorWhenLlmJudgeFails() {
@@ -45,17 +63,8 @@ class EvalGraderEngineTest {
                         100L,
                         10,
                         5,
-                        Map.of(
-                                "graders",
-                                List.of(
-                                        Map.of(
-                                                "type",
-                                                "llm_judge",
-                                                "name",
-                                                "judge_1",
-                                                "rubric",
-                                                "check"))),
-                        Map.of());
+                        judgePayload(),
+                        JudgeConfig.EMPTY);
 
         GradingOutcome outcome = engine.evaluateAndPersist(evidence);
         assertThat(outcome.hasGraderError()).isTrue();
@@ -90,22 +99,17 @@ class EvalGraderEngineTest {
                         100L,
                         10,
                         5,
-                        Map.of(
-                                "graders",
-                                List.of(
-                                        Map.of(
-                                                "type",
-                                                "llm_judge",
-                                                "name",
-                                                "judge_1",
-                                                "rubric",
-                                                "check"))),
-                        Map.of());
+                        judgePayload(),
+                        JudgeConfig.EMPTY);
 
         GradingOutcome outcome = engine.evaluateAndPersist(evidence);
         assertThat(outcome.hasGraderError()).isTrue();
         assertThat(outcome.autoPassed()).isFalse();
         assertThat(outcome.graderErrorMessage()).contains("llm_judge_missing_numeric_score");
+        assertThat(outcome.results()).hasSize(1);
+        assertThat(outcome.results().get(0).getEvidence().hasGraderError()).isTrue();
+        assertThat(outcome.results().get(0).getEvidence().safeInputTokens()).isEqualTo(10);
+        assertThat(outcome.results().get(0).getEvidence().safeOutputTokens()).isEqualTo(2);
     }
 
     @Test
@@ -140,17 +144,8 @@ class EvalGraderEngineTest {
                         100L,
                         10,
                         5,
-                        Map.of(
-                                "graders",
-                                List.of(
-                                        Map.of(
-                                                "type",
-                                                "llm_judge",
-                                                "name",
-                                                "judge_1",
-                                                "rubric",
-                                                "check"))),
-                        Map.of());
+                        judgePayload(),
+                        JudgeConfig.EMPTY);
 
         GradingOutcome outcome = engine.evaluateAndPersist(evidence);
         assertThat(outcome.hasGraderError()).isTrue();

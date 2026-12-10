@@ -75,14 +75,12 @@ public class KnowledgeSearchHookImpl implements KnowledgeSearchHook {
 
         List<String> baseIds = resolvedIds.get();
         try {
-            SearchResult result =
-                    searchService.search(
-                            context.ownerId(),
-                            baseIds,
-                            queryStr.trim(),
-                            limit,
-                            2000,
-                            true);
+            var retrieval = context.retrieval();
+            int effectiveLimit = retrieval.topK() != null ? retrieval.topK() : limit;
+            SearchResult result = retrieval.rerankEnabled() != null || retrieval.scoreThreshold() != null
+                    ? searchService.search(context.ownerId(), baseIds, queryStr.trim(), effectiveLimit,
+                            2000, true, !Boolean.FALSE.equals(retrieval.rerankEnabled()), retrieval.scoreThreshold())
+                    : searchService.search(context.ownerId(), baseIds, queryStr.trim(), effectiveLimit, 2000, true);
             List<Map<String, Object>> hitMaps =
                     result.hits().stream().map(KnowledgeSearchHookImpl::hitToMap).toList();
             Map<String, Object> data = new LinkedHashMap<>();

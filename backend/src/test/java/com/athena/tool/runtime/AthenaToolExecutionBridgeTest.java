@@ -30,9 +30,14 @@ import com.athena.mcp.mapper.McpToolMapper;
 import com.athena.mcp.client.McpTransportClient;
 import com.athena.run.entity.RunEntity;
 import com.athena.run.mapper.RunMapper;
+import com.athena.run.model.RunSnapshotModels.RunSkillSnapshot;
+import com.athena.run.model.RunSnapshotModels.RunToolSnapshot;
+import com.athena.run.worker.RunExecutionOptions.RetrievalOptions;
+import com.athena.run.worker.RunExecutionOptions.ToolOptions;
 import com.athena.run.worker.ToolExecutionBridge.ToolCallInspection;
 import com.athena.run.worker.ToolExecutionBridge.ToolExecutionContext;
 import com.athena.run.worker.ToolExecutionBridge.ToolExecutionResult;
+import com.athena.run.worker.ToolExecutionBridge.ToolInterceptor;
 import com.athena.sandbox.SandboxToolExecutor;
 import com.athena.skill.entity.SkillEntity;
 import com.athena.skill.runtime.SkillScriptExecutor;
@@ -159,7 +164,7 @@ class AthenaToolExecutionBridgeTest {
                         .map(t -> (String) ((Map<?, ?>) t.get("function")).get("name"))
                         .toList();
 
-        assertTrue(names.contains("save_user_memory"));
+        assertTrue(names.contains("memory_save"));
         assertTrue(names.contains("crm__query_customer"));
         assertTrue(names.contains("skill_load"));
         assertTrue(names.contains("dispatch_subagents"));
@@ -176,7 +181,7 @@ class AthenaToolExecutionBridgeTest {
                                 "{\"content\":\"偏好简洁回复\"}"));
         assertFalse(builtinIns.requiresApproval());
         assertTrue(builtinIns.isValid());
-        assertEquals("builtin_save_user_memory", builtinIns.toolId());
+        assertEquals("builtin_memory_save", builtinIns.toolId());
         assertEquals("builtin", builtinIns.toolKind());
 
         ToolCallInspection mcpIns =
@@ -277,6 +282,25 @@ class AthenaToolExecutionBridgeTest {
         verify(mcpToolMapper, never()).selectList(any());
         verify(mcpServerMapper, never()).selectList(any());
         verifyNoInteractions(mcpTransportClient);
+    }
+
+    @Test
+    void explicitInterceptorReceivesOnlyValidatedCalls() {
+        var interceptor = mock(ToolInterceptor.class);
+        var options = new ToolOptions(null, null, null, RetrievalOptions.DEFAULT, interceptor);
+        var invalid = new ToolExecutionContext("run_1", "sess_1", "usr_1", "bad", "memory_save",
+                "{}", null, null, options);
+        assertFalse(bridge.executeToolCall(invalid).success());
+        verifyNoInteractions(interceptor, builtinToolExecutor);
+
+        when(interceptor.intercept("memory_save", Map.of("content", "测试偏好")))
+                .thenReturn(new ToolExecutionResult(true, "stored", null, Map.of(), true));
+        var valid = new ToolExecutionContext("run_1", "sess_1", "usr_1", "good", "memory_save",
+                "{\"content\":\"测试偏好\"}", null, null, options);
+        var result = bridge.executeToolCall(valid);
+        assertTrue(result.mocked());
+        assertEquals("stored", result.outputText());
+        verifyNoInteractions(builtinToolExecutor);
     }
 
     @Test
@@ -703,7 +727,7 @@ class AthenaToolExecutionBridgeTest {
         subRun.setOwnerId("usr_1");
         subRun.setDepth(1);
         subRun.setToolSnapshot(
-                Map.of("allowed_tool_ids", List.of("builtin_knowledge_search", "mcp_tool_allowed")));
+                new RunToolSnapshot(List.of("builtin_knowledge_search", "mcp_tool_allowed"), null, null));
 
         McpServerEntity srv = new McpServerEntity();
         srv.setId("srv_1");
@@ -1062,7 +1086,7 @@ class AthenaToolExecutionBridgeTest {
         run.setId("run_1");
         run.setOwnerId("usr_1");
         run.setDepth(0);
-        run.setSkillSnapshot(Map.of("selected_skill_ids", List.of("skill_pkg")));
+        run.setSkillSnapshot(new RunSkillSnapshot(1, List.of("skill_pkg"), null));
 
         List<Map<String, Object>> tools = bridge.listToolsForRun(run);
         Map<String, Map<String, Object>> byName = new LinkedHashMap<>();
@@ -1183,7 +1207,7 @@ class AthenaToolExecutionBridgeTest {
         subWithoutSandbox.setOwnerId("usr_1");
         subWithoutSandbox.setDepth(1);
         subWithoutSandbox.setToolSnapshot(
-                Map.of("allowed_tool_ids", List.of("builtin_knowledge_search")));
+                new RunToolSnapshot(List.of("builtin_knowledge_search"), null, null));
         assertFalse(
                 sandboxBridge.listToolsForRun(subWithoutSandbox).stream()
                         .map(t -> (String) ((Map<?, ?>) t.get("function")).get("name"))
@@ -1210,7 +1234,7 @@ class AthenaToolExecutionBridgeTest {
         subWithSandbox.setOwnerId("usr_1");
         subWithSandbox.setDepth(1);
         subWithSandbox.setToolSnapshot(
-                Map.of("allowed_tool_ids", List.of("builtin_sandbox_execute")));
+                new RunToolSnapshot(List.of("builtin_sandbox_execute"), null, null));
         assertTrue(
                 sandboxBridge.listToolsForRun(subWithSandbox).stream()
                         .map(t -> (String) ((Map<?, ?>) t.get("function")).get("name"))

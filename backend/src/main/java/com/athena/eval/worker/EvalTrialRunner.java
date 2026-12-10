@@ -1,5 +1,19 @@
 package com.athena.eval.worker;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.Clock;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Component;
+
 import com.athena.common.Ids;
 import com.athena.config.AthenaProperties;
 import com.athena.eval.entity.EvalRunEntity;
@@ -11,12 +25,23 @@ import com.athena.eval.grader.TrialEvidence;
 import com.athena.eval.mapper.EvalRunMapper;
 import com.athena.eval.mapper.EvalTrialMapper;
 import com.athena.eval.mapper.EvalVersionCaseMapper;
+import com.athena.eval.model.EvalCaseModels.ApprovalPolicy;
+import com.athena.eval.model.EvalCaseModels.AttachmentRef;
+import com.athena.eval.model.EvalCaseModels.ContextSetup;
+import com.athena.eval.model.EvalCaseModels.EvalCasePayload;
+import com.athena.eval.model.EvalCaseModels.EvalTurn;
+import com.athena.eval.model.EvalCaseModels.InitialMemory;
+import com.athena.eval.model.EvalRunModels.BudgetConfig;
+import com.athena.eval.model.EvalRunModels.TargetConfig;
+import com.athena.eval.model.EvalTrialModels.InterruptDecision;
+import com.athena.eval.model.EvalTrialModels.TrajectorySummary;
 import com.athena.eval.service.EvalRunService;
 import com.athena.file.entity.SessionFileEntity;
 import com.athena.file.mapper.SessionFileMapper;
 import com.athena.memory.service.MemoryService;
 import com.athena.message.entity.ConversationMessageEntity;
 import com.athena.message.mapper.ConversationMessageMapper;
+import com.athena.message.model.MessageModels;
 import com.athena.preference.entity.UserMemoryEntity;
 import com.athena.preference.mapper.UserMemoryMapper;
 import com.athena.preference.model.UserMemorySource;
@@ -24,28 +49,17 @@ import com.athena.run.entity.RunEntity;
 import com.athena.run.entity.RunToolCallEntity;
 import com.athena.run.mapper.RunMapper;
 import com.athena.run.mapper.RunToolCallMapper;
+import com.athena.run.model.RunModels;
 import com.athena.run.model.RunModels.RunResponse;
 import com.athena.run.model.RunModels.RunSubmitRequest;
 import com.athena.run.service.RunService;
+import com.athena.run.worker.RunExecutionOptions;
 import com.athena.run.worker.RunExecutor;
 import com.athena.session.entity.SessionEntity;
 import com.athena.session.mapper.SessionMapper;
 import com.athena.storage.ObjectStorageService;
 import com.athena.web.DomainException;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import java.math.BigDecimal;
-import java.time.Clock;
-import java.time.Instant;
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Optional;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.http.HttpStatus;
-import org.springframework.stereotype.Component;
 
 /**
  * 单个评测 Trial 执行器：构建隔离会话与上下文、按脚本驱动单轮/多轮执行、收集轨迹并触发评分。
@@ -72,6 +86,46 @@ public class EvalTrialRunner {
     private final MemoryService memoryService;
     private final AthenaProperties properties;
     private final Clock clock;
+    private final EvalInterruptHandler interrupts;
+
+    public EvalTrialRunner(
+            EvalRunMapper evalRunMapper,
+            EvalTrialMapper evalTrialMapper,
+            EvalVersionCaseMapper versionCaseMapper,
+            EvalRunService evalRunService,
+            EvalGraderEngine graderEngine,
+            SessionMapper sessionMapper,
+            RunService runService,
+            RunMapper runMapper,
+            RunExecutor runExecutor,
+            ConversationMessageMapper messageMapper,
+            RunToolCallMapper toolCallMapper,
+            UserMemoryMapper userMemoryMapper,
+            Optional<SessionFileMapper> sessionFileMapper,
+            Optional<ObjectStorageService> objectStorageService,
+            Optional<MemoryService> memoryService,
+            AthenaProperties properties,
+            Clock clock) {
+        this(
+                evalRunMapper,
+                evalTrialMapper,
+                versionCaseMapper,
+                evalRunService,
+                graderEngine,
+                sessionMapper,
+                runService,
+                runMapper,
+                runExecutor,
+                messageMapper,
+                toolCallMapper,
+                userMemoryMapper,
+                sessionFileMapper,
+                objectStorageService,
+                memoryService,
+                properties,
+                clock,
+                Optional.empty());
+    }
 
     @Autowired
     public EvalTrialRunner(
@@ -91,7 +145,8 @@ public class EvalTrialRunner {
             Optional<ObjectStorageService> objectStorageService,
             Optional<MemoryService> memoryService,
             AthenaProperties properties,
-            Clock clock) {
+            Clock clock,
+            Optional<EvalInterruptHandler> interrupts) {
         this.evalRunMapper = evalRunMapper;
         this.evalTrialMapper = evalTrialMapper;
         this.versionCaseMapper = versionCaseMapper;
@@ -105,18 +160,19 @@ public class EvalTrialRunner {
         this.toolCallMapper = toolCallMapper;
         this.userMemoryMapper = userMemoryMapper;
         this.sessionFileMapper = sessionFileMapper != null ? sessionFileMapper.orElse(null) : null;
-        this.objectStorageService =
-                objectStorageService != null ? objectStorageService.orElse(null) : null;
+        this.objectStorageService = objectStorageService != null ? objectStorageService.orElse(null) : null;
         this.memoryService = memoryService != null ? memoryService.orElse(null) : null;
         this.properties = properties;
         this.clock = clock != null ? clock : Clock.systemUTC();
+        this.interrupts = interrupts != null ? interrupts.orElse(null) : null;
     }
 
-    @SuppressWarnings("unchecked")
+    @SuppressWarnings("null")
     public void executeTrial(EvalTrialEntity trial) {
         String trialId = trial.getId();
         String evalRunId = trial.getEvalRunId();
         long startNs = System.nanoTime();
+        Instant trialStarted = clock.instant();
         try {
             EvalRunEntity evalRun = evalRunMapper.selectById(evalRunId);
             if (evalRun == null
@@ -125,28 +181,39 @@ public class EvalTrialRunner {
                 markTrialCancelled(trial);
                 return;
             }
-            EvalVersionCaseEntity versionCase =
-                    versionCaseMapper.selectById(trial.getVersionCaseId());
-            if (versionCase == null || versionCase.getPayloadJson() == null) {
+            if ("QUEUED".equals(evalRun.getStatus())) {
+                evalRunMapper.markStarted(evalRunId, trialStarted);
+            }
+            EvalVersionCaseEntity versionCase = versionCaseMapper.selectById(trial.getVersionCaseId());
+            if (versionCase == null || versionCase.getPayload() == null) {
                 markTrialFailed(trial, "eval_version_case_missing", startNs);
                 return;
             }
-            Map<String, Object> payload = versionCase.getPayloadJson();
-            Map<String, Object> contextSetup =
-                    payload.get("context_setup") instanceof Map<?, ?> m
-                            ? (Map<String, Object>) m
-                            : Map.of();
-            Map<String, Object> targetConfig =
-                    evalRun.getTargetConfigJson() != null
-                            ? evalRun.getTargetConfigJson()
-                            : Map.of();
+            EvalCasePayload payload = versionCase.getPayload();
+            ContextSetup contextSetup = payload.contextSetup();
+            TargetConfig targetConfig = evalRun.getTargetConfig() != null
+                    ? evalRun.getTargetConfig()
+                    : TargetConfig.EMPTY;
 
             String ownerId = evalRun.getTriggeredBy();
-            String projectId = str(contextSetup.get("project_id"));
-            List<String> skillIds = strList(contextSetup.get("default_skill_ids"));
-            List<String> kbIds = strList(contextSetup.get("knowledge_base_ids"));
-            List<String> inputFileIds = extractAttachmentFileIds(contextSetup.get("attachments"));
-            String modelProfileId = str(targetConfig.get("model_profile_id"));
+            String projectId = contextSetup.projectId();
+            BudgetConfig budget = evalRun.getBudgetConfig();
+            Integer maxToolCalls = budget != null ? budget.maxToolCalls() : null;
+            var interceptor = !payload.toolMocks().isEmpty()
+                    ? new EvalToolMockDecorator(payload.toolMocks())
+                    : null;
+            RunExecutionOptions options = EvalExecutionOverrides.build(targetConfig,
+                    interceptor == null ? null : interceptor::match,
+                    size -> maxToolCalls == null
+                            || evalTrialMapper.countEvalTrialCalls(trialId) + size <= maxToolCalls);
+            List<String> skillIds = contextSetup.defaultSkillIds().stream()
+                    .filter(options.tools()::allowsSkill).toList();
+            List<String> kbIds = contextSetup.knowledgeBaseIds();
+            List<String> inputFileIds = contextSetup.attachments().stream()
+                    .map(AttachmentRef::fileId)
+                    .filter(id -> id != null && !id.isBlank())
+                    .toList();
+            String modelProfileId = targetConfig.modelProfileId();
 
             Instant now = clock.instant();
             String sessionId = Ids.newId("sess");
@@ -166,44 +233,57 @@ public class EvalTrialRunner {
             evalTrialMapper.updateById(trial);
 
             seedInitialMemories(
-                    ownerId, projectId, sessionId, trialId, contextSetup.get("initial_memories"));
-            List<String> evalInputFileIds =
-                    cloneAttachmentsForEvalSession(
-                            ownerId, sessionId, trialId, inputFileIds, now);
+                    ownerId, projectId, sessionId, trialId, contextSetup.initialMemories());
+            List<String> evalInputFileIds = cloneAttachmentsForEvalSession(
+                    ownerId, sessionId, trialId, inputFileIds, now);
 
-            List<String> userTurns = extractUserTurns(payload.get("turns"));
+            List<String> userTurns = extractUserTurns(payload.turns(), false);
+            if (budget != null && budget.maxTurns() != null
+                    && userTurns.size() > budget.maxTurns()) {
+                markTrialFailed(trial, "eval_max_turns_exceeded", startNs);
+                return;
+            }
             if (userTurns.isEmpty()) {
                 markTrialFailed(trial, "eval_case_has_no_turns", startNs);
                 return;
             }
 
-            int timeoutSeconds =
-                    properties != null && properties.getEval() != null
-                            ? properties.getEval().getDefaultTrialTimeoutSeconds()
-                            : 120;
+            int timeoutSeconds = properties != null && properties.getEval() != null
+                    ? properties.getEval().getDefaultTrialTimeoutSeconds()
+                    : 120;
 
-            Instant trialDeadline = clock.instant().plusSeconds(timeoutSeconds);
+            if (budget != null && budget.trialTimeoutSeconds() != null) {
+                timeoutSeconds = budget.trialTimeoutSeconds();
+            }
+            Instant trialDeadline = trialStarted.plusSeconds(timeoutSeconds);
             List<String> runIds = new ArrayList<>();
-            int[] tokenTotals = new int[] {0, 0};
+            int[] tokenTotals = new int[] { 0, 0 };
             String lastError = null;
+            ApprovalPolicy approvalPolicy = payload.approvalPolicy();
+            List<String> inputAnswers = new ArrayList<>(extractUserTurns(payload.turns(), true));
+            inputAnswers.addAll(approvalPolicy.inputAnswers());
+            List<InterruptDecision> decisions = new ArrayList<>();
 
             for (int i = 0; i < userTurns.size(); i++) {
+                if (!clock.instant().isBefore(trialDeadline)) {
+                    lastError = "eval_trial_timeout";
+                    break;
+                }
                 String turnText = userTurns.get(i);
-                RunSubmitRequest req =
-                        new RunSubmitRequest(
-                                Ids.newId("ereq"),
-                                turnText,
-                                i == 0 ? skillIds : List.of(),
-                                i == 0 ? evalInputFileIds : List.of(),
-                                kbIds.isEmpty() ? null : kbIds,
-                                modelProfileId);
-                RunResponse created =
-                        runService.createEvalRun(sessionId, ownerId, trialId, req);
+                RunSubmitRequest req = new RunSubmitRequest(
+                        Ids.newId("ereq"),
+                        turnText,
+                        i == 0 ? skillIds : List.of(),
+                        i == 0 ? evalInputFileIds : List.of(),
+                        kbIds.isEmpty() ? null : kbIds,
+                        modelProfileId);
+                RunResponse created = runService.createEvalRun(sessionId, ownerId, trialId, req);
                 runIds.add(created.id());
+                trial.setRunIdsJson(List.copyOf(runIds));
 
-                lastError =
-                        executeEvalRunToTerminal(
-                                created.id(), trialId, trialDeadline, timeoutSeconds, tokenTotals);
+                lastError = executeEvalRunToTerminal(
+                        created.id(), trialId, trialDeadline, timeoutSeconds, tokenTotals,
+                        approvalPolicy, inputAnswers, decisions, options);
                 if (lastError != null) {
                     break;
                 }
@@ -212,30 +292,37 @@ public class EvalTrialRunner {
             int totalOutputTokens = tokenTotals[1];
 
             long latencyMs = (System.nanoTime() - startNs) / 1_000_000L;
-            List<RunToolCallEntity> toolCalls =
-                    toolCallMapper.selectList(
-                            new LambdaQueryWrapper<RunToolCallEntity>()
-                                    .eq(RunToolCallEntity::getSessionId, sessionId)
-                                    .orderByAsc(RunToolCallEntity::getOrdinal));
+            List<RunToolCallEntity> toolCalls = toolCallMapper.selectList(
+                    new LambdaQueryWrapper<RunToolCallEntity>()
+                            .eq(RunToolCallEntity::getSessionId, sessionId)
+                            .orderByAsc(RunToolCallEntity::getOrdinal));
 
             String finalReply = findLastAssistantReply(sessionId);
-            Map<String, Object> trajectory = new LinkedHashMap<>();
-            trajectory.put(
-                    "tool_names",
-                    toolCalls.stream()
-                            .map(tc -> tc.getModelName() != null ? tc.getModelName() : tc.getToolId())
-                            .toList());
-            trajectory.put("tool_call_count", toolCalls.size());
-            trajectory.put("turns_executed", runIds.size());
+            List<String> toolNames = toolCalls.stream()
+                    .map(tc -> tc.getModelName() != null ? tc.getModelName() : tc.getToolId())
+                    .toList();
+            long mockCallCount = toolCalls.stream()
+                    .filter(tc -> Boolean.TRUE.equals(tc.getMocked()))
+                    .count();
+            TrajectorySummary trajectory = new TrajectorySummary(
+                    toolNames,
+                    toolCalls.size(),
+                    mockCallCount,
+                    runIds.size(),
+                    decisions);
 
             trial.setRunIdsJson(runIds);
             trial.setLatencyMs(latencyMs);
             trial.setInputTokens(totalInputTokens);
             trial.setOutputTokens(totalOutputTokens);
-            trial.setTrajectorySummaryJson(trajectory);
+            trial.setTotalCostUsd(estimateCost(budget, totalInputTokens, totalOutputTokens));
+            trial.setTrajectorySummary(trajectory);
 
+            if (lastError == null && !clock.instant().isBefore(trialDeadline)) {
+                lastError = "eval_trial_timeout";
+            }
             if (lastError != null) {
-                trial.setStatus("FAILED");
+                trial.setStatus("eval_trial_timeout".equals(lastError) ? "TIMEOUT" : "FAILED");
                 trial.setAutoScore(BigDecimal.ZERO);
                 trial.setAutoPassed(false);
                 trial.setFinalPassed(false);
@@ -245,19 +332,38 @@ public class EvalTrialRunner {
                 return;
             }
 
-            TrialEvidence evidence =
-                    new TrialEvidence(
-                            trialId,
-                            userTurns,
-                            finalReply,
-                            toolCalls,
-                            latencyMs,
-                            totalInputTokens,
-                            totalOutputTokens,
-                            payload,
-                            evalRun.getJudgeConfigJson());
+            TrialEvidence evidence = new TrialEvidence(
+                    trialId,
+                    userTurns,
+                    finalReply,
+                    toolCalls,
+                    latencyMs,
+                    totalInputTokens,
+                    totalOutputTokens,
+                    payload,
+                    evalRun.getJudgeConfig(),
+                    trialDeadline);
             GradingOutcome outcome = graderEngine.evaluateAndPersist(evidence);
+            for (var grade : outcome.results()) {
+                if ("llm_judge".equals(grade.getGraderType()) && grade.getEvidence() != null) {
+                    totalInputTokens += grade.getEvidence().safeInputTokens();
+                    totalOutputTokens += grade.getEvidence().safeOutputTokens();
+                }
+            }
+            trial.setInputTokens(totalInputTokens);
+            trial.setOutputTokens(totalOutputTokens);
+            trial.setTotalCostUsd(estimateCost(budget, totalInputTokens, totalOutputTokens));
 
+            if (!clock.instant().isBefore(trialDeadline)) {
+                trial.setStatus("TIMEOUT");
+                trial.setAutoScore(BigDecimal.ZERO);
+                trial.setAutoPassed(false);
+                trial.setFinalPassed(false);
+                trial.setErrorMessage("eval_trial_timeout");
+                trial.setFinishedAt(clock.instant());
+                evalTrialMapper.updateById(trial);
+                return;
+            }
             if (outcome.hasGraderError()) {
                 trial.setStatus("FAILED");
                 trial.setAutoScore(outcome.autoScore());
@@ -293,32 +399,44 @@ public class EvalTrialRunner {
             String trialId,
             Instant deadline,
             int timeoutSeconds,
-            int[] tokenTotals) {
+            int[] tokenTotals,
+            ApprovalPolicy approvalPolicy,
+            List<String> inputAnswers,
+            List<InterruptDecision> decisions,
+            RunExecutionOptions options) {
         while (true) {
-            if (clock.instant().isAfter(deadline)) {
+            if (!clock.instant().isBefore(deadline)) {
                 return "eval_trial_timeout";
             }
             Instant claimNow = clock.instant();
-            RunEntity claimed =
-                    runMapper.claimEvalRunById(
-                            runId,
-                            "eval-worker-" + trialId,
-                            claimNow,
-                            claimNow.plusSeconds(Math.max(60, timeoutSeconds)),
-                            deadline);
+            RunEntity claimed = runMapper.claimEvalRunById(
+                    runId,
+                    "eval-worker-" + trialId,
+                    claimNow,
+                    claimNow.plusSeconds(Math.max(60, timeoutSeconds)),
+                    deadline);
             if (claimed == null) {
                 return "failed_to_claim_eval_run";
             }
-            runExecutor.execute(claimed, false);
+            runExecutor.execute(claimed, false, options);
 
             RunEntity current = runMapper.selectById(runId);
             if (current == null) {
                 return "eval_run_disappeared";
             }
+            if (clock.instant().isBefore(deadline)
+                    && ("waiting_for_approval".equals(current.getStatus())
+                            || "waiting_for_input".equals(current.getStatus()))
+                    && interrupts != null && interrupts.resolve(current, approvalPolicy, inputAnswers, decisions)) {
+                continue;
+            }
             if (!"waiting_for_subagents".equals(current.getStatus())) {
                 if (current.getUsage() != null) {
-                    tokenTotals[0] += intVal(current.getUsage().get("input_tokens"));
-                    tokenTotals[1] += intVal(current.getUsage().get("output_tokens"));
+                    tokenTotals[0] += intVal(current.getUsage().inputTokens());
+                    tokenTotals[1] += intVal(current.getUsage().outputTokens());
+                }
+                if (!clock.instant().isBefore(deadline)) {
+                    return "eval_trial_timeout";
                 }
                 if ("completed".equals(current.getStatus())) {
                     return null;
@@ -332,18 +450,28 @@ public class EvalTrialRunner {
 
             // 父 Run 正在等待子 Agent：在评测线程内依次执行全部 queued 子 Run，再恢复父 Run
             List<RunEntity> children = runMapper.listByParentRunId(runId);
-            boolean executedAnyChild = false;
+            String blockingChildError = null;
+            String lastChildError = null;
             if (children != null) {
                 for (RunEntity child : children) {
                     if ("queued".equals(child.getStatus())) {
-                        executedAnyChild = true;
-                        Instant childDeadline =
-                                resolveRunDeadline(
-                                        clock.instant(), deadline, child.getTimeoutSeconds());
-                        executeEvalRunToTerminal(
-                                child.getId(), trialId, childDeadline, timeoutSeconds, tokenTotals);
+                        Instant childDeadline = resolveRunDeadline(
+                                clock.instant(), deadline, child.getTimeoutSeconds());
+                        String childError = executeEvalRunToTerminal(
+                                child.getId(), trialId, childDeadline, timeoutSeconds, tokenTotals,
+                                approvalPolicy, inputAnswers, decisions, options);
+                        if (childError != null) {
+                            lastChildError = childError;
+                            if (isBlockingChildError(child.getId(), childError)) {
+                                blockingChildError = childError;
+                                break;
+                            }
+                        }
                     }
                 }
+            }
+            if (blockingChildError != null) {
+                return blockingChildError;
             }
             RunEntity afterChildren = runMapper.selectById(runId);
             if (afterChildren == null) {
@@ -354,15 +482,43 @@ public class EvalTrialRunner {
             }
             if ("completed".equals(afterChildren.getStatus())) {
                 if (afterChildren.getUsage() != null) {
-                    tokenTotals[0] += intVal(afterChildren.getUsage().get("input_tokens"));
-                    tokenTotals[1] += intVal(afterChildren.getUsage().get("output_tokens"));
+                    tokenTotals[0] += intVal(afterChildren.getUsage().inputTokens());
+                    tokenTotals[1] += intVal(afterChildren.getUsage().outputTokens());
                 }
                 return null;
             }
-            if (!executedAnyChild) {
-                return "run_ended_with_status:" + afterChildren.getStatus();
+            if (lastChildError != null && "waiting_for_subagents".equals(afterChildren.getStatus())) {
+                return lastChildError;
             }
+            return "run_ended_with_status:"
+                    + afterChildren.getStatus()
+                    + (afterChildren.getSafeErrorCode() != null
+                            ? "(" + afterChildren.getSafeErrorCode() + ")"
+                            : "");
         }
+    }
+
+    private boolean isBlockingChildError(String childRunId, String childError) {
+        if ("eval_trial_timeout".equals(childError)) {
+            return true;
+        }
+        RunEntity latestChild = runMapper.selectById(childRunId);
+        return latestChild == null || !RunModels.TERMINAL_STATUSES.contains(latestChild.getStatus());
+    }
+
+    private static BigDecimal estimateCost(BudgetConfig budget, int inputTokens, int outputTokens) {
+        BigDecimal inputRate = budget != null ? budget.inputCostPerMillionTokens() : null;
+        BigDecimal outputRate = budget != null ? budget.outputCostPerMillionTokens() : null;
+        return estimateTokenCost(inputRate, inputTokens)
+                .add(estimateTokenCost(outputRate, outputTokens))
+                .setScale(6, RoundingMode.HALF_UP);
+    }
+
+    private static BigDecimal estimateTokenCost(BigDecimal ratePerMillion, int tokens) {
+        if (ratePerMillion == null) {
+            return BigDecimal.ZERO;
+        }
+        return ratePerMillion.multiply(BigDecimal.valueOf(tokens)).movePointLeft(6);
     }
 
     private Instant resolveRunDeadline(
@@ -379,35 +535,22 @@ public class EvalTrialRunner {
             String projectId,
             String sessionId,
             String trialId,
-            Object rawMemories) {
-        if (memoryService == null || !(rawMemories instanceof List<?> list) || list.isEmpty()) {
+            List<InitialMemory> initialMemories) {
+        if (memoryService == null || initialMemories == null || initialMemories.isEmpty()) {
             return;
         }
-        for (Object item : list) {
-            if (!(item instanceof Map<?, ?> m)) {
+        for (InitialMemory memory : initialMemories) {
+            if (memory == null || memory.content() == null) {
                 continue;
             }
-            String content = str(m.get("content"));
-            if (content == null) {
-                continue;
-            }
-            String scope = str(m.get("scope"));
-            if (scope == null) {
-                scope = "personal";
-            }
-            String category = str(m.get("category"));
-            if (category == null) {
-                category = "fact";
-            }
-            Boolean pinned = m.get("pinned") instanceof Boolean b ? b : Boolean.FALSE;
-            String memProjectId = "project".equalsIgnoreCase(scope) ? projectId : null;
+            String memProjectId = "project".equalsIgnoreCase(memory.scope()) ? projectId : null;
             memoryService.saveMemory(
                     ownerId,
-                    content,
-                    scope,
+                    memory.content(),
+                    memory.scope(),
                     memProjectId,
-                    category,
-                    pinned,
+                    memory.category(),
+                    memory.pinned(),
                     UserMemorySource.MANUAL,
                     sessionId,
                     trialId);
@@ -433,10 +576,9 @@ public class EvalTrialRunner {
             if (source == null || !ownerId.equals(source.getOwnerId())) {
                 throw new DomainException(HttpStatus.NOT_FOUND, "eval_attachment_not_found");
             }
-            SessionEntity sourceSession =
-                    source.getSessionId() != null
-                            ? sessionMapper.selectById(source.getSessionId())
-                            : null;
+            SessionEntity sourceSession = source.getSessionId() != null
+                    ? sessionMapper.selectById(source.getSessionId())
+                    : null;
             if (sourceSession == null
                     || !ownerId.equals(sourceSession.getOwnerId())
                     || sourceSession.getDeletedTime() != null) {
@@ -444,8 +586,7 @@ public class EvalTrialRunner {
             }
             String newFileId = Ids.newId("sfile");
             String newObjectKey = "session-files/" + evalSessionId + "/" + newFileId;
-            int maxBytes =
-                    (int) Math.min(Integer.MAX_VALUE, Math.max(1024L, source.getSizeBytes() + 1024L));
+            int maxBytes = (int) Math.min(Integer.MAX_VALUE, Math.max(1024L, source.getSizeBytes() + 1024L));
             byte[] fileBytes = objectStorageService.getBytes(source.getObjectKey(), maxBytes);
             objectStorageService.putBytes(newObjectKey, fileBytes, source.getMimeType());
 
@@ -455,15 +596,12 @@ public class EvalTrialRunner {
             if ("ready".equals(source.getExtractionStatus())
                     && source.getExtractedTextKey() != null
                     && !source.getExtractedTextKey().isBlank()) {
-                int maxTextBytes =
-                        source.getExtractedTextBytes() != null
-                                ? (int)
-                                        Math.min(
-                                                Integer.MAX_VALUE,
-                                                Math.max(1024L, source.getExtractedTextBytes() + 1024L))
-                                : 10 * 1024 * 1024;
-                byte[] textBytes =
-                        objectStorageService.getBytes(source.getExtractedTextKey(), maxTextBytes);
+                int maxTextBytes = source.getExtractedTextBytes() != null
+                        ? (int) Math.min(
+                                Integer.MAX_VALUE,
+                                Math.max(1024L, source.getExtractedTextBytes() + 1024L))
+                        : 10 * 1024 * 1024;
+                byte[] textBytes = objectStorageService.getBytes(source.getExtractedTextKey(), maxTextBytes);
                 newExtractedKey = "session-files-extracted/" + evalSessionId + "/" + newFileId + ".txt";
                 objectStorageService.putBytes(
                         newExtractedKey, textBytes, "text/plain; charset=utf-8");
@@ -536,81 +674,31 @@ public class EvalTrialRunner {
     }
 
     private String findLastAssistantReply(String sessionId) {
-        List<ConversationMessageEntity> msgs =
-                messageMapper.selectList(
-                        new LambdaQueryWrapper<ConversationMessageEntity>()
-                                .eq(ConversationMessageEntity::getSessionId, sessionId)
-                                .eq(ConversationMessageEntity::getRole, "assistant")
-                                .orderByDesc(ConversationMessageEntity::getSequence));
+        List<ConversationMessageEntity> msgs = messageMapper.selectList(
+                new LambdaQueryWrapper<ConversationMessageEntity>()
+                        .eq(ConversationMessageEntity::getSessionId, sessionId)
+                        .eq(ConversationMessageEntity::getRole, "assistant")
+                        .orderByDesc(ConversationMessageEntity::getSequence));
         if (msgs.isEmpty()) {
             return "";
         }
-        List<Object> parts = msgs.get(0).getParts();
-        if (parts == null) {
-            return "";
-        }
-        StringBuilder sb = new StringBuilder();
-        for (Object part : parts) {
-            if (part instanceof Map<?, ?> map
-                    && "text".equals(map.get("type"))
-                    && map.get("text") instanceof String text) {
-                if (!sb.isEmpty()) {
-                    sb.append('\n');
-                }
-                sb.append(text);
-            }
-        }
-        return sb.toString();
+        return MessageModels.extractText(msgs.get(0).getParts());
     }
 
-    private static List<String> extractUserTurns(Object rawTurns) {
-        if (!(rawTurns instanceof List<?> list)) {
+    private static List<String> extractUserTurns(List<EvalTurn> rawTurns, boolean inputAnswers) {
+        if (rawTurns == null || rawTurns.isEmpty()) {
             return List.of();
         }
         List<String> turns = new ArrayList<>();
-        for (Object item : list) {
-            if (item instanceof String s && !s.isBlank()) {
-                turns.add(s);
-            } else if (item instanceof Map<?, ?> m) {
-                Object content = m.get("content");
-                if (content instanceof String s && !s.isBlank()) {
-                    turns.add(s);
-                }
+        for (EvalTurn turn : rawTurns) {
+            if (turn != null
+                    && "user".equals(turn.role())
+                    && turn.content() != null
+                    && turn.isInputAnswer() == inputAnswers) {
+                turns.add(turn.content());
             }
         }
         return turns;
-    }
-
-    private static List<String> extractAttachmentFileIds(Object rawAttachments) {
-        if (!(rawAttachments instanceof List<?> list)) {
-            return List.of();
-        }
-        List<String> ids = new ArrayList<>();
-        for (Object item : list) {
-            if (item instanceof String s && !s.isBlank()) {
-                ids.add(s.trim());
-            } else if (item instanceof Map<?, ?> m && m.get("file_id") instanceof String fid && !fid.isBlank()) {
-                ids.add(fid.trim());
-            }
-        }
-        return ids;
-    }
-
-    private static String str(Object v) {
-        return v instanceof String s && !s.isBlank() ? s.trim() : null;
-    }
-
-    private static List<String> strList(Object v) {
-        if (!(v instanceof List<?> list)) {
-            return List.of();
-        }
-        List<String> out = new ArrayList<>();
-        for (Object item : list) {
-            if (item != null && !item.toString().isBlank()) {
-                out.add(item.toString().trim());
-            }
-        }
-        return out;
     }
 
     private static int intVal(Object v) {

@@ -10,6 +10,8 @@ import com.athena.message.entity.ConversationMessageEntity;
 import com.athena.message.entity.ExecutionMessageEntity;
 import com.athena.message.mapper.ConversationMessageMapper;
 import com.athena.message.mapper.ExecutionMessageMapper;
+import com.athena.message.model.MessagePart;
+import com.athena.message.model.MessagePart.OpenAiToolCall;
 import com.athena.run.entity.RunEntity;
 import com.athena.run.entity.RunToolCallEntity;
 import com.athena.run.mapper.RunMapper;
@@ -119,12 +121,8 @@ class SessionHistoryRecallServiceTest {
         ExecutionMessageEntity resMsg = new ExecutionMessageEntity();
         resMsg.setId("emsg_res_1");
         resMsg.setParts(
-                List.of(
-                        Map.of(
-                                "type",
-                                "text",
-                                "text",
-                                "{\"batch_no\":\"PAY-202612-008\",\"net_total\":128450.50}")));
+                MessagePart.textParts(
+                        "{\"batch_no\":\"PAY-202612-008\",\"net_total\":128450.50}"));
         when(executionMessageMapper.selectList(any())).thenReturn(List.of(resMsg));
 
         ConversationMessageEntity msg = new ConversationMessageEntity();
@@ -132,7 +130,7 @@ class SessionHistoryRecallServiceTest {
         msg.setRunId("run_1");
         msg.setSequence(3L);
         msg.setRole("assistant");
-        msg.setParts(List.of(Map.of("type", "text", "text", "批次 PAY-202612-008 已核算完成")));
+        msg.setParts(MessagePart.textParts("批次 PAY-202612-008 已核算完成"));
         when(conversationMessageMapper.selectList(any())).thenReturn(List.of(msg));
 
         Map<String, Object> result = service.search("ses_1", "usr_1", "PAY-202612-008", "all", 10);
@@ -170,27 +168,17 @@ class SessionHistoryRecallServiceTest {
         callMsg.setId("emsg_c2");
         callMsg.setParts(
                 List.of(
-                        Map.of(
-                                "type",
-                                "tool_calls",
-                                "tool_calls",
+                        MessagePart.toolCalls(
                                 List.of(
-                                        Map.of(
-                                                "id",
+                                        OpenAiToolCall.function(
                                                 "tc_sub_2",
-                                                "type",
-                                                "function",
-                                                "function",
-                                                Map.of(
-                                                        "name",
-                                                        "skill_execute",
-                                                        "arguments",
-                                                        "{\"batch\":\"B09\"}"))))));
+                                                "skill_execute",
+                                                "{\"batch\":\"B09\"}")))));
         when(executionMessageMapper.selectById("emsg_c2")).thenReturn(callMsg);
 
         ExecutionMessageEntity resMsg = new ExecutionMessageEntity();
         resMsg.setId("emsg_r2");
-        resMsg.setParts(List.of(Map.of("type", "text", "text", "0123456789ABCDEF")));
+        resMsg.setParts(MessagePart.textParts("0123456789ABCDEF"));
         when(executionMessageMapper.selectById("emsg_r2")).thenReturn(resMsg);
 
         Map<String, Object> page1 =
@@ -231,7 +219,7 @@ class SessionHistoryRecallServiceTest {
         call.setResultMessageId("emsg_r1");
         when(runToolCallMapper.selectList(any())).thenReturn(List.of(call));
         ExecutionMessageEntity resMsg = new ExecutionMessageEntity();
-        resMsg.setParts(List.of(Map.of("type", "text", "text", "abc")));
+        resMsg.setParts(MessagePart.textParts("abc"));
         when(executionMessageMapper.selectById("emsg_r1")).thenReturn(resMsg);
 
         assertThatThrownBy(() -> service.getToolCallResult("ses_1", "usr_1", "tc_1", false, 99, 10))
@@ -271,7 +259,7 @@ class SessionHistoryRecallServiceTest {
 
         ExecutionMessageEntity earlyRes = new ExecutionMessageEntity();
         earlyRes.setId("emsg_249");
-        earlyRes.setParts(List.of(Map.of("type", "text", "text", "EARLY_TOKEN_EMP_249")));
+        earlyRes.setParts(MessagePart.textParts("EARLY_TOKEN_EMP_249"));
         when(executionMessageMapper.selectList(any()))
                 .thenReturn(List.of())
                 .thenReturn(List.of())
@@ -285,12 +273,8 @@ class SessionHistoryRecallServiceTest {
             msg.setSequence((long) (250 - i));
             msg.setRole("assistant");
             msg.setParts(
-                    List.of(
-                            Map.of(
-                                    "type",
-                                    "text",
-                                    "text",
-                                    i == 249 ? "最早轮次记录 EARLY_TOKEN_EMP_249" : "普通记录 " + i)));
+                    MessagePart.textParts(
+                            i == 249 ? "最早轮次记录 EARLY_TOKEN_EMP_249" : "普通记录 " + i));
             msgs.add(msg);
         }
         when(conversationMessageMapper.selectList(any())).thenReturn(msgs);
@@ -327,27 +311,17 @@ class SessionHistoryRecallServiceTest {
         callMsg.setId("emsg_big_c");
         callMsg.setParts(
                 List.of(
-                        Map.of(
-                                "type",
-                                "tool_calls",
-                                "tool_calls",
+                        MessagePart.toolCalls(
                                 List.of(
-                                        Map.of(
-                                                "id",
+                                        OpenAiToolCall.function(
                                                 "tc_big_args",
-                                                "type",
-                                                "function",
-                                                "function",
-                                                Map.of(
-                                                        "name",
-                                                        "sandbox_execute",
-                                                        "arguments",
-                                                        bigArgs))))));
+                                                "sandbox_execute",
+                                                bigArgs)))));
         when(executionMessageMapper.selectById("emsg_big_c")).thenReturn(callMsg);
 
         ExecutionMessageEntity resMsg = new ExecutionMessageEntity();
         resMsg.setId("emsg_big_r");
-        resMsg.setParts(List.of(Map.of("type", "text", "text", "done")));
+        resMsg.setParts(MessagePart.textParts("done"));
         when(executionMessageMapper.selectById("emsg_big_r")).thenReturn(resMsg);
 
         Map<String, Object> defaultRes =

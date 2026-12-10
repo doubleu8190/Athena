@@ -6,7 +6,6 @@ import com.athena.access.model.VisibilityScope;
 import com.athena.access.service.AccessPolicyService;
 import com.athena.common.Ids;
 import com.athena.config.JacksonConfig;
-import com.athena.llm.model.LlmModels;
 import com.athena.llm.model.LlmModels.ModelSnapshot;
 import com.athena.llm.service.ModelProfileService;
 import com.athena.message.entity.ExecutionMessageEntity;
@@ -19,7 +18,9 @@ import com.athena.run.mapper.RunInputRequestMapper;
 import com.athena.run.mapper.RunMapper;
 import com.athena.run.mapper.RunToolCallMapper;
 import com.athena.run.model.RunModels;
+import com.athena.run.model.RunSnapshotModels.RunToolSnapshot;
 import com.athena.run.service.RunEventPublisher;
+import com.athena.run.worker.RunExecutionOptions.ToolOptions;
 import com.athena.run.worker.ToolExecutionBridge.ToolExecutionResult;
 import com.athena.subagent.entity.SubagentEntity;
 import com.athena.subagent.mapper.SubagentMapper;
@@ -178,6 +179,11 @@ public class SubagentRunCoordinator {
      */
     public PreparedSubagentDispatch prepareSubagentDispatch(
             RunEntity parentRun, String argumentsJson) {
+        return prepareSubagentDispatch(parentRun, argumentsJson, ToolOptions.DEFAULT);
+    }
+
+    public PreparedSubagentDispatch prepareSubagentDispatch(
+            RunEntity parentRun, String argumentsJson, ToolOptions options) {
         if (parentRun == null) {
             return PreparedSubagentDispatch.failed(
                     ToolExecutionResult.error("subagent_context_invalid", "缺少有效 Run 上下文。"));
@@ -205,7 +211,7 @@ public class SubagentRunCoordinator {
                                 .eq(SubagentEntity::getSlug, subagentSlug)
                                 .eq(SubagentEntity::getEnabled, true)
                                 .isNull(SubagentEntity::getDeletedAt));
-        if (subagent == null) {
+        if (subagent == null || !options.allowsSubagent(subagent.getId())) {
             return PreparedSubagentDispatch.failed(
                     ToolExecutionResult.error("subagent_not_found", "未找到可用子智能体。"));
         }
@@ -640,7 +646,7 @@ public class SubagentRunCoordinator {
                                 ? parentRun.getContextCutoffSequence()
                                 : 0L,
                         prep.modelSnapshot().id(),
-                        LlmModels.snapshotToMap(prep.modelSnapshot()),
+                        prep.modelSnapshot(),
                         parentRun.getMainPromptVersionId(),
                         parentRun.getCompressionPromptVersionId(),
                         parentRun.getCompressionPolicyVersionId(),
@@ -669,11 +675,8 @@ public class SubagentRunCoordinator {
                         ? subagent.getTimeoutSeconds()
                         : DEFAULT_TIMEOUT_SECONDS);
 
-        Map<String, Object> toolSnapshot = new LinkedHashMap<>();
-        toolSnapshot.put("allowed_tool_ids", prep.allowedToolIds());
-        toolSnapshot.put("task_index", taskIndex);
-        toolSnapshot.put("task_summary", prep.taskSummary());
-        subRun.setToolSnapshot(toolSnapshot);
+        subRun.setToolSnapshot(
+                new RunToolSnapshot(prep.allowedToolIds(), taskIndex, prep.taskSummary()));
         return subRun;
     }
 

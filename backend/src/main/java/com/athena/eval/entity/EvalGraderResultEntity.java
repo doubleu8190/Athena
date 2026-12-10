@@ -1,13 +1,13 @@
 package com.athena.eval.entity;
 
-import com.athena.config.typehandler.JsonbMapTypeHandler;
+import com.athena.eval.model.GraderEvidence;
+import com.athena.eval.typehandler.GraderEvidenceTypeHandler;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import java.math.BigDecimal;
 import java.time.Instant;
-import java.util.Map;
 
 /**
  * 评测评分明细实体（映射 eval_grader_results）。
@@ -26,8 +26,8 @@ public class EvalGraderResultEntity {
     private Boolean passed;
     private String reasoning;
 
-    @TableField(typeHandler = JsonbMapTypeHandler.class)
-    private Map<String, Object> evidenceJson;
+    @TableField(value = "evidence_json", typeHandler = GraderEvidenceTypeHandler.class)
+    private GraderEvidence evidence;
 
     private String judgeModelId;
     private String reviewerId;
@@ -97,12 +97,12 @@ public class EvalGraderResultEntity {
         this.reasoning = reasoning;
     }
 
-    public Map<String, Object> getEvidenceJson() {
-        return evidenceJson;
+    public GraderEvidence getEvidence() {
+        return evidence;
     }
 
-    public void setEvidenceJson(Map<String, Object> evidenceJson) {
-        this.evidenceJson = evidenceJson;
+    public void setEvidence(GraderEvidence evidence) {
+        this.evidence = evidence;
     }
 
     public String getJudgeModelId() {

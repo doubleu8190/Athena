@@ -9,12 +9,10 @@ import static org.mockito.Mockito.when;
 
 import com.athena.config.AthenaProperties;
 import com.athena.eval.mapper.EvalTrialMapper;
-import com.athena.run.mapper.RunMapper;
 import java.lang.reflect.Field;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
-import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.Test;
 
@@ -27,7 +25,7 @@ class EvalWorkerSchedulerTest {
         AthenaProperties props = new AthenaProperties();
         props.getEval().setMaxConcurrency(1);
 
-        EvalWorkerScheduler scheduler = new EvalWorkerScheduler(trialMapper, trialRunner, props);
+        EvalWorkerScheduler scheduler = new EvalWorkerScheduler(trialMapper, trialRunner, props, Clock.systemUTC());
         Field runningField = EvalWorkerScheduler.class.getDeclaredField("running");
         runningField.setAccessible(true);
         ((AtomicBoolean) runningField.get(scheduler)).set(true);
@@ -48,7 +46,6 @@ class EvalWorkerSchedulerTest {
     void retriesOrphanReclaimOnNextPollAfterTransientDbFailure() throws Exception {
         EvalTrialMapper trialMapper = mock(EvalTrialMapper.class);
         EvalTrialRunner trialRunner = mock(EvalTrialRunner.class);
-        RunMapper runMapper = mock(RunMapper.class);
         AthenaProperties props = new AthenaProperties();
 
         EvalWorkerScheduler scheduler =
@@ -56,16 +53,12 @@ class EvalWorkerSchedulerTest {
                         trialMapper,
                         trialRunner,
                         props,
-                        Optional.of(runMapper),
-                        Optional.of(
-                                Clock.fixed(
-                                        Instant.parse("2026-12-10T08:00:00Z"),
-                                        ZoneOffset.UTC)));
+                        Clock.fixed(Instant.parse("2026-12-10T08:00:00Z"), ZoneOffset.UTC));
         Field runningField = EvalWorkerScheduler.class.getDeclaredField("running");
         runningField.setAccessible(true);
         ((AtomicBoolean) runningField.get(scheduler)).set(true);
 
-        when(runMapper.reclaimOrphanedEvalRuns(eq("eval_trial_terminated"), any()))
+        when(trialMapper.reclaimOrphanedEvalRuns(eq("eval_trial_terminated"), any()))
                 .thenThrow(new RuntimeException("transient db error"))
                 .thenReturn(1);
         when(trialMapper.claimNextPendingTrial()).thenReturn(null);
@@ -74,8 +67,8 @@ class EvalWorkerSchedulerTest {
         scheduler.pollAndDispatch();
         scheduler.pollAndDispatch();
 
-        verify(runMapper, times(2)).reclaimOrphanedEvalRuns(eq("eval_trial_terminated"), any());
-        verify(runMapper, times(1)).reclaimOrphanedEvalToolCalls(eq("eval_trial_terminated"), any());
-        verify(runMapper, times(1)).reclaimOrphanedEvalInputRequests(any());
+        verify(trialMapper, times(2)).reclaimOrphanedEvalRuns(eq("eval_trial_terminated"), any());
+        verify(trialMapper, times(1)).reclaimOrphanedEvalToolCalls(eq("eval_trial_terminated"), any());
+        verify(trialMapper, times(1)).reclaimOrphanedEvalInputRequests(any());
     }
 }

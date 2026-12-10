@@ -11,6 +11,7 @@ import com.athena.llm.client.OpenAiStreamingClient;
 import com.athena.llm.service.ModelProfileService;
 import com.athena.message.entity.ConversationMessageEntity;
 import com.athena.message.mapper.ConversationMessageMapper;
+import com.athena.message.model.MessagePart;
 import com.athena.run.entity.RunInputRequestEntity;
 import com.athena.run.mapper.RunInputRequestMapper;
 import com.athena.run.mapper.RunMapper;
@@ -84,9 +85,9 @@ class AutoTitleAndProjectionTest {
         when(inputRequestMapper.listByRunId("run_1")).thenReturn(List.of(req));
 
         ConversationMessageEntity qMsg = new ConversationMessageEntity();
-        qMsg.setParts(List.of(Map.of("type", "text", "text", "Which region?")));
+        qMsg.setParts(MessagePart.textParts("Which region?"));
         ConversationMessageEntity aMsg = new ConversationMessageEntity();
-        aMsg.setParts(List.of(Map.of("type", "text", "text", "APAC")));
+        aMsg.setParts(MessagePart.textParts("APAC"));
         when(msgMapper.selectById("msg_q")).thenReturn(qMsg);
         when(msgMapper.selectById("msg_a")).thenReturn(aMsg);
 

@@ -1,7 +1,8 @@
 package com.athena.eval.entity;
 
-import com.athena.config.typehandler.JsonbMapTypeHandler;
 import com.athena.config.typehandler.StringListJsonbTypeHandler;
+import com.athena.eval.model.EvalTrialModels.TrajectorySummary;
+import com.athena.eval.typehandler.TrajectorySummaryTypeHandler;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
@@ -9,7 +10,6 @@ import com.baomidou.mybatisplus.annotation.TableName;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
-import java.util.Map;
 
 /**
  * 单条评测用例的单次采样执行实体（映射 eval_trials）。
@@ -35,8 +35,8 @@ public class EvalTrialEntity {
     private Integer outputTokens;
     private BigDecimal totalCostUsd;
 
-    @TableField(typeHandler = JsonbMapTypeHandler.class)
-    private Map<String, Object> trajectorySummaryJson;
+    @TableField(value = "trajectory_summary_json", typeHandler = TrajectorySummaryTypeHandler.class)
+    private TrajectorySummary trajectorySummary;
 
     private BigDecimal autoScore;
     private Boolean autoPassed;
@@ -143,12 +143,12 @@ public class EvalTrialEntity {
         this.totalCostUsd = totalCostUsd;
     }
 
-    public Map<String, Object> getTrajectorySummaryJson() {
-        return trajectorySummaryJson;
+    public TrajectorySummary getTrajectorySummary() {
+        return trajectorySummary;
     }
 
-    public void setTrajectorySummaryJson(Map<String, Object> trajectorySummaryJson) {
-        this.trajectorySummaryJson = trajectorySummaryJson;
+    public void setTrajectorySummary(TrajectorySummary trajectorySummary) {
+        this.trajectorySummary = trajectorySummary;
     }
 
     public BigDecimal getAutoScore() {

@@ -1,0 +1,128 @@
+package com.athena.message.model;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.athena.config.JacksonConfig;
+import com.athena.message.model.MessagePart.ArtifactRef;
+import com.athena.message.model.MessagePart.FileRefPart;
+import com.athena.message.model.MessagePart.OpenAiToolCall;
+import com.athena.message.model.MessagePart.ToolCallPart;
+import com.athena.message.model.MessagePart.ToolResultPart;
+import com.athena.message.model.MessagePart.UnknownPart;
+import com.athena.message.typehandler.MessagePartListTypeHandler;
+import com.athena.web.DomainException;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.util.List;
+import java.util.Map;
+import org.apache.ibatis.type.JdbcType;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.postgresql.util.PGobject;
+import org.springframework.http.HttpStatus;
+
+class MessagePartTest {
+
+    private static final ObjectMapper JSONB_MAPPER = JacksonConfig.createJsonbMapper();
+    private static final TypeReference<List<MessagePart>> PART_LIST_TYPE = new TypeReference<>() {};
+
+    @Test
+    void jsonbRoundTrip_supportsAllKnownPartTypesWithSnakeCaseFields() throws Exception {
+        MessagePartListTypeHandler handler = new MessagePartListTypeHandler();
+        List<MessagePart> original = List.of(
+                MessagePart.text("Hello"),
+                new FileRefPart("f1", "doc.pdf", "application/pdf", 2048L),
+                new ToolCallPart("tc1", "search", Map.of("q", "athena")),
+                new ToolResultPart(
+                        "tc1",
+                        "completed",
+                        "ok",
+                        List.of(new ArtifactRef("f2", "out.csv", "Report", "text/csv", 128L))),
+                MessagePart.toolCalls(List.of(
+                        OpenAiToolCall.function("call_1", "lookup", "{\"id\":1}"))));
+
+        PreparedStatement ps = mock(PreparedStatement.class);
+        handler.setNonNullParameter(ps, 1, original, JdbcType.OTHER);
+        ArgumentCaptor<PGobject> pgCaptor = ArgumentCaptor.forClass(PGobject.class);
+        verify(ps).setObject(eq(1), pgCaptor.capture());
+
+        PGobject pgObject = pgCaptor.getValue();
+        assertThat(pgObject.getType()).isEqualTo("jsonb");
+        String json = pgObject.getValue();
+        assertThat(json)
+                .contains("\"type\":\"text\"")
+                .contains("\"type\":\"file_ref\"", "\"file_id\":\"f1\"", "\"size_bytes\":2048")
+                .contains("\"type\":\"tool_call\"", "\"tool_call_id\":\"tc1\"")
+                .contains("\"type\":\"tool_result\"", "\"mime_type\":\"text/csv\"")
+                .contains("\"type\":\"tool_calls\"", "\"arguments\":\"{\\\"id\\\":1}\"");
+
+        ResultSet rs = mock(ResultSet.class);
+        when(rs.getString("parts")).thenReturn(json);
+        List<MessagePart> restored = handler.getNullableResult(rs, "parts");
+        assertThat(restored).isEqualTo(original);
+        assertThat(MessageModels.extractText(restored)).isEqualTo("Hello");
+        assertThat(MessageModels.findToolCallArgumentsJson(restored, "call_1"))
+                .isEqualTo("{\"id\":1}");
+    }
+
+    @Test
+    void unknownOrMalformedStoredType_deserializesToUnknownPartAndProjectsAs422() throws Exception {
+        String rawJson = """
+                [
+                  {"type": "legacy_widget", "foo": "bar"},
+                  {"type": 123},
+                  {"no_type": true}
+                ]
+                """;
+        List<MessagePart> parts = JSONB_MAPPER.readValue(rawJson, PART_LIST_TYPE);
+        assertThat(parts).hasSize(3).allSatisfy(p -> assertThat(p).isInstanceOf(UnknownPart.class));
+
+        assertThatThrownBy(() -> MessageModels.projectParts(parts))
+                .isInstanceOf(DomainException.class)
+                .satisfies(ex -> {
+                    DomainException de = (DomainException) ex;
+                    assertThat(de.getStatus()).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
+                    assertThat(de.getCode()).isEqualTo("stored_message_invalid");
+                });
+    }
+
+    @Test
+    void storedToolResultWithNegativeArtifactSize_deserializesCleanlyAndFailsWith422OnProjection()
+            throws Exception {
+        String rawJson = """
+                [
+                  {
+                    "type": "tool_result",
+                    "tool_call_id": "tc1",
+                    "status": "ok",
+                    "artifacts": [
+                      {"file_id": "f1", "filename": "a.txt", "mime_type": "text/plain", "size_bytes": -1}
+                    ]
+                  }
+                ]
+                """;
+        List<MessagePart> parts = JSONB_MAPPER.readValue(rawJson, PART_LIST_TYPE);
+        assertThat(parts).hasSize(1);
+        assertThat(parts.get(0)).isInstanceOf(ToolResultPart.class);
+
+        assertThatThrownBy(() -> MessageModels.projectParts(parts))
+                .isInstanceOf(DomainException.class)
+                .hasMessage("stored_message_invalid");
+    }
+
+    @Test
+    void internalToolCallsPart_isRejectedByPublicProjection() {
+        List<MessagePart> internalParts = List.of(
+                MessagePart.toolCalls(List.of(OpenAiToolCall.function("c1", "fn", "{}"))));
+        assertThatThrownBy(() -> MessageModels.projectParts(internalParts))
+                .isInstanceOf(DomainException.class)
+                .hasMessage("stored_message_invalid");
+    }
+}

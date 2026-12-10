@@ -37,6 +37,8 @@ import com.athena.message.entity.ConversationMessageEntity;
 import com.athena.message.mapper.ConversationMessageMapper;
 import com.athena.message.entity.ExecutionMessageEntity;
 import com.athena.message.mapper.ExecutionMessageMapper;
+import com.athena.message.model.MessagePart;
+import com.athena.message.model.MessagePart.OpenAiToolCall;
 import com.athena.message.service.ExecutionMessageWriter;
 import com.athena.org.entity.UserEntity;
 import com.athena.org.mapper.UserMapper;
@@ -69,6 +71,9 @@ import com.athena.run.mapper.RunMapper;
 import com.athena.run.mapper.RunToolCallMapper;
 import com.athena.run.mapper.SessionContextSummaryMapper;
 import com.athena.run.model.RunModels;
+import com.athena.run.model.RunSnapshotModels.RunSkillSnapshot;
+import com.athena.run.model.RunSnapshotModels.RunUsage;
+import com.athena.run.model.RunSnapshotModels.SkillSnapshotItem;
 import com.athena.run.service.AutoTitleService;
 import com.athena.run.service.RunEventPublisher;
 import com.athena.run.service.RunReasoningService;
@@ -226,24 +231,14 @@ class RunExecutorTest {
         approvedCall.setStatus("approved");
         when(runToolCallMapper.selectApprovedCalls("run_1")).thenReturn(List.of(approvedCall));
 
-        List<Object> callParts =
+        List<MessagePart> callParts =
                 List.of(
-                        Map.of(
-                                "type",
-                                "tool_calls",
-                                "tool_calls",
+                        MessagePart.toolCalls(
                                 List.of(
-                                        Map.of(
-                                                "id",
+                                        OpenAiToolCall.function(
                                                 "call_abc",
-                                                "type",
-                                                "function",
-                                                "function",
-                                                Map.of(
-                                                        "name",
-                                                        "kb_search",
-                                                        "arguments",
-                                                        "{\"query\":\"athena\"}")))));
+                                                "kb_search",
+                                                "{\"query\":\"athena\"}"))));
 
         ExecutionMessageEntity callMsg = new ExecutionMessageEntity();
         callMsg.setId("emsg_call");
@@ -263,7 +258,7 @@ class RunExecutorTest {
         userMsg.setId("msg_1");
         userMsg.setRole("user");
         userMsg.setSequence(1L);
-        userMsg.setParts(List.of(Map.of("type", "text", "text", "帮我查一下 Athena")));
+        userMsg.setParts(MessagePart.textParts("帮我查一下 Athena"));
         when(conversationMessageMapper.selectList(any())).thenReturn(List.of(userMsg));
 
         ExecutionMessageEntity toolResultMsg = new ExecutionMessageEntity();
@@ -272,7 +267,7 @@ class RunExecutorTest {
         toolResultMsg.setSequence(3L);
         toolResultMsg.setRole("tool");
         toolResultMsg.setToolCallId("call_abc");
-        toolResultMsg.setParts(List.of(Map.of("type", "text", "text", "检索到 3 条结果")));
+        toolResultMsg.setParts(MessagePart.textParts("检索到 3 条结果"));
         when(executionMessageMapper.selectList(any())).thenReturn(List.of(callMsg, toolResultMsg));
 
         when(runMapper.incrementLlmRequestCountIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any()))
@@ -346,6 +341,10 @@ class RunExecutorTest {
     @ValueSource(booleans = {true, false})
     void streamRegistrationControlsDeltasAndKeepsTheExecutionEpoch(boolean streamAllowed) {
         RunEntity run = sampleRun();
+        if (streamAllowed) {
+            when(eventPublisher.publishEphemeral(eq("run_1"), eq(2L), eq(1), anyLong(), any(), any()))
+                    .thenReturn(true);
+        }
         when(runMapper.selectStatusById("run_1")).thenReturn(RunModels.STATUS_RUNNING);
         when(runMapper.incrementLlmRequestCountIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any()))
                 .thenReturn(1);
@@ -564,7 +563,7 @@ class RunExecutorTest {
             msg.setId("msg_" + seq);
             msg.setRole(seq % 2 == 1 ? "user" : "assistant");
             msg.setSequence(seq);
-            msg.setParts(List.of(Map.of("type", "text", "text", "这是一段用于触发压缩的历史文本消息 " + seq)));
+            msg.setParts(MessagePart.textParts("这是一段用于触发压缩的历史文本消息 " + seq));
             history.add(msg);
         }
         when(conversationMessageMapper.selectList(any())).thenReturn(history);
@@ -1009,7 +1008,7 @@ class RunExecutorTest {
 
         ExecutionMessageEntity taskMsg = new ExecutionMessageEntity();
         taskMsg.setRole("user");
-        taskMsg.setParts(List.of(Map.of("type", "text", "text", "请分析利润率")));
+        taskMsg.setParts(MessagePart.textParts("请分析利润率"));
 
         when(runMapper.selectStatusById("sub_1")).thenReturn(RunModels.STATUS_RUNNING);
         when(runMapper.selectStatusById("run_parent")).thenReturn(RunModels.STATUS_WAITING_FOR_SUBAGENTS);
@@ -1138,33 +1137,16 @@ class RunExecutorTest {
         callMsg.setId("emsg_call");
         callMsg.setParts(
                 List.of(
-                        Map.of(
-                                "type",
-                                "tool_calls",
-                                "tool_calls",
+                        MessagePart.toolCalls(
                                 List.of(
-                                        Map.of(
-                                                "id",
+                                        OpenAiToolCall.function(
                                                 "c_mcp",
-                                                "type",
-                                                "function",
-                                                "function",
-                                                Map.of(
-                                                        "name",
-                                                        "crm__create_ticket",
-                                                        "arguments",
-                                                        "{\"title\":\"工单\"}")),
-                                        Map.of(
-                                                "id",
+                                                "crm__create_ticket",
+                                                "{\"title\":\"工单\"}"),
+                                        OpenAiToolCall.function(
                                                 "c_sub",
-                                                "type",
-                                                "function",
-                                                "function",
-                                                Map.of(
-                                                        "name",
-                                                        "dispatch_subagents",
-                                                        "arguments",
-                                                        "{\"subagent_slug\":\"analyst\",\"task\":\"后续分析\"}"))))));
+                                                "dispatch_subagents",
+                                                "{\"subagent_slug\":\"analyst\",\"task\":\"后续分析\"}")))));
 
         when(runToolCallMapper.selectApprovedCalls("run_1"))
                 .thenReturn(List.of(approvedMcp, approvedSub));
@@ -1544,16 +1526,15 @@ class RunExecutorTest {
 
         executor.execute(firstRun);
 
-        @SuppressWarnings("unchecked")
-        ArgumentCaptor<Map<String, Object>> checkpointCaptor = ArgumentCaptor.forClass(Map.class);
+        ArgumentCaptor<RunUsage> checkpointCaptor = ArgumentCaptor.forClass(RunUsage.class);
         verify(runMapper)
                 .updateUsageIfOwner(
                         eq("run_1"), eq("wrk_1"), eq(2L), checkpointCaptor.capture(), any());
-        Map<String, Object> persistedUsage = checkpointCaptor.getValue();
-        assertEquals(100L, persistedUsage.get("input_tokens"));
-        assertEquals(40L, persistedUsage.get("output_tokens"));
-        assertEquals(140L, persistedUsage.get("total_tokens"));
-        assertEquals(true, persistedUsage.get("complete"));
+        RunUsage persistedUsage = checkpointCaptor.getValue();
+        assertEquals(100L, persistedUsage.inputTokens());
+        assertEquals(40L, persistedUsage.outputTokens());
+        assertEquals(140L, persistedUsage.totalTokens());
+        assertEquals(true, persistedUsage.complete());
 
         // 第 2 段：子智能体全部结束后恢复主 Run，携带 DB 中已持久化的 usage 与 llmRequestCount 继续累加
         RunEntity resumedRun = sampleRun();
@@ -1576,8 +1557,7 @@ class RunExecutorTest {
 
         executor.execute(resumedRun);
 
-        @SuppressWarnings("unchecked")
-        ArgumentCaptor<Map<String, Object>> finalUsageCaptor = ArgumentCaptor.forClass(Map.class);
+        ArgumentCaptor<RunUsage> finalUsageCaptor = ArgumentCaptor.forClass(RunUsage.class);
         verify(runMapper)
                 .markCompletedIfOwner(
                         eq("run_1"),
@@ -1586,11 +1566,11 @@ class RunExecutorTest {
                         any(),
                         finalUsageCaptor.capture(),
                         any());
-        Map<String, Object> finalUsage = finalUsageCaptor.getValue();
-        assertEquals(300L, finalUsage.get("input_tokens"));
-        assertEquals(100L, finalUsage.get("output_tokens"));
-        assertEquals(400L, finalUsage.get("total_tokens"));
-        assertEquals(true, finalUsage.get("complete"));
+        RunUsage finalUsage = finalUsageCaptor.getValue();
+        assertEquals(300L, finalUsage.inputTokens());
+        assertEquals(100L, finalUsage.outputTokens());
+        assertEquals(400L, finalUsage.totalTokens());
+        assertEquals(true, finalUsage.complete());
     }
 
     @Test
@@ -1627,16 +1607,15 @@ class RunExecutorTest {
 
         executor.execute(firstRun);
 
-        @SuppressWarnings("unchecked")
-        ArgumentCaptor<Map<String, Object>> checkpointCaptor = ArgumentCaptor.forClass(Map.class);
+        ArgumentCaptor<RunUsage> checkpointCaptor = ArgumentCaptor.forClass(RunUsage.class);
         verify(runMapper)
                 .updateUsageIfOwner(
                         eq("run_1"), eq("wrk_1"), eq(2L), checkpointCaptor.capture(), any());
-        Map<String, Object> persistedUsage = checkpointCaptor.getValue();
-        assertEquals(0L, persistedUsage.get("input_tokens"));
-        assertEquals(0L, persistedUsage.get("output_tokens"));
-        assertEquals(0L, persistedUsage.get("total_tokens"));
-        assertEquals(false, persistedUsage.get("complete"));
+        RunUsage persistedUsage = checkpointCaptor.getValue();
+        assertEquals(0L, persistedUsage.inputTokens());
+        assertEquals(0L, persistedUsage.outputTokens());
+        assertEquals(0L, persistedUsage.totalTokens());
+        assertEquals(false, persistedUsage.complete());
 
         RunEntity resumedRun = sampleRun();
         resumedRun.setExecutionEpoch(3L);
@@ -1658,8 +1637,7 @@ class RunExecutorTest {
 
         executor.execute(resumedRun);
 
-        @SuppressWarnings("unchecked")
-        ArgumentCaptor<Map<String, Object>> finalUsageCaptor = ArgumentCaptor.forClass(Map.class);
+        ArgumentCaptor<RunUsage> finalUsageCaptor = ArgumentCaptor.forClass(RunUsage.class);
         verify(runMapper)
                 .markCompletedIfOwner(
                         eq("run_1"),
@@ -1668,11 +1646,11 @@ class RunExecutorTest {
                         any(),
                         finalUsageCaptor.capture(),
                         any());
-        Map<String, Object> finalUsage = finalUsageCaptor.getValue();
-        assertEquals(200L, finalUsage.get("input_tokens"));
-        assertEquals(60L, finalUsage.get("output_tokens"));
-        assertEquals(260L, finalUsage.get("total_tokens"));
-        assertEquals(false, finalUsage.get("complete"));
+        RunUsage finalUsage = finalUsageCaptor.getValue();
+        assertEquals(200L, finalUsage.inputTokens());
+        assertEquals(60L, finalUsage.outputTokens());
+        assertEquals(260L, finalUsage.totalTokens());
+        assertEquals(false, finalUsage.complete());
     }
 
     @Test
@@ -1724,16 +1702,15 @@ class RunExecutorTest {
         executionOrder.verify(runMapper)
                 .markWaitingForApprovalIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any());
 
-        @SuppressWarnings("unchecked")
-        ArgumentCaptor<Map<String, Object>> stage1Captor = ArgumentCaptor.forClass(Map.class);
+        ArgumentCaptor<RunUsage> stage1Captor = ArgumentCaptor.forClass(RunUsage.class);
         verify(runMapper)
                 .updateUsageIfOwner(
                         eq("run_1"), eq("wrk_1"), eq(2L), stage1Captor.capture(), any());
-        Map<String, Object> persistedUsage = stage1Captor.getValue();
-        assertEquals(100L, persistedUsage.get("input_tokens"));
-        assertEquals(50L, persistedUsage.get("output_tokens"));
-        assertEquals(150L, persistedUsage.get("total_tokens"));
-        assertEquals(true, persistedUsage.get("complete"));
+        RunUsage persistedUsage = stage1Captor.getValue();
+        assertEquals(100L, persistedUsage.inputTokens());
+        assertEquals(50L, persistedUsage.outputTokens());
+        assertEquals(150L, persistedUsage.totalTokens());
+        assertEquals(true, persistedUsage.complete());
 
         // 第 2 段：审批恢复后直接派发延迟子智能体并进入 waiting_for_subagents（本段未调 LLM，绝不能覆写已有 usage）
         RunEntity stage2 = sampleRun();
@@ -1764,33 +1741,16 @@ class RunExecutorTest {
         callMsg.setId("emsg_call");
         callMsg.setParts(
                 List.of(
-                        Map.of(
-                                "type",
-                                "tool_calls",
-                                "tool_calls",
+                        MessagePart.toolCalls(
                                 List.of(
-                                        Map.of(
-                                                "id",
+                                        OpenAiToolCall.function(
                                                 "c_mcp",
-                                                "type",
-                                                "function",
-                                                "function",
-                                                Map.of(
-                                                        "name",
-                                                        "crm__create_ticket",
-                                                        "arguments",
-                                                        "{\"title\":\"工单\"}")),
-                                        Map.of(
-                                                "id",
+                                                "crm__create_ticket",
+                                                "{\"title\":\"工单\"}"),
+                                        OpenAiToolCall.function(
                                                 "c_sub",
-                                                "type",
-                                                "function",
-                                                "function",
-                                                Map.of(
-                                                        "name",
-                                                        "dispatch_subagents",
-                                                        "arguments",
-                                                        "{\"subagent_slug\":\"analyst\",\"task\":\"后续分析\"}"))))));
+                                                "dispatch_subagents",
+                                                "{\"subagent_slug\":\"analyst\",\"task\":\"后续分析\"}")))));
 
         when(runToolCallMapper.selectApprovedCalls("run_1"))
                 .thenReturn(List.of(approvedMcp, approvedSub));
@@ -1830,16 +1790,15 @@ class RunExecutorTest {
         executionOrder.verify(runMapper)
                 .markCompletedIfOwner(eq("run_1"), eq("wrk_1"), eq(4L), any(), any(), any());
 
-        @SuppressWarnings("unchecked")
-        ArgumentCaptor<Map<String, Object>> finalCaptor = ArgumentCaptor.forClass(Map.class);
+        ArgumentCaptor<RunUsage> finalCaptor = ArgumentCaptor.forClass(RunUsage.class);
         verify(runMapper)
                 .markCompletedIfOwner(
                         eq("run_1"), eq("wrk_1"), eq(4L), any(), finalCaptor.capture(), any());
-        Map<String, Object> finalUsage = finalCaptor.getValue();
-        assertEquals(180L, finalUsage.get("input_tokens"));
-        assertEquals(70L, finalUsage.get("output_tokens"));
-        assertEquals(250L, finalUsage.get("total_tokens"));
-        assertEquals(true, finalUsage.get("complete"));
+        RunUsage finalUsage = finalCaptor.getValue();
+        assertEquals(180L, finalUsage.inputTokens());
+        assertEquals(70L, finalUsage.outputTokens());
+        assertEquals(250L, finalUsage.totalTokens());
+        assertEquals(true, finalUsage.complete());
     }
 
     @Test
@@ -1876,8 +1835,7 @@ class RunExecutorTest {
 
         executor.execute(run);
 
-        @SuppressWarnings("unchecked")
-        ArgumentCaptor<Map<String, Object>> usageCaptor = ArgumentCaptor.forClass(Map.class);
+        ArgumentCaptor<RunUsage> usageCaptor = ArgumentCaptor.forClass(RunUsage.class);
         org.mockito.InOrder inOrder = org.mockito.Mockito.inOrder(runMapper);
         inOrder.verify(runMapper, org.mockito.Mockito.times(2))
                 .updateUsageIfOwner(
@@ -1885,17 +1843,17 @@ class RunExecutorTest {
         inOrder.verify(runMapper)
                 .markFailedIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), eq("llm_timeout"), any());
 
-        Map<String, Object> firstFlush = usageCaptor.getAllValues().get(0);
-        assertEquals(100L, firstFlush.get("input_tokens"));
-        assertEquals(40L, firstFlush.get("output_tokens"));
-        assertEquals(140L, firstFlush.get("total_tokens"));
-        assertEquals(true, firstFlush.get("complete"));
+        RunUsage firstFlush = usageCaptor.getAllValues().get(0);
+        assertEquals(100L, firstFlush.inputTokens());
+        assertEquals(40L, firstFlush.outputTokens());
+        assertEquals(140L, firstFlush.totalTokens());
+        assertEquals(true, firstFlush.complete());
 
-        Map<String, Object> failureFlush = usageCaptor.getAllValues().get(1);
-        assertEquals(100L, failureFlush.get("input_tokens"));
-        assertEquals(40L, failureFlush.get("output_tokens"));
-        assertEquals(140L, failureFlush.get("total_tokens"));
-        assertEquals(false, failureFlush.get("complete"));
+        RunUsage failureFlush = usageCaptor.getAllValues().get(1);
+        assertEquals(100L, failureFlush.inputTokens());
+        assertEquals(40L, failureFlush.outputTokens());
+        assertEquals(140L, failureFlush.totalTokens());
+        assertEquals(false, failureFlush.complete());
     }
 
     @Test
@@ -1933,7 +1891,7 @@ class RunExecutorTest {
     void marksUsageIncompleteWhenResumedWithPriorRoundsButEmptyPersistedUsage() {
         RunEntity run = sampleRun();
         run.setLlmRequestCount(2L);
-        run.setUsage(Map.of());
+        run.setUsage(RunUsage.EMPTY);
 
         when(runMapper.selectStatusById("run_1")).thenReturn(RunModels.STATUS_RUNNING);
         when(runToolCallMapper.selectApprovedCalls("run_1")).thenReturn(List.of());
@@ -1951,8 +1909,7 @@ class RunExecutorTest {
 
         executor.execute(run);
 
-        @SuppressWarnings("unchecked")
-        ArgumentCaptor<Map<String, Object>> finalUsageCaptor = ArgumentCaptor.forClass(Map.class);
+        ArgumentCaptor<RunUsage> finalUsageCaptor = ArgumentCaptor.forClass(RunUsage.class);
         verify(runMapper)
                 .markCompletedIfOwner(
                         eq("run_1"),
@@ -1961,11 +1918,11 @@ class RunExecutorTest {
                         any(),
                         finalUsageCaptor.capture(),
                         any());
-        Map<String, Object> finalUsage = finalUsageCaptor.getValue();
-        assertEquals(50L, finalUsage.get("input_tokens"));
-        assertEquals(25L, finalUsage.get("output_tokens"));
-        assertEquals(75L, finalUsage.get("total_tokens"));
-        assertEquals(false, finalUsage.get("complete"));
+        RunUsage finalUsage = finalUsageCaptor.getValue();
+        assertEquals(50L, finalUsage.inputTokens());
+        assertEquals(25L, finalUsage.outputTokens());
+        assertEquals(75L, finalUsage.totalTokens());
+        assertEquals(false, finalUsage.complete());
     }
 
     @Test
@@ -2023,25 +1980,18 @@ class RunExecutorTest {
 
         RunEntity run = sampleRun();
         run.setSkillSnapshot(
-                Map.of(
-                        "version",
+                new RunSkillSnapshot(
                         1,
-                        "selected_skill_ids",
                         List.of("skill_pkg"),
-                        "skills",
                         List.of(
-                                Map.of(
-                                        "skill_id",
+                                new SkillSnapshotItem(
                                         "skill_pkg",
-                                        "slug",
                                         "hr-monthly-compliance-audit",
-                                        "name",
                                         "HR月度合规审计",
-                                        "description",
                                         "全公司月度发薪合规审计与风控核验",
-                                        "format",
-                                        "package",
-                                        "script_requires_approval",
+                                        null,
+                                        null,
+                                        null,
                                         true))));
 
         String prompt = assembler.buildSystemPrompt(run, session);
@@ -2052,5 +2002,99 @@ class RunExecutorTest {
         assertTrue(prompt.contains("【可用企业技能】"));
         assertTrue(prompt.contains("hr-monthly-compliance-audit"));
         assertTrue(prompt.contains("HR月度合规审计"));
+    }
+
+    @Test
+    void subagentDispatchAppliesEvalToolMockInterceptorWithoutSpawningSubagent() {
+        RunEntity run = sampleRun();
+        when(runMapper.selectStatusById("run_1")).thenReturn(RunModels.STATUS_RUNNING);
+        when(runToolCallMapper.selectApprovedCalls("run_1")).thenReturn(List.of());
+        when(conversationMessageMapper.selectList(any())).thenReturn(List.of());
+        when(executionMessageMapper.selectList(any())).thenReturn(List.of());
+        when(runMapper.incrementLlmRequestCountIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any()))
+                .thenReturn(1);
+        when(runMapper.markCompletedIfOwner(
+                        eq("run_1"), eq("wrk_1"), eq(2L), any(), any(), any()))
+                .thenReturn(1);
+        when(toolBridge.inspectToolCall(eq(run), any()))
+                .thenReturn(
+                        ToolCallInspection.ok(
+                                SubagentModels.DISPATCH_SUBAGENTS_TOOL_ID, "builtin", false));
+
+        StreamResult round1 =
+                new StreamResult(
+                        "",
+                        "",
+                        List.of(
+                                new OpenAiStreamingClient.MergedToolCall(
+                                        "c_sub_mock",
+                                        "dispatch_subagents",
+                                        "{\"subagent_slug\":\"analyst\",\"task\":\"分析 Q4 财报\"}")),
+                        "tool_calls",
+                        new UsageInfo(10, 5, 15));
+        StreamResult round2 =
+                new StreamResult(
+                        "根据子助手模拟结果，Q4 收入增长 20%。",
+                        "",
+                        List.of(),
+                        "stop",
+                        new UsageInfo(20, 10, 30));
+        when(llmClient.stream(any(), any(), any(), any(), any())).thenReturn(round1, round2);
+
+        RunExecutionOptions.ToolOptions toolOptions =
+                new RunExecutionOptions.ToolOptions(
+                        null,
+                        null,
+                        null,
+                        RunExecutionOptions.RetrievalOptions.DEFAULT,
+                        (name, args) -> {
+                            if ("dispatch_subagents".equals(name)
+                                    && "analyst".equals(args.get("subagent_slug"))) {
+                                return new ToolExecutionResult(
+                                        true,
+                                        "模拟子助手结果：Q4 收入增长 20%",
+                                        null,
+                                        Map.of("status", "success", "truncated", false),
+                                        true);
+                            }
+                            return null;
+                        });
+        RunExecutionOptions options =
+                new RunExecutionOptions(
+                        RunExecutionOptions.DEFAULT.model(),
+                        RunExecutionOptions.PromptOptions.DEFAULT,
+                        toolOptions,
+                        size -> true);
+
+        executor.execute(run, false, options);
+
+        // 命中 Mock 时不得准备或派发真实子 Agent
+        verify(coordinator, never()).prepareSubagentDispatch(any(), any());
+        verify(coordinator, never()).prepareSubagentDispatch(any(), any(), any());
+        verify(coordinator, never()).dispatchSubRunsAndSuspendParent(any(), anyLong(), any());
+
+        // 记录为 completed + mocked=true
+        ArgumentCaptor<RunToolCallEntity> callCaptor =
+                ArgumentCaptor.forClass(RunToolCallEntity.class);
+        verify(runToolCallMapper).insert(callCaptor.capture());
+        RunToolCallEntity saved = callCaptor.getValue();
+        assertEquals("c_sub_mock", saved.getToolCallId());
+        assertEquals("completed", saved.getStatus());
+        assertEquals(Boolean.TRUE, saved.getMocked());
+
+        // 第二轮 LLM 收到模拟工具输出并正常完成
+        ArgumentCaptor<ChatCompletionRequest> reqCaptor =
+                ArgumentCaptor.forClass(ChatCompletionRequest.class);
+        verify(llmClient, org.mockito.Mockito.times(2))
+                .stream(any(), reqCaptor.capture(), any(), any(), any());
+        ChatCompletionRequest secondReq = reqCaptor.getAllValues().get(1);
+        assertTrue(
+                secondReq.messages().stream()
+                        .anyMatch(
+                                m ->
+                                        "tool".equals(m.role())
+                                                && "c_sub_mock".equals(m.toolCallId())
+                                                && "模拟子助手结果：Q4 收入增长 20%".equals(m.content())));
+        verify(eventPublisher).publish(eq("run_1"), eq("ses_1"), eq("run_completed"), any());
     }
 }

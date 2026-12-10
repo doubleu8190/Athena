@@ -1,12 +1,19 @@
 package com.athena.eval.entity;
 
-import com.athena.config.typehandler.JsonbMapTypeHandler;
+import java.time.Instant;
+
+import com.athena.eval.model.EvalRunModels.BudgetConfig;
+import com.athena.eval.model.EvalRunModels.JudgeConfig;
+import com.athena.eval.model.EvalRunModels.RunSummaryMetrics;
+import com.athena.eval.model.EvalRunModels.TargetConfig;
+import com.athena.eval.typehandler.BudgetConfigTypeHandler;
+import com.athena.eval.typehandler.JudgeConfigTypeHandler;
+import com.athena.eval.typehandler.RunSummaryMetricsTypeHandler;
+import com.athena.eval.typehandler.TargetConfigTypeHandler;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
-import java.time.Instant;
-import java.util.Map;
 
 /**
  * 评测实验 / 回归任务实体（映射 eval_runs）。
@@ -23,21 +30,21 @@ public class EvalRunEntity {
     private String baselineRunId;
     private Boolean isBaseline;
 
-    @TableField(typeHandler = JsonbMapTypeHandler.class)
-    private Map<String, Object> targetConfigJson;
+    @TableField(value = "target_config_json", typeHandler = TargetConfigTypeHandler.class)
+    private TargetConfig targetConfig;
 
-    @TableField(typeHandler = JsonbMapTypeHandler.class)
-    private Map<String, Object> judgeConfigJson;
+    @TableField(value = "judge_config_json", typeHandler = JudgeConfigTypeHandler.class)
+    private JudgeConfig judgeConfig;
 
     private Integer trialsPerCase;
 
-    @TableField(typeHandler = JsonbMapTypeHandler.class)
-    private Map<String, Object> budgetConfigJson;
+    @TableField(value = "budget_config_json", typeHandler = BudgetConfigTypeHandler.class)
+    private BudgetConfig budgetConfig;
 
     private String status;
 
-    @TableField(typeHandler = JsonbMapTypeHandler.class)
-    private Map<String, Object> summaryMetricsJson;
+    @TableField(value = "summary_metrics_json", typeHandler = RunSummaryMetricsTypeHandler.class)
+    private RunSummaryMetrics summaryMetrics;
 
     private String triggerSource;
     private String gitCommit;
@@ -95,20 +102,20 @@ public class EvalRunEntity {
         this.isBaseline = isBaseline;
     }
 
-    public Map<String, Object> getTargetConfigJson() {
-        return targetConfigJson;
+    public TargetConfig getTargetConfig() {
+        return targetConfig;
     }
 
-    public void setTargetConfigJson(Map<String, Object> targetConfigJson) {
-        this.targetConfigJson = targetConfigJson;
+    public void setTargetConfig(TargetConfig targetConfigJson) {
+        this.targetConfig = targetConfigJson;
     }
 
-    public Map<String, Object> getJudgeConfigJson() {
-        return judgeConfigJson;
+    public JudgeConfig getJudgeConfig() {
+        return judgeConfig;
     }
 
-    public void setJudgeConfigJson(Map<String, Object> judgeConfigJson) {
-        this.judgeConfigJson = judgeConfigJson;
+    public void setJudgeConfig(JudgeConfig judgeConfigJson) {
+        this.judgeConfig = judgeConfigJson;
     }
 
     public Integer getTrialsPerCase() {
@@ -119,12 +126,12 @@ public class EvalRunEntity {
         this.trialsPerCase = trialsPerCase;
     }
 
-    public Map<String, Object> getBudgetConfigJson() {
-        return budgetConfigJson;
+    public BudgetConfig getBudgetConfig() {
+        return budgetConfig;
     }
 
-    public void setBudgetConfigJson(Map<String, Object> budgetConfigJson) {
-        this.budgetConfigJson = budgetConfigJson;
+    public void setBudgetConfig(BudgetConfig budgetConfigJson) {
+        this.budgetConfig = budgetConfigJson;
     }
 
     public String getStatus() {
@@ -135,12 +142,12 @@ public class EvalRunEntity {
         this.status = status;
     }
 
-    public Map<String, Object> getSummaryMetricsJson() {
-        return summaryMetricsJson;
+    public RunSummaryMetrics getSummaryMetrics() {
+        return summaryMetrics;
     }
 
-    public void setSummaryMetricsJson(Map<String, Object> summaryMetricsJson) {
-        this.summaryMetricsJson = summaryMetricsJson;
+    public void setSummaryMetrics(RunSummaryMetrics summaryMetricsJson) {
+        this.summaryMetrics = summaryMetricsJson;
     }
 
     public String getTriggerSource() {

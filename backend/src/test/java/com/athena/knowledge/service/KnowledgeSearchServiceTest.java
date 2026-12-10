@@ -215,6 +215,25 @@ class KnowledgeSearchServiceTest {
         assertThat(result.hits().get(0).chunkId()).isEqualTo("c1");
     }
 
+    @Test
+    void appliesScoreThresholdEvenWhenRerankDegradesToFallback() {
+        ChunkProjection high = chunk("c_high", "doc_1", "ver_1", 0, "High score hit.");
+        ChunkProjection low = chunk("c_low", "doc_2", "ver_2", 0, "Low score hit.");
+        when(embeddingClient.embed(List.of("deployment guide"))).thenReturn(List.of(new float[] {0.5f, 0.5f}));
+        stubSearch(List.of(high, low), List.of(), List.of("c_high", "c_low"));
+
+        when(rerankClient.isConfigured()).thenReturn(true);
+        when(rerankClient.getCandidateLimit()).thenReturn(10);
+        when(rerankClient.rerank(eq("deployment guide"), any(), anyInt()))
+                .thenThrow(new RerankException("rerank_timeout", true));
+
+        SearchResult res = service.search("u1", List.of("kb_1"), "deployment guide", 5, 2000, true, true, 0.3);
+
+        assertThat(res.degradedReasons()).contains("rerank_unavailable");
+        assertThat(res.channels()).doesNotContain("rerank");
+        assertThat(res.hits()).extracting(hit -> hit.chunkId()).containsExactly("c_high");
+    }
+
     private void stubSearch(List<ChunkProjection> keyword, List<ChunkProjection> semantic, List<String> active) {
         Map<String, ChunkProjection> union = new LinkedHashMap<>();
         keyword.forEach(c -> union.put(c.getId(), c));

@@ -1,21 +1,26 @@
 package com.athena.run.model;
 
-import com.athena.common.Hashes;
-import com.athena.web.DomainException;
-import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+
 import org.springframework.http.HttpStatus;
+
+import com.athena.common.Hashes;
+import com.athena.llm.model.LlmModels.ModelSnapshot;
 import com.athena.run.entity.RunEntity;
 import com.athena.run.entity.RunEventEntity;
 import com.athena.run.entity.RunInputRequestEntity;
 import com.athena.run.entity.RunToolCallEntity;
+import com.athena.run.model.RunSnapshotModels.RunSkillSnapshot;
+import com.athena.run.model.RunSnapshotModels.RunUsage;
 import com.athena.tool.model.ToolModels;
 import com.athena.tool.model.ToolModels.ApprovalCardProjection;
+import com.athena.web.DomainException;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 
 /**
  * Run 领域常量、请求/响应 DTO 与游标/指纹工具。
@@ -32,17 +37,15 @@ public final class RunModels {
     public static final String STATUS_FAILED = "failed";
     public static final String STATUS_CANCELLED = "cancelled";
 
-    public static final Set<String> TERMINAL_STATUSES =
-            Set.of(STATUS_COMPLETED, STATUS_FAILED, STATUS_CANCELLED);
+    public static final Set<String> TERMINAL_STATUSES = Set.of(STATUS_COMPLETED, STATUS_FAILED, STATUS_CANCELLED);
 
-    public static final Set<String> ACTIVE_STATUSES =
-            Set.of(
-                    STATUS_QUEUED,
-                    STATUS_RUNNING,
-                    STATUS_WAITING_FOR_INPUT,
-                    STATUS_WAITING_FOR_APPROVAL,
-                    STATUS_WAITING_FOR_SUBAGENTS,
-                    STATUS_CANCELLING);
+    public static final Set<String> ACTIVE_STATUSES = Set.of(
+            STATUS_QUEUED,
+            STATUS_RUNNING,
+            STATUS_WAITING_FOR_INPUT,
+            STATUS_WAITING_FOR_APPROVAL,
+            STATUS_WAITING_FOR_SUBAGENTS,
+            STATUS_CANCELLING);
 
     public static final int MAX_TEXT_LENGTH = 32_000;
     public static final int MAX_LIST_LIMIT = 100;
@@ -50,7 +53,8 @@ public final class RunModels {
     public static final int MAX_LLM_REQUESTS_PER_RUN = 50;
     public static final String ERROR_MAX_LLM_REQUESTS_EXCEEDED = "run_max_llm_requests_exceeded";
 
-    private RunModels() {}
+    private RunModels() {
+    }
 
     @JsonIgnoreProperties(ignoreUnknown = false)
     public record RunSubmitRequest(
@@ -59,13 +63,16 @@ public final class RunModels {
             List<String> skillIds,
             List<String> inputFileIds,
             List<String> knowledgeBaseIds,
-            String modelProfileId) {}
+            String modelProfileId) {
+    }
 
     @JsonIgnoreProperties(ignoreUnknown = false)
-    public record RunAnswerRequest(String requestId, String text, List<String> inputFileIds) {}
+    public record RunAnswerRequest(String requestId, String text, List<String> inputFileIds) {
+    }
 
     @JsonIgnoreProperties(ignoreUnknown = false)
-    public record RunRetryRequest(String requestId, Boolean confirmUnknown) {}
+    public record RunRetryRequest(String requestId, Boolean confirmUnknown) {
+    }
 
     @JsonIgnoreProperties(ignoreUnknown = false)
     public record RunToolApprovalRequest(
@@ -84,17 +91,17 @@ public final class RunModels {
             boolean supportsVision,
             int version) {
 
-        public static RunModelSnapshotResponse fromMap(Map<String, Object> map) {
-            if (map == null) {
+        public static RunModelSnapshotResponse fromSnapshot(ModelSnapshot snapshot) {
+            if (snapshot == null) {
                 return new RunModelSnapshotResponse("", "", "", null, false, 1);
             }
             return new RunModelSnapshotResponse(
-                    asString(map.get("id"), ""),
-                    asString(map.get("name"), ""),
-                    asString(map.get("model"), ""),
-                    asString(map.get("scenario_label"), null),
-                    Boolean.TRUE.equals(map.get("supports_vision")),
-                    map.get("version") instanceof Number n ? n.intValue() : 1);
+                    snapshot.id() != null ? snapshot.id() : "",
+                    snapshot.name() != null ? snapshot.name() : "",
+                    snapshot.model() != null ? snapshot.model() : "",
+                    snapshot.scenarioLabel(),
+                    snapshot.supportsVision(),
+                    snapshot.version() > 0 ? snapshot.version() : 1);
         }
     }
 
@@ -107,27 +114,23 @@ public final class RunModels {
             Integer answerTokens,
             Integer compressionTokens) {
 
-        public static RunUsageResponse fromMap(Map<String, Object> map) {
-            return fromMap(map, true);
+        public static RunUsageResponse fromUsage(RunUsage usage) {
+            return fromUsage(usage, true);
         }
 
-        @SuppressWarnings("unchecked")
-        public static RunUsageResponse fromMap(Map<String, Object> map, boolean finalized) {
-            if (map == null || map.isEmpty()) {
+        public static RunUsageResponse fromUsage(RunUsage usage, boolean finalized) {
+            if (usage == null || usage.isEmpty()) {
                 return new RunUsageResponse(null, null, null, false, List.of(), null, null);
             }
-            List<Map<String, Object>> attempts =
-                    map.get("attempts") instanceof List<?> list
-                            ? (List<Map<String, Object>>) list
-                            : List.of();
+            List<Map<String, Object>> attempts = usage.attempts() != null ? usage.attempts() : List.of();
             return new RunUsageResponse(
-                    asInt(map.get("input_tokens")),
-                    asInt(map.get("output_tokens")),
-                    asInt(map.get("total_tokens")),
-                    finalized && Boolean.TRUE.equals(map.get("complete")),
+                    toInt(usage.inputTokens()),
+                    toInt(usage.outputTokens()),
+                    toInt(usage.totalTokens()),
+                    finalized && Boolean.TRUE.equals(usage.complete()),
                     attempts,
-                    asInt(map.get("answer_tokens")),
-                    asInt(map.get("compression_tokens")));
+                    toInt(usage.answerTokens()),
+                    toInt(usage.compressionTokens()));
         }
     }
 
@@ -162,19 +165,15 @@ public final class RunModels {
 
         public static RunPendingToolApprovalResponse fromEntity(
                 RunToolCallEntity entity, ApprovalCardProjection projection) {
-            String displayName =
-                    projection != null && projection.displayName() != null
-                            ? projection.displayName()
-                            : entity.getModelName();
-            String approvalSummary =
-                    projection != null ? projection.approvalSummary() : null;
-            List<Map<String, Object>> formattedArgs =
-                    projection != null
-                            ? ToolModels.toFormattedArgumentMaps(projection.formattedArguments())
-                            : List.of();
+            String displayName = projection != null && projection.displayName() != null
+                    ? projection.displayName()
+                    : entity.getModelName();
+            String approvalSummary = projection != null ? projection.approvalSummary() : null;
+            List<Map<String, Object>> formattedArgs = projection != null
+                    ? ToolModels.toFormattedArgumentMaps(projection.formattedArguments())
+                    : List.of();
             int hiddenCount = projection != null ? projection.hiddenArgumentCount() : 0;
-            Map<String, Object> safeSandbox =
-                    projection != null ? projection.safeSandboxProjection() : null;
+            Map<String, Object> safeSandbox = projection != null ? projection.safeSandboxProjection() : null;
             return new RunPendingToolApprovalResponse(
                     entity.getToolCallId(),
                     entity.getCallMessageId(),
@@ -203,7 +202,8 @@ public final class RunModels {
             String safeErrorCode,
             Instant createdAt,
             Instant firstStartedAt,
-            Instant finishedAt) {}
+            Instant finishedAt) {
+    }
 
     public record PendingSubagentInputResponse(
             String subRunId,
@@ -214,7 +214,8 @@ public final class RunModels {
             String inputRequestId,
             String questionMessageId,
             String questionText,
-            Instant createdAt) {}
+            Instant createdAt) {
+    }
 
     public record PendingSubagentApprovalResponse(
             String subRunId,
@@ -233,7 +234,8 @@ public final class RunModels {
             String toolKind,
             Instant requestedAt,
             Map<String, Object> safeSkillProjection,
-            Map<String, Object> safeSandboxProjection) {}
+            Map<String, Object> safeSandboxProjection) {
+    }
 
     public record RunInputInteractionResponse(
             String inputRequestId,
@@ -241,7 +243,8 @@ public final class RunModels {
             String questionText,
             String answerText,
             Instant createdAt,
-            Instant answeredAt) {}
+            Instant answeredAt) {
+    }
 
     public record RunResponse(
             String id,
@@ -264,7 +267,7 @@ public final class RunModels {
             String reportMessageId,
             String assistantMessageId,
             RunUsageResponse usage,
-            Map<String, Object> skillSnapshot,
+            RunSkillSnapshot skillSnapshot,
             List<String> inputFileIds,
             List<String> knowledgeBaseIds,
             RunInputRequestResponse pendingInput,
@@ -301,7 +304,7 @@ public final class RunModels {
                     row.getContextCutoffSequence() != null ? row.getContextCutoffSequence() : 0L,
                     row.getRetryOfRunId(),
                     row.getModelConfigVersionId(),
-                    RunModelSnapshotResponse.fromMap(row.getModelSnapshotJson()),
+                    RunModelSnapshotResponse.fromSnapshot(row.getModelSnapshot()),
                     row.getEventSequence() != null ? row.getEventSequence() : 0L,
                     row.getExecutionEpoch() != null ? row.getExecutionEpoch() : 0L,
                     row.getQueuedAt(),
@@ -313,7 +316,7 @@ public final class RunModels {
                     row.getSafeErrorCode(),
                     row.getReportMessageId(),
                     row.getReportMessageId(),
-                    RunUsageResponse.fromMap(
+                    RunUsageResponse.fromUsage(
                             row.getUsage(),
                             row.getStatus() != null && !ACTIVE_STATUSES.contains(row.getStatus())),
                     row.getSkillSnapshot(),
@@ -338,7 +341,8 @@ public final class RunModels {
         }
     }
 
-    public record RunListResponse(List<RunResponse> items, String nextCursor) {}
+    public record RunListResponse(List<RunResponse> items, String nextCursor) {
+    }
 
     public record RunEventResponse(
             String id, String runId, long sequence, String type, Instant createdAt, Map<String, Object> payload) {
@@ -354,7 +358,8 @@ public final class RunModels {
         }
     }
 
-    public record RunEventListResponse(List<RunEventResponse> items, Long nextAfterSequence) {}
+    public record RunEventListResponse(List<RunEventResponse> items, Long nextAfterSequence) {
+    }
 
     public record RunToolCallSummaryResponse(
             String id,
@@ -377,8 +382,7 @@ public final class RunModels {
             if (row.getStartedAt() != null && row.getFinishedAt() != null) {
                 durationMs = Math.max(0L, row.getFinishedAt().toEpochMilli() - row.getStartedAt().toEpochMilli());
             }
-            boolean truncated =
-                    row.getOutcome() != null && Boolean.TRUE.equals(row.getOutcome().get("truncated"));
+            boolean truncated = row.getOutcome() != null && Boolean.TRUE.equals(row.getOutcome().get("truncated"));
             int roundNo = (row.getRound() != null && row.getRound() >= 0 ? row.getRound().intValue() : 0) + 1;
             return new RunToolCallSummaryResponse(
                     row.getId(),
@@ -427,10 +431,9 @@ public final class RunModels {
                 List<Map<String, Object>> formattedArgs,
                 Map<String, Object> outcome) {
             RunToolCallSummaryResponse base = RunToolCallSummaryResponse.fromEntity(row);
-            String displayName =
-                    card != null && card.displayName() != null
-                            ? card.displayName()
-                            : base.displayName();
+            String displayName = card != null && card.displayName() != null
+                    ? card.displayName()
+                    : base.displayName();
             return new RunToolCallDetailResponse(
                     base.id(),
                     base.toolCallId(),
@@ -457,7 +460,8 @@ public final class RunModels {
     }
 
     public record RunToolCallListResponse(
-            List<RunToolCallSummaryResponse> items, Long nextAfterOrdinal) {}
+            List<RunToolCallSummaryResponse> items, Long nextAfterOrdinal) {
+    }
 
     public static String sha256Hex(String input) {
         return Hashes.sha256Hex(input);
@@ -468,7 +472,8 @@ public final class RunModels {
         return Base64.getUrlEncoder().withoutPadding().encodeToString(raw.getBytes(StandardCharsets.UTF_8));
     }
 
-    public record DecodedCursor(Instant createdAt, String id) {}
+    public record DecodedCursor(Instant createdAt, String id) {
+    }
 
     public static DecodedCursor decodeCursor(String cursor) {
         if (cursor == null || cursor.isBlank()) {
@@ -486,11 +491,7 @@ public final class RunModels {
         }
     }
 
-    private static String asString(Object val, String fallback) {
-        return val instanceof String s ? s : fallback;
-    }
-
-    private static Integer asInt(Object val) {
-        return val instanceof Number n ? n.intValue() : null;
+    private static Integer toInt(Long val) {
+        return val != null ? val.intValue() : null;
     }
 }

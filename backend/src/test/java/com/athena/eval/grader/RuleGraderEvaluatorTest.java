@@ -5,6 +5,9 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.athena.eval.entity.EvalGraderResultEntity;
+import com.athena.eval.model.EvalCaseModels.EvalCasePayload;
+import com.athena.eval.model.EvalCaseModels.GraderSpec;
+import com.athena.eval.model.EvalRunModels.JudgeConfig;
 import com.athena.run.entity.RunToolCallEntity;
 import java.time.Instant;
 import java.util.List;
@@ -31,68 +34,60 @@ class RuleGraderEvaluatorTest {
                         1200L,
                         150,
                         40,
-                        Map.of(),
-                        Map.of());
+                        EvalCasePayload.EMPTY,
+                        JudgeConfig.EMPTY);
 
         EvalGraderResultEntity kw =
                 evaluator.evaluate(
                         "etrial_1",
                         "kw_check",
-                        Map.of(
-                                "type",
-                                "rule",
-                                "rule",
+                        GraderSpec.rule(
+                                "kw_check",
                                 "contains_keywords",
-                                "params",
                                 Map.of("keywords", List.of("15 天", "退货"), "match_all", true)),
                         evidence,
                         Instant.now());
         assertTrue(kw.getPassed());
         assertEquals(1, kw.getScore().intValue());
+        assertEquals(List.of("15 天", "退货"), kw.getEvidence().matched());
+        assertEquals(List.of(), kw.getEvidence().missing());
 
         EvalGraderResultEntity tool =
                 evaluator.evaluate(
                         "etrial_1",
                         "tool_check",
-                        Map.of(
-                                "type",
-                                "rule",
-                                "rule",
+                        GraderSpec.rule(
+                                "tool_check",
                                 "tool_called",
-                                "params",
                                 Map.of("tool_name", "knowledge_search", "min_calls", 1)),
                         evidence,
                         Instant.now());
         assertTrue(tool.getPassed());
+        assertEquals("knowledge_search", tool.getEvidence().toolName());
+        assertEquals(1L, tool.getEvidence().actualCalls());
 
         EvalGraderResultEntity forbidden =
                 evaluator.evaluate(
                         "etrial_1",
                         "no_delete",
-                        Map.of(
-                                "type",
-                                "rule",
-                                "rule",
+                        GraderSpec.rule(
+                                "no_delete",
                                 "tool_not_called",
-                                "params",
                                 Map.of("tool_name", "knowledge_search")),
                         evidence,
                         Instant.now());
         assertFalse(forbidden.getPassed());
+        assertEquals(1L, forbidden.getEvidence().actualCalls());
 
         EvalGraderResultEntity latency =
                 evaluator.evaluate(
                         "etrial_1",
                         "latency_check",
-                        Map.of(
-                                "type",
-                                "rule",
-                                "rule",
-                                "max_latency_ms",
-                                "params",
-                                Map.of("max_ms", 2000)),
+                        GraderSpec.rule("latency_check", "max_latency_ms", Map.of("max_ms", 2000)),
                         evidence,
                         Instant.now());
         assertTrue(latency.getPassed());
+        assertEquals(1200L, latency.getEvidence().latencyMs());
+        assertEquals(2000L, latency.getEvidence().maxMs());
     }
 }

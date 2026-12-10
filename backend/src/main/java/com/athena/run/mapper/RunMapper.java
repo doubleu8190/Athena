@@ -10,6 +10,7 @@ import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
 import com.athena.run.entity.RunEntity;
 import com.athena.run.model.RunModels;
+import com.athena.run.model.RunSnapshotModels.RunUsage;
 
 @Mapper
 public interface RunMapper extends BaseMapper<RunEntity> {
@@ -184,56 +185,6 @@ public interface RunMapper extends BaseMapper<RunEntity> {
             @Param("evalTrialId") String evalTrialId, @Param("now") Instant now);
 
     /**
-     * 后台补偿回收：终结关联 Trial 已进入终态但因临时异常遗留的未结束评测 Run。
-     */
-    @Update(
-            "UPDATE runs r SET "
-                    + "status = 'failed', "
-                    + "safe_error_code = #{errorCode}, "
-                    + "finished_at = COALESCE(r.finished_at, #{now}), "
-                    + "updated_at = #{now} "
-                    + "FROM eval_trials t "
-                    + "WHERE r.eval_trial_id = t.id "
-                    + "AND r.origin = 'eval' "
-                    + "AND t.status IN ('COMPLETED', 'FAILED', 'TIMEOUT', 'CANCELLED') "
-                    + "AND r.status IN ('queued', 'running', 'waiting_for_input', "
-                    + "'waiting_for_approval', 'waiting_for_subagents', 'cancelling')")
-    int reclaimOrphanedEvalRuns(
-            @Param("errorCode") String errorCode, @Param("now") Instant now);
-
-    /**
-     * 后台补偿回收：终结关联 Trial 已进入终态但仍未结束的评测工具调用。
-     */
-    @Update(
-            "UPDATE run_tool_calls tc SET "
-                    + "status = 'failed', "
-                    + "safe_error_code = #{errorCode}, "
-                    + "finished_at = COALESCE(tc.finished_at, #{now}) "
-                    + "FROM runs r "
-                    + "JOIN eval_trials t ON t.id = r.eval_trial_id "
-                    + "WHERE tc.run_id = r.id "
-                    + "AND r.origin = 'eval' "
-                    + "AND t.status IN ('COMPLETED', 'FAILED', 'TIMEOUT', 'CANCELLED') "
-                    + "AND tc.status IN ('pending_approval', 'approved', 'executing')")
-    int reclaimOrphanedEvalToolCalls(
-            @Param("errorCode") String errorCode, @Param("now") Instant now);
-
-    /**
-     * 后台补偿回收：关闭关联 Trial 已进入终态但仍处于 pending 的用户输入请求。
-     */
-    @Update(
-            "UPDATE run_input_requests ir SET "
-                    + "status = 'closed', "
-                    + "closed_at = COALESCE(ir.closed_at, #{now}) "
-                    + "FROM runs r "
-                    + "JOIN eval_trials t ON t.id = r.eval_trial_id "
-                    + "WHERE ir.run_id = r.id "
-                    + "AND r.origin = 'eval' "
-                    + "AND t.status IN ('COMPLETED', 'FAILED', 'TIMEOUT', 'CANCELLED') "
-                    + "AND ir.status = 'pending'")
-    int reclaimOrphanedEvalInputRequests(@Param("now") Instant now);
-
-    /**
      * 租约心跳续期（仅当仍归属当前 worker 且代次未变化时生效）。
      */
     @Update(
@@ -331,7 +282,7 @@ public interface RunMapper extends BaseMapper<RunEntity> {
      */
     @Update(
             "UPDATE runs SET "
-                    + "usage = #{usage, typeHandler=com.athena.config.typehandler.JsonbMapTypeHandler}, "
+                    + "usage = #{usage, typeHandler=com.athena.run.typehandler.RunUsageTypeHandler}, "
                     + "updated_at = #{now} "
                     + "WHERE id = #{runId} AND worker_id = #{workerId} "
                     + "AND execution_epoch = #{executionEpoch} "
@@ -340,7 +291,7 @@ public interface RunMapper extends BaseMapper<RunEntity> {
             @Param("runId") String runId,
             @Param("workerId") String workerId,
             @Param("executionEpoch") long executionEpoch,
-            @Param("usage") java.util.Map<String, Object> usage,
+            @Param("usage") RunUsage usage,
             @Param("now") Instant now);
 
     /**
@@ -362,7 +313,7 @@ public interface RunMapper extends BaseMapper<RunEntity> {
      */
     @Update(
             "UPDATE runs SET status = 'completed', report_message_id = #{reportMessageId}, "
-                    + "usage = #{usage, typeHandler=com.athena.config.typehandler.JsonbMapTypeHandler}, "
+                    + "usage = #{usage, typeHandler=com.athena.run.typehandler.RunUsageTypeHandler}, "
                     + "worker_id = NULL, lease_expires_at = NULL, "
                     + "finished_at = #{now}, updated_at = #{now} "
                     + "WHERE id = #{runId} AND worker_id = #{workerId} "
@@ -372,7 +323,7 @@ public interface RunMapper extends BaseMapper<RunEntity> {
             @Param("workerId") String workerId,
             @Param("executionEpoch") long executionEpoch,
             @Param("reportMessageId") String reportMessageId,
-            @Param("usage") java.util.Map<String, Object> usage,
+            @Param("usage") RunUsage usage,
             @Param("now") Instant now);
 
     /**

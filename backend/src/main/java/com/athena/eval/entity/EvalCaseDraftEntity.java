@@ -1,14 +1,22 @@
 package com.athena.eval.entity;
 
-import com.athena.config.typehandler.JsonbListTypeHandler;
-import com.athena.config.typehandler.JsonbMapTypeHandler;
+import java.time.Instant;
+import java.util.List;
+
+import com.athena.eval.model.EvalCaseModels.ApprovalPolicy;
+import com.athena.eval.model.EvalCaseModels.ContextSetup;
+import com.athena.eval.model.EvalCaseModels.EvalTurn;
+import com.athena.eval.model.EvalCaseModels.GraderSpec;
+import com.athena.eval.model.EvalCaseModels.ToolMockRule;
+import com.athena.eval.typehandler.ApprovalPolicyTypeHandler;
+import com.athena.eval.typehandler.ContextSetupTypeHandler;
+import com.athena.eval.typehandler.EvalTurnListTypeHandler;
+import com.athena.eval.typehandler.GraderSpecListTypeHandler;
+import com.athena.eval.typehandler.ToolMockRuleListTypeHandler;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
-import java.time.Instant;
-import java.util.List;
-import java.util.Map;
 
 /**
  * 可编辑评测用例草稿实体（映射 eval_case_drafts）。
@@ -26,20 +34,20 @@ public class EvalCaseDraftEntity {
     private String severity;
     private Boolean enabled;
 
-    @TableField(typeHandler = JsonbMapTypeHandler.class)
-    private Map<String, Object> contextSetupJson;
+    @TableField(value = "context_setup_json", typeHandler = ContextSetupTypeHandler.class)
+    private ContextSetup contextSetup;
 
-    @TableField(typeHandler = JsonbListTypeHandler.class)
-    private List<Object> turnsJson;
+    @TableField(value = "turns_json", typeHandler = EvalTurnListTypeHandler.class)
+    private List<EvalTurn> turns;
 
-    @TableField(typeHandler = JsonbListTypeHandler.class)
-    private List<Object> toolMocksJson;
+    @TableField(value = "tool_mocks_json", typeHandler = ToolMockRuleListTypeHandler.class)
+    private List<ToolMockRule> toolMocks;
 
-    @TableField(typeHandler = JsonbMapTypeHandler.class)
-    private Map<String, Object> approvalPolicyJson;
+    @TableField(value = "approval_policy_json", typeHandler = ApprovalPolicyTypeHandler.class)
+    private ApprovalPolicy approvalPolicy;
 
-    @TableField(typeHandler = JsonbListTypeHandler.class)
-    private List<Object> gradersJson;
+    @TableField(value = "graders_json", typeHandler = GraderSpecListTypeHandler.class)
+    private List<GraderSpec> graders;
 
     private String sourceSessionId;
     private Integer sortOrder;
@@ -102,44 +110,44 @@ public class EvalCaseDraftEntity {
         this.enabled = enabled;
     }
 
-    public Map<String, Object> getContextSetupJson() {
-        return contextSetupJson;
+    public ContextSetup getContextSetup() {
+        return contextSetup;
     }
 
-    public void setContextSetupJson(Map<String, Object> contextSetupJson) {
-        this.contextSetupJson = contextSetupJson;
+    public void setContextSetup(ContextSetup contextSetupJson) {
+        this.contextSetup = contextSetupJson;
     }
 
-    public List<Object> getTurnsJson() {
-        return turnsJson;
+    public List<EvalTurn> getTurns() {
+        return turns;
     }
 
-    public void setTurnsJson(List<Object> turnsJson) {
-        this.turnsJson = turnsJson;
+    public void setTurns(List<EvalTurn> turnsJson) {
+        this.turns = turnsJson;
     }
 
-    public List<Object> getToolMocksJson() {
-        return toolMocksJson;
+    public List<ToolMockRule> getToolMocks() {
+        return toolMocks;
     }
 
-    public void setToolMocksJson(List<Object> toolMocksJson) {
-        this.toolMocksJson = toolMocksJson;
+    public void setToolMocks(List<ToolMockRule> toolMocksJson) {
+        this.toolMocks = toolMocksJson;
     }
 
-    public Map<String, Object> getApprovalPolicyJson() {
-        return approvalPolicyJson;
+    public ApprovalPolicy getApprovalPolicy() {
+        return approvalPolicy;
     }
 
-    public void setApprovalPolicyJson(Map<String, Object> approvalPolicyJson) {
-        this.approvalPolicyJson = approvalPolicyJson;
+    public void setApprovalPolicy(ApprovalPolicy approvalPolicyJson) {
+        this.approvalPolicy = approvalPolicyJson;
     }
 
-    public List<Object> getGradersJson() {
-        return gradersJson;
+    public List<GraderSpec> getGraders() {
+        return graders;
     }
 
-    public void setGradersJson(List<Object> gradersJson) {
-        this.gradersJson = gradersJson;
+    public void setGraders(List<GraderSpec> gradersJson) {
+        this.graders = gradersJson;
     }
 
     public String getSourceSessionId() {

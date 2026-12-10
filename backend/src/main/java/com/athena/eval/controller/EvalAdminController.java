@@ -1,5 +1,6 @@
 package com.athena.eval.controller;
 
+import com.athena.eval.model.EvalModels.BaselineRequest;
 import com.athena.eval.model.EvalModels.CaseCreateRequest;
 import com.athena.eval.model.EvalModels.CaseListResponse;
 import com.athena.eval.model.EvalModels.CaseResponse;
@@ -15,14 +16,19 @@ import com.athena.eval.model.EvalModels.EvalRunListResponse;
 import com.athena.eval.model.EvalModels.EvalRunResponse;
 import com.athena.eval.model.EvalModels.EvalTrialDetailResponse;
 import com.athena.eval.model.EvalModels.EvalTrialListResponse;
+import com.athena.eval.model.EvalModels.RunComparison;
+import com.athena.eval.service.EvalDatasetExchangeService;
 import com.athena.eval.service.EvalDatasetService;
 import com.athena.eval.service.EvalRunService;
 import com.athena.security.filter.AuthPrecheckFilter;
 import com.athena.security.model.AuthContext;
 import com.athena.web.DomainException;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.validation.Valid;
+import java.util.Locale;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -43,11 +49,14 @@ public class EvalAdminController {
 
     private final EvalDatasetService datasetService;
     private final EvalRunService runService;
+    private final EvalDatasetExchangeService exchange;
 
     @Autowired
-    public EvalAdminController(EvalDatasetService datasetService, EvalRunService runService) {
+    public EvalAdminController(EvalDatasetService datasetService, EvalRunService runService,
+            EvalDatasetExchangeService exchange) {
         this.datasetService = datasetService;
         this.runService = runService;
+        this.exchange = exchange;
     }
 
     @GetMapping("/datasets")
@@ -64,6 +73,26 @@ public class EvalAdminController {
             HttpServletRequest request, @RequestBody DatasetCreateRequest body) {
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(datasetService.createDataset(requireAuth(request), body));
+    }
+
+    @PostMapping("/datasets/import")
+    public DatasetResponse importDataset(HttpServletRequest request, @RequestBody String document) {
+        String contentType = request.getContentType();
+        boolean isJson = contentType != null
+                && contentType.toLowerCase(Locale.ROOT).contains("application/json");
+        return exchange.importDataset(requireAuth(request), document, isJson);
+    }
+
+    @GetMapping("/datasets/{dataset_id}/export")
+    public ResponseEntity<String> exportDataset(HttpServletRequest request,
+            @PathVariable("dataset_id") String datasetId,
+            @RequestParam(name = "version_id", required = false) String versionId,
+            @RequestParam(defaultValue = "json") String format) {
+        String content = exchange.exportDataset(requireAuth(request), datasetId, versionId, format);
+        return ResponseEntity.ok()
+                .contentType(MediaType.parseMediaType(
+                        ("yaml".equals(format) ? "application/yaml" : "application/json") + ";charset=UTF-8"))
+                .body(content);
     }
 
     @GetMapping("/datasets/{dataset_id}")
@@ -106,7 +135,7 @@ public class EvalAdminController {
     public ResponseEntity<CaseResponse> createCase(
             HttpServletRequest request,
             @PathVariable("dataset_id") String datasetId,
-            @RequestBody CaseCreateRequest body) {
+            @Valid @RequestBody CaseCreateRequest body) {
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(datasetService.createCase(requireAuth(request), datasetId, body));
     }
@@ -115,7 +144,7 @@ public class EvalAdminController {
     public CaseResponse updateCase(
             HttpServletRequest request,
             @PathVariable("case_id") String caseId,
-            @RequestBody CaseUpdateRequest body) {
+            @Valid @RequestBody CaseUpdateRequest body) {
         return datasetService.updateCase(requireAuth(request), caseId, body);
     }
 
@@ -137,7 +166,7 @@ public class EvalAdminController {
 
     @PostMapping("/runs")
     public ResponseEntity<EvalRunResponse> createRun(
-            HttpServletRequest request, @RequestBody EvalRunCreateRequest body) {
+            HttpServletRequest request, @Valid @RequestBody EvalRunCreateRequest body) {
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(runService.createRun(requireAuth(request), body, "web"));
     }
@@ -152,6 +181,20 @@ public class EvalAdminController {
     public EvalRunResponse cancelRun(
             HttpServletRequest request, @PathVariable("run_id") String runId) {
         return runService.cancelRun(requireAuth(request), runId);
+    }
+
+    @PostMapping("/runs/{run_id}/baseline")
+    public EvalRunResponse setBaseline(
+            HttpServletRequest request, @PathVariable("run_id") String runId,
+            @RequestBody BaselineRequest body) {
+        return runService.setBaseline(requireAuth(request), runId, body.enabled());
+    }
+
+    @GetMapping("/runs/{run_id}/diff")
+    public RunComparison compareRuns(
+            HttpServletRequest request, @PathVariable("run_id") String runId,
+            @RequestParam(name = "baseline", required = false) String baselineId) {
+        return runService.compareRuns(requireAuth(request), runId, baselineId);
     }
 
     @GetMapping("/runs/{run_id}/trials")

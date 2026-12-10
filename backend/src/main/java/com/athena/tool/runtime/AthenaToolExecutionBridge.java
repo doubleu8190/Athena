@@ -18,6 +18,7 @@ import com.athena.mcp.mapper.McpToolMapper;
 import com.athena.mcp.client.McpTransportClient;
 import com.athena.run.entity.RunEntity;
 import com.athena.run.mapper.RunMapper;
+import com.athena.run.worker.RunExecutionOptions.ToolOptions;
 import com.athena.run.worker.ToolExecutionBridge;
 import com.athena.sandbox.SandboxModels;
 import com.athena.sandbox.SandboxToolExecutor;
@@ -817,6 +818,11 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
      */
     @Override
     public List<Map<String, Object>> listToolsForRun(RunEntity run) {
+        return listToolsForRun(run, ToolOptions.DEFAULT);
+    }
+
+    @Override
+    public List<Map<String, Object>> listToolsForRun(RunEntity run, ToolOptions options) {
         if (run == null || run.getOwnerId() == null || run.getOwnerId().isBlank()) {
             return List.of();
         }
@@ -842,6 +848,9 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
         // 2. 实时权限过滤后的启用 MCP 工具
         Map<String, String> mcpModelToId = new LinkedHashMap<>();
         for (McpToolEntity mcpTool : listReadableEnabledMcpTools(userId)) {
+            if (!options.allowsMcpServer(mcpTool.getServerId())) {
+                continue;
+            }
             mcpModelToId.put(mcpTool.getModelName(), mcpTool.getId());
             Map<String, Object> rawSchema =
                     mcpTool.getInputSchemaJson() != null
@@ -859,7 +868,8 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
         }
 
         // 3. 实时权限过滤后的启用 Skills
-        List<SkillEntity> visibleSkills = skillService.listEnabledSkillsForUser(userId);
+        List<SkillEntity> visibleSkills = skillService.listEnabledSkillsForUser(userId).stream()
+                .filter(skill -> options.allowsSkill(skill.getId())).toList();
         if (!visibleSkills.isEmpty()) {
             Set<String> selectedSkillIds = extractSelectedSkillIds(run);
             StringBuilder skillHint = new StringBuilder("加载已启用技能的操作指南。可用技能: ");
@@ -910,7 +920,9 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
         int depth = run.getDepth() != null ? run.getDepth() : 0;
         if (depth < SubagentModels.MAX_SUBAGENT_DEPTH) {
             List<SubagentEntity> visibleSubagents =
-                    subagentService.listEnabledSubagentsForUser(userId);
+                    subagentService.listEnabledSubagentsForUser(userId).stream()
+                            .filter(agent -> options.allowsSubagent(agent.getId()))
+                            .toList();
             if (!visibleSubagents.isEmpty()) {
                 StringBuilder subHint =
                         new StringBuilder(
@@ -975,6 +987,20 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
         String name = validated.normalizedName();
         Map<String, Object> args = validated.arguments();
         BuiltinToolSpec builtinSpec = validated.builtinSpec();
+        if (context.options().interceptor() != null) {
+            try {
+                ToolExecutionResult intercepted = context.options().interceptor().intercept(name, args);
+                if (intercepted != null) {
+                    return intercepted;
+                }
+            } catch (IllegalArgumentException ex) {
+                String code =
+                        ex.getMessage() != null && !ex.getMessage().isBlank()
+                                ? ex.getMessage()
+                                : "tool_interceptor_invalid";
+                return ToolExecutionResult.error(code, "工具拦截规则配置无效。");
+            }
+        }
 
         // 1 & 2 & 3. 内置核心工具 / Skill 工具 / Subagent 占位路由
         if (builtinSpec != null) {
@@ -991,7 +1017,8 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
                                 context.sessionId(),
                                 session != null ? session.getProjectId() : null,
                                 run != null ? run.getKnowledgeBaseIds() : null,
-                                run != null ? run.getEvalTrialId() : null);
+                                run != null ? run.getEvalTrialId() : null,
+                                context.options().retrieval());
                 BuiltinToolOutcome outcome = builtinToolExecutor.execute(name, execCtx, args);
                 return convertBuiltinOutcome(outcome);
             }
@@ -1239,7 +1266,7 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
                     ToolExecutionResult.error(
                             "subagent_tool_forbidden", "子智能体无权调用未授权工具: " + name));
         }
-        if (mcpTool == null) {
+        if (mcpTool == null || !context.options().allowsMcpServer(mcpTool.getServerId())) {
             return ValidatedCall.failure(
                     null,
                     "builtin",
@@ -1336,7 +1363,7 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
             ToolExecutionContext context) {
         String modelName = builtinSpec.modelName();
         SkillEntity skill = resolveVisibleSkill(context.ownerId(), args);
-        if (skill == null) {
+        if (skill == null || !context.options().allowsSkill(skill.getId())) {
             return ValidatedCall.failure(
                     builtinId,
                     "builtin",
@@ -1680,17 +1707,16 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
     }
 
     private static Set<String> extractSelectedSkillIds(RunEntity run) {
-        if (run == null || run.getSkillSnapshot() == null) {
-            return Set.of();
-        }
-        Object raw = run.getSkillSnapshot().get("selected_skill_ids");
-        if (!(raw instanceof List<?> list) || list.isEmpty()) {
+        if (run == null
+                || run.getSkillSnapshot() == null
+                || run.getSkillSnapshot().selectedSkillIds() == null
+                || run.getSkillSnapshot().selectedSkillIds().isEmpty()) {
             return Set.of();
         }
         Set<String> ids = new LinkedHashSet<>();
-        for (Object item : list) {
-            if (item instanceof String s && !s.isBlank()) {
-                ids.add(s.trim());
+        for (String item : run.getSkillSnapshot().selectedSkillIds()) {
+            if (item != null && !item.isBlank()) {
+                ids.add(item.trim());
             }
         }
         return Set.copyOf(ids);
@@ -1915,17 +1941,15 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
     }
 
     private Set<String> resolveSubagentAllowedToolIds(RunEntity run) {
-        if (run == null || run.getToolSnapshot() == null) {
-            return Set.of();
-        }
-        Object raw = run.getToolSnapshot().get("allowed_tool_ids");
-        if (!(raw instanceof List<?> list)) {
+        if (run == null
+                || run.getToolSnapshot() == null
+                || run.getToolSnapshot().allowedToolIds() == null) {
             return Set.of();
         }
         Set<String> ids = new LinkedHashSet<>();
-        for (Object item : list) {
-            if (item instanceof String s && !s.isBlank()) {
-                ids.add(s.trim());
+        for (String item : run.getToolSnapshot().allowedToolIds()) {
+            if (item != null && !item.isBlank()) {
+                ids.add(item.trim());
             }
         }
         return Set.copyOf(ids);

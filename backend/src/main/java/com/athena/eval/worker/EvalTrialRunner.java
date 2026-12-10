@@ -337,8 +337,11 @@ public class EvalTrialRunner {
                 for (RunEntity child : children) {
                     if ("queued".equals(child.getStatus())) {
                         executedAnyChild = true;
+                        Instant childDeadline =
+                                resolveRunDeadline(
+                                        clock.instant(), deadline, child.getTimeoutSeconds());
                         executeEvalRunToTerminal(
-                                child.getId(), trialId, deadline, timeoutSeconds, tokenTotals);
+                                child.getId(), trialId, childDeadline, timeoutSeconds, tokenTotals);
                     }
                 }
             }
@@ -360,6 +363,15 @@ public class EvalTrialRunner {
                 return "run_ended_with_status:" + afterChildren.getStatus();
             }
         }
+    }
+
+    private Instant resolveRunDeadline(
+            Instant now, Instant parentDeadline, Integer runTimeoutSeconds) {
+        if (runTimeoutSeconds == null || runTimeoutSeconds <= 0) {
+            return parentDeadline;
+        }
+        Instant runDeadline = now.plusSeconds(runTimeoutSeconds);
+        return runDeadline.isBefore(parentDeadline) ? runDeadline : parentDeadline;
     }
 
     private void seedInitialMemories(

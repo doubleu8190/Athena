@@ -12,10 +12,14 @@ import com.athena.eval.mapper.EvalRunMapper;
 import com.athena.eval.mapper.EvalTrialMapper;
 import com.athena.eval.mapper.EvalVersionCaseMapper;
 import com.athena.eval.service.EvalRunService;
+import com.athena.file.entity.SessionFileEntity;
+import com.athena.file.mapper.SessionFileMapper;
+import com.athena.memory.service.MemoryService;
 import com.athena.message.entity.ConversationMessageEntity;
 import com.athena.message.mapper.ConversationMessageMapper;
 import com.athena.preference.entity.UserMemoryEntity;
 import com.athena.preference.mapper.UserMemoryMapper;
+import com.athena.preference.model.UserMemorySource;
 import com.athena.run.entity.RunEntity;
 import com.athena.run.entity.RunToolCallEntity;
 import com.athena.run.mapper.RunMapper;
@@ -26,6 +30,8 @@ import com.athena.run.service.RunService;
 import com.athena.run.worker.RunExecutor;
 import com.athena.session.entity.SessionEntity;
 import com.athena.session.mapper.SessionMapper;
+import com.athena.storage.ObjectStorageService;
+import com.athena.web.DomainException;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import java.math.BigDecimal;
 import java.time.Clock;
@@ -34,9 +40,11 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 
 /**
@@ -59,6 +67,9 @@ public class EvalTrialRunner {
     private final ConversationMessageMapper messageMapper;
     private final RunToolCallMapper toolCallMapper;
     private final UserMemoryMapper userMemoryMapper;
+    private final SessionFileMapper sessionFileMapper;
+    private final ObjectStorageService objectStorageService;
+    private final MemoryService memoryService;
     private final AthenaProperties properties;
     private final Clock clock;
 
@@ -76,6 +87,9 @@ public class EvalTrialRunner {
             ConversationMessageMapper messageMapper,
             RunToolCallMapper toolCallMapper,
             UserMemoryMapper userMemoryMapper,
+            Optional<SessionFileMapper> sessionFileMapper,
+            Optional<ObjectStorageService> objectStorageService,
+            Optional<MemoryService> memoryService,
             AthenaProperties properties,
             Clock clock) {
         this.evalRunMapper = evalRunMapper;
@@ -90,6 +104,10 @@ public class EvalTrialRunner {
         this.messageMapper = messageMapper;
         this.toolCallMapper = toolCallMapper;
         this.userMemoryMapper = userMemoryMapper;
+        this.sessionFileMapper = sessionFileMapper != null ? sessionFileMapper.orElse(null) : null;
+        this.objectStorageService =
+                objectStorageService != null ? objectStorageService.orElse(null) : null;
+        this.memoryService = memoryService != null ? memoryService.orElse(null) : null;
         this.properties = properties;
         this.clock = clock != null ? clock : Clock.systemUTC();
     }
@@ -147,6 +165,12 @@ public class EvalTrialRunner {
             trial.setSessionId(sessionId);
             evalTrialMapper.updateById(trial);
 
+            seedInitialMemories(
+                    ownerId, projectId, sessionId, trialId, contextSetup.get("initial_memories"));
+            List<String> evalInputFileIds =
+                    cloneAttachmentsForEvalSession(
+                            ownerId, sessionId, trialId, inputFileIds, now);
+
             List<String> userTurns = extractUserTurns(payload.get("turns"));
             if (userTurns.isEmpty()) {
                 markTrialFailed(trial, "eval_case_has_no_turns", startNs);
@@ -170,7 +194,7 @@ public class EvalTrialRunner {
                                 Ids.newId("ereq"),
                                 turnText,
                                 i == 0 ? skillIds : List.of(),
-                                i == 0 ? inputFileIds : List.of(),
+                                i == 0 ? evalInputFileIds : List.of(),
                                 kbIds.isEmpty() ? null : kbIds,
                                 modelProfileId);
                 RunResponse created =
@@ -271,6 +295,117 @@ public class EvalTrialRunner {
             cleanupEvalMemories(trialId);
             evalRunService.refreshRunSummary(evalRunId);
         }
+    }
+
+    private void seedInitialMemories(
+            String ownerId,
+            String projectId,
+            String sessionId,
+            String trialId,
+            Object rawMemories) {
+        if (memoryService == null || !(rawMemories instanceof List<?> list) || list.isEmpty()) {
+            return;
+        }
+        for (Object item : list) {
+            if (!(item instanceof Map<?, ?> m)) {
+                continue;
+            }
+            String content = str(m.get("content"));
+            if (content == null) {
+                continue;
+            }
+            String scope = str(m.get("scope"));
+            if (scope == null) {
+                scope = "personal";
+            }
+            String category = str(m.get("category"));
+            if (category == null) {
+                category = "fact";
+            }
+            Boolean pinned = m.get("pinned") instanceof Boolean b ? b : Boolean.FALSE;
+            String memProjectId = "project".equalsIgnoreCase(scope) ? projectId : null;
+            memoryService.saveMemory(
+                    ownerId,
+                    content,
+                    scope,
+                    memProjectId,
+                    category,
+                    pinned,
+                    UserMemorySource.MANUAL,
+                    sessionId,
+                    trialId);
+        }
+    }
+
+    private List<String> cloneAttachmentsForEvalSession(
+            String ownerId,
+            String evalSessionId,
+            String trialId,
+            List<String> sourceFileIds,
+            Instant now) {
+        if (sourceFileIds == null || sourceFileIds.isEmpty()) {
+            return List.of();
+        }
+        if (sessionFileMapper == null || objectStorageService == null) {
+            throw new DomainException(
+                    HttpStatus.SERVICE_UNAVAILABLE, "eval_attachment_storage_unavailable");
+        }
+        List<String> clonedIds = new ArrayList<>(sourceFileIds.size());
+        for (String sourceFileId : sourceFileIds) {
+            SessionFileEntity source = sessionFileMapper.selectById(sourceFileId);
+            if (source == null || !ownerId.equals(source.getOwnerId())) {
+                throw new DomainException(HttpStatus.NOT_FOUND, "eval_attachment_not_found");
+            }
+            String newFileId = Ids.newId("sfile");
+            String newObjectKey = "session-files/" + evalSessionId + "/" + newFileId;
+            int maxBytes =
+                    (int) Math.min(Integer.MAX_VALUE, Math.max(1024L, source.getSizeBytes() + 1024L));
+            byte[] fileBytes = objectStorageService.getBytes(source.getObjectKey(), maxBytes);
+            objectStorageService.putBytes(newObjectKey, fileBytes, source.getMimeType());
+
+            String newExtractedKey = null;
+            Long newExtractedBytes = null;
+            String extractionStatus = "none";
+            if ("ready".equals(source.getExtractionStatus())
+                    && source.getExtractedTextKey() != null
+                    && !source.getExtractedTextKey().isBlank()) {
+                int maxTextBytes =
+                        source.getExtractedTextBytes() != null
+                                ? (int)
+                                        Math.min(
+                                                Integer.MAX_VALUE,
+                                                Math.max(1024L, source.getExtractedTextBytes() + 1024L))
+                                : 10 * 1024 * 1024;
+                byte[] textBytes =
+                        objectStorageService.getBytes(source.getExtractedTextKey(), maxTextBytes);
+                newExtractedKey = "session-files-extracted/" + evalSessionId + "/" + newFileId + ".txt";
+                objectStorageService.putBytes(
+                        newExtractedKey, textBytes, "text/plain; charset=utf-8");
+                newExtractedBytes = (long) textBytes.length;
+                extractionStatus = "ready";
+            }
+
+            SessionFileEntity cloned = new SessionFileEntity();
+            cloned.setId(newFileId);
+            cloned.setSessionId(evalSessionId);
+            cloned.setOwnerId(ownerId);
+            cloned.setSource("upload");
+            cloned.setFilename(source.getFilename());
+            cloned.setLabel(source.getLabel());
+            cloned.setMimeType(source.getMimeType());
+            cloned.setSizeBytes(source.getSizeBytes());
+            cloned.setSha256(source.getSha256());
+            cloned.setObjectKey(newObjectKey);
+            cloned.setIdempotencyKey("eval:" + trialId + ":" + sourceFileId);
+            cloned.setRequestFingerprint(source.getSha256());
+            cloned.setExtractionStatus(extractionStatus);
+            cloned.setExtractedTextKey(newExtractedKey);
+            cloned.setExtractedTextBytes(newExtractedBytes);
+            cloned.setCreatedAt(now);
+            sessionFileMapper.insert(cloned);
+            clonedIds.add(newFileId);
+        }
+        return clonedIds;
     }
 
     private void markTrialCancelled(EvalTrialEntity trial) {

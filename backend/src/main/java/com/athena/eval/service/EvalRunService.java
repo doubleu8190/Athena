@@ -356,6 +356,7 @@ public class EvalRunService {
         int completedTrials = 0;
         int passedTrials = 0;
         int failedTrials = 0;
+        int errorTrials = 0;
         long totalInputTokens = 0L;
         long totalOutputTokens = 0L;
         BigDecimal totalCost = BigDecimal.ZERO;
@@ -374,6 +375,9 @@ public class EvalRunService {
                 allTerminal = false;
             } else {
                 completedTrials++;
+                if ("FAILED".equals(t.getStatus()) || "TIMEOUT".equals(t.getStatus())) {
+                    errorTrials++;
+                }
                 if (Boolean.TRUE.equals(t.getFinalPassed())) {
                     passedTrials++;
                 } else {
@@ -431,6 +435,7 @@ public class EvalRunService {
         summary.put("completed_trials", completedTrials);
         summary.put("passed_trials", passedTrials);
         summary.put("failed_trials", failedTrials);
+        summary.put("error_trials", errorTrials);
         summary.put("pass_rate", round4(passRate));
         summary.put("case_count", caseCount);
         summary.put("case_pass_at_k", round4(passAtKRate));
@@ -447,7 +452,8 @@ public class EvalRunService {
         run.setUpdatedAt(now);
         if (!"CANCELLED".equals(run.getStatus()) && !"BUDGET_EXCEEDED".equals(run.getStatus())) {
             if (allTerminal) {
-                run.setStatus("COMPLETED");
+                run.setStatus(
+                        errorTrials > 0 && errorTrials == totalTrials ? "FAILED" : "COMPLETED");
                 if (run.getFinishedAt() == null) {
                     run.setFinishedAt(now);
                 }

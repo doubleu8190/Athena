@@ -573,7 +573,8 @@ public class RunContextAssembler {
                         ? memoryService.buildMemoryPromptContext(
                                 run.getOwnerId(),
                                 activeProject != null ? activeProject.getId() : null,
-                                latestUserQuery)
+                                latestUserQuery,
+                                run.getEvalTrialId())
                         : null;
 
         String referenceContextText =

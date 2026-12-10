@@ -87,21 +87,28 @@ public class EvalWorkerScheduler {
         }
         try {
             while (running.get() && concurrencyLimiter.tryAcquire()) {
-                EvalTrialEntity claimed = evalTrialMapper.claimNextPendingTrial();
-                if (claimed == null) {
-                    concurrencyLimiter.release();
-                    break;
+                boolean dispatched = false;
+                try {
+                    EvalTrialEntity claimed = evalTrialMapper.claimNextPendingTrial();
+                    if (claimed == null) {
+                        break;
+                    }
+                    Thread.ofVirtual()
+                            .name("eval-trial-" + claimed.getId())
+                            .start(
+                                    () -> {
+                                        try {
+                                            evalTrialRunner.executeTrial(claimed);
+                                        } finally {
+                                            concurrencyLimiter.release();
+                                        }
+                                    });
+                    dispatched = true;
+                } finally {
+                    if (!dispatched) {
+                        concurrencyLimiter.release();
+                    }
                 }
-                Thread.ofVirtual()
-                        .name("eval-trial-" + claimed.getId())
-                        .start(
-                                () -> {
-                                    try {
-                                        evalTrialRunner.executeTrial(claimed);
-                                    } finally {
-                                        concurrencyLimiter.release();
-                                    }
-                                });
             }
         } catch (Exception ex) {
             log.warn("eval_poll_dispatch_failed err={}", ex.getMessage());

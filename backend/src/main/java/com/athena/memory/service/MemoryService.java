@@ -175,6 +175,25 @@ public class MemoryService {
             Boolean pinned,
             UserMemorySource source,
             String sourceSessionId) {
+        return saveMemory(
+                userId, content, scope, projectId, category, pinned, source, sourceSessionId, null);
+    }
+
+    /**
+     * 新增一条记忆（支持按 evalTrialId 进行评测隔离；评测记忆不写入 Qdrant 索引）。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public SaveMemoryOutcome saveMemory(
+            String userId,
+            String content,
+            String scope,
+            String projectId,
+            String category,
+            Boolean pinned,
+            UserMemorySource source,
+            String sourceSessionId,
+            String evalTrialId) {
+        String effectiveTrialId = trimToNull(evalTrialId);
         String normalizedContent = PreferenceModels.validateUserMemoryContent(content);
         MemoryScope effectiveScope = MemoryScope.fromValue(scope);
         MemoryCategory effectiveCategory = MemoryCategory.fromValue(category);
@@ -201,8 +220,9 @@ public class MemoryService {
             throw new DomainException(HttpStatus.UNAUTHORIZED, "user_not_found");
         }
 
-        if (effectiveSource == UserMemorySource.CHAT_EXPLICIT
-                || effectiveSource == UserMemorySource.CHAT_AUTO) {
+        if (effectiveTrialId == null
+                && (effectiveSource == UserMemorySource.CHAT_EXPLICIT
+                        || effectiveSource == UserMemorySource.CHAT_AUTO)) {
             if (!isMemoryEnabled(userId)) {
                 throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "user_memory_disabled");
             }
@@ -214,6 +234,7 @@ public class MemoryService {
                         .eq(UserMemoryEntity::getUserId, userId)
                         .eq(UserMemoryEntity::getScope, effectiveScope.value())
                         .eq(UserMemoryEntity::getContent, normalizedContent);
+        applyTrialScope(dupWrapper, effectiveTrialId);
         if (effectiveProjectId != null) {
             dupWrapper.eq(UserMemoryEntity::getProjectId, effectiveProjectId);
         } else {
@@ -226,15 +247,16 @@ public class MemoryService {
                     SaveMemoryStatus.UNCHANGED, toMemoryResponse(duplicate, projectName));
         }
 
-        Long totalCount =
-                memoryMapper.selectCount(
-                        new LambdaQueryWrapper<UserMemoryEntity>().eq(UserMemoryEntity::getUserId, userId));
+        LambdaQueryWrapper<UserMemoryEntity> totalWrapper =
+                new LambdaQueryWrapper<UserMemoryEntity>().eq(UserMemoryEntity::getUserId, userId);
+        applyTrialScope(totalWrapper, effectiveTrialId);
+        Long totalCount = memoryMapper.selectCount(totalWrapper);
         if (totalCount != null && totalCount >= MemoryModels.MAX_MEMORIES_PER_USER) {
             throw new DomainException(HttpStatus.CONFLICT, "user_memory_limit_reached");
         }
 
         if (effectivePinned) {
-            ensurePinnedQuota(userId, effectiveScope.value(), effectiveProjectId);
+            ensurePinnedQuota(userId, effectiveScope.value(), effectiveProjectId, effectiveTrialId);
         }
 
         Instant now = clock.instant();
@@ -248,11 +270,12 @@ public class MemoryService {
         entity.setContent(normalizedContent);
         entity.setSource(effectiveSource.value());
         entity.setSourceSessionId(trimToNull(sourceSessionId));
+        entity.setEvalTrialId(effectiveTrialId);
         entity.setCreatedAt(now);
         entity.setUpdatedAt(now);
         memoryMapper.insert(entity);
 
-        if (memoryIndexService != null) {
+        if (effectiveTrialId == null && memoryIndexService != null) {
             UserMemoryEntity snapshot = entity;
             runAfterCommit(() -> memoryIndexService.indexMemoryAsync(snapshot));
         }
@@ -267,7 +290,7 @@ public class MemoryService {
     @Transactional(rollbackFor = Exception.class)
     public UserMemoryResponse updateMemory(
             String userId, String memoryId, String content, String category, Boolean pinned) {
-        return updateMemoryInternal(userId, null, false, memoryId, content, category, pinned);
+        return updateMemoryInternal(userId, null, false, null, memoryId, content, category, pinned);
     }
 
     /**
@@ -281,14 +304,35 @@ public class MemoryService {
             String content,
             String category,
             Boolean pinned) {
+        return updateMemoryInContext(
+                userId, activeProjectId, null, memoryId, content, category, pinned);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public UserMemoryResponse updateMemoryInContext(
+            String userId,
+            String activeProjectId,
+            String evalTrialId,
+            String memoryId,
+            String content,
+            String category,
+            Boolean pinned) {
         return updateMemoryInternal(
-                userId, trimToNull(activeProjectId), true, memoryId, content, category, pinned);
+                userId,
+                trimToNull(activeProjectId),
+                true,
+                trimToNull(evalTrialId),
+                memoryId,
+                content,
+                category,
+                pinned);
     }
 
     private UserMemoryResponse updateMemoryInternal(
             String userId,
             String activeProjectId,
             boolean enforceProjectScope,
+            String evalTrialId,
             String memoryId,
             String content,
             String category,
@@ -301,12 +345,13 @@ public class MemoryService {
         String normalizedCategory =
                 category != null ? MemoryCategory.fromValue(category).value() : null;
 
-        UserMemoryEntity row =
-                memoryMapper.selectOne(
-                        new LambdaQueryWrapper<UserMemoryEntity>()
-                                .eq(UserMemoryEntity::getId, memoryId)
-                                .eq(UserMemoryEntity::getUserId, userId)
-                                .last("FOR UPDATE"));
+        LambdaQueryWrapper<UserMemoryEntity> rowWrapper =
+                new LambdaQueryWrapper<UserMemoryEntity>()
+                        .eq(UserMemoryEntity::getId, memoryId)
+                        .eq(UserMemoryEntity::getUserId, userId);
+        applyTrialScope(rowWrapper, evalTrialId);
+        rowWrapper.last("FOR UPDATE");
+        UserMemoryEntity row = memoryMapper.selectOne(rowWrapper);
         if (row == null) {
             throw new DomainException(HttpStatus.NOT_FOUND, "user_memory_not_found");
         }
@@ -317,7 +362,7 @@ public class MemoryService {
         boolean wasPinned = Boolean.TRUE.equals(row.getPinned());
         if (Boolean.TRUE.equals(pinned) && !wasPinned) {
             String rowScope = row.getScope() != null ? row.getScope() : MemoryScope.PERSONAL.value();
-            ensurePinnedQuota(userId, rowScope, row.getProjectId());
+            ensurePinnedQuota(userId, rowScope, row.getProjectId(), evalTrialId);
         }
 
         boolean contentChanged =
@@ -334,7 +379,7 @@ public class MemoryService {
         }
         memoryMapper.updateById(row);
 
-        if (memoryIndexService != null) {
+        if (evalTrialId == null && memoryIndexService != null) {
             UserMemoryEntity snapshot = row;
             runAfterCommit(() -> memoryIndexService.indexMemoryAsync(snapshot));
         }
@@ -348,7 +393,7 @@ public class MemoryService {
      */
     @Transactional(rollbackFor = Exception.class)
     public void deleteMemory(String userId, String memoryId) {
-        deleteMemoryInternal(userId, null, false, memoryId);
+        deleteMemoryInternal(userId, null, false, null, memoryId);
     }
 
     /**
@@ -356,17 +401,28 @@ public class MemoryService {
      */
     @Transactional(rollbackFor = Exception.class)
     public void deleteMemoryInContext(String userId, String activeProjectId, String memoryId) {
-        deleteMemoryInternal(userId, trimToNull(activeProjectId), true, memoryId);
+        deleteMemoryInContext(userId, activeProjectId, null, memoryId);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void deleteMemoryInContext(
+            String userId, String activeProjectId, String evalTrialId, String memoryId) {
+        deleteMemoryInternal(userId, trimToNull(activeProjectId), true, trimToNull(evalTrialId), memoryId);
     }
 
     private void deleteMemoryInternal(
-            String userId, String activeProjectId, boolean enforceProjectScope, String memoryId) {
-        UserMemoryEntity row =
-                memoryMapper.selectOne(
-                        new LambdaQueryWrapper<UserMemoryEntity>()
-                                .eq(UserMemoryEntity::getId, memoryId)
-                                .eq(UserMemoryEntity::getUserId, userId)
-                                .last("FOR UPDATE"));
+            String userId,
+            String activeProjectId,
+            boolean enforceProjectScope,
+            String evalTrialId,
+            String memoryId) {
+        LambdaQueryWrapper<UserMemoryEntity> rowWrapper =
+                new LambdaQueryWrapper<UserMemoryEntity>()
+                        .eq(UserMemoryEntity::getId, memoryId)
+                        .eq(UserMemoryEntity::getUserId, userId);
+        applyTrialScope(rowWrapper, evalTrialId);
+        rowWrapper.last("FOR UPDATE");
+        UserMemoryEntity row = memoryMapper.selectOne(rowWrapper);
         if (row == null) {
             throw new DomainException(HttpStatus.NOT_FOUND, "user_memory_not_found");
         }
@@ -374,7 +430,7 @@ public class MemoryService {
             throw new DomainException(HttpStatus.NOT_FOUND, "user_memory_not_found");
         }
         memoryMapper.deleteById(row.getId());
-        if (memoryIndexService != null) {
+        if (evalTrialId == null && memoryIndexService != null) {
             String deletedId = row.getId();
             runAfterCommit(() -> memoryIndexService.deleteMemoryAsync(deletedId));
         }
@@ -411,7 +467,32 @@ public class MemoryService {
             int limit,
             long timeoutMs,
             boolean enforceMemoryEnabled) {
-        if (enforceMemoryEnabled && !isMemoryEnabled(userId)) {
+        return searchMemories(
+                userId,
+                projectId,
+                query,
+                scopeFilter,
+                category,
+                pinnedFilter,
+                limit,
+                timeoutMs,
+                enforceMemoryEnabled,
+                null);
+    }
+
+    public SearchMemoriesOutcome searchMemories(
+            String userId,
+            String projectId,
+            String query,
+            String scopeFilter,
+            String category,
+            Boolean pinnedFilter,
+            int limit,
+            long timeoutMs,
+            boolean enforceMemoryEnabled,
+            String evalTrialId) {
+        String effectiveTrialId = trimToNull(evalTrialId);
+        if (effectiveTrialId == null && enforceMemoryEnabled && !isMemoryEnabled(userId)) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "user_memory_disabled");
         }
         String normalizedScope = normalizeOptionalScopeFilter(scopeFilter);
@@ -432,7 +513,7 @@ public class MemoryService {
         String fallbackReason = null;
         List<UserMemoryEntity> orderedRows = List.of();
 
-        if (memoryIndexService != null && memoryIndexService.isAvailable()) {
+        if (effectiveTrialId == null && memoryIndexService != null && memoryIndexService.isAvailable()) {
             SearchCandidatesResult candidates =
                     memoryIndexService.searchCandidates(
                             userId,
@@ -450,7 +531,7 @@ public class MemoryService {
             if (!candidates.memoryIds().isEmpty()) {
                 orderedRows = hydrateOrderedCandidates(userId, activeProjectId, effectiveScope, candidates.memoryIds());
             }
-        } else {
+        } else if (effectiveTrialId == null) {
             degraded = true;
             fallbackReason = "index_unavailable";
         }
@@ -464,7 +545,8 @@ public class MemoryService {
                             normalizedCategory,
                             pinnedFilter,
                             normalizedQuery,
-                            safeLimit);
+                            safeLimit,
+                            effectiveTrialId);
             if (!pgRows.isEmpty()) {
                 Set<String> seenIds = new HashSet<>(orderedRows.size());
                 List<UserMemoryEntity> merged = new ArrayList<>(orderedRows);
@@ -475,7 +557,10 @@ public class MemoryService {
                     if (seenIds.add(row.getId())) {
                         merged.add(row);
                         // 当 Qdrant 健康但未命中该记录（如 V8 存量迁移记忆或历史索引失败）时，异步自愈补建索引
-                        if (!degraded && memoryIndexService != null && memoryIndexService.isAvailable()) {
+                        if (effectiveTrialId == null
+                                && !degraded
+                                && memoryIndexService != null
+                                && memoryIndexService.isAvailable()) {
                             memoryIndexService.indexMemoryAsync(row);
                         }
                     }
@@ -500,13 +585,20 @@ public class MemoryService {
      * 为主 Run 组装常驻记忆（<user_pinned_memories>）与按需自动召回记忆（<user_recalled_memories>）。
      */
     public String buildMemoryPromptContext(String userId, String projectId, String userQueryText) {
-        if (userId == null || userId.isBlank() || !isMemoryEnabled(userId)) {
+        return buildMemoryPromptContext(userId, projectId, userQueryText, null);
+    }
+
+    public String buildMemoryPromptContext(
+            String userId, String projectId, String userQueryText, String evalTrialId) {
+        String effectiveTrialId = trimToNull(evalTrialId);
+        if (userId == null || userId.isBlank() || (effectiveTrialId == null && !isMemoryEnabled(userId))) {
             return null;
         }
         String activeProjectId = trimToNull(projectId);
 
         // 1. 加载个人 + 当前项目的常驻记忆
-        List<UserMemoryEntity> pinnedRows = loadScopedRows(userId, activeProjectId, true);
+        List<UserMemoryEntity> pinnedRows =
+                loadScopedRows(userId, activeProjectId, true, effectiveTrialId);
         Map<String, String> projectNames = resolveProjectNames(userId, pinnedRows);
 
         List<String> pinnedLines = new ArrayList<>();
@@ -540,7 +632,8 @@ public class MemoryService {
                             false,
                             MemoryModels.AUTO_RECALL_MAX_ITEMS + 4,
                             MemoryModels.AUTO_RECALL_TIMEOUT_MS,
-                            false);
+                            false,
+                            effectiveTrialId);
             int usedRecallTokens = 0;
             for (UserMemoryResponse item : outcome.items()) {
                 if (recalledLines.size() >= MemoryModels.AUTO_RECALL_MAX_ITEMS) {
@@ -586,9 +679,11 @@ public class MemoryService {
         return sections.isEmpty() ? null : String.join("\n\n", sections);
     }
 
-    private List<UserMemoryEntity> loadScopedRows(String userId, String projectId, Boolean pinned) {
+    private List<UserMemoryEntity> loadScopedRows(
+            String userId, String projectId, Boolean pinned, String evalTrialId) {
         LambdaQueryWrapper<UserMemoryEntity> wrapper =
                 new LambdaQueryWrapper<UserMemoryEntity>().eq(UserMemoryEntity::getUserId, userId);
+        applyTrialScope(wrapper, evalTrialId);
         if (projectId != null) {
             wrapper.and(
                     w ->
@@ -613,6 +708,7 @@ public class MemoryService {
                 new LambdaQueryWrapper<UserMemoryEntity>()
                         .eq(UserMemoryEntity::getUserId, userId)
                         .in(UserMemoryEntity::getId, candidateIds);
+        applyTrialScope(wrapper, null);
         applyScopeFilter(wrapper, projectId, effectiveScope);
         List<UserMemoryEntity> rows = memoryMapper.selectList(wrapper);
         Map<String, UserMemoryEntity> byId = new HashMap<>(rows.size());
@@ -636,9 +732,11 @@ public class MemoryService {
             String category,
             Boolean pinnedFilter,
             String query,
-            int limit) {
+            int limit,
+            String evalTrialId) {
         LambdaQueryWrapper<UserMemoryEntity> wrapper =
                 new LambdaQueryWrapper<UserMemoryEntity>().eq(UserMemoryEntity::getUserId, userId);
+        applyTrialScope(wrapper, evalTrialId);
         applyScopeFilter(wrapper, projectId, effectiveScope);
         if (category != null) {
             wrapper.eq(UserMemoryEntity::getCategory, category);
@@ -690,6 +788,7 @@ public class MemoryService {
             String query) {
         LambdaQueryWrapper<UserMemoryEntity> wrapper =
                 new LambdaQueryWrapper<UserMemoryEntity>().eq(UserMemoryEntity::getUserId, userId);
+        applyTrialScope(wrapper, null);
         if (scope != null) {
             wrapper.eq(UserMemoryEntity::getScope, scope);
         }
@@ -708,12 +807,14 @@ public class MemoryService {
         return wrapper;
     }
 
-    private void ensurePinnedQuota(String userId, String scope, String projectId) {
+    private void ensurePinnedQuota(
+            String userId, String scope, String projectId, String evalTrialId) {
         LambdaQueryWrapper<UserMemoryEntity> wrapper =
                 new LambdaQueryWrapper<UserMemoryEntity>()
                         .eq(UserMemoryEntity::getUserId, userId)
                         .eq(UserMemoryEntity::getScope, scope)
                         .eq(UserMemoryEntity::getPinned, true);
+        applyTrialScope(wrapper, evalTrialId);
         if (projectId != null) {
             wrapper.eq(UserMemoryEntity::getProjectId, projectId);
         } else {
@@ -722,6 +823,15 @@ public class MemoryService {
         Long pinnedCount = memoryMapper.selectCount(wrapper);
         if (pinnedCount != null && pinnedCount >= MemoryModels.MAX_PINNED_PER_SCOPE) {
             throw new DomainException(HttpStatus.CONFLICT, "memory_pinned_limit_reached");
+        }
+    }
+
+    private static void applyTrialScope(
+            LambdaQueryWrapper<UserMemoryEntity> wrapper, String evalTrialId) {
+        if (evalTrialId == null || evalTrialId.isBlank()) {
+            wrapper.isNull(UserMemoryEntity::getEvalTrialId);
+        } else {
+            wrapper.eq(UserMemoryEntity::getEvalTrialId, evalTrialId);
         }
     }
 

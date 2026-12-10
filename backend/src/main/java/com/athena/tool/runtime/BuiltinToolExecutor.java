@@ -45,10 +45,19 @@ public class BuiltinToolExecutor {
             String ownerId,
             String chatSessionId,
             String projectId,
-            List<String> knowledgeBaseIds) {
+            List<String> knowledgeBaseIds,
+            String evalTrialId) {
 
         public BuiltinExecutionContext(String ownerId, String chatSessionId) {
-            this(ownerId, chatSessionId, null, List.of());
+            this(ownerId, chatSessionId, null, List.of(), null);
+        }
+
+        public BuiltinExecutionContext(
+                String ownerId,
+                String chatSessionId,
+                String projectId,
+                List<String> knowledgeBaseIds) {
+            this(ownerId, chatSessionId, projectId, knowledgeBaseIds, null);
         }
     }
 
@@ -212,7 +221,8 @@ public class BuiltinToolExecutor {
                                 category,
                                 pinned,
                                 UserMemorySource.CHAT_EXPLICIT,
-                                context.chatSessionId());
+                                context.chatSessionId(),
+                                context.evalTrialId());
                 UserMemoryResponse memory = outcome.memory();
                 Map<String, Object> data = toMemoryDataMap(memory);
                 data.put("save_status", outcome.status().value());
@@ -261,7 +271,8 @@ public class BuiltinToolExecutor {
                             null,
                             limit,
                             MemoryModels.TOOL_SEARCH_TIMEOUT_MS,
-                            true);
+                            true,
+                            context.evalTrialId());
             List<Map<String, Object>> items = new ArrayList<>(outcome.items().size());
             for (UserMemoryResponse item : outcome.items()) {
                 items.add(toMemoryDataMap(item));
@@ -286,7 +297,7 @@ public class BuiltinToolExecutor {
         if (memoryService == null) {
             return BuiltinToolOutcome.error("user_memory_unavailable", "记忆更新能力未启用。");
         }
-        if (!memoryService.isMemoryEnabled(context.ownerId())) {
+        if (context.evalTrialId() == null && !memoryService.isMemoryEnabled(context.ownerId())) {
             return BuiltinToolOutcome.error("user_memory_disabled", "用户已关闭记忆功能，无法更新记忆。");
         }
         Object rawId = arguments.get("memory_id");
@@ -301,6 +312,7 @@ public class BuiltinToolExecutor {
                     memoryService.updateMemoryInContext(
                             context.ownerId(),
                             context.projectId(),
+                            context.evalTrialId(),
                             memoryId.trim(),
                             content,
                             category,
@@ -318,7 +330,7 @@ public class BuiltinToolExecutor {
         if (memoryService == null) {
             return BuiltinToolOutcome.error("user_memory_unavailable", "记忆删除能力未启用。");
         }
-        if (!memoryService.isMemoryEnabled(context.ownerId())) {
+        if (context.evalTrialId() == null && !memoryService.isMemoryEnabled(context.ownerId())) {
             return BuiltinToolOutcome.error("user_memory_disabled", "用户已关闭记忆功能，无法删除记忆。");
         }
         Object rawId = arguments.get("memory_id");
@@ -327,7 +339,7 @@ public class BuiltinToolExecutor {
         }
         try {
             memoryService.deleteMemoryInContext(
-                    context.ownerId(), context.projectId(), memoryId.trim());
+                    context.ownerId(), context.projectId(), context.evalTrialId(), memoryId.trim());
             return BuiltinToolOutcome.ok(
                     "memory_deleted",
                     "已删除指定记忆。",

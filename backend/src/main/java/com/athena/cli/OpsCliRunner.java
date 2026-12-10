@@ -518,16 +518,9 @@ public class OpsCliRunner implements ApplicationRunner, ExitCodeGenerator {
                         "cli",
                         versionNo);
 
-        List<EvalTrialEntity> pending =
-                evalTrialMapper.selectList(
-                        new LambdaQueryWrapper<EvalTrialEntity>()
-                                .eq(EvalTrialEntity::getEvalRunId, created.id())
-                                .orderByAsc(EvalTrialEntity::getCreatedAt)
-                                .orderByAsc(EvalTrialEntity::getId));
-        for (EvalTrialEntity t : pending) {
-            t.setStatus("RUNNING");
-            evalTrialMapper.updateById(t);
-            evalTrialRunner.executeTrial(t);
+        EvalTrialEntity claimed;
+        while ((claimed = evalTrialMapper.claimNextPendingTrialForRun(created.id())) != null) {
+            evalTrialRunner.executeTrial(claimed);
         }
 
         EvalRunEntity finished = evalRunService.requireRun(created.id());
@@ -565,7 +558,14 @@ public class OpsCliRunner implements ApplicationRunner, ExitCodeGenerator {
             Files.writeString(dir.resolve("summary.md"), md, StandardCharsets.UTF_8);
         }
 
-        if (!"COMPLETED".equals(finished.getStatus())) {
+        int errorTrials =
+                metrics.get("error_trials") instanceof Number n ? n.intValue() : 0;
+        if (!"COMPLETED".equals(finished.getStatus()) || errorTrials > 0) {
+            err.println(
+                    "eval_execution_error: status="
+                            + finished.getStatus()
+                            + ", error_trials="
+                            + errorTrials);
             return 2;
         }
         if (gatePassRate != null && passRate < gatePassRate) {

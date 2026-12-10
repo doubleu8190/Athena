@@ -990,7 +990,8 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
                                 context.ownerId(),
                                 context.sessionId(),
                                 session != null ? session.getProjectId() : null,
-                                run != null ? run.getKnowledgeBaseIds() : null);
+                                run != null ? run.getKnowledgeBaseIds() : null,
+                                run != null ? run.getEvalTrialId() : null);
                 BuiltinToolOutcome outcome = builtinToolExecutor.execute(name, execCtx, args);
                 return convertBuiltinOutcome(outcome);
             }

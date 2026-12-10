@@ -92,7 +92,7 @@ public interface RunMapper extends BaseMapper<RunEntity> {
                     + "updated_at = #{now} "
                     + "WHERE id = ("
                     + "    SELECT id FROM runs "
-                    + "    WHERE status = 'queued' AND origin = 'user' "
+                    + "    WHERE status = 'queued' AND (origin = 'user' OR depth > 0) "
                     + "    ORDER BY queued_at ASC, id ASC "
                     + "    FOR UPDATE SKIP LOCKED "
                     + "    LIMIT 1"

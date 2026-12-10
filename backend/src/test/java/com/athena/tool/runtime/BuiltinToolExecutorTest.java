@@ -234,7 +234,15 @@ class BuiltinToolExecutorTest {
                         Instant.now(),
                         Instant.now());
         when(memoryService.saveMemory(
-                        "usr_1", "预算 50 万", "project", "proj_1", "fact", false, UserMemorySource.CHAT_EXPLICIT, "sess_1"))
+                        "usr_1",
+                        "预算 50 万",
+                        "project",
+                        "proj_1",
+                        "fact",
+                        false,
+                        UserMemorySource.CHAT_EXPLICIT,
+                        "sess_1",
+                        null))
                 .thenReturn(new SaveMemoryOutcome(SaveMemoryStatus.CREATED, savedResp));
         BuiltinToolOutcome saveOk =
                 withMemory.execute(
@@ -244,7 +252,8 @@ class BuiltinToolExecutorTest {
         assertEquals("ok", saveOk.status());
         assertEquals("created", saveOk.data().get("save_status"));
 
-        when(memoryService.searchMemories("usr_1", "proj_1", "预算", "all", null, null, 8, 4000L, true))
+        when(memoryService.searchMemories(
+                        "usr_1", "proj_1", "预算", "all", null, null, 8, 4000L, true, null))
                 .thenReturn(new SearchMemoriesOutcome(List.of(savedResp), false, null));
         BuiltinToolOutcome searchOk =
                 withMemory.execute("memory_search", projCtx, Map.of("query", "预算"));
@@ -252,7 +261,8 @@ class BuiltinToolExecutorTest {
         assertEquals(1, searchOk.data().get("total"));
 
         when(memoryService.isMemoryEnabled("usr_1")).thenReturn(true);
-        when(memoryService.updateMemoryInContext("usr_1", "proj_1", "umem_1", "预算 60 万", null, true))
+        when(memoryService.updateMemoryInContext(
+                        "usr_1", "proj_1", null, "umem_1", "预算 60 万", null, true))
                 .thenReturn(savedResp);
         BuiltinToolOutcome updateOk =
                 withMemory.execute(
@@ -268,6 +278,6 @@ class BuiltinToolExecutorTest {
                         Map.of("memory_id", "umem_1", "reason", "用户要求删除"));
         assertEquals("ok", deleteOk.status());
         assertEquals(true, deleteOk.data().get("deleted"));
-        verify(memoryService).deleteMemoryInContext("usr_1", "proj_1", "umem_1");
+        verify(memoryService).deleteMemoryInContext("usr_1", "proj_1", null, "umem_1");
     }
 }

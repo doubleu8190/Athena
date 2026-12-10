@@ -19,7 +19,16 @@ import org.springframework.stereotype.Component;
 public class EvalGraderEngine {
 
     public record GradingOutcome(
-            BigDecimal autoScore, boolean autoPassed, List<EvalGraderResultEntity> results) {}
+            BigDecimal autoScore,
+            boolean autoPassed,
+            List<EvalGraderResultEntity> results,
+            boolean hasGraderError,
+            String graderErrorMessage) {
+        public GradingOutcome(
+                BigDecimal autoScore, boolean autoPassed, List<EvalGraderResultEntity> results) {
+            this(autoScore, autoPassed, results, false, null);
+        }
+    }
 
     private final RuleGraderEvaluator ruleGraderEvaluator;
     private final LlmJudgeGrader llmJudgeGrader;
@@ -65,6 +74,8 @@ public class EvalGraderEngine {
         double weightedScoreSum = 0.0;
         double weightSum = 0.0;
         boolean allPassed = true;
+        boolean hasGraderError = false;
+        String firstGraderError = null;
 
         for (int i = 0; i < graderDefs.size(); i++) {
             Map<String, Object> def = graderDefs.get(i);
@@ -90,6 +101,16 @@ public class EvalGraderEngine {
             if (!Boolean.TRUE.equals(item.getPassed())) {
                 allPassed = false;
             }
+            if (item.getEvidenceJson() != null
+                    && Boolean.TRUE.equals(item.getEvidenceJson().get("grader_error"))) {
+                hasGraderError = true;
+                if (firstGraderError == null) {
+                    firstGraderError =
+                            item.getReasoning() != null
+                                    ? item.getReasoning()
+                                    : "grader_error:" + name;
+                }
+            }
         }
 
         BigDecimal autoScore =
@@ -97,6 +118,11 @@ public class EvalGraderEngine {
                         ? BigDecimal.valueOf(weightedScoreSum / weightSum)
                                 .setScale(4, RoundingMode.HALF_UP)
                         : BigDecimal.ZERO;
-        return new GradingOutcome(autoScore, allPassed, results);
+        return new GradingOutcome(
+                autoScore,
+                allPassed && !hasGraderError,
+                results,
+                hasGraderError,
+                firstGraderError);
     }
 }

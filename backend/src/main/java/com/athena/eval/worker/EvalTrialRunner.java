@@ -282,6 +282,17 @@ public class EvalTrialRunner {
                             evalRun.getJudgeConfigJson());
             GradingOutcome outcome = graderEngine.evaluateAndPersist(evidence);
 
+            if (outcome.hasGraderError()) {
+                trial.setStatus("FAILED");
+                trial.setAutoScore(outcome.autoScore());
+                trial.setAutoPassed(false);
+                trial.setFinalPassed(false);
+                trial.setErrorMessage(outcome.graderErrorMessage());
+                trial.setFinishedAt(clock.instant());
+                evalTrialMapper.updateById(trial);
+                return;
+            }
+
             trial.setStatus("COMPLETED");
             trial.setAutoScore(outcome.autoScore());
             trial.setAutoPassed(outcome.autoPassed());
@@ -354,6 +365,15 @@ public class EvalTrialRunner {
         for (String sourceFileId : sourceFileIds) {
             SessionFileEntity source = sessionFileMapper.selectById(sourceFileId);
             if (source == null || !ownerId.equals(source.getOwnerId())) {
+                throw new DomainException(HttpStatus.NOT_FOUND, "eval_attachment_not_found");
+            }
+            SessionEntity sourceSession =
+                    source.getSessionId() != null
+                            ? sessionMapper.selectById(source.getSessionId())
+                            : null;
+            if (sourceSession == null
+                    || !ownerId.equals(sourceSession.getOwnerId())
+                    || sourceSession.getDeletedTime() != null) {
                 throw new DomainException(HttpStatus.NOT_FOUND, "eval_attachment_not_found");
             }
             String newFileId = Ids.newId("sfile");

@@ -61,7 +61,6 @@ public class LlmJudgeGrader {
                         : null;
 
         String prompt = buildJudgePrompt(evidence, rubric, referenceAnswer);
-        RuntimeModelProfile runtime = modelProfileService.resolveRuntimeCredentials(judgeModelId);
 
         EvalGraderResultEntity result = new EvalGraderResultEntity();
         result.setId(Ids.newId("escore"));
@@ -69,10 +68,14 @@ public class LlmJudgeGrader {
         result.setGraderName(graderName);
         result.setGraderType("llm_judge");
         result.setMaxScore(BigDecimal.ONE);
-        result.setJudgeModelId(runtime.id());
+        result.setJudgeModelId(judgeModelId);
         result.setCreatedAt(now);
 
         try {
+            RuntimeModelProfile runtime = modelProfileService.resolveRuntimeCredentials(judgeModelId);
+            if (runtime != null) {
+                result.setJudgeModelId(runtime.id());
+            }
             ChatCompletionRequest req =
                     new ChatCompletionRequest(
                             List.of(
@@ -115,7 +118,8 @@ public class LlmJudgeGrader {
             result.setScore(BigDecimal.ZERO);
             result.setPassed(false);
             result.setReasoning("LLM Judge 调用或解析失败: " + ex.getMessage());
-            result.setEvidenceJson(Map.of("error", ex.getClass().getSimpleName()));
+            result.setEvidenceJson(
+                    Map.of("grader_error", true, "error", ex.getClass().getSimpleName()));
         }
         return result;
     }

@@ -652,6 +652,10 @@ public class SubagentRunCoordinator {
                         now);
         subRun.setParentRunId(parentRun.getId());
         subRun.setParentToolCallId(item.toolCall().getToolCallId());
+        if (parentRun.getOrigin() != null) {
+            subRun.setOrigin(parentRun.getOrigin());
+        }
+        subRun.setEvalTrialId(parentRun.getEvalTrialId());
         subRun.setSubagentProfileId(subagent.getId());
         subRun.setSubagentSlug(subagent.getSlug());
         subRun.setSubagentName(subagent.getName());

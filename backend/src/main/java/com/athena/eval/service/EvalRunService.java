@@ -178,6 +178,7 @@ public class EvalRunService {
         run.setUpdatedAt(now);
         evalRunMapper.insert(run);
 
+        List<EvalTrialEntity> trials = new ArrayList<>(versionCases.size() * trialsPerCase);
         for (EvalVersionCaseEntity vc : versionCases) {
             for (int i = 1; i <= trialsPerCase; i++) {
                 EvalTrialEntity trial = new EvalTrialEntity();
@@ -193,9 +194,10 @@ public class EvalRunService {
                 trial.setTotalCostUsd(BigDecimal.ZERO);
                 trial.setTrajectorySummaryJson(Map.of());
                 trial.setCreatedAt(now);
-                evalTrialMapper.insert(trial);
+                trials.add(trial);
             }
         }
+        evalTrialMapper.insert(trials);
         return EvalRunResponse.fromEntity(run);
     }
 

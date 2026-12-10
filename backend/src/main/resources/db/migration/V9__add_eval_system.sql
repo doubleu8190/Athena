@@ -108,7 +108,6 @@ CREATE TABLE eval_runs (
     target_config_json JSONB NOT NULL DEFAULT '{}'::jsonb,
     judge_config_json JSONB NOT NULL DEFAULT '{}'::jsonb,
     trials_per_case INTEGER NOT NULL DEFAULT 1,
-    concurrency_limit INTEGER NOT NULL DEFAULT 2,
     budget_config_json JSONB NOT NULL DEFAULT '{}'::jsonb,
     status VARCHAR(24) NOT NULL,
     summary_metrics_json JSONB NOT NULL DEFAULT '{}'::jsonb,
@@ -120,9 +119,8 @@ CREATE TABLE eval_runs (
     created_at TIMESTAMPTZ NOT NULL,
     updated_at TIMESTAMPTZ NOT NULL,
     CONSTRAINT ck_eval_runs_trials CHECK (trials_per_case >= 1 AND trials_per_case <= 10),
-    CONSTRAINT ck_eval_runs_concurrency CHECK (concurrency_limit >= 1 AND concurrency_limit <= 32),
     CONSTRAINT ck_eval_runs_status CHECK (status IN ('QUEUED', 'RUNNING', 'COMPLETED', 'FAILED', 'CANCELLED', 'BUDGET_EXCEEDED')),
-    CONSTRAINT ck_eval_runs_trigger_source CHECK (trigger_source IN ('web', 'cli', 'ci'))
+    CONSTRAINT ck_eval_runs_trigger_source CHECK (trigger_source IN ('web', 'api', 'ci'))
 );
 
 CREATE INDEX ix_eval_runs_dataset_created ON eval_runs (dataset_id, created_at DESC, id DESC);

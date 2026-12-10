@@ -153,7 +153,6 @@ public final class EvalModels {
             Map<String, Object> targetConfig,
             Map<String, Object> judgeConfig,
             Integer trialsPerCase,
-            Integer concurrencyLimit,
             Map<String, Object> budgetConfig,
             String gitCommit) {}
 
@@ -167,7 +166,6 @@ public final class EvalModels {
             Map<String, Object> targetConfig,
             Map<String, Object> judgeConfig,
             Integer trialsPerCase,
-            Integer concurrencyLimit,
             Map<String, Object> budgetConfig,
             String status,
             Map<String, Object> summaryMetrics,
@@ -189,7 +187,6 @@ public final class EvalModels {
                     entity.getTargetConfigJson() != null ? entity.getTargetConfigJson() : Map.of(),
                     entity.getJudgeConfigJson() != null ? entity.getJudgeConfigJson() : Map.of(),
                     entity.getTrialsPerCase(),
-                    entity.getConcurrencyLimit(),
                     entity.getBudgetConfigJson() != null ? entity.getBudgetConfigJson() : Map.of(),
                     entity.getStatus(),
                     entity.getSummaryMetricsJson() != null

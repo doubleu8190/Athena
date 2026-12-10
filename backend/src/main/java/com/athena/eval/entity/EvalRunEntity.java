@@ -30,7 +30,6 @@ public class EvalRunEntity {
     private Map<String, Object> judgeConfigJson;
 
     private Integer trialsPerCase;
-    private Integer concurrencyLimit;
 
     @TableField(typeHandler = JsonbMapTypeHandler.class)
     private Map<String, Object> budgetConfigJson;
@@ -118,14 +117,6 @@ public class EvalRunEntity {
 
     public void setTrialsPerCase(Integer trialsPerCase) {
         this.trialsPerCase = trialsPerCase;
-    }
-
-    public Integer getConcurrencyLimit() {
-        return concurrencyLimit;
-    }
-
-    public void setConcurrencyLimit(Integer concurrencyLimit) {
-        this.concurrencyLimit = concurrencyLimit;
     }
 
     public Map<String, Object> getBudgetConfigJson() {

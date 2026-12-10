@@ -84,7 +84,6 @@ describe("AdminEvalsPage", () => {
               target_config: {},
               judge_config: {},
               trials_per_case: 1,
-              concurrency_limit: 2,
               budget_config: {},
               status: "COMPLETED",
               summary_metrics: {

@@ -1057,7 +1057,6 @@ public class AthenaProperties {
         private int maxConcurrency = 4;
         private long pollIntervalMs = 1500;
         private int defaultTrialTimeoutSeconds = 120;
-        private int defaultConcurrencyLimit = 2;
 
         public boolean isEnabled() {
             return enabled;
@@ -1089,14 +1088,6 @@ public class AthenaProperties {
 
         public void setDefaultTrialTimeoutSeconds(int defaultTrialTimeoutSeconds) {
             this.defaultTrialTimeoutSeconds = defaultTrialTimeoutSeconds;
-        }
-
-        public int getDefaultConcurrencyLimit() {
-            return defaultConcurrencyLimit;
-        }
-
-        public void setDefaultConcurrencyLimit(int defaultConcurrencyLimit) {
-            this.defaultConcurrencyLimit = defaultConcurrencyLimit;
         }
     }
 }

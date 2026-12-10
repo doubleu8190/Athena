@@ -107,18 +107,6 @@ public class EvalRunService {
         if (trialsPerCase < 1 || trialsPerCase > 10) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "eval_run_trials_invalid");
         }
-        int defaultConcurrency =
-                properties != null && properties.getEval() != null
-                        ? properties.getEval().getDefaultConcurrencyLimit()
-                        : 2;
-        int maxGlobalConcurrency =
-                properties != null && properties.getEval() != null
-                        ? properties.getEval().getMaxConcurrency()
-                        : 4;
-        int concurrency =
-                request.concurrencyLimit() != null
-                        ? Math.min(Math.max(1, request.concurrencyLimit()), maxGlobalConcurrency)
-                        : Math.min(defaultConcurrency, maxGlobalConcurrency);
 
         EvalDatasetVersionEntity version =
                 datasetService.resolveVersionForRun(
@@ -142,7 +130,7 @@ public class EvalRunService {
                         ? request.name().trim()
                         : "Eval v" + version.getVersionNo();
         String source =
-                triggerSource != null && Set.of("web", "cli", "ci").contains(triggerSource)
+                triggerSource != null && Set.of("web", "api", "ci").contains(triggerSource)
                         ? triggerSource
                         : "web";
 
@@ -157,7 +145,6 @@ public class EvalRunService {
                 request.targetConfig() != null ? request.targetConfig() : Map.of());
         run.setJudgeConfigJson(request.judgeConfig() != null ? request.judgeConfig() : Map.of());
         run.setTrialsPerCase(trialsPerCase);
-        run.setConcurrencyLimit(concurrency);
         run.setBudgetConfigJson(
                 request.budgetConfig() != null ? request.budgetConfig() : Map.of());
         run.setStatus("QUEUED");

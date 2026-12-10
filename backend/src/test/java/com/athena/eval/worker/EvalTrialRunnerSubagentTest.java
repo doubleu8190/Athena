@@ -3,6 +3,7 @@ package com.athena.eval.worker;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -217,6 +218,141 @@ class EvalTrialRunnerSubagentTest {
         assertThat(trial.getErrorMessage()).isEqualTo("eval_trial_timeout");
         verify(runMapper)
                 .failUnfinishedEvalRuns(eq("etrial_timeout"), eq("eval_trial_terminated"), any());
+        verify(runMapper)
+                .failUnfinishedEvalToolCalls(
+                        eq("etrial_timeout"), eq("eval_trial_terminated"), any());
+        verify(runMapper).closePendingEvalInputRequests(eq("etrial_timeout"), any());
         verify(evalRunService).refreshRunSummary("erun_timeout");
+    }
+
+    @Test
+    void clampsSubagentDeadlineToEarlierOfTrialAndSubagentTimeout() {
+        EvalRunMapper evalRunMapper = mock(EvalRunMapper.class);
+        EvalTrialMapper evalTrialMapper = mock(EvalTrialMapper.class);
+        EvalVersionCaseMapper versionCaseMapper = mock(EvalVersionCaseMapper.class);
+        EvalRunService evalRunService = mock(EvalRunService.class);
+        EvalGraderEngine graderEngine = mock(EvalGraderEngine.class);
+        SessionMapper sessionMapper = mock(SessionMapper.class);
+        RunService runService = mock(RunService.class);
+        RunMapper runMapper = mock(RunMapper.class);
+        RunExecutor runExecutor = mock(RunExecutor.class);
+        ConversationMessageMapper messageMapper = mock(ConversationMessageMapper.class);
+        RunToolCallMapper toolCallMapper = mock(RunToolCallMapper.class);
+
+        AthenaProperties props = new AthenaProperties();
+        props.getEval().setDefaultTrialTimeoutSeconds(120);
+
+        EvalTrialRunner runner =
+                new EvalTrialRunner(
+                        evalRunMapper,
+                        evalTrialMapper,
+                        versionCaseMapper,
+                        evalRunService,
+                        graderEngine,
+                        sessionMapper,
+                        runService,
+                        runMapper,
+                        runExecutor,
+                        messageMapper,
+                        toolCallMapper,
+                        mock(UserMemoryMapper.class),
+                        Optional.empty(),
+                        Optional.empty(),
+                        Optional.empty(),
+                        props,
+                        Clock.fixed(NOW, ZoneOffset.UTC));
+
+        EvalRunEntity evalRun = new EvalRunEntity();
+        evalRun.setId("erun_clamp");
+        evalRun.setStatus("RUNNING");
+        evalRun.setTriggeredBy("admin_1");
+        when(evalRunMapper.selectById("erun_clamp")).thenReturn(evalRun);
+
+        EvalVersionCaseEntity vc = new EvalVersionCaseEntity();
+        vc.setId("evc_clamp");
+        vc.setCaseKey("clamp_case");
+        vc.setPayloadJson(Map.of("turns", List.of("请并行调用子 Agent")));
+        when(versionCaseMapper.selectById("evc_clamp")).thenReturn(vc);
+
+        RunResponse parentRunResp = mock(RunResponse.class);
+        when(parentRunResp.id()).thenReturn("run_parent");
+        when(runService.createEvalRun(any(), eq("admin_1"), eq("etrial_clamp"), any()))
+                .thenReturn(parentRunResp);
+
+        RunEntity parentRun = new RunEntity();
+        parentRun.setId("run_parent");
+        parentRun.setStatus("queued");
+
+        RunEntity shortChild = new RunEntity();
+        shortChild.setId("run_child_short");
+        shortChild.setParentRunId("run_parent");
+        shortChild.setStatus("queued");
+        shortChild.setTimeoutSeconds(10);
+
+        RunEntity longChild = new RunEntity();
+        longChild.setId("run_child_long");
+        longChild.setParentRunId("run_parent");
+        longChild.setStatus("queued");
+        longChild.setTimeoutSeconds(300);
+
+        when(runMapper.claimEvalRunById(eq("run_parent"), any(), any(), any(), any()))
+                .thenReturn(parentRun);
+        when(runMapper.claimEvalRunById(eq("run_child_short"), any(), any(), any(), any()))
+                .thenReturn(shortChild);
+        when(runMapper.claimEvalRunById(eq("run_child_long"), any(), any(), any(), any()))
+                .thenReturn(longChild);
+        when(runMapper.selectById("run_parent")).thenReturn(parentRun);
+        when(runMapper.selectById("run_child_short")).thenReturn(shortChild);
+        when(runMapper.selectById("run_child_long")).thenReturn(longChild);
+        when(runMapper.listByParentRunId("run_parent"))
+                .thenReturn(List.of(shortChild, longChild));
+
+        AtomicInteger parentExecCount = new AtomicInteger();
+        doAnswer(
+                        inv -> {
+                            RunEntity r = inv.getArgument(0);
+                            if ("run_parent".equals(r.getId())) {
+                                if (parentExecCount.incrementAndGet() == 1) {
+                                    r.setStatus("waiting_for_subagents");
+                                } else {
+                                    r.setStatus("completed");
+                                }
+                            } else if ("run_child_short".equals(r.getId())) {
+                                r.setStatus("completed");
+                            } else if ("run_child_long".equals(r.getId())) {
+                                r.setStatus("completed");
+                                parentRun.setStatus("queued");
+                            }
+                            return null;
+                        })
+                .when(runExecutor)
+                .execute(any(), eq(false));
+
+        when(toolCallMapper.selectList(any())).thenReturn(List.of());
+        ConversationMessageEntity reply = new ConversationMessageEntity();
+        reply.setParts(List.of(Map.of("type", "text", "text", "全部子 Agent 已完成")));
+        when(messageMapper.selectList(any())).thenReturn(List.of(reply));
+        when(graderEngine.evaluateAndPersist(any()))
+                .thenReturn(new GradingOutcome(BigDecimal.ONE, true, List.of()));
+
+        EvalTrialEntity trial = new EvalTrialEntity();
+        trial.setId("etrial_clamp");
+        trial.setEvalRunId("erun_clamp");
+        trial.setVersionCaseId("evc_clamp");
+        trial.setTrialIndex(1);
+
+        runner.executeTrial(trial);
+
+        assertThat(trial.getStatus()).isEqualTo("COMPLETED");
+        assertThat(trial.getFinalPassed()).isTrue();
+        verify(runMapper)
+                .claimEvalRunById(
+                        eq("run_child_short"), any(), eq(NOW), any(), eq(NOW.plusSeconds(10)));
+        verify(runMapper)
+                .claimEvalRunById(
+                        eq("run_child_long"), any(), eq(NOW), any(), eq(NOW.plusSeconds(120)));
+        verify(runMapper, atLeastOnce())
+                .claimEvalRunById(
+                        eq("run_parent"), any(), eq(NOW), any(), eq(NOW.plusSeconds(120)));
     }
 }

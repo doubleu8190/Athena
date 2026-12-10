@@ -337,8 +337,11 @@ public class EvalTrialRunner {
                 for (RunEntity child : children) {
                     if ("queued".equals(child.getStatus())) {
                         executedAnyChild = true;
+                        Instant childDeadline =
+                                resolveRunDeadline(
+                                        clock.instant(), deadline, child.getTimeoutSeconds());
                         executeEvalRunToTerminal(
-                                child.getId(), trialId, deadline, timeoutSeconds, tokenTotals);
+                                child.getId(), trialId, childDeadline, timeoutSeconds, tokenTotals);
                     }
                 }
             }
@@ -360,6 +363,15 @@ public class EvalTrialRunner {
                 return "run_ended_with_status:" + afterChildren.getStatus();
             }
         }
+    }
+
+    private Instant resolveRunDeadline(
+            Instant now, Instant parentDeadline, Integer runTimeoutSeconds) {
+        if (runTimeoutSeconds == null || runTimeoutSeconds <= 0) {
+            return parentDeadline;
+        }
+        Instant runDeadline = now.plusSeconds(runTimeoutSeconds);
+        return runDeadline.isBefore(parentDeadline) ? runDeadline : parentDeadline;
     }
 
     private void seedInitialMemories(
@@ -500,8 +512,11 @@ public class EvalTrialRunner {
     }
 
     private void terminateUnfinishedEvalRuns(String trialId) {
+        Instant now = clock.instant();
         try {
-            runMapper.failUnfinishedEvalRuns(trialId, "eval_trial_terminated", clock.instant());
+            runMapper.failUnfinishedEvalRuns(trialId, "eval_trial_terminated", now);
+            runMapper.failUnfinishedEvalToolCalls(trialId, "eval_trial_terminated", now);
+            runMapper.closePendingEvalInputRequests(trialId, now);
         } catch (Exception ex) {
             log.warn(
                     "terminate_unfinished_eval_runs_failed trial_id={} err={}",

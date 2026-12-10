@@ -45,7 +45,7 @@ flowchart TB
 
     subgraph AthenaCore["复用 Athena 现有核心链路"]
         RunSvc["RunService / RunExecutor"]
-        Ctx["RunContextAssembler<br/>(注入 EvalExecutionOverrides)"]
+        Ctx["RunContextAssembler<br/>(接收提示词与能力范围)"]
         ToolBridge["AthenaToolExecutionBridge<br/>& ToolGovernanceService"]
         Mem["MemoryService & Qdrant<br/>(Eval 隔离命名空间)"]
         Know["Knowledge 检索 & 沙盒"]
@@ -61,7 +61,8 @@ flowchart TB
     TR --> Mem
     RunSvc --> Ctx
     RunSvc --> ToolBridge
-    ToolBridge -.->|仅 eval_trial_id 非空时激活| TM
+    TR -->|传入执行策略| RunSvc
+    ToolBridge -.->|调用执行策略提供的拦截器| TM
     RunSvc --> Know
     TR --> GE
 ```
@@ -78,8 +79,8 @@ flowchart TB
   - `controller/`：`EvalAdminController`
 - **后端复用/轻量改造点**：
   - `com.athena.common.Ids`：新增 `eds`、`edv`、`ecase`、`erun`、`etrial`、`escore` 前缀。
-  - `com.athena.run.worker.RunContextAssembler` / `RunExecutor`：支持接收可选的 `EvalExecutionOverrides`，在单次执行内覆写模型/Prompt/Skill/RAG 参数。
-  - `com.athena.tool.runtime.AthenaToolExecutionBridge`：在工具实际执行前回调 `EvalToolMockDecorator`。
+  - `com.athena.run.worker.RunContextAssembler` / `RunExecutor`：由 `RunExecutor` 接收调用方传入的 `RunExecutionOptions`，并将通用参数传给上下文组装、模型请求、工具和检索链路。
+  - `com.athena.tool.runtime.AthenaToolExecutionBridge`：在通过权限和参数校验后、实际执行前，调用执行参数中提供的可选工具拦截器。
   - `com.athena.cli.OpsCliRunner`：新增 `eval-run`、`eval-import`、`eval-export` 子命令。
 - **前端新增模块**：`frontend/src/features/evals/`，挂载至管理后台导航（`frontend/src/features/admin/`）。
 
@@ -329,18 +330,18 @@ cases:
 
 ### 4.3 配置覆写（`EvalExecutionOverrides`）
 
-评测常用于对比“改了 Prompt / 换了模型 / 调整了 RAG Top-K”后的效果，而**不能影响线上正在生效的配置**。因此引入线程/请求级 `EvalExecutionOverrides`：
+评测常用于对比“改了 Prompt / 换了模型 / 调整了 RAG Top-K”后的效果，而**不能影响线上正在生效的配置**。评测执行器根据冻结用例和实验配置组装一次 `RunExecutionOptions`，并在主 Run、子 Run 和恢复执行时显式传入：
 - 模型覆写：`modelProfileId` 或临时模型参数（`temperature`、`topP`、`maxTokens`、`reasoningEffort`）。
 - Prompt 覆写：临时 `systemPromptOverride`、`projectInstructionsOverride`。
 - 能力范围覆写：限定启用的 `skillIds`、`mcpServerIds`、`subagentIds`。
 - RAG 参数覆写：覆写 `topK`、`rerankEnabled`、`scoreThreshold`。
-`RunContextAssembler` 在组装上下文时优先读取 `EvalExecutionOverrides`（仅当 `origin = 'eval'` 时生效），未指定字段回退到平台默认配置。
+业务组件只消费各自所需的执行参数。未指定的字段回退到平台默认配置，评测数据的读取和工具调用预算留在评测模块。
 
 ### 4.4 Tool Mock / Stub 与审批自动处理
 
 1. **Tool Mock 拦截（`EvalToolMockDecorator`）**：
-   - 在 `AthenaToolExecutionBridge` 执行真实工具（内置工具、沙盒、MCP）前，检查当前 `Run` 是否绑定了 `eval_trial_id`。
-   - 若绑定且命中用例的 `tool_mocks` 规则（按 `tool_name` + 参数精确匹配 / 正则匹配），直接短路真实执行，返回预设的 `output` 或模拟异常；同时照常写入 `run_tool_calls` 表并置 `mocked = true`。
+   - 评测执行器根据冻结用例构造工具拦截器，将其显式传给 `AthenaToolExecutionBridge`。工具桥完成权限与参数校验后调用拦截器。
+   - 若命中用例的 `tool_mocks` 规则（按 `tool_name` + 参数精确匹配 / 正则匹配），直接短路真实执行，返回预设的 `output` 或模拟异常；同时照常写入 `run_tool_calls` 表并置 `mocked = true`。
    - 未命中 Mock 规则的工具（如 `knowledge_search`、沙盒只读分析或只读 MCP）走真实执行链路。
 2. **审批与用户输入中断处理**：
    - 当 `RunExecutor` 因敏感工具或 `memory_delete` 进入 `WAITING_APPROVAL` 时，`EvalTrialRunner` 监听/轮询状态变化，读取用例 `approval_policy_json`：
@@ -473,3 +474,14 @@ CI 流水线通过上述 Admin REST API（使用管理员凭据）触发与轮�
 - 人工复核工作台（改分、评语、Judge 一致率统计）。
 - 线上真实会话一键脱敏转用例（PII 自动检测与替换）。
 - 成本报表与 CI 增强报告（JUnit XML / Markdown PR 摘要）。
+
+## 9. 二阶段 API 使用说明
+
+- `POST /api/v1/admin/evals/datasets/import` 接收原始 JSON 或 YAML 文档。发送 JSON 时使用 `Content-Type: application/json`，发送 YAML 时使用 `application/yaml`。按评测集 `slug` 和 `case_key` 新增或更新草稿，未出现在文档中的草稿保留。
+- `GET /api/v1/admin/evals/datasets/{id}/export?format=yaml|json` 导出草稿；附加 `version_id` 导出该评测集的冻结快照。
+- `POST /api/v1/admin/evals/runs/{id}/baseline` 接收 `{"enabled": true}` 或 `{"enabled": false}`。每个评测集最多有一个推荐基线。新建实验时省略 `baseline_run_id` 会采用当前推荐基线；也可显式指定同一评测集内已完成的实验。
+- `GET /api/v1/admin/evals/runs/{id}/diff?baseline={baseline_run_id}` 通过稳定的用例 ID 对齐两个实验。结果包含两侧样本数、通过率、`pass@k`、`pass^k`、平均分、平均延迟和平均 Token。通过率下降计为回归。
+- `target_config` 支持 `model_profile_id`、`temperature`、`top_p`、`max_tokens`、`reasoning_effort`、`system_prompt_override`、`project_instructions_override`、`skill_ids`、`mcp_server_ids`、`subagent_ids`、`top_k`、`rerank_enabled`、`score_threshold`。能力 ID 列表在现有权限范围内生效，空列表关闭对应能力。模型供应商决定是否接受模型参数。知识检索的阈值使用当前排序通道的分值。
+- `budget_config` 支持 `trial_timeout_seconds`、`max_turns`、`max_tool_calls`、`max_tokens` 和 `max_cost_usd`。费用熔断须同时给出 `input_cost_per_million_tokens`、`output_cost_per_million_tokens`，以配置的统一单价估算 Agent 和 Judge 的已知用量。每个 Trial 结束后检查实验预算，超额时取消待执行 Trial。已经开始的 Trial 仍可完成，用量可能超过设定阈值。
+- Tool Mock 在权限和参数校验通过后拦截实际调用，仍遵循工具审批。按配置顺序采用第一个符合的规则。支持在 `match.args` 指定完整参数对象，在 `match.args_regex` 指定逐字段正则。二者都省略时匹配同名工具的任意合法调用。审批默认动作是 `fail`。
+- 用例可用 `trigger: on_waiting_for_input` 标记脚本中的预置补充回答，或在 `approval_policy.input_answers` 提供后续回答。回答按顺序消费，耗尽时使用 `default_input_answer`，未设置则结束 Trial。

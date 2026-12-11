@@ -74,7 +74,7 @@ public class EvalSessionImportService {
         this.sessionMapper = sessionMapper;
         this.messageMapper = messageMapper;
         this.toolCallMapper = toolCallMapper;
-        this.clock = clock != null ? clock : Clock.systemUTC();
+        this.clock = clock;
     }
 
     public SessionImportPreviewResponse previewSessionImport(AuthContext actor, String sessionId) {

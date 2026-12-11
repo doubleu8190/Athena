@@ -44,7 +44,7 @@ public class RunMidCompactionCheckpointStore {
 
     RunMidCompactionCheckpointStore(StringRedisTemplate redisTemplate, Clock clock, Duration ttl) {
         this.redisTemplate = redisTemplate;
-        this.clock = clock != null ? clock : Clock.systemUTC();
+        this.clock = clock;
         this.ttl = ttl != null ? ttl : DEFAULT_TTL;
     }
 

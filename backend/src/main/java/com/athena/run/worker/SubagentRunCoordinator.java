@@ -160,36 +160,8 @@ public class SubagentRunCoordinator {
             ModelProfileService modelProfileService,
             RunEventPublisher eventPublisher,
             Clock clock,
-            TransactionTemplate transactionTemplate) {
-        this(
-                runMapper,
-                runToolCallMapper,
-                runInputRequestMapper,
-                executionMessageMapper,
-                executionMessageWriter,
-                subagentMapper,
-                accessPolicyService,
-                modelProfileService,
-                eventPublisher,
-                clock,
-                transactionTemplate,
-                java.util.Optional.empty());
-    }
-
-    @Autowired
-    public SubagentRunCoordinator(
-            RunMapper runMapper,
-            RunToolCallMapper runToolCallMapper,
-            RunInputRequestMapper runInputRequestMapper,
-            ExecutionMessageMapper executionMessageMapper,
-            ExecutionMessageWriter executionMessageWriter,
-            SubagentMapper subagentMapper,
-            AccessPolicyService accessPolicyService,
-            ModelProfileService modelProfileService,
-            RunEventPublisher eventPublisher,
-            Clock clock,
             TransactionTemplate transactionTemplate,
-            java.util.Optional<RunSnapshotService> runSnapshotService) {
+            RunSnapshotService runSnapshotService) {
         this.runMapper = runMapper;
         this.runToolCallMapper = runToolCallMapper;
         this.runInputRequestMapper = runInputRequestMapper;
@@ -203,8 +175,7 @@ public class SubagentRunCoordinator {
         this.transactionTemplate =
                 Objects.requireNonNull(
                         transactionTemplate, "transactionTemplate must not be null");
-        this.runSnapshotService =
-                runSnapshotService != null ? runSnapshotService.orElse(null) : null;
+        this.runSnapshotService = runSnapshotService;
     }
 
     /**
@@ -328,7 +299,7 @@ public class SubagentRunCoordinator {
                             lockedParent, parentRun.getWorkerId(), executionEpoch)) {
                         return DispatchOutcome.leaseLostOrCancelled();
                     }
-                    if (runSnapshotService != null && parentRun.getModelSnapshot() == null) {
+                    if (parentRun.getModelSnapshot() == null) {
                         runSnapshotService.hydrate(parentRun);
                     }
 
@@ -388,9 +359,7 @@ public class SubagentRunCoordinator {
                                         nextTaskIndex++,
                                         now);
                         runMapper.insert(subRun);
-                        if (runSnapshotService != null) {
-                            runSnapshotService.saveSnapshot(subRun);
-                        }
+                        runSnapshotService.saveSnapshot(subRun);
 
                         executionMessageWriter.writeText(
                                 parentRun.getSessionId(), subRunId, "user", prep.taskPrompt(), now);

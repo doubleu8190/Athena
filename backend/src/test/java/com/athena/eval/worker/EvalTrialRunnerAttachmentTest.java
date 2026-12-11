@@ -15,6 +15,8 @@ import java.util.Optional;
 import org.junit.jupiter.api.Test;
 
 import com.athena.config.AthenaProperties;
+import com.athena.memory.service.MemoryService;
+import com.athena.run.service.RunSnapshotService;
 import com.athena.eval.entity.EvalRunEntity;
 import com.athena.eval.entity.EvalTrialEntity;
 import com.athena.eval.entity.EvalVersionCaseEntity;
@@ -65,11 +67,13 @@ class EvalTrialRunnerAttachmentTest {
                                 mock(ConversationMessageMapper.class),
                                 mock(RunToolCallMapper.class),
                                 mock(UserMemoryMapper.class),
-                                Optional.of(sessionFileMapper),
-                                Optional.of(mock(ObjectStorageService.class)),
-                                Optional.empty(),
+                                sessionFileMapper,
+                                mock(ObjectStorageService.class),
+                                mock(MemoryService.class),
+                                mock(RunSnapshotService.class),
                                 new AthenaProperties(),
-                                Clock.fixed(NOW, ZoneOffset.UTC));
+                                Clock.fixed(NOW, ZoneOffset.UTC),
+                                mock(EvalInterruptHandler.class));
 
                 EvalRunEntity run = new EvalRunEntity();
                 run.setId("erun_1");

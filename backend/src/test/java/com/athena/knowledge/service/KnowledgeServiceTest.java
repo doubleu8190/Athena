@@ -98,7 +98,9 @@ class KnowledgeServiceTest {
                         new ChineseTokenizer(),
                         embeddingClient,
                         new TokenCounter(),
-                        new AthenaProperties(), null, qdrant);
+                        new AthenaProperties(),
+                        mock(com.athena.knowledge.client.RemoteRerankClient.class),
+                        qdrant);
     }
 
     @Test

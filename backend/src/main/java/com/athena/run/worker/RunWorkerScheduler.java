@@ -14,7 +14,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 import com.athena.run.entity.RunEntity;
@@ -23,7 +22,6 @@ import com.athena.run.model.RunModels;
 import com.athena.run.service.RunEventPublisher;
 import com.athena.run.service.RunSnapshotService;
 import com.athena.run.service.RunStreamEpochRegistry;
-import org.springframework.beans.factory.ObjectProvider;
 
 /**
  * 异步 Run 调度器：使用 Java 21 虚拟线程与信号量控制并发度，定时执行 SKIP LOCKED 抢占、租约续期与超时回收。
@@ -46,48 +44,7 @@ public class RunWorkerScheduler {
     private final AtomicBoolean running = new AtomicBoolean(false);
     private ScheduledExecutorService scheduler;
 
-    @Autowired
     public RunWorkerScheduler(
-            RunMapper runMapper,
-            RunExecutor runExecutor,
-            AthenaProperties properties,
-            SubagentRunCoordinator subagentRunCoordinator,
-            RunStreamEpochRegistry streamEpochRegistry,
-            ObjectProvider<RunEventPublisher> eventPublisherProvider,
-            ObjectProvider<RunSnapshotService> runSnapshotServiceProvider) {
-        this(
-                runMapper,
-                runExecutor,
-                properties,
-                subagentRunCoordinator,
-                streamEpochRegistry,
-                eventPublisherProvider != null ? eventPublisherProvider.getIfAvailable() : null,
-                runSnapshotServiceProvider != null
-                        ? runSnapshotServiceProvider.getIfAvailable()
-                        : null);
-    }
-
-    RunWorkerScheduler(
-            RunMapper runMapper,
-            RunExecutor runExecutor,
-            AthenaProperties properties,
-            SubagentRunCoordinator subagentRunCoordinator,
-            RunStreamEpochRegistry streamEpochRegistry) {
-        this(runMapper, runExecutor, properties, subagentRunCoordinator, streamEpochRegistry, (RunEventPublisher) null,
-                null);
-    }
-
-    RunWorkerScheduler(
-            RunMapper runMapper,
-            RunExecutor runExecutor,
-            AthenaProperties properties,
-            SubagentRunCoordinator subagentRunCoordinator,
-            RunStreamEpochRegistry streamEpochRegistry,
-            RunEventPublisher eventPublisher) {
-        this(runMapper, runExecutor, properties, subagentRunCoordinator, streamEpochRegistry, eventPublisher, null);
-    }
-
-    RunWorkerScheduler(
             RunMapper runMapper,
             RunExecutor runExecutor,
             AthenaProperties properties,
@@ -97,9 +54,7 @@ public class RunWorkerScheduler {
             RunSnapshotService runSnapshotService) {
         this.runMapper = runMapper;
         this.runExecutor = runExecutor;
-        this.props = properties != null && properties.getWorkers() != null
-                ? properties.getWorkers().getRun()
-                : new RunWorkerProperties();
+        this.props = properties.getWorkers().getRun();
         this.subagentRunCoordinator = subagentRunCoordinator;
         this.streamEpochRegistry = streamEpochRegistry;
         this.eventPublisher = eventPublisher;
@@ -157,9 +112,7 @@ public class RunWorkerScheduler {
                 concurrencyLimiter.release();
                 return;
             }
-            if (runSnapshotService != null) {
-                runSnapshotService.hydrate(claimed);
-            }
+            runSnapshotService.hydrate(claimed);
 
             final RunEntity targetRun = claimed;
             Thread.ofVirtual()
@@ -215,9 +168,7 @@ public class RunWorkerScheduler {
         }
         for (RunEntity reclaimed : reclaimedRuns) {
             if (reclaimed.getParentRunId() == null || reclaimed.getParentRunId().isBlank()) {
-                if (eventPublisher != null) {
-                    eventPublisher.applyTerminalRetention(reclaimed.getId());
-                }
+                eventPublisher.applyTerminalRetention(reclaimed.getId());
                 continue;
             }
             try {

@@ -25,14 +25,14 @@ public class RunSnapshotService {
     }
 
     public void saveSnapshot(RunEntity run) {
-        if (runSnapshotMapper == null || run == null || run.getId() == null) {
+        if (run == null || run.getId() == null) {
             return;
         }
         runSnapshotMapper.insert(RunSnapshotEntity.fromRun(run));
     }
 
     public RunEntity hydrate(RunEntity run) {
-        if (runSnapshotMapper == null || run == null || run.getId() == null) {
+        if (run == null || run.getId() == null) {
             return run;
         }
         RunSnapshotEntity snapshot = runSnapshotMapper.selectById(run.getId());
@@ -44,7 +44,7 @@ public class RunSnapshotService {
 
     @SuppressWarnings("null")
     public List<RunEntity> hydrateAll(List<RunEntity> runs) {
-        if (runSnapshotMapper == null || runs == null || runs.isEmpty()) {
+        if (runs == null || runs.isEmpty()) {
             return runs;
         }
         List<String> runIds = runs.stream()

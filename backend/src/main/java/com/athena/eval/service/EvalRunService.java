@@ -100,7 +100,7 @@ public class EvalRunService {
         this.messageMapper = messageMapper;
         this.toolCallMapper = toolCallMapper;
         this.properties = properties;
-        this.clock = clock != null ? clock : Clock.systemUTC();
+        this.clock = clock;
     }
 
     @Transactional(rollbackFor = Exception.class)

@@ -58,12 +58,17 @@ class AthenaToolExecutionBridgeExtendedTest {
         SessionFileMapper fileMapper = mock(SessionFileMapper.class);
         SandboxToolExecutor sandboxExec = mock(SandboxToolExecutor.class);
 
+        AthenaProperties noBindProps = new AthenaProperties();
+        noBindProps.getSecurity().setIdentityBoundParams(Map.of());
+        McpIdentityArgumentBinder identityBinder =
+                new McpIdentityArgumentBinder(mock(com.athena.org.mapper.UserMapper.class), noBindProps);
         AthenaToolExecutionBridge bridge = new AthenaToolExecutionBridge(
                 builtinExec, mcpServerMapper, mcpToolMapper, mcpService, mcpClient,
                 skillService, skillExec, subagentService, accessPolicy,
-                new ToolApprovalFormatter(), runMapper, Optional.of(sessionMapper),
-                Optional.of(fileMapper), new ToolArgumentsValidator(),
-                Optional.of(sandboxExec), Optional.of(new AthenaProperties()), Optional.empty());
+                new ToolApprovalFormatter(), runMapper, sessionMapper,
+                fileMapper, new ToolArgumentsValidator(),
+                sandboxExec, new AthenaProperties(), identityBinder,
+                mock(com.athena.run.service.RunSnapshotService.class));
 
         // 1. Blank tool name
         assertThat(bridge.executeToolCall(new ToolExecutionContext("r1", "s1", "u1", "c1", " ", "{}")).errorCode())

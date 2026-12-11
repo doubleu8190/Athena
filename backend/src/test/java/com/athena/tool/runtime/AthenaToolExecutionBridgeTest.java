@@ -31,6 +31,7 @@ import com.athena.mcp.mapper.McpToolMapper;
 import com.athena.mcp.client.McpTransportClient;
 import com.athena.run.entity.RunEntity;
 import com.athena.run.mapper.RunMapper;
+import com.athena.session.mapper.SessionMapper;
 import com.athena.run.model.RunSnapshotModels.RunSkillSnapshot;
 import com.athena.run.model.RunSnapshotModels.RunToolSnapshot;
 import com.athena.run.worker.RunExecutionOptions.RetrievalOptions;
@@ -105,9 +106,19 @@ class AthenaToolExecutionBridgeTest {
                         accessPolicyService,
                         approvalFormatter,
                         runMapper,
-                        Optional.empty(),
-                        Optional.of(sessionFileMapper),
-                        new ToolArgumentsValidator());
+                        mock(SessionMapper.class),
+                        sessionFileMapper,
+                        new ToolArgumentsValidator(),
+                        mock(com.athena.sandbox.SandboxToolExecutor.class),
+                        new AthenaProperties(),
+                        noBindIdentityBinder(),
+                        mock(com.athena.run.service.RunSnapshotService.class));
+    }
+
+    private static McpIdentityArgumentBinder noBindIdentityBinder() {
+        AthenaProperties props = new AthenaProperties();
+        props.getSecurity().setIdentityBoundParams(Map.of());
+        return new McpIdentityArgumentBinder(mock(UserMapper.class), props);
     }
 
     private void allowMcpLookup(McpServerEntity server, McpToolEntity tool) {
@@ -1178,11 +1189,13 @@ class AthenaToolExecutionBridgeTest {
                         accessPolicyService,
                         approvalFormatter,
                         runMapper,
-                        Optional.empty(),
-                        Optional.of(sessionFileMapper),
+                        mock(SessionMapper.class),
+                        sessionFileMapper,
                         new ToolArgumentsValidator(),
-                        Optional.of(sandboxToolExecutor),
-                        Optional.of(props));
+                        sandboxToolExecutor,
+                        props,
+                        noBindIdentityBinder(),
+                        mock(com.athena.run.service.RunSnapshotService.class));
 
         when(sandboxToolExecutor.isAvailable()).thenReturn(true);
         when(mcpServerMapper.selectList(any())).thenReturn(List.of());
@@ -1331,12 +1344,13 @@ class AthenaToolExecutionBridgeTest {
                         accessPolicyService,
                         approvalFormatter,
                         runMapper,
-                        Optional.empty(),
-                        Optional.of(sessionFileMapper),
+                        mock(SessionMapper.class),
+                        sessionFileMapper,
                         new ToolArgumentsValidator(),
-                        Optional.empty(),
-                        Optional.empty(),
-                        Optional.of(identityBinder));
+                        mock(com.athena.sandbox.SandboxToolExecutor.class),
+                        new AthenaProperties(),
+                        identityBinder,
+                        mock(com.athena.run.service.RunSnapshotService.class));
 
         McpServerEntity srv = new McpServerEntity();
         srv.setId("srv_hr");

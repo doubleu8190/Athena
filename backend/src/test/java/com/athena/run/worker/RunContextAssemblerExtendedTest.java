@@ -21,6 +21,9 @@ import com.athena.message.mapper.ConversationMessageMapper;
 import com.athena.message.mapper.ExecutionMessageMapper;
 import com.athena.message.model.MessagePart;
 import com.athena.message.model.MessagePart.OpenAiToolCall;
+import com.athena.org.mapper.UserMapper;
+import com.athena.org.service.OrgService;
+import com.athena.preference.service.PreferenceService;
 import com.athena.project.entity.ProjectEntity;
 import com.athena.project.mapper.ProjectMapper;
 import com.athena.run.entity.RunEntity;
@@ -58,10 +61,14 @@ class RunContextAssemblerExtendedTest {
         OpenAiStreamingClient llmClient = mock(OpenAiStreamingClient.class);
         SkillService skillService = mock(SkillService.class);
 
+        com.athena.memory.service.MemoryService memoryService = mock(com.athena.memory.service.MemoryService.class);
+        when(memoryService.buildMemoryPromptSections(any(), any(), any(), any()))
+                .thenReturn(com.athena.memory.service.MemoryService.MemoryPromptSections.empty());
         RunContextAssembler assembler = new RunContextAssembler(
                 projectMapper, convMapper, execMapper, tcMapper, summaryMapper, sysPromptMapper,
-                null, modelProfileService, tokenCounter, llmClient, Clock.fixed(NOW, ZoneOffset.UTC),
-                Optional.empty(), Optional.empty(), Optional.of(skillService));
+                mock(PreferenceService.class), modelProfileService, tokenCounter, llmClient, Clock.fixed(NOW, ZoneOffset.UTC),
+                mock(UserMapper.class), mock(OrgService.class), skillService,
+                memoryService, mock(com.athena.run.service.RunMidCompactionCheckpointStore.class));
 
         // 1. Skill catalog from skillService + project defaultSkillIds
         SessionEntity session = new SessionEntity();

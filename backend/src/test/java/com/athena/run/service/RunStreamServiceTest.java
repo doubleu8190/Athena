@@ -75,14 +75,16 @@ class RunStreamServiceTest {
                         mock(ExecutionMessageMapper.class),
                         mock(McpToolMapper.class),
                         new ToolApprovalFormatter(),
-                        JacksonConfig.sharedSnakeCaseMapper());
+                        JacksonConfig.sharedSnakeCaseMapper(),
+                        mock(com.athena.tool.runtime.McpIdentityArgumentBinder.class));
         projectionService =
                 new SubagentProjectionService(
                         runMapper,
                         runToolCallMapper,
                         mock(RunInputRequestMapper.class),
                         conversationMessageMapper,
-                        projectionHelper);
+                        projectionHelper,
+                        mock(RunSnapshotService.class));
         when(conversationMessageMapper.listMainRunMessages(any(), any(), eq(201)))
                 .thenReturn(List.of());
         when(runEventMapper.listAfterSequence(any(), any(), eq(0L), eq(501)))
@@ -108,10 +110,11 @@ class RunStreamServiceTest {
                         (StringRedisTemplate) null,
                         (BlockingRedisConnectionProvider) null,
                         eventPublisher,
-                        new ObjectMapper(),
+                        JacksonConfig.sharedSnakeCaseMapper(),
                         Clock.fixed(now, ZoneOffset.UTC),
                         projectionService,
-                        fastReconcileProps());
+                        fastReconcileProps(),
+                        mock(RunSnapshotService.class));
 
         RunEntity completed = new RunEntity();
         completed.setId("run_sse");
@@ -145,7 +148,8 @@ class RunStreamServiceTest {
                         snakeMapper,
                         Clock.fixed(now, ZoneOffset.UTC),
                         projectionService,
-                        fastReconcileProps());
+                        fastReconcileProps(),
+                        mock(RunSnapshotService.class));
 
         RunEntity waitingParent = new RunEntity();
         waitingParent.setId("run_parent");
@@ -239,10 +243,11 @@ class RunStreamServiceTest {
                         (StringRedisTemplate) null,
                         (BlockingRedisConnectionProvider) null,
                         eventPublisher,
-                        new ObjectMapper(),
+                        JacksonConfig.sharedSnakeCaseMapper(),
                         Clock.fixed(now, ZoneOffset.UTC),
                         projectionService,
-                        fastReconcileProps());
+                        fastReconcileProps(),
+                        mock(RunSnapshotService.class));
 
         List<String> frames = new java.util.ArrayList<>();
         SseEmitter emitter =
@@ -391,7 +396,8 @@ class RunStreamServiceTest {
                         JacksonConfig.sharedSnakeCaseMapper(),
                         Clock.fixed(now, ZoneOffset.UTC),
                         projectionService,
-                        fastReconcileProps());
+                        fastReconcileProps(),
+                        mock(RunSnapshotService.class));
 
         List<String> frames = new java.util.ArrayList<>();
         SseEmitter emitter =
@@ -436,7 +442,8 @@ class RunStreamServiceTest {
                         JacksonConfig.sharedSnakeCaseMapper(),
                         Clock.fixed(now, ZoneOffset.UTC),
                         projectionService,
-                        fastReconcileProps());
+                        fastReconcileProps(),
+                        mock(RunSnapshotService.class));
 
         List<String> frames = new java.util.ArrayList<>();
         SseEmitter emitter =
@@ -520,7 +527,8 @@ class RunStreamServiceTest {
                         JacksonConfig.sharedSnakeCaseMapper(),
                         Clock.fixed(now, ZoneOffset.UTC),
                         projectionService,
-                        fastReconcileProps());
+                        fastReconcileProps(),
+                        mock(RunSnapshotService.class));
 
         RunEntity running = new RunEntity();
         running.setId("run_rec");

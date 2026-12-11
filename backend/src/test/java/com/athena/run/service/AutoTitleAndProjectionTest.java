@@ -69,7 +69,7 @@ class AutoTitleAndProjectionTest {
         ToolCallProjectionHelper helper = mock(ToolCallProjectionHelper.class);
 
         SubagentProjectionService service = new SubagentProjectionService(
-                runMapper, toolCallMapper, inputRequestMapper, msgMapper, helper);
+                runMapper, toolCallMapper, inputRequestMapper, msgMapper, helper, mock(RunSnapshotService.class));
 
         assertThat(service.projectInputInteractions(null)).isEmpty();
         when(inputRequestMapper.listByRunId("run_empty")).thenReturn(List.of());

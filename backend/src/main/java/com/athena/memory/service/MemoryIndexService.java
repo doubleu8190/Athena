@@ -14,7 +14,6 @@ import jakarta.annotation.PreDestroy;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -25,7 +24,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 /**
@@ -49,24 +47,13 @@ public class MemoryIndexService {
     private final ConcurrentHashMap<String, AtomicLong> memoryEpochs = new ConcurrentHashMap<>();
     private final AtomicLong projectEpoch = new AtomicLong();
 
-    @Autowired
     public MemoryIndexService(
-            Optional<MemoryQdrantClient> qdrantClient,
-            Optional<RemoteEmbeddingClient> embeddingClient,
-            Optional<ChineseTokenizer> tokenizer) {
-        this(
-                qdrantClient != null ? qdrantClient.orElse(null) : null,
-                embeddingClient != null ? embeddingClient.orElse(null) : null,
-                tokenizer != null ? tokenizer.orElse(new ChineseTokenizer()) : new ChineseTokenizer());
-    }
-
-    MemoryIndexService(
             MemoryQdrantClient qdrantClient,
             RemoteEmbeddingClient embeddingClient,
             ChineseTokenizer tokenizer) {
         this.qdrantClient = qdrantClient;
         this.embeddingClient = embeddingClient;
-        this.tokenizer = tokenizer != null ? tokenizer : new ChineseTokenizer();
+        this.tokenizer = tokenizer;
         ThreadFactory searchFactory = runnable -> {
             Thread t = new Thread(runnable, "memory-search-worker");
             t.setDaemon(true);
@@ -89,11 +76,11 @@ public class MemoryIndexService {
     }
 
     public boolean isAvailable() {
-        return qdrantClient != null;
+        return true;
     }
 
     public void indexMemoryAsync(UserMemoryEntity entity) {
-        if (qdrantClient == null || entity == null || entity.getId() == null) {
+        if (entity == null || entity.getId() == null) {
             return;
         }
         UserMemoryEntity snapshot = copySnapshot(entity);
@@ -104,7 +91,7 @@ public class MemoryIndexService {
     }
 
     public void deleteMemoryAsync(String memoryId) {
-        if (qdrantClient == null || memoryId == null || memoryId.isBlank()) {
+        if (memoryId == null || memoryId.isBlank()) {
             return;
         }
         memoryEpochs.computeIfAbsent(memoryId, ignored -> new AtomicLong()).incrementAndGet();
@@ -116,8 +103,7 @@ public class MemoryIndexService {
     }
 
     public void deleteProjectMemoriesAsync(String userId, String projectId) {
-        if (qdrantClient == null
-                || userId == null
+        if (userId == null
                 || userId.isBlank()
                 || projectId == null
                 || projectId.isBlank()) {
@@ -136,7 +122,7 @@ public class MemoryIndexService {
      */
     public ReconcileResult reconcileOrphanVectors(
             UserMemoryMapper memoryMapper, int pageSize, int maxPages) {
-        if (qdrantClient == null || memoryMapper == null || pageSize <= 0 || maxPages <= 0) {
+        if (memoryMapper == null || pageSize <= 0 || maxPages <= 0) {
             return new ReconcileResult(0, 0);
         }
         int scanned = 0;
@@ -231,7 +217,7 @@ public class MemoryIndexService {
     }
 
     void indexMemorySync(UserMemoryEntity entity, long expectedEpoch, long expectedProjectEpoch) {
-        if (qdrantClient == null || entity == null) {
+        if (entity == null) {
             return;
         }
         if (!isWriteStillCurrent(entity.getId(), expectedEpoch, expectedProjectEpoch)) {
@@ -240,7 +226,7 @@ public class MemoryIndexService {
         try {
             String indexText = tokenizer.buildSearchDocumentText(entity.getContent());
             float[] vector = null;
-            if (embeddingClient != null && embeddingClient.isConfigured()) {
+            if (embeddingClient.isConfigured()) {
                 List<float[]> vectors = embeddingClient.embed(List.of(entity.getContent()));
                 if (!vectors.isEmpty()) {
                     vector = vectors.get(0);
@@ -287,15 +273,15 @@ public class MemoryIndexService {
             String query,
             int limit,
             long timeoutMs) {
-        if (qdrantClient == null || query == null || query.isBlank() || limit <= 0) {
-            return new SearchCandidatesResult(List.of(), qdrantClient == null);
+        if (query == null || query.isBlank() || limit <= 0) {
+            return new SearchCandidatesResult(List.of(), false);
         }
         long deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(Math.max(200L, timeoutMs));
         String queryKeywords = tokenizer.buildQueryText(tokenizer.tokenize(query));
         float[] queryVector = null;
         boolean embeddingDegraded = false;
 
-        if (embeddingClient != null && embeddingClient.isConfigured()) {
+        if (embeddingClient.isConfigured()) {
             long remainingMs = remainingMillis(deadlineNanos);
             if (remainingMs <= 100L) {
                 embeddingDegraded = true;

@@ -152,14 +152,14 @@ public class RunEventPublisher {
             ObjectProvider<StringRedisTemplate> redisTemplateProvider,
             ObjectMapper objectMapper,
             Clock clock,
-            ObjectProvider<AthenaProperties> propertiesProvider) {
+            AthenaProperties properties) {
         this(
                 runMapper,
                 runEventMapper,
                 redisTemplateProvider.getIfAvailable(),
                 objectMapper,
                 clock,
-                propertiesProvider.getIfAvailable());
+                properties);
     }
 
     RunEventPublisher(
@@ -168,7 +168,7 @@ public class RunEventPublisher {
             StringRedisTemplate redisTemplate,
             ObjectMapper objectMapper,
             Clock clock) {
-        this(runMapper, runEventMapper, redisTemplate, objectMapper, clock, null);
+        this(runMapper, runEventMapper, redisTemplate, objectMapper, clock, new AthenaProperties());
     }
 
     RunEventPublisher(

@@ -29,7 +29,7 @@ class McpIdentityArgumentBinderExtendedTest {
                 "uid", "user_id",
                 "mail", "email",
                 "uname", "display_name"));
-        binder = new McpIdentityArgumentBinder(Optional.of(userMapper), Optional.of(properties));
+        binder = new McpIdentityArgumentBinder(userMapper, properties);
     }
 
     @Test

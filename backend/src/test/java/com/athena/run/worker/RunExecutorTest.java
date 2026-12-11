@@ -127,6 +127,9 @@ class RunExecutorTest {
         AthenaProperties props = new AthenaProperties();
         props.getWorkers().getRun().setCancelPollSeconds(0.25);
 
+        com.athena.memory.service.MemoryService memoryService = mock(com.athena.memory.service.MemoryService.class);
+        when(memoryService.buildMemoryPromptSections(any(), any(), any(), any()))
+                .thenReturn(com.athena.memory.service.MemoryService.MemoryPromptSections.empty());
         RunContextAssembler contextAssembler =
                 new RunContextAssembler(
                         projectMapper,
@@ -139,7 +142,12 @@ class RunExecutorTest {
                         modelProfileService,
                         new TokenCounter(),
                         llmClient,
-                        Clock.fixed(now, ZoneOffset.UTC));
+                        Clock.fixed(now, ZoneOffset.UTC),
+                        mock(com.athena.org.mapper.UserMapper.class),
+                        mock(com.athena.org.service.OrgService.class),
+                        mock(com.athena.skill.service.SkillService.class),
+                        memoryService,
+                        mock(com.athena.run.service.RunMidCompactionCheckpointStore.class));
 
         executor =
                 new RunExecutor(
@@ -1931,6 +1939,9 @@ class RunExecutorTest {
         OrgService orgService = mock(OrgService.class);
         SkillService skillService = mock(SkillService.class);
 
+        com.athena.memory.service.MemoryService localMemoryService = mock(com.athena.memory.service.MemoryService.class);
+        when(localMemoryService.buildMemoryPromptSections(any(), any(), any(), any()))
+                .thenReturn(com.athena.memory.service.MemoryService.MemoryPromptSections.empty());
         RunContextAssembler assembler =
                 new RunContextAssembler(
                         projectMapper,
@@ -1944,9 +1955,11 @@ class RunExecutorTest {
                         new TokenCounter(),
                         llmClient,
                         Clock.fixed(now, ZoneOffset.UTC),
-                        Optional.of(userMapper),
-                        Optional.of(orgService),
-                        Optional.of(skillService));
+                        userMapper,
+                        orgService,
+                        skillService,
+                        localMemoryService,
+                        mock(com.athena.run.service.RunMidCompactionCheckpointStore.class));
 
         UserEntity user = new UserEntity();
         user.setId("usr_1");

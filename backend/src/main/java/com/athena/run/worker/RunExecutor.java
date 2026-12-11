@@ -1254,7 +1254,7 @@ public class RunExecutor {
     }
 
     private CompressionEventListener buildCompressionEventListener(RunEntity run, boolean subagentRun) {
-        if (subagentRun || eventPublisher == null) {
+        if (subagentRun) {
             return CompressionEventListener.NOOP;
         }
         String runId = run.getId();

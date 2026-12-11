@@ -44,7 +44,7 @@ public class EvalGraderEngine {
         this.ruleGraderEvaluator = ruleGraderEvaluator;
         this.llmJudgeGrader = llmJudgeGrader;
         this.graderResultMapper = graderResultMapper;
-        this.clock = clock != null ? clock : Clock.systemUTC();
+        this.clock = clock;
     }
 
     public GradingOutcome evaluateAndPersist(TrialEvidence evidence) {

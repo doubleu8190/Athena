@@ -13,6 +13,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.athena.memory.model.MemoryModels.SaveMemoryOutcome;
+import com.athena.memory.model.MemoryModels.SaveMemoryStatus;
+import com.athena.memory.service.MemoryService;
 import com.athena.preference.model.PreferenceModels.UserMemoryListResponse;
 import com.athena.preference.model.PreferenceModels.UserMemoryResponse;
 import com.athena.preference.model.PreferenceModels.UserWorkProfileResponse;
@@ -41,18 +44,20 @@ import com.athena.preference.service.PreferenceService;
 class PreferenceControllerTest {
 
     private PreferenceService preferenceService;
+    private MemoryService memoryService;
     private MockMvc mvc;
 
     @BeforeEach
     void setUp() {
         preferenceService = mock(PreferenceService.class);
+        memoryService = mock(MemoryService.class);
 
         ObjectMapper mapper = new ObjectMapper();
         mapper.findAndRegisterModules();
         mapper.setPropertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE);
         mapper.disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
 
-        PreferenceController controller = new PreferenceController(preferenceService);
+        PreferenceController controller = new PreferenceController(preferenceService, memoryService);
         mvc = MockMvcBuilders.standaloneSetup(controller)
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .setMessageConverters(new MappingJackson2HttpMessageConverter(mapper))
@@ -110,7 +115,7 @@ class PreferenceControllerTest {
         UserMemoryResponse mem = new UserMemoryResponse(
                 "umem_1", "偏好简洁要点式输出", UserMemorySource.MANUAL, now, now);
 
-        when(preferenceService.listMemories("usr_m1"))
+        when(memoryService.listMemories("usr_m1", null, null, null, null, null, null, null))
                 .thenReturn(new UserMemoryListResponse(List.of(mem), 1, 50));
 
         mvc.perform(
@@ -121,8 +126,16 @@ class PreferenceControllerTest {
                 .andExpect(jsonPath("$.limit").value(50))
                 .andExpect(jsonPath("$.items[0].id").value("umem_1"));
 
-        when(preferenceService.createMemory("usr_m1", "偏好简洁要点式输出", UserMemorySource.MANUAL))
-                .thenReturn(mem);
+        when(memoryService.saveMemory(
+                        "usr_m1",
+                        "偏好简洁要点式输出",
+                        null,
+                        null,
+                        null,
+                        null,
+                        UserMemorySource.MANUAL,
+                        null))
+                .thenReturn(new SaveMemoryOutcome(SaveMemoryStatus.CREATED, mem));
 
         mvc.perform(
                         post("/api/v1/me/memories")
@@ -133,7 +146,15 @@ class PreferenceControllerTest {
                 .andExpect(header().string(HttpHeaders.LOCATION, "/api/v1/me/memories/umem_1"))
                 .andExpect(jsonPath("$.source").value("manual"));
 
-        when(preferenceService.createMemory("usr_m1", "第51条", UserMemorySource.MANUAL))
+        when(memoryService.saveMemory(
+                        "usr_m1",
+                        "第51条",
+                        null,
+                        null,
+                        null,
+                        null,
+                        UserMemorySource.MANUAL,
+                        null))
                 .thenThrow(new DomainException(HttpStatus.CONFLICT, "user_memory_limit_reached"));
 
         mvc.perform(
@@ -144,7 +165,7 @@ class PreferenceControllerTest {
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.detail").value("user_memory_limit_reached"));
 
-        when(preferenceService.updateMemory("usr_m1", "umem_1", "更新后的记忆"))
+        when(memoryService.updateMemory("usr_m1", "umem_1", "更新后的记忆", null, null))
                 .thenReturn(new UserMemoryResponse("umem_1", "更新后的记忆", UserMemorySource.MANUAL, now, now));
 
         mvc.perform(
@@ -159,10 +180,10 @@ class PreferenceControllerTest {
                         delete("/api/v1/me/memories/umem_1")
                                 .requestAttr(AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR, ctx))
                 .andExpect(status().isNoContent());
-        verify(preferenceService).deleteMemory("usr_m1", "umem_1");
+        verify(memoryService).deleteMemory("usr_m1", "umem_1");
 
         doThrow(new DomainException(HttpStatus.NOT_FOUND, "user_memory_not_found"))
-                .when(preferenceService)
+                .when(memoryService)
                 .deleteMemory("usr_m1", "umem_missing");
 
         mvc.perform(

@@ -21,6 +21,10 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 
 import com.athena.config.AthenaProperties;
+import com.athena.file.mapper.SessionFileMapper;
+import com.athena.memory.service.MemoryService;
+import com.athena.run.service.RunSnapshotService;
+import com.athena.storage.ObjectStorageService;
 import com.athena.eval.entity.EvalRunEntity;
 import com.athena.eval.entity.EvalTrialEntity;
 import com.athena.eval.entity.EvalVersionCaseEntity;
@@ -79,11 +83,13 @@ class EvalTrialRunnerSubagentTest {
                                 messageMapper,
                                 toolCallMapper,
                                 mock(UserMemoryMapper.class),
-                                Optional.empty(),
-                                Optional.empty(),
-                                Optional.empty(),
+                                mock(SessionFileMapper.class),
+                                mock(ObjectStorageService.class),
+                                mock(MemoryService.class),
+                                mock(RunSnapshotService.class),
                                 new AthenaProperties(),
-                                Clock.fixed(NOW, ZoneOffset.UTC));
+                                Clock.fixed(NOW, ZoneOffset.UTC),
+                                mock(EvalInterruptHandler.class));
 
                 EvalRunEntity evalRun = new EvalRunEntity();
                 evalRun.setId("erun_1");
@@ -204,11 +210,13 @@ class EvalTrialRunnerSubagentTest {
                                 mock(ConversationMessageMapper.class),
                                 mock(RunToolCallMapper.class),
                                 mock(UserMemoryMapper.class),
-                                Optional.empty(),
-                                Optional.empty(),
-                                Optional.empty(),
+                                mock(SessionFileMapper.class),
+                                mock(ObjectStorageService.class),
+                                mock(MemoryService.class),
+                                mock(RunSnapshotService.class),
                                 props,
-                                Clock.systemUTC());
+                                Clock.systemUTC(),
+                                mock(EvalInterruptHandler.class));
 
                 EvalRunEntity evalRun = new EvalRunEntity();
                 evalRun.setId("erun_timeout");
@@ -288,11 +296,13 @@ class EvalTrialRunnerSubagentTest {
                                 messageMapper,
                                 toolCallMapper,
                                 mock(UserMemoryMapper.class),
-                                Optional.empty(),
-                                Optional.empty(),
-                                Optional.empty(),
+                                mock(SessionFileMapper.class),
+                                mock(ObjectStorageService.class),
+                                mock(MemoryService.class),
+                                mock(RunSnapshotService.class),
                                 props,
-                                Clock.fixed(NOW, ZoneOffset.UTC));
+                                Clock.fixed(NOW, ZoneOffset.UTC),
+                                mock(EvalInterruptHandler.class));
 
                 EvalRunEntity evalRun = new EvalRunEntity();
                 evalRun.setId("erun_clamp");
@@ -427,12 +437,13 @@ class EvalTrialRunnerSubagentTest {
                                 messageMapper,
                                 toolCallMapper,
                                 mock(UserMemoryMapper.class),
-                                Optional.empty(),
-                                Optional.empty(),
-                                Optional.empty(),
+                                mock(SessionFileMapper.class),
+                                mock(ObjectStorageService.class),
+                                mock(MemoryService.class),
+                                mock(RunSnapshotService.class),
                                 new AthenaProperties(),
                                 Clock.fixed(NOW, ZoneOffset.UTC),
-                                Optional.of(interruptHandler));
+                                interruptHandler);
 
                 EvalRunEntity evalRun = new EvalRunEntity();
                 evalRun.setId("erun_sub_approval_fail");
@@ -537,11 +548,13 @@ class EvalTrialRunnerSubagentTest {
                                 messageMapper,
                                 toolCallMapper,
                                 mock(UserMemoryMapper.class),
-                                Optional.empty(),
-                                Optional.empty(),
-                                Optional.empty(),
+                                mock(SessionFileMapper.class),
+                                mock(ObjectStorageService.class),
+                                mock(MemoryService.class),
+                                mock(RunSnapshotService.class),
                                 new AthenaProperties(),
-                                Clock.fixed(NOW, ZoneOffset.UTC));
+                                Clock.fixed(NOW, ZoneOffset.UTC),
+                                mock(EvalInterruptHandler.class));
 
                 EvalRunEntity evalRun = new EvalRunEntity();
                 evalRun.setId("erun_sub_fail_resume");

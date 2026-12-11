@@ -39,18 +39,14 @@ public class RemoteEmbeddingClient {
 
     @Autowired
     public RemoteEmbeddingClient(AthenaProperties properties, OkHttpClient okHttpClient) {
-        this(
-                properties != null && properties.getEmbedding() != null
-                        ? properties.getEmbedding()
-                        : new EmbeddingProperties(),
-                okHttpClient);
+        this(properties.getEmbedding(), okHttpClient);
     }
 
     RemoteEmbeddingClient(EmbeddingProperties config, OkHttpClient okHttpClient) {
-        this.config = config != null ? config : new EmbeddingProperties();
+        this.config = config;
         // 禁止自动跟随重定向，避免外部 Embedding 端点返回 3xx 导致凭据转发或 SSRF 风险
         this.httpClient =
-                (okHttpClient != null ? okHttpClient : new OkHttpClient())
+                okHttpClient
                         .newBuilder()
                         .followRedirects(false)
                         .followSslRedirects(false)

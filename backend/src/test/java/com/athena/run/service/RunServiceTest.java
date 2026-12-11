@@ -109,19 +109,25 @@ class RunServiceTest {
                 new ExecutionMessageWriter(
                         executionMessageMapper, TestTransactionTemplates.passthrough());
         ObjectMapper objectMapper = new ObjectMapper();
+        com.athena.tool.runtime.McpIdentityArgumentBinder identityBinder =
+                mock(com.athena.tool.runtime.McpIdentityArgumentBinder.class);
+        when(identityBinder.applyForDisplay(any(), any(), any()))
+                .thenAnswer(inv -> inv.getArgument(2));
         projectionHelper =
                 new ToolCallProjectionHelper(
                         executionMessageMapper,
                         mcpToolMapper,
                         new ToolApprovalFormatter(),
-                        objectMapper);
+                        objectMapper,
+                        identityBinder);
         projectionService =
                 new SubagentProjectionService(
                         runMapper,
                         runToolCallMapper,
                         runInputRequestMapper,
                         conversationMessageMapper,
-                        projectionHelper);
+                        projectionHelper,
+                        mock(RunSnapshotService.class));
 
         service =
                 new RunService(
@@ -139,7 +145,10 @@ class RunServiceTest {
                         Clock.fixed(now, ZoneOffset.UTC),
                         projectionHelper,
                         projectionService,
-                        coordinator);
+                        coordinator,
+                        mock(SkillService.class),
+                        mock(ProjectMapper.class),
+                        mock(RunSnapshotService.class));
     }
 
     private SessionEntity activeSession() {
@@ -686,8 +695,9 @@ class RunServiceTest {
                         projectionHelper,
                         projectionService,
                         coordinator,
-                        Optional.of(skillService),
-                        Optional.of(projectMapper));
+                        skillService,
+                        projectMapper,
+                        mock(RunSnapshotService.class));
 
         SkillEntity visibleSkill = new SkillEntity();
         visibleSkill.setId("skill_1");

@@ -5,6 +5,9 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import static org.mockito.Mockito.mock;
+
+import com.athena.config.AthenaProperties;
 import com.athena.knowledge.model.KnowledgeModels.ParsedDocument;
 import com.athena.web.DomainException;
 import java.io.ByteArrayOutputStream;
@@ -30,7 +33,9 @@ import org.springframework.http.HttpStatus;
  */
 class DocumentParserServiceTest {
 
-    private final DocumentParserService parser = new DocumentParserService();
+    private final DocumentParserService parser =
+            new DocumentParserService(
+                    mock(DocumentParserService.OcrEngine.class), new AthenaProperties());
 
     @Test
     void parseTxtAndMarkdownWithHeadingStackAndFenceIsolation() {
@@ -188,7 +193,7 @@ class DocumentParserServiceTest {
                         return java.util.Map.of(1, "Full OCR content from scanned page");
                     }
                 };
-        DocumentParserService ocrParser = new DocumentParserService(java.util.Optional.of(ocrEngine));
+        DocumentParserService ocrParser = new DocumentParserService(ocrEngine, new AthenaProperties());
 
         ParsedDocument parsed = ocrParser.parse("scanned.pdf", pdfBytes);
         assertEquals(1, parsed.blocks().size());

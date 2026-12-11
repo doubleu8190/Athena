@@ -48,10 +48,8 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -109,87 +107,10 @@ public class RunService {
             Clock clock,
             ToolCallProjectionHelper toolCallProjectionHelper,
             SubagentProjectionService subagentProjectionService,
-            SubagentRunCoordinator subagentRunCoordinator) {
-        this(
-                sessionMapper,
-                runMapper,
-                runRequestMapper,
-                runEventMapper,
-                runInputRequestMapper,
-                runToolCallMapper,
-                conversationMessageMapper,
-                executionMessageWriter,
-                systemPromptSettingMapper,
-                modelProfileService,
-                eventPublisher,
-                clock,
-                toolCallProjectionHelper,
-                subagentProjectionService,
-                subagentRunCoordinator,
-                Optional.empty(),
-                Optional.empty(),
-                Optional.empty());
-    }
-
-    public RunService(
-            SessionMapper sessionMapper,
-            RunMapper runMapper,
-            RunRequestMapper runRequestMapper,
-            RunEventMapper runEventMapper,
-            RunInputRequestMapper runInputRequestMapper,
-            RunToolCallMapper runToolCallMapper,
-            ConversationMessageMapper conversationMessageMapper,
-            ExecutionMessageWriter executionMessageWriter,
-            SystemPromptSettingMapper systemPromptSettingMapper,
-            ModelProfileService modelProfileService,
-            RunEventPublisher eventPublisher,
-            Clock clock,
-            ToolCallProjectionHelper toolCallProjectionHelper,
-            SubagentProjectionService subagentProjectionService,
             SubagentRunCoordinator subagentRunCoordinator,
-            Optional<SkillService> skillService,
-            Optional<ProjectMapper> projectMapper) {
-        this(
-                sessionMapper,
-                runMapper,
-                runRequestMapper,
-                runEventMapper,
-                runInputRequestMapper,
-                runToolCallMapper,
-                conversationMessageMapper,
-                executionMessageWriter,
-                systemPromptSettingMapper,
-                modelProfileService,
-                eventPublisher,
-                clock,
-                toolCallProjectionHelper,
-                subagentProjectionService,
-                subagentRunCoordinator,
-                skillService,
-                projectMapper,
-                Optional.empty());
-    }
-
-    @Autowired
-    public RunService(
-            SessionMapper sessionMapper,
-            RunMapper runMapper,
-            RunRequestMapper runRequestMapper,
-            RunEventMapper runEventMapper,
-            RunInputRequestMapper runInputRequestMapper,
-            RunToolCallMapper runToolCallMapper,
-            ConversationMessageMapper conversationMessageMapper,
-            ExecutionMessageWriter executionMessageWriter,
-            SystemPromptSettingMapper systemPromptSettingMapper,
-            ModelProfileService modelProfileService,
-            RunEventPublisher eventPublisher,
-            Clock clock,
-            ToolCallProjectionHelper toolCallProjectionHelper,
-            SubagentProjectionService subagentProjectionService,
-            SubagentRunCoordinator subagentRunCoordinator,
-            Optional<SkillService> skillService,
-            Optional<ProjectMapper> projectMapper,
-            Optional<RunSnapshotService> runSnapshotService) {
+            SkillService skillService,
+            ProjectMapper projectMapper,
+            RunSnapshotService runSnapshotService) {
         this.sessionMapper = sessionMapper;
         this.runMapper = runMapper;
         this.runRequestMapper = runRequestMapper;
@@ -205,10 +126,9 @@ public class RunService {
         this.toolCallProjectionHelper = toolCallProjectionHelper;
         this.subagentProjectionService = subagentProjectionService;
         this.subagentRunCoordinator = subagentRunCoordinator;
-        this.skillService = skillService != null ? skillService.orElse(null) : null;
-        this.projectMapper = projectMapper != null ? projectMapper.orElse(null) : null;
-        this.runSnapshotService =
-                runSnapshotService != null ? runSnapshotService.orElse(null) : null;
+        this.skillService = skillService;
+        this.projectMapper = projectMapper;
+        this.runSnapshotService = runSnapshotService;
     }
 
     /**
@@ -317,9 +237,7 @@ public class RunService {
         run.setOrigin(origin);
         run.setEvalTrialId(evalTrialId);
         runMapper.insert(run);
-        if (runSnapshotService != null) {
-            runSnapshotService.saveSnapshot(run);
-        }
+        runSnapshotService.saveSnapshot(run);
 
         recordRunRequest(
                 ownerId, sessionId, "submit", req.requestId(), fingerprint, Map.of("run_id", runId), now);
@@ -358,9 +276,7 @@ public class RunService {
             RunEntity last = page.get(page.size() - 1);
             nextCursor = RunModels.encodeCursor(last.getCreatedAt(), last.getId());
         }
-        if (runSnapshotService != null) {
-            runSnapshotService.hydrateAll(page);
-        }
+        runSnapshotService.hydrateAll(page);
         List<RunResponse> items = page.stream().map(r -> toRunResponse(r, false)).toList();
         return new RunListResponse(items, nextCursor);
     }
@@ -482,9 +398,7 @@ public class RunService {
         if (source == null) {
             throw new DomainException(HttpStatus.NOT_FOUND, "run_not_found");
         }
-        if (runSnapshotService != null) {
-            runSnapshotService.hydrate(source);
-        }
+        runSnapshotService.hydrate(source);
         RunEntity latest = runMapper.selectLatestMainRun(sessionId, ownerId);
         if (latest == null || !runId.equals(latest.getId())) {
             throw new DomainException(HttpStatus.CONFLICT, "run_not_latest");
@@ -523,9 +437,7 @@ public class RunService {
         newRun.setRetryOfRunId(source.getId());
         newRun.setSkillSnapshot(source.getSkillSnapshot());
         runMapper.insert(newRun);
-        if (runSnapshotService != null) {
-            runSnapshotService.saveSnapshot(newRun);
-        }
+        runSnapshotService.saveSnapshot(newRun);
 
         recordRunRequest(
                 ownerId, sessionId, "retry", req.requestId(), fingerprint, Map.of("run_id", newRunId), now);
@@ -941,9 +853,6 @@ public class RunService {
 
     private RunSkillSnapshot buildSkillSnapshot(
             String ownerId, SessionEntity session, List<String> requestedSkillIds) {
-        if (skillService == null) {
-            return null;
-        }
         List<SkillEntity> visibleSkills = skillService.listEnabledSkillsForUser(ownerId);
         Map<String, SkillEntity> visibleById = visibleSkills.stream()
                 .collect(
@@ -962,7 +871,7 @@ public class RunService {
                 }
             }
             selectedSkillIds = requestedSkillIds;
-        } else if (session.getProjectId() != null && projectMapper != null) {
+        } else if (session.getProjectId() != null) {
             ProjectEntity project = projectMapper.selectById(session.getProjectId());
             if (project != null
                     && project.getDeletedAt() == null
@@ -1027,7 +936,7 @@ public class RunService {
     }
 
     private RunResponse toRunResponse(RunEntity run, boolean replayed) {
-        if (runSnapshotService != null && run != null && run.getModelSnapshot() == null) {
+        if (run != null && run.getModelSnapshot() == null) {
             runSnapshotService.hydrate(run);
         }
         RunInputRequestEntity pendingInput = runInputRequestMapper.selectPendingByRunId(run.getId());

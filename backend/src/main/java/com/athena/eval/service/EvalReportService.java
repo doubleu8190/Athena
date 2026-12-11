@@ -75,7 +75,7 @@ public class EvalReportService {
         this.evalTrialMapper = evalTrialMapper;
         this.versionCaseMapper = versionCaseMapper;
         this.graderResultMapper = graderResultMapper;
-        this.clock = clock != null ? clock : Clock.systemUTC();
+        this.clock = clock;
     }
 
     public EvalCostReportResponse getCostReport(AuthContext actor, String datasetId, int days) {

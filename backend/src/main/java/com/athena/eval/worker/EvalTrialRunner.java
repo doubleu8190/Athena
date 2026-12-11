@@ -6,11 +6,9 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Optional;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 
@@ -104,94 +102,13 @@ public class EvalTrialRunner {
             ConversationMessageMapper messageMapper,
             RunToolCallMapper toolCallMapper,
             UserMemoryMapper userMemoryMapper,
-            Optional<SessionFileMapper> sessionFileMapper,
-            Optional<ObjectStorageService> objectStorageService,
-            Optional<MemoryService> memoryService,
-            AthenaProperties properties,
-            Clock clock) {
-        this(
-                evalRunMapper,
-                evalTrialMapper,
-                versionCaseMapper,
-                evalRunService,
-                graderEngine,
-                sessionMapper,
-                runService,
-                runMapper,
-                runExecutor,
-                messageMapper,
-                toolCallMapper,
-                userMemoryMapper,
-                sessionFileMapper,
-                objectStorageService,
-                memoryService,
-                properties,
-                clock,
-                Optional.empty());
-    }
-
-    public EvalTrialRunner(
-            EvalRunMapper evalRunMapper,
-            EvalTrialMapper evalTrialMapper,
-            EvalVersionCaseMapper versionCaseMapper,
-            EvalRunService evalRunService,
-            EvalGraderEngine graderEngine,
-            SessionMapper sessionMapper,
-            RunService runService,
-            RunMapper runMapper,
-            RunExecutor runExecutor,
-            ConversationMessageMapper messageMapper,
-            RunToolCallMapper toolCallMapper,
-            UserMemoryMapper userMemoryMapper,
-            Optional<SessionFileMapper> sessionFileMapper,
-            Optional<ObjectStorageService> objectStorageService,
-            Optional<MemoryService> memoryService,
+            SessionFileMapper sessionFileMapper,
+            ObjectStorageService objectStorageService,
+            MemoryService memoryService,
+            RunSnapshotService runSnapshotService,
             AthenaProperties properties,
             Clock clock,
-            Optional<EvalInterruptHandler> interrupts) {
-        this(
-                evalRunMapper,
-                evalTrialMapper,
-                versionCaseMapper,
-                evalRunService,
-                graderEngine,
-                sessionMapper,
-                runService,
-                runMapper,
-                runExecutor,
-                messageMapper,
-                toolCallMapper,
-                userMemoryMapper,
-                sessionFileMapper,
-                objectStorageService,
-                memoryService,
-                Optional.empty(),
-                properties,
-                clock,
-                interrupts);
-    }
-
-    @Autowired
-    public EvalTrialRunner(
-            EvalRunMapper evalRunMapper,
-            EvalTrialMapper evalTrialMapper,
-            EvalVersionCaseMapper versionCaseMapper,
-            EvalRunService evalRunService,
-            EvalGraderEngine graderEngine,
-            SessionMapper sessionMapper,
-            RunService runService,
-            RunMapper runMapper,
-            RunExecutor runExecutor,
-            ConversationMessageMapper messageMapper,
-            RunToolCallMapper toolCallMapper,
-            UserMemoryMapper userMemoryMapper,
-            Optional<SessionFileMapper> sessionFileMapper,
-            Optional<ObjectStorageService> objectStorageService,
-            Optional<MemoryService> memoryService,
-            Optional<RunSnapshotService> runSnapshotService,
-            AthenaProperties properties,
-            Clock clock,
-            Optional<EvalInterruptHandler> interrupts) {
+            EvalInterruptHandler interrupts) {
         this.evalRunMapper = evalRunMapper;
         this.evalTrialMapper = evalTrialMapper;
         this.versionCaseMapper = versionCaseMapper;
@@ -204,13 +121,13 @@ public class EvalTrialRunner {
         this.messageMapper = messageMapper;
         this.toolCallMapper = toolCallMapper;
         this.userMemoryMapper = userMemoryMapper;
-        this.sessionFileMapper = sessionFileMapper != null ? sessionFileMapper.orElse(null) : null;
-        this.objectStorageService = objectStorageService != null ? objectStorageService.orElse(null) : null;
-        this.memoryService = memoryService != null ? memoryService.orElse(null) : null;
-        this.runSnapshotService = runSnapshotService != null ? runSnapshotService.orElse(null) : null;
+        this.sessionFileMapper = sessionFileMapper;
+        this.objectStorageService = objectStorageService;
+        this.memoryService = memoryService;
+        this.runSnapshotService = runSnapshotService;
         this.properties = properties;
-        this.clock = clock != null ? clock : Clock.systemUTC();
-        this.interrupts = interrupts != null ? interrupts.orElse(null) : null;
+        this.clock = clock;
+        this.interrupts = interrupts;
     }
 
     public void executeTrial(EvalTrialEntity trial) {
@@ -256,9 +173,7 @@ public class EvalTrialRunner {
             BudgetConfig budget = evalRun.getBudgetConfig();
             Integer maxToolCalls = budget != null ? budget.maxToolCalls() : null;
             String defaultToolMode =
-                    properties != null
-                            && properties.getEval() != null
-                            && properties.getEval().getDefaultToolExecutionMode() != null
+                    properties.getEval().getDefaultToolExecutionMode() != null
                             ? properties.getEval().getDefaultToolExecutionMode()
                             : EvalToolMockDecorator.MODE_MOCK_EXTERNAL;
             String effectiveToolMode =
@@ -310,9 +225,7 @@ public class EvalTrialRunner {
                 return;
             }
 
-            int timeoutSeconds = properties != null && properties.getEval() != null
-                    ? properties.getEval().getDefaultTrialTimeoutSeconds()
-                    : 120;
+            int timeoutSeconds = properties.getEval().getDefaultTrialTimeoutSeconds();
 
             if (budget != null && budget.trialTimeoutSeconds() != null) {
                 timeoutSeconds = budget.trialTimeoutSeconds();
@@ -430,9 +343,7 @@ public class EvalTrialRunner {
             EvalCasePayload payload = versionCase.getPayload();
             BudgetConfig budget = evalRun.getBudgetConfig();
 
-            int gradingTimeoutSeconds = properties != null && properties.getEval() != null
-                    ? properties.getEval().getDefaultGradingTimeoutSeconds()
-                    : 120;
+            int gradingTimeoutSeconds = properties.getEval().getDefaultGradingTimeoutSeconds();
             if (budget != null && budget.gradingTimeoutSeconds() != null) {
                 gradingTimeoutSeconds = budget.gradingTimeoutSeconds();
             }
@@ -541,9 +452,7 @@ public class EvalTrialRunner {
             if (claimed == null) {
                 return "failed_to_claim_eval_run";
             }
-            if (runSnapshotService != null) {
-                runSnapshotService.hydrate(claimed);
-            }
+            runSnapshotService.hydrate(claimed);
             runExecutor.execute(claimed, false, options);
 
             RunEntity current = runMapper.selectById(runId);
@@ -553,7 +462,7 @@ public class EvalTrialRunner {
             if (clock.instant().isBefore(deadline)
                     && ("waiting_for_approval".equals(current.getStatus())
                             || "waiting_for_input".equals(current.getStatus()))
-                    && interrupts != null && interrupts.resolve(current, approvalPolicy, inputAnswers, decisions)) {
+                    && interrupts.resolve(current, approvalPolicy, inputAnswers, decisions)) {
                 continue;
             }
             if (!"waiting_for_subagents".equals(current.getStatus())) {
@@ -662,7 +571,7 @@ public class EvalTrialRunner {
             String sessionId,
             String trialId,
             List<InitialMemory> initialMemories) {
-        if (memoryService == null || initialMemories == null || initialMemories.isEmpty()) {
+        if (initialMemories == null || initialMemories.isEmpty()) {
             return;
         }
         for (InitialMemory memory : initialMemories) {
@@ -691,10 +600,6 @@ public class EvalTrialRunner {
             Instant now) {
         if (sourceFileIds == null || sourceFileIds.isEmpty()) {
             return List.of();
-        }
-        if (sessionFileMapper == null || objectStorageService == null) {
-            throw new DomainException(
-                    HttpStatus.SERVICE_UNAVAILABLE, "eval_attachment_storage_unavailable");
         }
         List<String> clonedIds = new ArrayList<>(sourceFileIds.size());
         for (String sourceFileId : sourceFileIds) {

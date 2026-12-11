@@ -52,9 +52,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.Set;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Primary;
 import org.springframework.stereotype.Component;
 import com.athena.tool.service.ToolApprovalFormatter;
@@ -687,160 +685,13 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
             AccessPolicyService accessPolicyService,
             ToolApprovalFormatter approvalFormatter,
             RunMapper runMapper,
-            Optional<SessionMapper> sessionMapper,
-            ToolArgumentsValidator argumentsValidator) {
-        this(
-                builtinToolExecutor,
-                mcpServerMapper,
-                mcpToolMapper,
-                mcpService,
-                mcpTransportClient,
-                skillService,
-                skillScriptExecutor,
-                subagentService,
-                accessPolicyService,
-                approvalFormatter,
-                runMapper,
-                sessionMapper,
-                Optional.empty(),
-                argumentsValidator,
-                Optional.empty(),
-                Optional.empty(),
-                Optional.empty());
-    }
-
-    public AthenaToolExecutionBridge(
-            BuiltinToolExecutor builtinToolExecutor,
-            McpServerMapper mcpServerMapper,
-            McpToolMapper mcpToolMapper,
-            McpService mcpService,
-            McpTransportClient mcpTransportClient,
-            SkillService skillService,
-            SkillScriptExecutor skillScriptExecutor,
-            SubagentService subagentService,
-            AccessPolicyService accessPolicyService,
-            ToolApprovalFormatter approvalFormatter,
-            RunMapper runMapper,
-            Optional<SessionMapper> sessionMapper,
-            Optional<SessionFileMapper> sessionFileMapper,
-            ToolArgumentsValidator argumentsValidator) {
-        this(
-                builtinToolExecutor,
-                mcpServerMapper,
-                mcpToolMapper,
-                mcpService,
-                mcpTransportClient,
-                skillService,
-                skillScriptExecutor,
-                subagentService,
-                accessPolicyService,
-                approvalFormatter,
-                runMapper,
-                sessionMapper,
-                sessionFileMapper,
-                argumentsValidator,
-                Optional.empty(),
-                Optional.empty(),
-                Optional.empty());
-    }
-
-    public AthenaToolExecutionBridge(
-            BuiltinToolExecutor builtinToolExecutor,
-            McpServerMapper mcpServerMapper,
-            McpToolMapper mcpToolMapper,
-            McpService mcpService,
-            McpTransportClient mcpTransportClient,
-            SkillService skillService,
-            SkillScriptExecutor skillScriptExecutor,
-            SubagentService subagentService,
-            AccessPolicyService accessPolicyService,
-            ToolApprovalFormatter approvalFormatter,
-            RunMapper runMapper,
-            Optional<SessionMapper> sessionMapper,
-            Optional<SessionFileMapper> sessionFileMapper,
+            SessionMapper sessionMapper,
+            SessionFileMapper sessionFileMapper,
             ToolArgumentsValidator argumentsValidator,
-            Optional<SandboxToolExecutor> sandboxToolExecutor,
-            Optional<AthenaProperties> athenaProperties) {
-        this(
-                builtinToolExecutor,
-                mcpServerMapper,
-                mcpToolMapper,
-                mcpService,
-                mcpTransportClient,
-                skillService,
-                skillScriptExecutor,
-                subagentService,
-                accessPolicyService,
-                approvalFormatter,
-                runMapper,
-                sessionMapper,
-                sessionFileMapper,
-                argumentsValidator,
-                sandboxToolExecutor,
-                athenaProperties,
-                Optional.empty(),
-                Optional.empty());
-    }
-
-    public AthenaToolExecutionBridge(
-            BuiltinToolExecutor builtinToolExecutor,
-            McpServerMapper mcpServerMapper,
-            McpToolMapper mcpToolMapper,
-            McpService mcpService,
-            McpTransportClient mcpTransportClient,
-            SkillService skillService,
-            SkillScriptExecutor skillScriptExecutor,
-            SubagentService subagentService,
-            AccessPolicyService accessPolicyService,
-            ToolApprovalFormatter approvalFormatter,
-            RunMapper runMapper,
-            Optional<SessionMapper> sessionMapper,
-            Optional<SessionFileMapper> sessionFileMapper,
-            ToolArgumentsValidator argumentsValidator,
-            Optional<SandboxToolExecutor> sandboxToolExecutor,
-            Optional<AthenaProperties> athenaProperties,
-            Optional<McpIdentityArgumentBinder> identityArgumentBinder) {
-        this(
-                builtinToolExecutor,
-                mcpServerMapper,
-                mcpToolMapper,
-                mcpService,
-                mcpTransportClient,
-                skillService,
-                skillScriptExecutor,
-                subagentService,
-                accessPolicyService,
-                approvalFormatter,
-                runMapper,
-                sessionMapper,
-                sessionFileMapper,
-                argumentsValidator,
-                sandboxToolExecutor,
-                athenaProperties,
-                identityArgumentBinder,
-                Optional.empty());
-    }
-
-    @Autowired
-    public AthenaToolExecutionBridge(
-            BuiltinToolExecutor builtinToolExecutor,
-            McpServerMapper mcpServerMapper,
-            McpToolMapper mcpToolMapper,
-            McpService mcpService,
-            McpTransportClient mcpTransportClient,
-            SkillService skillService,
-            SkillScriptExecutor skillScriptExecutor,
-            SubagentService subagentService,
-            AccessPolicyService accessPolicyService,
-            ToolApprovalFormatter approvalFormatter,
-            RunMapper runMapper,
-            Optional<SessionMapper> sessionMapper,
-            Optional<SessionFileMapper> sessionFileMapper,
-            ToolArgumentsValidator argumentsValidator,
-            Optional<SandboxToolExecutor> sandboxToolExecutor,
-            Optional<AthenaProperties> athenaProperties,
-            Optional<McpIdentityArgumentBinder> identityArgumentBinder,
-            Optional<RunSnapshotService> runSnapshotService) {
+            SandboxToolExecutor sandboxToolExecutor,
+            AthenaProperties athenaProperties,
+            McpIdentityArgumentBinder identityArgumentBinder,
+            RunSnapshotService runSnapshotService) {
         this.builtinToolExecutor = builtinToolExecutor;
         this.mcpServerMapper = mcpServerMapper;
         this.mcpToolMapper = mcpToolMapper;
@@ -852,17 +703,13 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
         this.accessPolicyService = accessPolicyService;
         this.approvalFormatter = approvalFormatter;
         this.runMapper = runMapper;
-        this.sessionMapper = sessionMapper != null ? sessionMapper.orElse(null) : null;
-        this.sessionFileMapper = sessionFileMapper != null ? sessionFileMapper.orElse(null) : null;
-        this.argumentsValidator =
-                argumentsValidator != null ? argumentsValidator : new ToolArgumentsValidator();
-        this.sandboxToolExecutor =
-                sandboxToolExecutor != null ? sandboxToolExecutor.orElse(null) : null;
-        this.athenaProperties = athenaProperties != null ? athenaProperties.orElse(null) : null;
-        this.identityArgumentBinder =
-                identityArgumentBinder != null ? identityArgumentBinder.orElse(null) : null;
-        this.runSnapshotService =
-                runSnapshotService != null ? runSnapshotService.orElse(null) : null;
+        this.sessionMapper = sessionMapper;
+        this.sessionFileMapper = sessionFileMapper;
+        this.argumentsValidator = argumentsValidator;
+        this.sandboxToolExecutor = sandboxToolExecutor;
+        this.athenaProperties = athenaProperties;
+        this.identityArgumentBinder = identityArgumentBinder;
+        this.runSnapshotService = runSnapshotService;
         this.retryPolicy = ToolRetryPolicy.from(this.athenaProperties);
     }
 
@@ -917,10 +764,7 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
                     mcpTool.getInputSchemaJson() != null
                             ? mcpTool.getInputSchemaJson()
                             : Map.of("type", "object", "properties", Map.of());
-            Map<String, Object> schema =
-                    identityArgumentBinder != null
-                            ? identityArgumentBinder.projectSchemaForModel(rawSchema)
-                            : rawSchema;
+            Map<String, Object> schema = identityArgumentBinder.projectSchemaForModel(rawSchema);
             tools.add(
                     buildFunctionTool(
                             mcpTool.getFunctionName(),
@@ -1082,7 +926,7 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
             if (builtinSpec.core()) {
                 RunEntity run = validated.resolvedRun();
                 SessionEntity session =
-                        context.sessionId() != null && sessionMapper != null
+                        context.sessionId() != null
                                 ? sessionMapper.selectById(context.sessionId())
                                 : null;
                 // 保留 knowledgeBaseIds 的 null（未显式指定 -> 默认检索企业/部门库）与 []（显式跳过检索）语义
@@ -1228,12 +1072,10 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
         RunEntity currentRun =
                 runOverride != null
                         ? runOverride
-                        : (context.runId() != null && runMapper != null
+                        : (context.runId() != null
                                 ? runMapper.selectById(context.runId())
                                 : null);
-        if (currentRun != null
-                && runSnapshotService != null
-                && currentRun.getModelSnapshot() == null) {
+        if (currentRun != null && currentRun.getModelSnapshot() == null) {
             runSnapshotService.hydrate(currentRun);
         }
         BuiltinToolSpec builtinSpec = BUILTIN_TOOLS_BY_KEY.get(name);
@@ -1357,26 +1199,23 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
                 mcpTool.getInputSchemaJson() != null
                         ? mcpTool.getInputSchemaJson()
                         : Map.of("type", "object");
-        String effectiveArgumentsJson = context.argumentsJson();
-        if (identityArgumentBinder != null) {
-            McpIdentityArgumentBinder.BindResult bindResult =
-                    identityArgumentBinder.bindArgumentsJson(
-                            context.runId(),
-                            context.ownerId(),
-                            mcpToolId,
-                            mcpSchema,
-                            effectiveArgumentsJson);
-            if (!bindResult.ok()) {
-                return ValidatedCall.failure(
+        McpIdentityArgumentBinder.BindResult bindResult =
+                identityArgumentBinder.bindArgumentsJson(
+                        context.runId(),
+                        context.ownerId(),
                         mcpToolId,
-                        "mcp",
-                        mcpApproval,
-                        currentRun,
-                        ToolExecutionResult.error(
-                                bindResult.errorCode(), bindResult.errorMessage()));
-            }
-            effectiveArgumentsJson = bindResult.effectiveArgumentsJson();
+                        mcpSchema,
+                        context.argumentsJson());
+        if (!bindResult.ok()) {
+            return ValidatedCall.failure(
+                    mcpToolId,
+                    "mcp",
+                    mcpApproval,
+                    currentRun,
+                    ToolExecutionResult.error(
+                            bindResult.errorCode(), bindResult.errorMessage()));
         }
+        String effectiveArgumentsJson = bindResult.effectiveArgumentsJson();
         ValidationResult validation =
                 argumentsValidator.parseAndValidate(effectiveArgumentsJson, mcpSchema);
         if (!validation.valid()) {
@@ -1419,17 +1258,12 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
     }
 
     private boolean isSandboxToolEnabled() {
-        return sandboxToolExecutor != null
-                && sandboxToolExecutor.isAvailable()
-                && (athenaProperties == null
-                        || athenaProperties.getSandbox() == null
-                        || athenaProperties.getSandbox().isToolEnabled());
+        return sandboxToolExecutor.isAvailable()
+                && athenaProperties.getSandbox().isToolEnabled();
     }
 
     private boolean isSandboxRequiresApproval() {
-        return athenaProperties == null
-                || athenaProperties.getSandbox() == null
-                || athenaProperties.getSandbox().isToolRequiresApproval();
+        return athenaProperties.getSandbox().isToolRequiresApproval();
     }
 
     @SuppressWarnings("unchecked")
@@ -1652,8 +1486,7 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
             if (fileId == null || fileId.isBlank()) {
                 continue;
             }
-            SessionFileEntity file =
-                    sessionFileMapper != null ? sessionFileMapper.selectById(fileId) : null;
+            SessionFileEntity file = sessionFileMapper.selectById(fileId);
             Map<String, Object> item = new LinkedHashMap<>();
             if (file != null && Objects.equals(file.getSessionId(), currentRun.getSessionId())) {
                 item.put("file_id", file.getId());
@@ -1940,7 +1773,7 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
 
     private ToolExecutionResult executeBuiltinCoreWithRetry(
             String name, BuiltinExecutionContext execCtx, Map<String, Object> args) {
-        ToolRetryPolicy policy = this.retryPolicy != null ? this.retryPolicy : ToolRetryPolicy.defaults();
+        ToolRetryPolicy policy = this.retryPolicy;
         boolean allowRetry = policy.isRetryableReadOnlyBuiltin(name);
         int maxAttempts = allowRetry ? 1 + policy.maxRetries() : 1;
         long deadlineNanos = System.nanoTime() + policy.totalTimeoutMs() * 1_000_000L;
@@ -2008,7 +1841,7 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
                     ToolExecutionResult.error("mcp_call_failed", "MCP 工具调用失败。"), 1, false);
         }
 
-        ToolRetryPolicy policy = this.retryPolicy != null ? this.retryPolicy : ToolRetryPolicy.defaults();
+        ToolRetryPolicy policy = this.retryPolicy;
         boolean allowRetry = policy.isRetryableMcpTool(tool);
         int maxAttempts = allowRetry ? 1 + policy.maxRetries() : 1;
         long deadlineNanos = System.nanoTime() + policy.totalTimeoutMs() * 1_000_000L;

@@ -15,8 +15,6 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Optional;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -45,26 +43,13 @@ public class PreferenceService {
             UserWorkProfileMapper profileMapper,
             UserMemoryMapper memoryMapper,
             UserMapper userMapper,
-            Clock clock) {
-        this(profileMapper, memoryMapper, userMapper, clock, Optional.empty());
-    }
-
-    @Autowired
-    public PreferenceService(
-            UserWorkProfileMapper profileMapper,
-            UserMemoryMapper memoryMapper,
-            UserMapper userMapper,
             Clock clock,
-            Optional<MemoryService> memoryService) {
+            MemoryService memoryService) {
         this.profileMapper = profileMapper;
         this.memoryMapper = memoryMapper;
         this.userMapper = userMapper;
         this.clock = clock;
-        this.memoryService =
-                memoryService != null && memoryService.isPresent()
-                        ? memoryService.get()
-                        : new MemoryService(
-                                memoryMapper, profileMapper, userMapper, null, Optional.empty(), clock);
+        this.memoryService = memoryService;
     }
 
     /**

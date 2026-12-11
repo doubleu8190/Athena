@@ -59,7 +59,7 @@ class SkillScriptExecutorExtendedTest {
         SandboxWorkspaceService workspaceService = mock(SandboxWorkspaceService.class);
 
         SkillScriptExecutor autowired = new SkillScriptExecutor(
-                props, pkgService, storage, execMapper, new ToolArgumentsValidator(), sandboxClient, Optional.of(workspaceService));
+                props, pkgService, storage, execMapper, new ToolArgumentsValidator(), sandboxClient, workspaceService);
         assertThat(autowired).isNotNull();
 
         SkillScriptExecutor executor = new SkillScriptExecutor(

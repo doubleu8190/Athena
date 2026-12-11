@@ -50,7 +50,13 @@ class RunWorkerSchedulerTest {
         props.getWorkers().getRun().setReclaimSeconds(60.0);
 
         scheduler = new RunWorkerScheduler(
-                runMapper, runExecutor, props, coordinator, streamEpochRegistry);
+                runMapper,
+                runExecutor,
+                props,
+                coordinator,
+                streamEpochRegistry,
+                mock(com.athena.run.service.RunEventPublisher.class),
+                mock(com.athena.run.service.RunSnapshotService.class));
     }
 
     @AfterEach

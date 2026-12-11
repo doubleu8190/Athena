@@ -19,7 +19,9 @@ import com.athena.message.service.ExecutionMessageWriter;
 import com.athena.run.entity.RunEntity;
 import com.athena.run.entity.RunEventEntity;
 import com.athena.run.entity.RunToolCallEntity;
+import com.athena.project.mapper.ProjectMapper;
 import com.athena.run.mapper.RunEventMapper;
+import com.athena.skill.service.SkillService;
 import com.athena.run.mapper.RunInputRequestMapper;
 import com.athena.run.mapper.RunMapper;
 import com.athena.run.mapper.RunRequestMapper;
@@ -85,10 +87,19 @@ class RunServiceExtendedTest {
                 new ExecutionMessageWriter(executionMessageMapper, TestTransactionTemplates.passthrough());
         ToolCallProjectionHelper helper =
                 new ToolCallProjectionHelper(
-                        executionMessageMapper, mcpToolMapper, new ToolApprovalFormatter(), new ObjectMapper());
+                        executionMessageMapper,
+                        mcpToolMapper,
+                        new ToolApprovalFormatter(),
+                        new ObjectMapper(),
+                        mock(com.athena.tool.runtime.McpIdentityArgumentBinder.class));
         SubagentProjectionService projService =
                 new SubagentProjectionService(
-                        runMapper, runToolCallMapper, runInputRequestMapper, conversationMessageMapper, helper);
+                        runMapper,
+                        runToolCallMapper,
+                        runInputRequestMapper,
+                        conversationMessageMapper,
+                        helper,
+                        mock(RunSnapshotService.class));
 
         service = new RunService(
                 sessionMapper,
@@ -105,7 +116,10 @@ class RunServiceExtendedTest {
                 Clock.fixed(NOW, ZoneOffset.UTC),
                 helper,
                 projService,
-                coordinator);
+                coordinator,
+                mock(SkillService.class),
+                mock(ProjectMapper.class),
+                mock(RunSnapshotService.class));
     }
 
     private static SessionEntity activeSession() {

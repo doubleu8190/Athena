@@ -18,8 +18,6 @@ import com.athena.tool.model.ToolModels.ApprovalCardProjection;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Optional;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 /**
@@ -52,31 +50,14 @@ public class SubagentProjectionService {
             RunToolCallMapper runToolCallMapper,
             RunInputRequestMapper runInputRequestMapper,
             ConversationMessageMapper conversationMessageMapper,
-            ToolCallProjectionHelper toolCallProjectionHelper) {
-        this(
-                runMapper,
-                runToolCallMapper,
-                runInputRequestMapper,
-                conversationMessageMapper,
-                toolCallProjectionHelper,
-                Optional.empty());
-    }
-
-    @Autowired
-    public SubagentProjectionService(
-            RunMapper runMapper,
-            RunToolCallMapper runToolCallMapper,
-            RunInputRequestMapper runInputRequestMapper,
-            ConversationMessageMapper conversationMessageMapper,
             ToolCallProjectionHelper toolCallProjectionHelper,
-            Optional<RunSnapshotService> runSnapshotService) {
+            RunSnapshotService runSnapshotService) {
         this.runMapper = runMapper;
         this.runToolCallMapper = runToolCallMapper;
         this.runInputRequestMapper = runInputRequestMapper;
         this.conversationMessageMapper = conversationMessageMapper;
         this.toolCallProjectionHelper = toolCallProjectionHelper;
-        this.runSnapshotService =
-                runSnapshotService != null ? runSnapshotService.orElse(null) : null;
+        this.runSnapshotService = runSnapshotService;
     }
 
     /**
@@ -90,9 +71,7 @@ public class SubagentProjectionService {
         if (children == null || children.isEmpty()) {
             return SubagentProjectionBundle.EMPTY;
         }
-        if (runSnapshotService != null) {
-            runSnapshotService.hydrateAll(children);
-        }
+        runSnapshotService.hydrateAll(children);
 
         List<SubagentTaskResponse> tasks = new ArrayList<>(children.size());
         List<PendingSubagentInputResponse> pendingInputs = new ArrayList<>();
@@ -216,7 +195,7 @@ public class SubagentProjectionService {
     }
 
     private String extractMessageText(String messageId) {
-        if (messageId == null || messageId.isBlank() || conversationMessageMapper == null) {
+        if (messageId == null || messageId.isBlank()) {
             return "";
         }
         ConversationMessageEntity msg = conversationMessageMapper.selectById(messageId);

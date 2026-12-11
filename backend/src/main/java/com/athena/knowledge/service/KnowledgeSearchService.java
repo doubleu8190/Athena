@@ -295,7 +295,7 @@ public class KnowledgeSearchService {
     private List<SearchHit> rerankOrFallback(
             String query, List<SearchHit> hits, int limit, List<String> channels, List<String> degraded,
             Double scoreThreshold) {
-        if (rerankClient == null || !rerankClient.isConfigured() || hits.isEmpty()) {
+        if (!rerankClient.isConfigured() || hits.isEmpty()) {
             return hits;
         }
         int count = Math.min(hits.size(), Math.max(limit, rerankClient.getCandidateLimit()));
@@ -426,7 +426,7 @@ public class KnowledgeSearchService {
         if (text == null || text.isEmpty()) {
             return 0;
         }
-        return tokenCounter != null ? tokenCounter.countTokens(text) : text.length();
+        return tokenCounter.countTokens(text);
     }
 
     private static ChunkLocator primaryLocator(SearchHit hit) {

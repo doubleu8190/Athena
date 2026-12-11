@@ -94,8 +94,8 @@ public class RunStreamService {
             ObjectMapper objectMapper,
             Clock clock,
             SubagentProjectionService subagentProjectionService,
-            ObjectProvider<AthenaProperties> propertiesProvider,
-            ObjectProvider<RunSnapshotService> runSnapshotServiceProvider) {
+            AthenaProperties properties,
+            RunSnapshotService runSnapshotService) {
         this(
                 runMapper,
                 runEventMapper,
@@ -107,35 +107,8 @@ public class RunStreamService {
                 objectMapper,
                 clock,
                 subagentProjectionService,
-                propertiesProvider.getIfAvailable(),
-                runSnapshotServiceProvider != null ? runSnapshotServiceProvider.getIfAvailable() : null);
-    }
-
-    RunStreamService(
-            RunMapper runMapper,
-            RunEventMapper runEventMapper,
-            RunReasoningMapper runReasoningMapper,
-            ConversationMessageMapper conversationMessageMapper,
-            StringRedisTemplate redisTemplate,
-            BlockingRedisConnectionProvider blockingConnectionProvider,
-            RunEventPublisher eventPublisher,
-            ObjectMapper objectMapper,
-            Clock clock,
-            SubagentProjectionService subagentProjectionService,
-            AthenaProperties properties) {
-        this(
-                runMapper,
-                runEventMapper,
-                runReasoningMapper,
-                conversationMessageMapper,
-                redisTemplate,
-                blockingConnectionProvider,
-                eventPublisher,
-                objectMapper,
-                clock,
-                subagentProjectionService,
                 properties,
-                null);
+                runSnapshotService);
     }
 
     RunStreamService(
@@ -162,10 +135,7 @@ public class RunStreamService {
         this.clock = clock;
         this.subagentProjectionService = subagentProjectionService;
         this.runSnapshotService = runSnapshotService;
-        RunStreamProperties props =
-                properties != null && properties.getRunStream() != null
-                        ? properties.getRunStream()
-                        : new RunStreamProperties();
+        RunStreamProperties props = properties.getRunStream();
         this.reconcileIntervalMs = Math.max(50L, props.getReconcileIntervalMs());
         this.heartbeatIntervalMs = Math.max(50L, props.getHeartbeatIntervalMs());
         this.readBlockMs = Math.max(100L, props.getReadBlockMs());
@@ -182,9 +152,7 @@ public class RunStreamService {
         if (run == null) {
             throw new DomainException(HttpStatus.NOT_FOUND, "run_not_found");
         }
-        if (runSnapshotService != null) {
-            runSnapshotService.hydrate(run);
-        }
+        runSnapshotService.hydrate(run);
 
         SseEmitter emitter = new SseEmitter(0L);
         AtomicBoolean closed = new AtomicBoolean(false);
@@ -230,9 +198,7 @@ public class RunStreamService {
             }
 
             if (TERMINAL_OR_WAITING_STATUSES.contains(session.status)) {
-                if (eventPublisher != null) {
-                    eventPublisher.applyTerminalRetention(runId);
-                }
+                eventPublisher.applyTerminalRetention(runId);
                 emitter.complete();
                 return;
             }
@@ -270,9 +236,7 @@ public class RunStreamService {
                                     return;
                                 }
                                 if (TERMINAL_OR_WAITING_STATUSES.contains(session.status)) {
-                                    if (eventPublisher != null) {
-                                        eventPublisher.applyTerminalRetention(runId);
-                                    }
+                                    eventPublisher.applyTerminalRetention(runId);
                                     emitter.complete();
                                     return;
                                 }
@@ -322,9 +286,7 @@ public class RunStreamService {
                             return;
                         }
                         if (TERMINAL_OR_WAITING_STATUSES.contains(session.status)) {
-                            if (eventPublisher != null) {
-                                eventPublisher.applyTerminalRetention(runId);
-                            }
+                            eventPublisher.applyTerminalRetention(runId);
                             emitter.complete();
                             return;
                         }
@@ -396,10 +358,7 @@ public class RunStreamService {
         resumedPayload.put("status", latest.getStatus());
         sendSseFrame(session, "stream_resumed", resumedPayload, null);
 
-        List<Integer> savedRounds =
-                runReasoningMapper != null
-                        ? runReasoningMapper.listRoundNumbers(session.runId)
-                        : List.of();
+        List<Integer> savedRounds = runReasoningMapper.listRoundNumbers(session.runId);
         sendSseFrame(
                 session,
                 "snapshot",
@@ -432,10 +391,7 @@ public class RunStreamService {
         long dbEpoch = executionEpochOf(latest);
         long snapshotEventSeq =
                 latest.getEventSequence() != null ? latest.getEventSequence() : 0L;
-        List<Integer> savedRounds =
-                runReasoningMapper != null
-                        ? runReasoningMapper.listRoundNumbers(session.runId)
-                        : List.of();
+        List<Integer> savedRounds = runReasoningMapper.listRoundNumbers(session.runId);
         Set<Integer> savedRoundSet =
                 savedRounds != null ? new HashSet<>(savedRounds) : Set.of();
 
@@ -684,10 +640,7 @@ public class RunStreamService {
             session.lastSnapshotEventSeq = currentEventSeq;
             replayPersistedEvents(session, session.sessionId);
             StreamMeta meta = readStreamMeta(session.runId);
-            List<Integer> savedRounds =
-                    runReasoningMapper != null
-                            ? runReasoningMapper.listRoundNumbers(session.runId)
-                            : List.of();
+            List<Integer> savedRounds = runReasoningMapper.listRoundNumbers(session.runId);
             boolean cacheComplete = meta != null && meta.complete && meta.executionEpoch == currentEpoch;
             sendSseFrame(
                     session,
@@ -701,9 +654,7 @@ public class RunStreamService {
                             savedRounds != null ? savedRounds : List.of(),
                             session.streamInstanceId),
                     null);
-            if (eventPublisher != null) {
-                eventPublisher.applyTerminalRetention(session.runId);
-            }
+            eventPublisher.applyTerminalRetention(session.runId);
             session.emitter.complete();
             return ReconcileOutcome.TERMINATED;
         }
@@ -715,10 +666,7 @@ public class RunStreamService {
             replayPersistedEvents(session, session.sessionId);
             session.lastSnapshotEventSeq = currentEventSeq;
             StreamMeta meta = readStreamMeta(session.runId);
-            List<Integer> savedRounds =
-                    runReasoningMapper != null
-                            ? runReasoningMapper.listRoundNumbers(session.runId)
-                            : List.of();
+            List<Integer> savedRounds = runReasoningMapper.listRoundNumbers(session.runId);
             boolean cacheComplete = meta != null && meta.complete && meta.executionEpoch == currentEpoch;
             sendSseFrame(
                     session,

@@ -43,18 +43,14 @@ public class RemoteRerankClient {
 
     @Autowired
     public RemoteRerankClient(AthenaProperties properties, OkHttpClient okHttpClient) {
-        this(
-                properties != null && properties.getRerank() != null
-                        ? properties.getRerank()
-                        : new RerankProperties(),
-                okHttpClient);
+        this(properties.getRerank(), okHttpClient);
     }
 
     RemoteRerankClient(RerankProperties config, OkHttpClient okHttpClient) {
-        this.config = config != null ? config : new RerankProperties();
+        this.config = config;
         // 禁止自动跟随重定向，避免外部 Rerank 端点返回 3xx 导致凭据转发或 SSRF 风险
         this.httpClient =
-                (okHttpClient != null ? okHttpClient : new OkHttpClient())
+                okHttpClient
                         .newBuilder()
                         .followRedirects(false)
                         .followSslRedirects(false)

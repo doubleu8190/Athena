@@ -9,7 +9,6 @@ import com.athena.memory.model.MemoryModels.SaveMemoryOutcome;
 import com.athena.memory.model.MemoryModels.SearchMemoriesOutcome;
 import com.athena.memory.service.MemoryService;
 import com.athena.preference.model.PreferenceModels.UserMemoryResponse;
-import com.athena.preference.service.PreferenceService;
 import com.athena.preference.model.UserMemorySource;
 import com.athena.run.service.SessionHistoryRecallService;
 import com.athena.run.worker.RunExecutionOptions.RetrievalOptions;
@@ -18,8 +17,6 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 /**
@@ -98,61 +95,16 @@ public class BuiltinToolExecutor {
                 BuiltinExecutionContext context, Map<String, Object> arguments);
     }
 
-    private final PreferenceService preferenceService;
     private final SessionFileService sessionFileService;
     private final KnowledgeSearchHook knowledgeSearchHook;
     private final SessionHistoryRecallService sessionHistoryRecallService;
     private final MemoryService memoryService;
 
     public BuiltinToolExecutor(
-            PreferenceService preferenceService,
-            SessionFileService sessionFileService,
-            Optional<KnowledgeSearchHook> knowledgeSearchHook) {
-        this(
-                preferenceService,
-                sessionFileService,
-                knowledgeSearchHook != null ? knowledgeSearchHook.orElse(null) : null,
-                null,
-                null);
-    }
-
-    @Autowired
-    public BuiltinToolExecutor(
-            PreferenceService preferenceService,
-            SessionFileService sessionFileService,
-            Optional<KnowledgeSearchHook> knowledgeSearchHook,
-            Optional<SessionHistoryRecallService> sessionHistoryRecallService,
-            Optional<MemoryService> memoryService) {
-        this(
-                preferenceService,
-                sessionFileService,
-                knowledgeSearchHook != null ? knowledgeSearchHook.orElse(null) : null,
-                sessionHistoryRecallService != null ? sessionHistoryRecallService.orElse(null) : null,
-                memoryService != null ? memoryService.orElse(null) : null);
-    }
-
-    BuiltinToolExecutor(
-            PreferenceService preferenceService,
-            SessionFileService sessionFileService,
-            KnowledgeSearchHook knowledgeSearchHook) {
-        this(preferenceService, sessionFileService, knowledgeSearchHook, null, null);
-    }
-
-    BuiltinToolExecutor(
-            PreferenceService preferenceService,
-            SessionFileService sessionFileService,
-            KnowledgeSearchHook knowledgeSearchHook,
-            SessionHistoryRecallService sessionHistoryRecallService) {
-        this(preferenceService, sessionFileService, knowledgeSearchHook, sessionHistoryRecallService, null);
-    }
-
-    BuiltinToolExecutor(
-            PreferenceService preferenceService,
             SessionFileService sessionFileService,
             KnowledgeSearchHook knowledgeSearchHook,
             SessionHistoryRecallService sessionHistoryRecallService,
             MemoryService memoryService) {
-        this.preferenceService = preferenceService;
         this.sessionFileService = sessionFileService;
         this.knowledgeSearchHook = knowledgeSearchHook;
         this.sessionHistoryRecallService = sessionHistoryRecallService;
@@ -197,9 +149,6 @@ public class BuiltinToolExecutor {
 
     private BuiltinToolOutcome executeSaveUserMemory(
             BuiltinExecutionContext context, Map<String, Object> arguments) {
-        if (memoryService == null && preferenceService == null) {
-            return BuiltinToolOutcome.error("user_memory_unavailable", "记忆能力未启用。");
-        }
         Object rawContent = arguments.get("content");
         if (!(rawContent instanceof String content)) {
             return BuiltinToolOutcome.error(
@@ -218,32 +167,25 @@ public class BuiltinToolExecutor {
         }
 
         try {
-            if (memoryService != null) {
-                SaveMemoryOutcome outcome =
-                        memoryService.saveMemory(
-                                context.ownerId(),
-                                content,
-                                scope,
-                                context.projectId(),
-                                category,
-                                pinned,
-                                UserMemorySource.CHAT_EXPLICIT,
-                                context.chatSessionId(),
-                                context.evalTrialId());
-                UserMemoryResponse memory = outcome.memory();
-                Map<String, Object> data = toMemoryDataMap(memory);
-                data.put("save_status", outcome.status().value());
-                String msg =
-                        outcome.status() == MemoryModels.SaveMemoryStatus.UNCHANGED
-                                ? "相同内容的记忆已存在，未重复创建。"
-                                : "已保存用户的长期记忆。";
-                return BuiltinToolOutcome.ok("user_memory_saved", msg, data);
-            }
-            UserMemoryResponse memory =
-                    preferenceService.createMemory(
-                            context.ownerId(), content, UserMemorySource.CHAT_EXPLICIT);
+            SaveMemoryOutcome outcome =
+                    memoryService.saveMemory(
+                            context.ownerId(),
+                            content,
+                            scope,
+                            context.projectId(),
+                            category,
+                            pinned,
+                            UserMemorySource.CHAT_EXPLICIT,
+                            context.chatSessionId(),
+                            context.evalTrialId());
+            UserMemoryResponse memory = outcome.memory();
             Map<String, Object> data = toMemoryDataMap(memory);
-            return BuiltinToolOutcome.ok("user_memory_saved", "已保存用户的显式备忘记忆。", data);
+            data.put("save_status", outcome.status().value());
+            String msg =
+                    outcome.status() == MemoryModels.SaveMemoryStatus.UNCHANGED
+                            ? "相同内容的记忆已存在，未重复创建。"
+                            : "已保存用户的长期记忆。";
+            return BuiltinToolOutcome.ok("user_memory_saved", msg, data);
         } catch (DomainException e) {
             return mapMemoryDomainError(e);
         } catch (Exception e) {
@@ -254,9 +196,6 @@ public class BuiltinToolExecutor {
 
     private BuiltinToolOutcome executeMemorySearch(
             BuiltinExecutionContext context, Map<String, Object> arguments) {
-        if (memoryService == null) {
-            return BuiltinToolOutcome.error("user_memory_unavailable", "记忆检索能力未启用。");
-        }
         Object rawQuery = arguments.get("query");
         if (!(rawQuery instanceof String query) || query.isBlank()) {
             return BuiltinToolOutcome.error("memory_query_invalid", "检索关键词不能为空。");
@@ -301,9 +240,6 @@ public class BuiltinToolExecutor {
 
     private BuiltinToolOutcome executeMemoryUpdate(
             BuiltinExecutionContext context, Map<String, Object> arguments) {
-        if (memoryService == null) {
-            return BuiltinToolOutcome.error("user_memory_unavailable", "记忆更新能力未启用。");
-        }
         if (context.evalTrialId() == null && !memoryService.isMemoryEnabled(context.ownerId())) {
             return BuiltinToolOutcome.error("user_memory_disabled", "用户已关闭记忆功能，无法更新记忆。");
         }
@@ -334,9 +270,6 @@ public class BuiltinToolExecutor {
 
     private BuiltinToolOutcome executeMemoryDelete(
             BuiltinExecutionContext context, Map<String, Object> arguments) {
-        if (memoryService == null) {
-            return BuiltinToolOutcome.error("user_memory_unavailable", "记忆删除能力未启用。");
-        }
         if (context.evalTrialId() == null && !memoryService.isMemoryEnabled(context.ownerId())) {
             return BuiltinToolOutcome.error("user_memory_disabled", "用户已关闭记忆功能，无法删除记忆。");
         }
@@ -405,9 +338,6 @@ public class BuiltinToolExecutor {
 
     private BuiltinToolOutcome executeListSessionFiles(
             BuiltinExecutionContext context, Map<String, Object> arguments) {
-        if (sessionFileService == null) {
-            return BuiltinToolOutcome.error("file_tool_unavailable", "会话文件能力未启用。");
-        }
         if (context.chatSessionId() == null || context.chatSessionId().isBlank()) {
             return BuiltinToolOutcome.error("session_file_unavailable", "当前会话上下文不可用。");
         }
@@ -439,9 +369,6 @@ public class BuiltinToolExecutor {
 
     private BuiltinToolOutcome executeReadSessionFile(
             BuiltinExecutionContext context, Map<String, Object> arguments) {
-        if (sessionFileService == null) {
-            return BuiltinToolOutcome.error("file_tool_unavailable", "会话文件能力未启用。");
-        }
         if (context.chatSessionId() == null || context.chatSessionId().isBlank()) {
             return BuiltinToolOutcome.error("session_file_unavailable", "当前会话上下文不可用。");
         }
@@ -484,17 +411,11 @@ public class BuiltinToolExecutor {
 
     private BuiltinToolOutcome executeKnowledgeSearch(
             BuiltinExecutionContext context, Map<String, Object> arguments) {
-        if (knowledgeSearchHook == null) {
-            return BuiltinToolOutcome.error("knowledge_unavailable", "知识库检索服务当前不可用。");
-        }
         return knowledgeSearchHook.search(context, arguments);
     }
 
     private BuiltinToolOutcome executeSearchSessionHistory(
             BuiltinExecutionContext context, Map<String, Object> arguments) {
-        if (sessionHistoryRecallService == null) {
-            return BuiltinToolOutcome.error("session_history_unavailable", "会话历史回查服务未启用。");
-        }
         if (context.chatSessionId() == null || context.chatSessionId().isBlank()) {
             return BuiltinToolOutcome.error("session_history_unavailable", "当前会话上下文不可用。");
         }
@@ -532,9 +453,6 @@ public class BuiltinToolExecutor {
 
     private BuiltinToolOutcome executeGetToolCallResult(
             BuiltinExecutionContext context, Map<String, Object> arguments) {
-        if (sessionHistoryRecallService == null) {
-            return BuiltinToolOutcome.error("session_history_unavailable", "工具调用原值回查服务未启用。");
-        }
         if (context.chatSessionId() == null || context.chatSessionId().isBlank()) {
             return BuiltinToolOutcome.error("session_history_unavailable", "当前会话上下文不可用。");
         }

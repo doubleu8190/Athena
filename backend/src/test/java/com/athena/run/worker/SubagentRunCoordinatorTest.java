@@ -83,7 +83,8 @@ class SubagentRunCoordinatorTest {
                         modelProfileService,
                         eventPublisher,
                         Clock.fixed(now, ZoneOffset.UTC),
-                        txTemplate);
+                        txTemplate,
+                        mock(com.athena.run.service.RunSnapshotService.class));
     }
 
     private RunEntity sampleParentRun() {
@@ -759,6 +760,7 @@ class SubagentRunCoordinatorTest {
                                 modelProfileService,
                                 eventPublisher,
                                 Clock.fixed(now, ZoneOffset.UTC),
-                                null));
+                                null,
+                                mock(com.athena.run.service.RunSnapshotService.class)));
     }
 }

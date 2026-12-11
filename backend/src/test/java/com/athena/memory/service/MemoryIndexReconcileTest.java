@@ -1,6 +1,7 @@
 package com.athena.memory.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
 
 import com.athena.config.AthenaProperties;
 import com.athena.memory.client.MemoryQdrantClient;
@@ -59,7 +60,11 @@ class MemoryIndexReconcileTest {
                                     return null;
                                 });
 
-        MemoryIndexService service = new MemoryIndexService(qdrant, null, null);
+        MemoryIndexService service =
+                new MemoryIndexService(
+                        qdrant,
+                        mock(com.athena.knowledge.client.RemoteEmbeddingClient.class),
+                        new com.athena.knowledge.pipeline.ChineseTokenizer());
         ReconcileResult result = service.reconcileOrphanVectors(memoryMapper, 100, 10);
 
         assertThat(result.scanned()).isEqualTo(4);

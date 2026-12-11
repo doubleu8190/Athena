@@ -137,7 +137,17 @@ class QdrantRealIntegrationTest {
             assertThat(mapper.activeChunks("u1",List.of("kb"),List.of("leave"))).isEmpty();
             var access=mock(KnowledgeService.class);
             when(access.filterReadableBaseIds("u1",List.of("kb"))).thenReturn(Set.of("kb"),Set.of());
-            var search=new KnowledgeSearchService(access,null,mapper,tokenizer,embedding,new TokenCounter(),props,null,qdrant);
+            var search =
+                    new KnowledgeSearchService(
+                            access,
+                            null,
+                            mapper,
+                            tokenizer,
+                            embedding,
+                            new TokenCounter(),
+                            props,
+                            mock(com.athena.knowledge.client.RemoteRerankClient.class),
+                            qdrant);
             assertThat(search.search("u1",List.of("kb"),"VPN",8,2000,false).hits()).isEmpty();
             when(access.filterReadableBaseIds("u1",List.of("kb"))).thenReturn(Set.of("kb"));
             var hook = new com.athena.knowledge.worker.KnowledgeSearchHookImpl(search);

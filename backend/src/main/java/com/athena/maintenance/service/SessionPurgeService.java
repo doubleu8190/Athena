@@ -4,10 +4,8 @@ import com.athena.maintenance.mapper.DatabaseMaintenanceMapper;
 import com.athena.storage.ObjectStorageService;
 import java.util.List;
 import java.util.Objects;
-import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -24,16 +22,7 @@ public class SessionPurgeService {
     private final DatabaseMaintenanceMapper maintenanceMapper;
     private final ObjectStorageService objectStorageService;
 
-    @Autowired
     public SessionPurgeService(
-            DatabaseMaintenanceMapper maintenanceMapper,
-            Optional<ObjectStorageService> objectStorageService) {
-        this(
-                maintenanceMapper,
-                objectStorageService != null ? objectStorageService.orElse(null) : null);
-    }
-
-    SessionPurgeService(
             DatabaseMaintenanceMapper maintenanceMapper, ObjectStorageService objectStorageService) {
         this.maintenanceMapper = maintenanceMapper;
         this.objectStorageService = objectStorageService;
@@ -58,10 +47,7 @@ public class SessionPurgeService {
             return 0;
         }
 
-        List<String> minioKeys =
-                objectStorageService != null
-                        ? maintenanceMapper.findMinioObjectKeysForSessions(ids)
-                        : List.of();
+        List<String> minioKeys = maintenanceMapper.findMinioObjectKeysForSessions(ids);
 
         // 1. 先删除强引用 run_tool_calls 的叶子表（ON DELETE RESTRICT）
         maintenanceMapper.deleteSkillExecutionsBySessionIds(ids);
@@ -89,7 +75,7 @@ public class SessionPurgeService {
     }
 
     private void scheduleMinioCleanup(List<String> minioKeys) {
-        if (objectStorageService == null || minioKeys == null || minioKeys.isEmpty()) {
+        if (minioKeys == null || minioKeys.isEmpty()) {
             return;
         }
         Runnable cleanupTask = () -> deleteMinioObjectsBestEffort(minioKeys);

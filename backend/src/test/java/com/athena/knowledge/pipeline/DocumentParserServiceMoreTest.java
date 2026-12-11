@@ -3,6 +3,9 @@ package com.athena.knowledge.pipeline;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import static org.mockito.Mockito.mock;
+
+import com.athena.config.AthenaProperties;
 import com.athena.web.DomainException;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
@@ -22,7 +25,9 @@ import org.junit.jupiter.api.Test;
 
 class DocumentParserServiceMoreTest {
 
-    private final DocumentParserService parser = new DocumentParserService();
+    private final DocumentParserService parser =
+            new DocumentParserService(
+                    mock(DocumentParserService.OcrEngine.class), new AthenaProperties());
 
     @Test
     void validateAndParse_pdfDocxXlsxPptxAndErrorCases() throws Exception {

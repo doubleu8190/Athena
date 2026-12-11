@@ -1,6 +1,5 @@
 package com.athena.run.service;
 
-import com.athena.config.JacksonConfig;
 import com.athena.mcp.entity.McpToolEntity;
 import com.athena.mcp.mapper.McpToolMapper;
 import com.athena.message.entity.ExecutionMessageEntity;
@@ -22,8 +21,6 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 /**
@@ -42,36 +39,18 @@ public class ToolCallProjectionHelper {
             ExecutionMessageMapper executionMessageMapper,
             McpToolMapper mcpToolMapper,
             ToolApprovalFormatter toolApprovalFormatter,
-            ObjectMapper objectMapper) {
-        this(
-                executionMessageMapper,
-                mcpToolMapper,
-                toolApprovalFormatter,
-                objectMapper,
-                Optional.empty());
-    }
-
-    @Autowired
-    public ToolCallProjectionHelper(
-            ExecutionMessageMapper executionMessageMapper,
-            McpToolMapper mcpToolMapper,
-            ToolApprovalFormatter toolApprovalFormatter,
             ObjectMapper objectMapper,
-            Optional<McpIdentityArgumentBinder> identityArgumentBinder) {
+            McpIdentityArgumentBinder identityArgumentBinder) {
         this.executionMessageMapper = executionMessageMapper;
         this.mcpToolMapper = mcpToolMapper;
-        this.toolApprovalFormatter =
-                toolApprovalFormatter != null ? toolApprovalFormatter : new ToolApprovalFormatter();
-        this.objectMapper =
-                objectMapper != null ? objectMapper : JacksonConfig.sharedJsonMapper();
-        this.identityArgumentBinder =
-                identityArgumentBinder != null ? identityArgumentBinder.orElse(null) : null;
+        this.toolApprovalFormatter = toolApprovalFormatter;
+        this.objectMapper = objectMapper;
+        this.identityArgumentBinder = identityArgumentBinder;
     }
 
     public McpToolEntity loadMcpToolMeta(RunToolCallEntity call) {
         if (call != null
                 && "mcp".equalsIgnoreCase(call.getToolKind())
-                && mcpToolMapper != null
                 && call.getToolId() != null) {
             return mcpToolMapper.selectById(call.getToolId());
         }
@@ -104,7 +83,7 @@ public class ToolCallProjectionHelper {
                         ? mcpTool.getParameterLabelsJson()
                         : Map.of();
         Map<String, Object> formattedSourceArgs = arguments;
-        if (mcpTool != null && run != null && identityArgumentBinder != null) {
+        if (mcpTool != null && run != null) {
             formattedSourceArgs =
                     identityArgumentBinder.applyForDisplay(
                             run.getOwnerId(), mcpTool.getInputSchemaJson(), formattedSourceArgs);
@@ -224,8 +203,7 @@ public class ToolCallProjectionHelper {
     public Map<String, Object> extractCallArguments(RunToolCallEntity call) {
         if (call == null
                 || call.getCallMessageId() == null
-                || call.getToolCallId() == null
-                || executionMessageMapper == null) {
+                || call.getToolCallId() == null) {
             return Map.of();
         }
         ExecutionMessageEntity msg = executionMessageMapper.selectById(call.getCallMessageId());

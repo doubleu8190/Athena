@@ -108,7 +108,8 @@ class RunStreamServiceExtendedTest {
                         objectMapper,
                         clock,
                         subagentProjectionService,
-                        fastProps());
+                        fastProps(),
+                        mock(RunSnapshotService.class));
 
         when(runMapper.selectByIdSessionOwner("missing", "ses_1", "usr_1")).thenReturn(null);
         assertThatThrownBy(() -> service.streamRun("ses_1", "usr_1", "missing", null))
@@ -169,14 +170,15 @@ class RunStreamServiceExtendedTest {
                         objectMapper,
                         clock,
                         subagentProjectionService,
-                        fastProps());
+                        fastProps(),
+                        mock(RunSnapshotService.class));
 
         AtomicInteger calls = new AtomicInteger(0);
         when(runMapper.selectByIdSessionOwner("run_1", "ses_1", "usr_1"))
                 .thenAnswer(
                         inv -> {
                             int c = calls.getAndIncrement();
-                            if (c == 0) return run(RunModels.STATUS_RUNNING, 1L);
+                            if (c <= 1) return run(RunModels.STATUS_RUNNING, 1L);
                             return run(RunModels.STATUS_COMPLETED, 2L);
                         });
 
@@ -214,7 +216,7 @@ class RunStreamServiceExtendedTest {
                 .thenAnswer(
                         inv -> {
                             int c = redisCalls.getAndIncrement();
-                            if (c == 0) return run(RunModels.STATUS_RUNNING, 1L);
+                            if (c <= 1) return run(RunModels.STATUS_RUNNING, 1L);
                             return run(RunModels.STATUS_FAILED, 2L);
                         });
 
@@ -230,7 +232,8 @@ class RunStreamServiceExtendedTest {
                         objectMapper,
                         clock,
                         subagentProjectionService,
-                        fastProps());
+                        fastProps(),
+                        mock(RunSnapshotService.class));
         SseEmitter redisEmitter = redisService.streamRun("ses_1", "usr_1", "run_1", null);
         assertThat(redisEmitter).isNotNull();
         Thread.sleep(300);

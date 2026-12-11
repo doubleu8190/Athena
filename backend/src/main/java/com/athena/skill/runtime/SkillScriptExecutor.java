@@ -70,7 +70,7 @@ public class SkillScriptExecutor {
             SkillExecutionMapper executionMapper,
             ToolArgumentsValidator argumentsValidator,
             SandboxExecutionClient sandboxExecutionClient,
-            Optional<SandboxWorkspaceService> workspaceService) {
+            SandboxWorkspaceService workspaceService) {
         this(
                 properties,
                 packageService,
@@ -79,7 +79,7 @@ public class SkillScriptExecutor {
                 DEFAULT_TIMEOUT,
                 argumentsValidator,
                 sandboxExecutionClient,
-                workspaceService != null ? workspaceService.orElse(null) : null);
+                workspaceService);
     }
 
     SkillScriptExecutor(
@@ -131,10 +131,7 @@ public class SkillScriptExecutor {
         this.executionTimeout = executionTimeout != null ? executionTimeout : DEFAULT_TIMEOUT;
         this.argumentsValidator =
                 Objects.requireNonNullElseGet(argumentsValidator, ToolArgumentsValidator::new);
-        this.sandboxExecutionClient =
-                sandboxExecutionClient != null
-                        ? sandboxExecutionClient
-                        : new LocalProcessSandboxClient(properties, this.executionTimeout);
+        this.sandboxExecutionClient = sandboxExecutionClient;
         this.workspaceService = workspaceService;
     }
 

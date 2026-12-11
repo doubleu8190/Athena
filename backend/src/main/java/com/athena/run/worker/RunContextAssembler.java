@@ -161,111 +161,12 @@ public class RunContextAssembler {
             ModelProfileService modelProfileService,
             TokenCounter tokenCounter,
             OpenAiStreamingClient llmClient,
-            Clock clock) {
-        this(
-                projectMapper,
-                conversationMessageMapper,
-                executionMessageMapper,
-                runToolCallMapper,
-                summaryMapper,
-                systemPromptVersionMapper,
-                preferenceService,
-                modelProfileService,
-                tokenCounter,
-                llmClient,
-                clock,
-                Optional.empty(),
-                Optional.empty(),
-                Optional.empty(),
-                Optional.empty());
-    }
-
-    public RunContextAssembler(
-            ProjectMapper projectMapper,
-            ConversationMessageMapper conversationMessageMapper,
-            ExecutionMessageMapper executionMessageMapper,
-            RunToolCallMapper runToolCallMapper,
-            SessionContextSummaryMapper summaryMapper,
-            SystemPromptVersionMapper systemPromptVersionMapper,
-            PreferenceService preferenceService,
-            ModelProfileService modelProfileService,
-            TokenCounter tokenCounter,
-            OpenAiStreamingClient llmClient,
             Clock clock,
-            Optional<UserMapper> userMapper,
-            Optional<OrgService> orgService,
-            Optional<SkillService> skillService) {
-        this(
-                projectMapper,
-                conversationMessageMapper,
-                executionMessageMapper,
-                runToolCallMapper,
-                summaryMapper,
-                systemPromptVersionMapper,
-                preferenceService,
-                modelProfileService,
-                tokenCounter,
-                llmClient,
-                clock,
-                userMapper,
-                orgService,
-                skillService,
-                Optional.empty());
-    }
-
-    public RunContextAssembler(
-            ProjectMapper projectMapper,
-            ConversationMessageMapper conversationMessageMapper,
-            ExecutionMessageMapper executionMessageMapper,
-            RunToolCallMapper runToolCallMapper,
-            SessionContextSummaryMapper summaryMapper,
-            SystemPromptVersionMapper systemPromptVersionMapper,
-            PreferenceService preferenceService,
-            ModelProfileService modelProfileService,
-            TokenCounter tokenCounter,
-            OpenAiStreamingClient llmClient,
-            Clock clock,
-            Optional<UserMapper> userMapper,
-            Optional<OrgService> orgService,
-            Optional<SkillService> skillService,
-            Optional<MemoryService> memoryService) {
-        this(
-                projectMapper,
-                conversationMessageMapper,
-                executionMessageMapper,
-                runToolCallMapper,
-                summaryMapper,
-                systemPromptVersionMapper,
-                preferenceService,
-                modelProfileService,
-                tokenCounter,
-                llmClient,
-                clock,
-                userMapper,
-                orgService,
-                skillService,
-                memoryService,
-                Optional.empty());
-    }
-
-    @Autowired
-    public RunContextAssembler(
-            ProjectMapper projectMapper,
-            ConversationMessageMapper conversationMessageMapper,
-            ExecutionMessageMapper executionMessageMapper,
-            RunToolCallMapper runToolCallMapper,
-            SessionContextSummaryMapper summaryMapper,
-            SystemPromptVersionMapper systemPromptVersionMapper,
-            PreferenceService preferenceService,
-            ModelProfileService modelProfileService,
-            TokenCounter tokenCounter,
-            OpenAiStreamingClient llmClient,
-            Clock clock,
-            Optional<UserMapper> userMapper,
-            Optional<OrgService> orgService,
-            Optional<SkillService> skillService,
-            Optional<MemoryService> memoryService,
-            Optional<RunMidCompactionCheckpointStore> checkpointStore) {
+            UserMapper userMapper,
+            OrgService orgService,
+            SkillService skillService,
+            MemoryService memoryService,
+            RunMidCompactionCheckpointStore checkpointStore) {
         this.projectMapper = projectMapper;
         this.conversationMessageMapper = conversationMessageMapper;
         this.executionMessageMapper = executionMessageMapper;
@@ -277,11 +178,11 @@ public class RunContextAssembler {
         this.tokenCounter = tokenCounter;
         this.llmClient = llmClient;
         this.clock = clock;
-        this.userMapper = userMapper != null ? userMapper.orElse(null) : null;
-        this.orgService = orgService != null ? orgService.orElse(null) : null;
-        this.skillService = skillService != null ? skillService.orElse(null) : null;
-        this.memoryService = memoryService != null ? memoryService.orElse(null) : null;
-        this.checkpointStore = checkpointStore != null ? checkpointStore.orElse(null) : null;
+        this.userMapper = userMapper;
+        this.orgService = orgService;
+        this.skillService = skillService;
+        this.memoryService = memoryService;
+        this.checkpointStore = checkpointStore;
     }
 
     TokenCounter getTokenCounter() {
@@ -387,9 +288,7 @@ public class RunContextAssembler {
 
         ProjectEntity project = resolveActiveProject(session);
         appendSkillCatalogContext(parts, run, project, options);
-        if (memoryService != null) {
-            parts.add(MEMORY_TOOL_GUIDANCE);
-        }
+        parts.add(MEMORY_TOOL_GUIDANCE);
 
         parts.add(SYSTEM_BOUNDARY_NOTICE);
         return String.join("\n\n", parts);
@@ -439,21 +338,14 @@ public class RunContextAssembler {
             }
         }
 
-        if (memoryService != null) {
-            if (preferenceService != null && run.getOwnerId() != null) {
-                String customInstructions = preferenceService.buildCustomInstructionsPromptContext(run.getOwnerId());
-                if (customInstructions != null && !customInstructions.isBlank()) {
-                    blocks.add(customInstructions.strip());
-                }
+        if (run.getOwnerId() != null) {
+            String customInstructions = preferenceService.buildCustomInstructionsPromptContext(run.getOwnerId());
+            if (customInstructions != null && !customInstructions.isBlank()) {
+                blocks.add(customInstructions.strip());
             }
-            if (prebuiltMemoryContext != null && !prebuiltMemoryContext.isBlank()) {
-                blocks.add(prebuiltMemoryContext.strip());
-            }
-        } else if (preferenceService != null && run.getOwnerId() != null) {
-            String prefPrompt = preferenceService.buildPreferencePromptContext(run.getOwnerId());
-            if (prefPrompt != null && !prefPrompt.isBlank()) {
-                blocks.add(prefPrompt.strip());
-            }
+        }
+        if (prebuiltMemoryContext != null && !prebuiltMemoryContext.isBlank()) {
+            blocks.add(prebuiltMemoryContext.strip());
         }
 
         if (latestSummary != null
@@ -526,7 +418,7 @@ public class RunContextAssembler {
     }
 
     private void appendCurrentUserContext(List<String> parts, String ownerId) {
-        if (userMapper == null || ownerId == null || ownerId.isBlank()) {
+        if (ownerId == null || ownerId.isBlank()) {
             return;
         }
         UserEntity user = userMapper.selectById(ownerId);
@@ -565,9 +457,6 @@ public class RunContextAssembler {
     }
 
     private String resolvePrimaryDepartmentName(String ownerId) {
-        if (orgService == null) {
-            return null;
-        }
         UserOrgMembership membership = orgService.getUserOrgMembership(ownerId);
         if (membership == null
                 || membership.departments() == null
@@ -602,7 +491,7 @@ public class RunContextAssembler {
                     skills.add(item);
                 }
             }
-        } else if (skillService != null && run.getOwnerId() != null) {
+        } else if (run.getOwnerId() != null) {
             if (project != null && project.getDefaultSkillIds() != null) {
                 for (String defaultId : project.getDefaultSkillIds()) {
                     if (defaultId != null && !defaultId.isBlank()) {
@@ -756,7 +645,7 @@ public class RunContextAssembler {
         ProjectEntity activeProject = resolveActiveProject(session);
         String latestUserQuery = extractLatestUserQuery(history);
         MemoryService.MemoryPromptSections memorySections =
-                memoryService != null && run.getOwnerId() != null
+                run.getOwnerId() != null
                         ? memoryService.buildMemoryPromptSections(
                                 run.getOwnerId(),
                                 activeProject != null ? activeProject.getId() : null,
@@ -1496,8 +1385,7 @@ public class RunContextAssembler {
      */
     public void appendPersistedExecutionMessages(
             String runId, List<ChatMessage> messages, boolean includeUserMessages) {
-        Optional<MidCompactionCheckpoint> checkpointOpt =
-                checkpointStore != null ? checkpointStore.load(runId) : Optional.empty();
+        Optional<MidCompactionCheckpoint> checkpointOpt = checkpointStore.load(runId);
         long afterSeq = 0L;
         if (checkpointOpt.isPresent()) {
             MidCompactionCheckpoint cp = checkpointOpt.get();

@@ -12,11 +12,9 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 /**
@@ -44,14 +42,6 @@ public class McpIdentityArgumentBinder {
         public static BindResult error(String errorCode, String errorMessage) {
             return new BindResult(false, null, errorCode, errorMessage);
         }
-    }
-
-    @Autowired
-    public McpIdentityArgumentBinder(
-            Optional<UserMapper> userMapper, Optional<AthenaProperties> athenaProperties) {
-        this(
-                userMapper != null ? userMapper.orElse(null) : null,
-                athenaProperties != null ? athenaProperties.orElse(null) : null);
     }
 
     public McpIdentityArgumentBinder(UserMapper userMapper, AthenaProperties athenaProperties) {
@@ -124,7 +114,7 @@ public class McpIdentityArgumentBinder {
         if (matchedParams.isEmpty()) {
             return BindResult.ok(rawArgumentsJson);
         }
-        if (userMapper == null || ownerId == null || ownerId.isBlank()) {
+        if (ownerId == null || ownerId.isBlank()) {
             return BindResult.ok(rawArgumentsJson);
         }
 
@@ -205,8 +195,7 @@ public class McpIdentityArgumentBinder {
      */
     public Map<String, Object> applyForDisplay(
             String ownerId, Map<String, Object> originalSchema, Map<String, Object> arguments) {
-        if (userMapper == null
-                || ownerId == null
+        if (ownerId == null
                 || ownerId.isBlank()
                 || originalSchema == null) {
             return arguments;
@@ -232,8 +221,7 @@ public class McpIdentityArgumentBinder {
     }
 
     private Map<String, String> resolveBoundParams() {
-        SecurityProperties sec =
-                athenaProperties != null ? athenaProperties.getSecurity() : new SecurityProperties();
+        SecurityProperties sec = athenaProperties.getSecurity();
         if (sec == null || sec.getIdentityBoundParams() == null) {
             return Map.of();
         }
@@ -241,8 +229,7 @@ public class McpIdentityArgumentBinder {
     }
 
     private String resolveSpoofingPolicy() {
-        SecurityProperties sec =
-                athenaProperties != null ? athenaProperties.getSecurity() : new SecurityProperties();
+        SecurityProperties sec = athenaProperties.getSecurity();
         if (sec == null || sec.getIdentitySpoofingPolicy() == null) {
             return "override";
         }

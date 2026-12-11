@@ -1,6 +1,7 @@
 package com.athena.maintenance.worker;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
 
 import com.athena.config.AthenaProperties.MaintenanceWorkerProperties;
 import com.athena.maintenance.mapper.DatabaseMaintenanceMapper;
@@ -42,7 +43,7 @@ class DatabaseMaintenanceSchedulerTest {
 
         List<List<String>> purgedBatches = new ArrayList<>();
         SessionPurgeService purgeService =
-                new SessionPurgeService(mapper, java.util.Optional.empty()) {
+                new SessionPurgeService(mapper, mock(com.athena.storage.ObjectStorageService.class)) {
                     @Override
                     public int purgeSessionsByIds(List<String> sessionIds) {
                         purgedBatches.add(sessionIds);
@@ -52,7 +53,10 @@ class DatabaseMaintenanceSchedulerTest {
 
         List<Boolean> reconcileInvoked = new ArrayList<>();
         MemoryIndexService memoryIndexService =
-                new MemoryIndexService(null, null, null) {
+                new MemoryIndexService(
+                        mock(com.athena.memory.client.MemoryQdrantClient.class),
+                        mock(com.athena.knowledge.client.RemoteEmbeddingClient.class),
+                        new com.athena.knowledge.pipeline.ChineseTokenizer()) {
                     @Override
                     public boolean isAvailable() {
                         return true;

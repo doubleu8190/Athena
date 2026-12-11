@@ -16,9 +16,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Optional;
 import java.util.Set;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -43,20 +41,15 @@ public class ProjectService {
     private final Clock clock;
     private final MemoryService memoryService;
 
-    public ProjectService(ProjectMapper projectMapper, SessionMapper sessionMapper, Clock clock) {
-        this(projectMapper, sessionMapper, clock, Optional.empty());
-    }
-
-    @Autowired
     public ProjectService(
             ProjectMapper projectMapper,
             SessionMapper sessionMapper,
             Clock clock,
-            Optional<MemoryService> memoryService) {
+            MemoryService memoryService) {
         this.projectMapper = projectMapper;
         this.sessionMapper = sessionMapper;
         this.clock = clock;
-        this.memoryService = memoryService != null ? memoryService.orElse(null) : null;
+        this.memoryService = memoryService;
     }
 
     /**
@@ -206,9 +199,7 @@ public class ProjectService {
 
         // 清理项目与知识库绑定及项目级记忆后执行软删除
         projectMapper.deleteProjectKnowledgeBindings(projectId, owner);
-        if (memoryService != null) {
-            memoryService.deleteProjectMemories(owner, projectId);
-        }
+        memoryService.deleteProjectMemories(owner, projectId);
         Instant now = clock.instant();
         projectMapper.update(
                 null,

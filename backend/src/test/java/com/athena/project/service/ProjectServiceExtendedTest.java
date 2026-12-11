@@ -8,6 +8,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.athena.memory.service.MemoryService;
 import com.athena.project.entity.ProjectEntity;
 import com.athena.project.mapper.ProjectMapper;
 import com.athena.project.model.ProjectModels.ProjectCreateRequest;
@@ -49,7 +50,12 @@ class ProjectServiceExtendedTest {
     void setUp() {
         projectMapper = mock(ProjectMapper.class);
         sessionMapper = mock(SessionMapper.class);
-        service = new ProjectService(projectMapper, sessionMapper, Clock.fixed(NOW, ZoneOffset.UTC));
+        service =
+                new ProjectService(
+                        projectMapper,
+                        sessionMapper,
+                        Clock.fixed(NOW, ZoneOffset.UTC),
+                        mock(MemoryService.class));
     }
 
     private static ProjectEntity project(String id, String ownerId, String name) {

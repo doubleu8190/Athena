@@ -54,7 +54,6 @@ public class SandboxToolExecutor {
     public boolean isAvailable() {
         return properties.getSandbox() != null
                 && properties.getSandbox().isToolEnabled()
-                && sandboxExecutionClient != null
                 && sandboxExecutionClient.isIsolatedRuntimeAvailable();
     }
 
@@ -117,10 +116,8 @@ public class SandboxToolExecutor {
         List<SandboxInputFile> inputFiles;
         try {
             inputFiles =
-                    workspaceService != null
-                            ? workspaceService.loadInputFiles(
-                                    context.sessionId(), context.ownerId(), mergedInputIds)
-                            : List.of();
+                    workspaceService.loadInputFiles(
+                            context.sessionId(), context.ownerId(), mergedInputIds);
         } catch (DomainException e) {
             return ToolExecutionResult.error(e.getCode(), "沙盒输入文件加载失败或无权访问。");
         }
@@ -148,13 +145,11 @@ public class SandboxToolExecutor {
         }
 
         List<SavedArtifactInfo> savedArtifacts =
-                workspaceService != null
-                        ? workspaceService.persistArtifacts(
-                                context.sessionId(),
-                                context.ownerId(),
-                                context.toolCallRecordId(),
-                                execResult.artifacts())
-                        : List.of();
+                workspaceService.persistArtifacts(
+                        context.sessionId(),
+                        context.ownerId(),
+                        context.toolCallRecordId(),
+                        execResult.artifacts());
 
         uploadExecutionLogQuietly(context.runId(), executionId, execResult.output());
 
@@ -209,8 +204,7 @@ public class SandboxToolExecutor {
     }
 
     private void uploadExecutionLogQuietly(String runId, String executionId, String output) {
-        if (objectStorageService == null
-                || runId == null
+        if (runId == null
                 || runId.isBlank()
                 || output == null
                 || output.isEmpty()) {

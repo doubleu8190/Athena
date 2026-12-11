@@ -39,18 +39,14 @@ public class RemoteOcrClient implements OcrEngine {
 
     @Autowired
     public RemoteOcrClient(AthenaProperties properties, OkHttpClient okHttpClient) {
-        this(
-                properties != null && properties.getOcr() != null
-                        ? properties.getOcr()
-                        : new OcrProperties(),
-                okHttpClient);
+        this(properties.getOcr(), okHttpClient);
     }
 
     RemoteOcrClient(OcrProperties config, OkHttpClient okHttpClient) {
-        this.config = config != null ? config : new OcrProperties();
+        this.config = config;
         // 禁止自动跟随重定向，防止凭据转发与 SSRF 风险
         this.httpClient =
-                (okHttpClient != null ? okHttpClient : new OkHttpClient())
+                okHttpClient
                         .newBuilder()
                         .followRedirects(false)
                         .followSslRedirects(false)

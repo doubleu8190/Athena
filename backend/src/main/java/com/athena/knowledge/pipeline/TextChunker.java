@@ -384,7 +384,7 @@ public class TextChunker {
         if (text == null || text.isEmpty()) {
             return 0;
         }
-        return tokenCounter != null ? tokenCounter.countTokens(text) : text.length();
+        return tokenCounter.countTokens(text);
     }
 
     private static boolean isAsciiAlphaNum(char ch) {

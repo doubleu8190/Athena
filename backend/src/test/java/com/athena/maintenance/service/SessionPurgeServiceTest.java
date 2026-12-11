@@ -1,6 +1,7 @@
 package com.athena.maintenance.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
 
 import com.athena.config.AthenaProperties;
 import com.athena.maintenance.mapper.DatabaseMaintenanceMapper;
@@ -85,7 +86,7 @@ class SessionPurgeServiceTest {
                                     calls.add(method.getName());
                                     return 0;
                                 });
-        SessionPurgeService service = new SessionPurgeService(mapper, (ObjectStorageService) null);
+        SessionPurgeService service = new SessionPurgeService(mapper, mock(ObjectStorageService.class));
         assertThat(service.purgeSessionsByIds(List.of())).isZero();
         assertThat(calls).isEmpty();
     }

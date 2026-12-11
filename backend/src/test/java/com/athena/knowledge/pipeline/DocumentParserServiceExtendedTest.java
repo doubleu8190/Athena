@@ -3,6 +3,9 @@ package com.athena.knowledge.pipeline;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import static org.mockito.Mockito.mock;
+
+import com.athena.config.AthenaProperties;
 import com.athena.knowledge.model.KnowledgeModels.ChunkLocator;
 import com.athena.knowledge.model.KnowledgeModels.ParsedDocument;
 import com.athena.knowledge.model.KnowledgeModels.TextBlock;
@@ -11,7 +14,6 @@ import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
-import java.util.Optional;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 import javax.imageio.ImageIO;
@@ -32,7 +34,9 @@ import org.junit.jupiter.api.Test;
 
 class DocumentParserServiceExtendedTest {
 
-    private final DocumentParserService parser = new DocumentParserService();
+    private final DocumentParserService parser =
+            new DocumentParserService(
+                    mock(DocumentParserService.OcrEngine.class), new AthenaProperties());
 
     private static byte[] createPdfWithPages(List<String> pageLines) throws Exception {
         try (PDDocument doc = new PDDocument(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
@@ -158,8 +162,10 @@ class DocumentParserServiceExtendedTest {
         assertThat(pngDoc.blocks().get(0).text()).contains("image/png").contains("8x6");
 
         byte[] jpg = createImage("jpg");
-        DocumentParserService withOcr = new DocumentParserService(Optional.of((bytes, mime) ->
-                List.of(new TextBlock("OCR text", ChunkLocator.ocr(null, "ocr_1")))));
+        DocumentParserService withOcr =
+                new DocumentParserService(
+                        (bytes, mime) -> List.of(new TextBlock("OCR text", ChunkLocator.ocr(null, "ocr_1"))),
+                        new AthenaProperties());
         ParsedDocument jpgDoc = withOcr.parse("pic.jpg", jpg);
         assertThat(jpgDoc.blocks().get(0).text()).isEqualTo("OCR text");
     }

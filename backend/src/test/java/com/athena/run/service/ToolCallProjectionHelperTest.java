@@ -28,7 +28,8 @@ class ToolCallProjectionHelperTest {
                         msgMapper,
                         mcpToolMapper,
                         new ToolApprovalFormatter(),
-                        JacksonConfig.sharedJsonMapper());
+                        JacksonConfig.sharedJsonMapper(),
+                        mock(com.athena.tool.runtime.McpIdentityArgumentBinder.class));
 
         ExecutionMessageEntity msgWithPurpose = new ExecutionMessageEntity();
         msgWithPurpose.setParts(

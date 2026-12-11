@@ -36,9 +36,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.Set;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -61,23 +59,6 @@ public class MemoryService {
     private final MemoryIndexService memoryIndexService;
     private final Clock clock;
 
-    @Autowired
-    public MemoryService(
-            UserMemoryMapper memoryMapper,
-            UserWorkProfileMapper profileMapper,
-            UserMapper userMapper,
-            ProjectMapper projectMapper,
-            Optional<MemoryIndexService> memoryIndexService,
-            Clock clock) {
-        this(
-                memoryMapper,
-                profileMapper,
-                userMapper,
-                projectMapper,
-                memoryIndexService != null ? memoryIndexService.orElse(null) : null,
-                clock);
-    }
-
     public MemoryService(
             UserMemoryMapper memoryMapper,
             UserWorkProfileMapper profileMapper,
@@ -90,7 +71,7 @@ public class MemoryService {
         this.userMapper = userMapper;
         this.projectMapper = projectMapper;
         this.memoryIndexService = memoryIndexService;
-        this.clock = clock != null ? clock : Clock.systemUTC();
+        this.clock = clock;
     }
 
     public boolean isMemoryEnabled(String userId) {
@@ -271,7 +252,7 @@ public class MemoryService {
         entity.setUpdatedAt(now);
         memoryMapper.insert(entity);
 
-        if (effectiveTrialId == null && memoryIndexService != null) {
+        if (effectiveTrialId == null) {
             UserMemoryEntity snapshot = entity;
             runAfterCommit(() -> memoryIndexService.indexMemoryAsync(snapshot));
         }
@@ -371,7 +352,7 @@ public class MemoryService {
         }
         memoryMapper.updateById(row);
 
-        if (evalTrialId == null && memoryIndexService != null) {
+        if (evalTrialId == null) {
             UserMemoryEntity snapshot = row;
             runAfterCommit(() -> memoryIndexService.indexMemoryAsync(snapshot));
         }
@@ -421,7 +402,7 @@ public class MemoryService {
             throw new DomainException(HttpStatus.NOT_FOUND, "user_memory_not_found");
         }
         memoryMapper.deleteById(row.getId());
-        if (evalTrialId == null && memoryIndexService != null) {
+        if (evalTrialId == null) {
             String deletedId = row.getId();
             runAfterCommit(() -> memoryIndexService.deleteMemoryAsync(deletedId));
         }
@@ -440,9 +421,7 @@ public class MemoryService {
                         .eq(UserMemoryEntity::getUserId, userId)
                         .eq(UserMemoryEntity::getScope, MemoryScope.PROJECT.value())
                         .eq(UserMemoryEntity::getProjectId, projectId));
-        if (memoryIndexService != null) {
-            runAfterCommit(() -> memoryIndexService.deleteProjectMemoriesAsync(userId, projectId));
-        }
+        runAfterCommit(() -> memoryIndexService.deleteProjectMemoriesAsync(userId, projectId));
     }
 
     /**
@@ -504,7 +483,7 @@ public class MemoryService {
         String fallbackReason = null;
         List<UserMemoryEntity> orderedRows = List.of();
 
-        if (effectiveTrialId == null && memoryIndexService != null && memoryIndexService.isAvailable()) {
+        if (effectiveTrialId == null && memoryIndexService.isAvailable()) {
             SearchCandidatesResult candidates = memoryIndexService.searchCandidates(
                     userId,
                     activeProjectId,
@@ -548,7 +527,6 @@ public class MemoryService {
                         // 当 Qdrant 健康但未命中该记录（如 V8 存量迁移记忆或历史索引失败）时，异步自愈补建索引
                         if (effectiveTrialId == null
                                 && !degraded
-                                && memoryIndexService != null
                                 && memoryIndexService.isAvailable()) {
                             memoryIndexService.indexMemoryAsync(row);
                         }
@@ -844,7 +822,7 @@ public class MemoryService {
     }
 
     private ProjectEntity findActiveProject(String userId, String projectId) {
-        if (projectMapper == null || projectId == null || projectId.isBlank()) {
+        if (projectId == null || projectId.isBlank()) {
             return null;
         }
         return projectMapper.selectOne(
@@ -855,7 +833,7 @@ public class MemoryService {
     }
 
     private String resolveProjectName(String userId, String projectId) {
-        if (projectId == null || projectId.isBlank() || projectMapper == null) {
+        if (projectId == null || projectId.isBlank()) {
             return null;
         }
         ProjectEntity project = findActiveProject(userId, projectId);
@@ -891,7 +869,7 @@ public class MemoryService {
     }
 
     private Map<String, String> resolveProjectNames(String userId, List<UserMemoryEntity> rows) {
-        if (projectMapper == null || rows == null || rows.isEmpty()) {
+        if (rows == null || rows.isEmpty()) {
             return new HashMap<>();
         }
         Set<String> projectIds = rows.stream()

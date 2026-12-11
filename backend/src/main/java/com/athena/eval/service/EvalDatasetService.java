@@ -65,10 +65,8 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Pattern;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -103,43 +101,22 @@ public class EvalDatasetService {
             EvalCaseDraftMapper caseDraftMapper,
             EvalDatasetVersionMapper versionMapper,
             EvalVersionCaseMapper versionCaseMapper,
-            Clock clock) {
-        this(
-                datasetMapper,
-                caseDraftMapper,
-                versionMapper,
-                versionCaseMapper,
-                Optional.empty(),
-                Optional.empty(),
-                Optional.empty(),
-                Optional.empty(),
-                Optional.empty(),
-                clock);
-    }
-
-    @Autowired
-    public EvalDatasetService(
-            EvalDatasetMapper datasetMapper,
-            EvalCaseDraftMapper caseDraftMapper,
-            EvalDatasetVersionMapper versionMapper,
-            EvalVersionCaseMapper versionCaseMapper,
-            Optional<EvalRunMapper> evalRunMapper,
-            Optional<EvalTrialMapper> evalTrialMapper,
-            Optional<UserMemoryMapper> userMemoryMapper,
-            Optional<SessionMapper> sessionMapper,
-            Optional<SessionPurgeService> sessionPurgeService,
+            EvalRunMapper evalRunMapper,
+            EvalTrialMapper evalTrialMapper,
+            UserMemoryMapper userMemoryMapper,
+            SessionMapper sessionMapper,
+            SessionPurgeService sessionPurgeService,
             Clock clock) {
         this.datasetMapper = datasetMapper;
         this.caseDraftMapper = caseDraftMapper;
         this.versionMapper = versionMapper;
         this.versionCaseMapper = versionCaseMapper;
-        this.evalRunMapper = evalRunMapper != null ? evalRunMapper.orElse(null) : null;
-        this.evalTrialMapper = evalTrialMapper != null ? evalTrialMapper.orElse(null) : null;
-        this.userMemoryMapper = userMemoryMapper != null ? userMemoryMapper.orElse(null) : null;
-        this.sessionMapper = sessionMapper != null ? sessionMapper.orElse(null) : null;
-        this.sessionPurgeService =
-                sessionPurgeService != null ? sessionPurgeService.orElse(null) : null;
-        this.clock = clock != null ? clock : Clock.systemUTC();
+        this.evalRunMapper = evalRunMapper;
+        this.evalTrialMapper = evalTrialMapper;
+        this.userMemoryMapper = userMemoryMapper;
+        this.sessionMapper = sessionMapper;
+        this.sessionPurgeService = sessionPurgeService;
+        this.clock = clock;
     }
 
     @SuppressWarnings("null")
@@ -254,9 +231,6 @@ public class EvalDatasetService {
     }
 
     private void cleanupEvalArtifactsForDataset(String datasetId) {
-        if (evalRunMapper == null || evalTrialMapper == null) {
-            return;
-        }
         List<EvalRunEntity> evalRuns =
                 evalRunMapper.selectList(
                         new LambdaQueryWrapper<EvalRunEntity>()
@@ -282,37 +256,35 @@ public class EvalDatasetService {
 
         List<String> trialIds =
                 trials.stream().map(EvalTrialEntity::getId).filter(Objects::nonNull).toList();
-        if (userMemoryMapper != null && !trialIds.isEmpty()) {
+        if (!trialIds.isEmpty()) {
             userMemoryMapper.delete(
                     new LambdaQueryWrapper<UserMemoryEntity>()
                             .in(UserMemoryEntity::getEvalTrialId, trialIds));
         }
 
-        if (sessionPurgeService != null) {
-            Set<String> sessionIds = new LinkedHashSet<>();
-            for (EvalTrialEntity trial : trials) {
-                if (trial.getSessionId() != null && !trial.getSessionId().isBlank()) {
-                    sessionIds.add(trial.getSessionId());
-                }
+        Set<String> sessionIds = new LinkedHashSet<>();
+        for (EvalTrialEntity trial : trials) {
+            if (trial.getSessionId() != null && !trial.getSessionId().isBlank()) {
+                sessionIds.add(trial.getSessionId());
             }
-            if (sessionMapper != null && !trialIds.isEmpty()) {
-                List<SessionEntity> linkedSessions =
-                        sessionMapper.selectList(
-                                new LambdaQueryWrapper<SessionEntity>()
-                                        .select(SessionEntity::getId)
-                                        .eq(SessionEntity::getOrigin, "eval")
-                                        .in(SessionEntity::getEvalTrialId, trialIds));
-                if (linkedSessions != null) {
-                    for (SessionEntity s : linkedSessions) {
-                        if (s.getId() != null) {
-                            sessionIds.add(s.getId());
-                        }
+        }
+        if (!trialIds.isEmpty()) {
+            List<SessionEntity> linkedSessions =
+                    sessionMapper.selectList(
+                            new LambdaQueryWrapper<SessionEntity>()
+                                    .select(SessionEntity::getId)
+                                    .eq(SessionEntity::getOrigin, "eval")
+                                    .in(SessionEntity::getEvalTrialId, trialIds));
+            if (linkedSessions != null) {
+                for (SessionEntity s : linkedSessions) {
+                    if (s.getId() != null) {
+                        sessionIds.add(s.getId());
                     }
                 }
             }
-            if (!sessionIds.isEmpty()) {
-                sessionPurgeService.purgeSessionsByIds(List.copyOf(sessionIds));
-            }
+        }
+        if (!sessionIds.isEmpty()) {
+            sessionPurgeService.purgeSessionsByIds(List.copyOf(sessionIds));
         }
     }
 

@@ -55,7 +55,8 @@ class SubagentRunCoordinatorExtendedTest {
         SubagentRunCoordinator coordinator = new SubagentRunCoordinator(
                 runMapper, tcMapper, inputMapper, execMapper, writer,
                 subagentMapper, accessPolicy, modelService, publisher,
-                Clock.fixed(NOW, ZoneOffset.UTC), TestTransactionTemplates.passthrough());
+                Clock.fixed(NOW, ZoneOffset.UTC), TestTransactionTemplates.passthrough(),
+                mock(com.athena.run.service.RunSnapshotService.class));
 
         // 1. prepareSubagentDispatch error branches
         assertThat(coordinator.prepareSubagentDispatch(null, "{}").valid()).isFalse();

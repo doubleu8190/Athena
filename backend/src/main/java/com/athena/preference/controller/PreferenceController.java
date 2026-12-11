@@ -17,8 +17,6 @@ import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Size;
 import java.net.URI;
-import java.util.Optional;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -43,15 +41,10 @@ public class PreferenceController {
     private final PreferenceService preferenceService;
     private final MemoryService memoryService;
 
-    public PreferenceController(PreferenceService preferenceService) {
-        this(preferenceService, Optional.empty());
-    }
-
-    @Autowired
     public PreferenceController(
-            PreferenceService preferenceService, Optional<MemoryService> memoryService) {
+            PreferenceService preferenceService, MemoryService memoryService) {
         this.preferenceService = preferenceService;
-        this.memoryService = memoryService != null ? memoryService.orElse(null) : null;
+        this.memoryService = memoryService;
     }
 
     @GetMapping("/preferences")
@@ -80,11 +73,8 @@ public class PreferenceController {
             @RequestParam(value = "page_size", required = false) @Min(1) @Max(100) Integer pageSize,
             HttpServletRequest request) {
         AuthContext auth = AuthPrecheckFilter.requireAuth(request);
-        if (memoryService != null) {
-            return memoryService.listMemories(
-                    auth.user().id(), scope, projectId, category, pinned, query, page, pageSize);
-        }
-        return preferenceService.listMemories(auth.user().id());
+        return memoryService.listMemories(
+                auth.user().id(), scope, projectId, category, pinned, query, page, pageSize);
     }
 
     @PostMapping("/memories")
@@ -93,20 +83,17 @@ public class PreferenceController {
             HttpServletRequest request) {
         AuthContext auth = AuthPrecheckFilter.requireAuth(request);
         UserMemoryResponse created =
-                memoryService != null
-                        ? memoryService
-                                .saveMemory(
-                                        auth.user().id(),
-                                        body.content(),
-                                        body.scope(),
-                                        body.projectId(),
-                                        body.category(),
-                                        body.pinned(),
-                                        UserMemorySource.MANUAL,
-                                        null)
-                                .memory()
-                        : preferenceService.createMemory(
-                                auth.user().id(), body.content(), UserMemorySource.MANUAL);
+                memoryService
+                        .saveMemory(
+                                auth.user().id(),
+                                body.content(),
+                                body.scope(),
+                                body.projectId(),
+                                body.category(),
+                                body.pinned(),
+                                UserMemorySource.MANUAL,
+                                null)
+                        .memory();
         return ResponseEntity.created(URI.create("/api/v1/me/memories/" + created.id()))
                 .body(created);
     }
@@ -117,11 +104,8 @@ public class PreferenceController {
             @Valid @RequestBody UpdateUserMemoryRequest body,
             HttpServletRequest request) {
         AuthContext auth = AuthPrecheckFilter.requireAuth(request);
-        if (memoryService != null) {
-            return memoryService.updateMemory(
-                    auth.user().id(), memoryId, body.content(), body.category(), body.pinned());
-        }
-        return preferenceService.updateMemory(auth.user().id(), memoryId, body.content());
+        return memoryService.updateMemory(
+                auth.user().id(), memoryId, body.content(), body.category(), body.pinned());
     }
 
     @DeleteMapping("/memories/{memory_id}")
@@ -129,11 +113,7 @@ public class PreferenceController {
             @PathVariable("memory_id") @Size(min = 1, max = 64) String memoryId,
             HttpServletRequest request) {
         AuthContext auth = AuthPrecheckFilter.requireAuth(request);
-        if (memoryService != null) {
-            memoryService.deleteMemory(auth.user().id(), memoryId);
-        } else {
-            preferenceService.deleteMemory(auth.user().id(), memoryId);
-        }
+        memoryService.deleteMemory(auth.user().id(), memoryId);
         return ResponseEntity.noContent().build();
     }
 }

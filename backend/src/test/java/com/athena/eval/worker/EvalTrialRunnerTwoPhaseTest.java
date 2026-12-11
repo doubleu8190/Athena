@@ -9,6 +9,10 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.athena.config.AthenaProperties;
+import com.athena.file.mapper.SessionFileMapper;
+import com.athena.memory.service.MemoryService;
+import com.athena.run.service.RunSnapshotService;
+import com.athena.storage.ObjectStorageService;
 import com.athena.eval.entity.EvalGraderResultEntity;
 import com.athena.eval.entity.EvalRunEntity;
 import com.athena.eval.entity.EvalTrialEntity;
@@ -90,11 +94,13 @@ class EvalTrialRunnerTwoPhaseTest {
                         messageMapper,
                         toolCallMapper,
                         userMemoryMapper,
-                        Optional.empty(),
-                        Optional.empty(),
-                        Optional.empty(),
+                        mock(SessionFileMapper.class),
+                        mock(ObjectStorageService.class),
+                        mock(MemoryService.class),
+                        mock(RunSnapshotService.class),
                         new AthenaProperties(),
-                        Clock.fixed(NOW, ZoneOffset.UTC));
+                        Clock.fixed(NOW, ZoneOffset.UTC),
+                        mock(EvalInterruptHandler.class));
 
         EvalRunEntity run = baseRun(null);
         when(evalRunMapper.selectById("erun_1")).thenReturn(run);
@@ -155,11 +161,13 @@ class EvalTrialRunnerTwoPhaseTest {
                         messageMapper,
                         toolCallMapper,
                         mock(UserMemoryMapper.class),
-                        Optional.empty(),
-                        Optional.empty(),
-                        Optional.empty(),
+                        mock(SessionFileMapper.class),
+                        mock(ObjectStorageService.class),
+                        mock(MemoryService.class),
+                        mock(RunSnapshotService.class),
                         new AthenaProperties(),
-                        Clock.fixed(NOW, ZoneOffset.UTC));
+                        Clock.fixed(NOW, ZoneOffset.UTC),
+                        mock(EvalInterruptHandler.class));
 
         EvalRunEntity run =
                 baseRun(new BudgetConfig(null, null, 1, null, null, null, null, 95));
@@ -233,11 +241,13 @@ class EvalTrialRunnerTwoPhaseTest {
                         messageMapper,
                         toolCallMapper,
                         mock(UserMemoryMapper.class),
-                        Optional.empty(),
-                        Optional.empty(),
-                        Optional.empty(),
+                        mock(SessionFileMapper.class),
+                        mock(ObjectStorageService.class),
+                        mock(MemoryService.class),
+                        mock(RunSnapshotService.class),
                         new AthenaProperties(),
-                        advancingClock);
+                        advancingClock,
+                        mock(EvalInterruptHandler.class));
 
         when(evalRunMapper.selectById("erun_1")).thenReturn(baseRun(null));
         when(versionCaseMapper.selectById("evc_1")).thenReturn(baseCase());

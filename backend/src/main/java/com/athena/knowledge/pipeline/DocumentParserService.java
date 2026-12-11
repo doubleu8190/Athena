@@ -21,7 +21,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Optional;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
@@ -33,7 +32,6 @@ import org.apache.tika.parser.ParseContext;
 import org.apache.tika.parser.Parser;
 import org.apache.tika.parser.microsoft.ooxml.OOXMLParser;
 import org.apache.tika.parser.pdf.PDFParser;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.xml.sax.Attributes;
@@ -105,24 +103,9 @@ public class DocumentParserService {
     private final OcrEngine ocrEngine;
     private final int minTextChars;
 
-    @Autowired
-    public DocumentParserService(
-            Optional<OcrEngine> ocrEngine, Optional<AthenaProperties> properties) {
-        this.ocrEngine = ocrEngine != null ? ocrEngine.orElse(null) : null;
-        int configuredMinChars = 20;
-        if (properties != null && properties.isPresent() && properties.get().getOcr() != null) {
-            configuredMinChars = Math.max(0, properties.get().getOcr().getMinTextChars());
-        }
-        this.minTextChars = configuredMinChars;
-    }
-
-    public DocumentParserService(Optional<OcrEngine> ocrEngine) {
-        this(ocrEngine, Optional.empty());
-    }
-
-    public DocumentParserService() {
-        this.ocrEngine = null;
-        this.minTextChars = 20;
+    public DocumentParserService(OcrEngine ocrEngine, AthenaProperties properties) {
+        this.ocrEngine = ocrEngine;
+        this.minTextChars = Math.max(0, properties.getOcr().getMinTextChars());
     }
 
     public String resolveMediaType(String filename) {
@@ -353,7 +336,7 @@ public class DocumentParserService {
                 }
             }
             Map<Integer, String> ocrPages = Map.of();
-            if (!sparsePages.isEmpty() && ocrEngine != null && ocrEngine.isEnabled()) {
+            if (!sparsePages.isEmpty() && ocrEngine.isEnabled()) {
                 ocrPages = ocrEngine.recognizePdfPages(content, filename, sparsePages);
             }
 
@@ -741,7 +724,7 @@ public class DocumentParserService {
     }
 
     private ParsedDocument parseImage(byte[] content, String mediaType) {
-        if (ocrEngine != null && ocrEngine.isEnabled()) {
+        if (ocrEngine.isEnabled()) {
             List<TextBlock> ocrBlocks = ocrEngine.recognize(content, mediaType);
             if (ocrBlocks != null && !ocrBlocks.isEmpty()) {
                 return new ParsedDocument(ocrBlocks);

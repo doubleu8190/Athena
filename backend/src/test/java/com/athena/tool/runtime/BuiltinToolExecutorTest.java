@@ -16,7 +16,6 @@ import com.athena.memory.model.MemoryModels.SaveMemoryStatus;
 import com.athena.memory.model.MemoryModels.SearchMemoriesOutcome;
 import com.athena.memory.service.MemoryService;
 import com.athena.preference.model.PreferenceModels.UserMemoryResponse;
-import com.athena.preference.service.PreferenceService;
 import com.athena.preference.model.UserMemorySource;
 import com.athena.run.service.SessionHistoryRecallService;
 import com.athena.tool.runtime.BuiltinToolExecutor.BuiltinExecutionContext;
@@ -31,33 +30,44 @@ import org.springframework.http.HttpStatus;
 
 class BuiltinToolExecutorTest {
 
-    private PreferenceService preferenceService;
+    private MemoryService memoryService;
     private SessionFileService sessionFileService;
     private BuiltinToolExecutor executor;
     private final Instant now = Instant.parse("2026-06-01T00:00:00Z");
 
     @BeforeEach
     void setUp() {
-        preferenceService = mock(PreferenceService.class);
+        memoryService = mock(MemoryService.class);
         sessionFileService = mock(SessionFileService.class);
         executor =
                 new BuiltinToolExecutor(
-                        preferenceService,
                         sessionFileService,
-                        (BuiltinToolExecutor.KnowledgeSearchHook) null);
+                        mock(BuiltinToolExecutor.KnowledgeSearchHook.class),
+                        mock(SessionHistoryRecallService.class),
+                        memoryService);
     }
 
     @Test
-    void saveUserMemoryCallsPreferenceServiceWithChatExplicitSourceAndMapsErrors() {
+    void saveUserMemoryCallsMemoryServiceWithChatExplicitSourceAndMapsErrors() {
         BuiltinExecutionContext ctx = new BuiltinExecutionContext("usr_1", "sess_1");
-        when(preferenceService.createMemory("usr_1", "回复保持简洁", UserMemorySource.CHAT_EXPLICIT))
-                .thenReturn(
-                        new UserMemoryResponse(
-                                "mem_1",
-                                "回复保持简洁",
-                                UserMemorySource.CHAT_EXPLICIT,
-                                now,
-                                now));
+        UserMemoryResponse savedResp =
+                new UserMemoryResponse(
+                        "mem_1",
+                        "回复保持简洁",
+                        UserMemorySource.CHAT_EXPLICIT,
+                        now,
+                        now);
+        when(memoryService.saveMemory(
+                        "usr_1",
+                        "回复保持简洁",
+                        "personal",
+                        null,
+                        "fact",
+                        false,
+                        UserMemorySource.CHAT_EXPLICIT,
+                        "sess_1",
+                        null))
+                .thenReturn(new SaveMemoryOutcome(SaveMemoryStatus.CREATED, savedResp));
 
         BuiltinToolOutcome ok =
                 executor.execute("save_user_memory", ctx, Map.of("content", "回复保持简洁"));
@@ -65,10 +75,28 @@ class BuiltinToolExecutorTest {
         assertEquals("user_memory_saved", ok.code());
         assertEquals("mem_1", ok.data().get("id"));
         assertEquals("chat_explicit", ok.data().get("source"));
-        verify(preferenceService)
-                .createMemory("usr_1", "回复保持简洁", UserMemorySource.CHAT_EXPLICIT);
+        verify(memoryService)
+                .saveMemory(
+                        "usr_1",
+                        "回复保持简洁",
+                        "personal",
+                        null,
+                        "fact",
+                        false,
+                        UserMemorySource.CHAT_EXPLICIT,
+                        "sess_1",
+                        null);
 
-        when(preferenceService.createMemory("usr_1", "关闭测试", UserMemorySource.CHAT_EXPLICIT))
+        when(memoryService.saveMemory(
+                        "usr_1",
+                        "关闭测试",
+                        "personal",
+                        null,
+                        "fact",
+                        false,
+                        UserMemorySource.CHAT_EXPLICIT,
+                        "sess_1",
+                        null))
                 .thenThrow(new DomainException(HttpStatus.FORBIDDEN, "user_memory_disabled"));
         BuiltinToolOutcome disabled =
                 executor.execute("save_user_memory", ctx, Map.of("content", "关闭测试"));
@@ -118,20 +146,16 @@ class BuiltinToolExecutorTest {
     @Test
     void knowledgeSearchHookIsExtensibleForMilestone4() {
         BuiltinExecutionContext ctx = new BuiltinExecutionContext("usr_1", "sess_1");
-        BuiltinToolOutcome unavailable =
-                executor.execute("knowledge_search", ctx, Map.of("query", "差旅标准"));
-        assertEquals("error", unavailable.status());
-        assertEquals("knowledge_unavailable", unavailable.code());
-
         BuiltinToolExecutor withHook =
                 new BuiltinToolExecutor(
-                        preferenceService,
                         sessionFileService,
                         (c, args) ->
                                 BuiltinToolOutcome.ok(
                                         "knowledge_searched",
                                         "检索完成",
-                                        Map.of("query", args.get("query"))));
+                                        Map.of("query", args.get("query"))),
+                        mock(SessionHistoryRecallService.class),
+                        memoryService);
         BuiltinToolOutcome ok =
                 withHook.execute("knowledge_search", ctx, Map.of("query", "差旅标准"));
         assertEquals("ok", ok.status());
@@ -152,7 +176,11 @@ class BuiltinToolExecutorTest {
     void dispatchesSessionHistoryRecallToolsAndValidatesArguments() {
         SessionHistoryRecallService recallService = mock(SessionHistoryRecallService.class);
         BuiltinToolExecutor withRecall =
-                new BuiltinToolExecutor(preferenceService, sessionFileService, null, recallService);
+                new BuiltinToolExecutor(
+                        sessionFileService,
+                        mock(BuiltinToolExecutor.KnowledgeSearchHook.class),
+                        recallService,
+                        memoryService);
         BuiltinExecutionContext ctx = new BuiltinExecutionContext("usr_1", "sess_1");
 
         when(recallService.search("sess_1", "usr_1", "BATCH-01", "tool_calls", 5))
@@ -205,9 +233,12 @@ class BuiltinToolExecutorTest {
 
     @Test
     void dispatchesMemoryToolsWithScopeIsolation() {
-        MemoryService memoryService = mock(MemoryService.class);
         BuiltinToolExecutor withMemory =
-                new BuiltinToolExecutor(preferenceService, sessionFileService, null, null, memoryService);
+                new BuiltinToolExecutor(
+                        sessionFileService,
+                        mock(BuiltinToolExecutor.KnowledgeSearchHook.class),
+                        mock(SessionHistoryRecallService.class),
+                        memoryService);
         BuiltinExecutionContext noProjectCtx = new BuiltinExecutionContext("usr_1", "sess_1");
 
         BuiltinToolOutcome noProjErr =

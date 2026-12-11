@@ -7,12 +7,15 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.athena.memory.service.MemoryIndexService;
+import com.athena.memory.service.MemoryService;
 import com.athena.org.entity.UserEntity;
 import com.athena.org.mapper.UserMapper;
 import com.athena.preference.entity.UserMemoryEntity;
 import com.athena.preference.entity.UserWorkProfileEntity;
 import com.athena.preference.mapper.UserMemoryMapper;
 import com.athena.preference.mapper.UserWorkProfileMapper;
+import com.athena.project.mapper.ProjectMapper;
 import com.athena.preference.model.PreferenceModels;
 import com.athena.preference.model.PreferenceModels.PreferenceContext;
 import com.athena.preference.model.PreferenceModels.UserMemoryListResponse;
@@ -42,7 +45,16 @@ class PreferenceServiceTest {
         profileMapper = mock(UserWorkProfileMapper.class);
         memoryMapper = mock(UserMemoryMapper.class);
         userMapper = mock(UserMapper.class);
-        service = new PreferenceService(profileMapper, memoryMapper, userMapper, Clock.fixed(NOW, ZoneOffset.UTC));
+        Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
+        MemoryService memoryService =
+                new MemoryService(
+                        memoryMapper,
+                        profileMapper,
+                        userMapper,
+                        mock(ProjectMapper.class),
+                        mock(MemoryIndexService.class),
+                        clock);
+        service = new PreferenceService(profileMapper, memoryMapper, userMapper, clock, memoryService);
     }
 
     private static UserMemoryEntity mem(String id, String userId, String content, String source) {

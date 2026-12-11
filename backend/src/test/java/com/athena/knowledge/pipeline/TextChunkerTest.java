@@ -1,6 +1,9 @@
 package com.athena.knowledge.pipeline;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import com.athena.knowledge.model.KnowledgeModels.ChunkLocator;
 import com.athena.knowledge.model.KnowledgeModels.TextBlock;
@@ -88,8 +91,11 @@ class TextChunkerTest {
 
     @Test
     void chunk_splitsLongProseOnParagraphSentenceClauseAndDecimalBoundaries() {
-        // Use a simple null TokenCounter fallback (character-length based) to exercise deterministic split paths
-        TextChunker charChunker = new TextChunker(null);
+        // Use a deterministic character-length TokenCounter stub to exercise split paths
+        TokenCounter charCounter = mock(TokenCounter.class);
+        when(charCounter.countTokens(anyString()))
+                .thenAnswer(inv -> ((String) inv.getArgument(0)).length());
+        TextChunker charChunker = new TextChunker(charCounter);
         String para1 = "A".repeat(450) + "\n\n" + "B".repeat(450);
         String sentences = "Hello world 3.14 is pi. ".repeat(40);
         String clauses = "item_one, item_two, ".repeat(50);

@@ -59,8 +59,7 @@ public class HttpClientConfig {
      */
     @Bean
     public OkHttpClient athenaOkHttpClient(AthenaProperties properties) {
-        AthenaProperties.HttpClientProperties httpProps =
-                properties != null ? properties.getHttpClient() : new AthenaProperties.HttpClientProperties();
+        AthenaProperties.HttpClientProperties httpProps = properties.getHttpClient();
         Dispatcher dispatcher = new Dispatcher();
         // 放开每主机默认 5 并发限制，避免多路 LLM / Subagent 流式请求互相排队阻塞
         dispatcher.setMaxRequests(httpProps.getMaxRequests());

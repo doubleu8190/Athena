@@ -28,16 +28,21 @@ class BuiltinToolExecutorExtendedTest {
 
     private static final Instant NOW = Instant.parse("2026-12-05T10:00:00Z");
 
-    private PreferenceService preferenceService;
+    private com.athena.memory.service.MemoryService memoryService;
     private SessionFileService sessionFileService;
     private BuiltinToolExecutor executor;
     private BuiltinExecutionContext ctx;
 
     @BeforeEach
     void setUp() {
-        preferenceService = mock(PreferenceService.class);
+        memoryService = mock(com.athena.memory.service.MemoryService.class);
         sessionFileService = mock(SessionFileService.class);
-        executor = new BuiltinToolExecutor(preferenceService, sessionFileService, Optional.empty());
+        executor =
+                new BuiltinToolExecutor(
+                        sessionFileService,
+                        mock(BuiltinToolExecutor.KnowledgeSearchHook.class),
+                        mock(com.athena.run.service.SessionHistoryRecallService.class),
+                        memoryService);
         ctx = new BuiltinExecutionContext("u1", "sess_1");
     }
 
@@ -45,40 +50,41 @@ class BuiltinToolExecutorExtendedTest {
     void execute_handlesContextValidationUnknownToolAndMemoryErrors() {
         assertThat(executor.execute("save_user_memory", null, Map.of()).code()).isEqualTo("tool_context_invalid");
         assertThat(executor.execute("unknown_tool", ctx, Map.of()).code()).isEqualTo("tool_unavailable");
-        assertThat(executor.execute("knowledge_search", ctx, Map.of()).code()).isEqualTo("knowledge_unavailable");
-
-        // Null preferenceService
-        BuiltinToolExecutor noServices = new BuiltinToolExecutor(null, null, (BuiltinToolExecutor.KnowledgeSearchHook) null);
-        assertThat(noServices.execute("save_user_memory", ctx, Map.of()).code()).isEqualTo("user_memory_unavailable");
-        assertThat(noServices.execute("list_session_files", ctx, Map.of()).code()).isEqualTo("file_tool_unavailable");
-        assertThat(noServices.execute("read_session_file", ctx, Map.of()).code()).isEqualTo("file_tool_unavailable");
 
         // Save user memory: invalid content, disabled, limit reached, content invalid, unexpected error, ok
         assertThat(executor.execute("save_user_memory", ctx, Map.of("content", 123)).code())
                 .isEqualTo("user_memory_content_invalid");
 
-        when(preferenceService.createMemory("u1", "m1", UserMemorySource.CHAT_EXPLICIT))
+        when(memoryService.saveMemory(
+                        "u1", "m1", "personal", null, "fact", false, UserMemorySource.CHAT_EXPLICIT, "sess_1", null))
                 .thenThrow(new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "user_memory_disabled"));
         assertThat(executor.execute("save_user_memory", ctx, Map.of("content", "m1")).code())
                 .isEqualTo("user_memory_disabled");
 
-        when(preferenceService.createMemory("u1", "m2", UserMemorySource.CHAT_EXPLICIT))
+        when(memoryService.saveMemory(
+                        "u1", "m2", "personal", null, "fact", false, UserMemorySource.CHAT_EXPLICIT, "sess_1", null))
                 .thenThrow(new DomainException(HttpStatus.CONFLICT, "user_memory_limit_reached"));
         assertThat(executor.execute("save_user_memory", ctx, Map.of("content", "m2")).code())
                 .isEqualTo("user_memory_limit_reached");
 
-        when(preferenceService.createMemory("u1", "m3", UserMemorySource.CHAT_EXPLICIT))
+        when(memoryService.saveMemory(
+                        "u1", "m3", "personal", null, "fact", false, UserMemorySource.CHAT_EXPLICIT, "sess_1", null))
                 .thenThrow(new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "user_memory_content_invalid"));
         assertThat(executor.execute("save_user_memory", ctx, Map.of("content", "m3")).code())
                 .isEqualTo("user_memory_content_invalid");
 
-        when(preferenceService.createMemory("u1", "m4", UserMemorySource.CHAT_EXPLICIT))
+        when(memoryService.saveMemory(
+                        "u1", "m4", "personal", null, "fact", false, UserMemorySource.CHAT_EXPLICIT, "sess_1", null))
                 .thenThrow(new RuntimeException("db down"));
         assertThat(executor.execute("save_user_memory", ctx, Map.of("content", "m4")).code())
                 .isEqualTo("user_memory_unavailable");
 
-        when(preferenceService.createMemory("u1", "ok", UserMemorySource.CHAT_EXPLICIT))
-                .thenReturn(new UserMemoryResponse("um_1", "ok", UserMemorySource.CHAT_EXPLICIT, NOW, NOW));
+        UserMemoryResponse savedResp = new UserMemoryResponse("um_1", "ok", UserMemorySource.CHAT_EXPLICIT, NOW, NOW);
+        when(memoryService.saveMemory(
+                        "u1", "ok", "personal", null, "fact", false, UserMemorySource.CHAT_EXPLICIT, "sess_1", null))
+                .thenReturn(
+                        new com.athena.memory.model.MemoryModels.SaveMemoryOutcome(
+                                com.athena.memory.model.MemoryModels.SaveMemoryStatus.CREATED, savedResp));
         BuiltinToolOutcome saved = executor.execute("save_user_memory", ctx, Map.of("content", "ok"));
         assertThat(saved.status()).isEqualTo("ok");
     }

@@ -13,7 +13,6 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
-import java.util.Optional;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -55,19 +54,17 @@ public class DatabaseMaintenanceScheduler {
     public DatabaseMaintenanceScheduler(
             DatabaseMaintenanceMapper maintenanceMapper,
             SessionPurgeService sessionPurgeService,
-            Optional<MemoryIndexService> memoryIndexService,
-            Optional<UserMemoryMapper> userMemoryMapper,
+            MemoryIndexService memoryIndexService,
+            UserMemoryMapper userMemoryMapper,
             AthenaProperties properties,
-            Optional<Clock> clock) {
+            Clock clock) {
         this(
                 maintenanceMapper,
                 sessionPurgeService,
-                memoryIndexService != null ? memoryIndexService.orElse(null) : null,
-                userMemoryMapper != null ? userMemoryMapper.orElse(null) : null,
-                properties != null && properties.getWorkers() != null
-                        ? properties.getWorkers().getMaintenance()
-                        : new MaintenanceWorkerProperties(),
-                clock != null ? clock.orElse(Clock.systemUTC()) : Clock.systemUTC());
+                memoryIndexService,
+                userMemoryMapper,
+                properties.getWorkers().getMaintenance(),
+                clock);
     }
 
     DatabaseMaintenanceScheduler(
@@ -81,8 +78,8 @@ public class DatabaseMaintenanceScheduler {
         this.sessionPurgeService = sessionPurgeService;
         this.memoryIndexService = memoryIndexService;
         this.userMemoryMapper = userMemoryMapper;
-        this.config = config != null ? config : new MaintenanceWorkerProperties();
-        this.clock = clock != null ? clock : Clock.systemUTC();
+        this.config = config;
+        this.clock = clock;
     }
 
     @PostConstruct
@@ -196,10 +193,7 @@ public class DatabaseMaintenanceScheduler {
     }
 
     private int reconcileMemoryVectors() {
-        if (!config.isMemoryReconcileEnabled()
-                || memoryIndexService == null
-                || !memoryIndexService.isAvailable()
-                || userMemoryMapper == null) {
+        if (!config.isMemoryReconcileEnabled() || !memoryIndexService.isAvailable()) {
             return 0;
         }
         try {

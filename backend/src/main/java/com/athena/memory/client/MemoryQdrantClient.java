@@ -37,9 +37,8 @@ public class MemoryQdrantClient {
     public MemoryQdrantClient(AthenaProperties properties, OkHttpClient http) {
         this.config = properties.getQdrant();
         this.dimensions = properties.getEmbedding().getDimensions();
-        String collection = config != null ? config.getMemoryCollection() : null;
-        if (config == null
-                || config.getUrl() == null
+        String collection = config.getMemoryCollection();
+        if (config.getUrl() == null
                 || config.getUrl().isBlank()
                 || collection == null
                 || !collection.matches("[A-Za-z0-9_-]+")

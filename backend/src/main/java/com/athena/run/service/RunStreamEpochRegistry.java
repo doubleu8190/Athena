@@ -88,16 +88,16 @@ public class RunStreamEpochRegistry {
             RunMapper runMapper,
             ObjectProvider<StringRedisTemplate> redisTemplateProvider,
             Clock clock,
-            ObjectProvider<AthenaProperties> propertiesProvider) {
+            AthenaProperties properties) {
         this(
                 runMapper,
                 redisTemplateProvider.getIfAvailable(),
                 clock,
-                propertiesProvider.getIfAvailable());
+                properties);
     }
 
     RunStreamEpochRegistry(RunMapper runMapper, StringRedisTemplate redisTemplate, Clock clock) {
-        this(runMapper, redisTemplate, clock, null);
+        this(runMapper, redisTemplate, clock, new AthenaProperties());
     }
 
     RunStreamEpochRegistry(
@@ -108,9 +108,7 @@ public class RunStreamEpochRegistry {
         this.runMapper = runMapper;
         this.redisTemplate = redisTemplate;
         this.clock = clock;
-        RunStreamProperties streamProps = properties != null && properties.getRunStream() != null
-                ? properties.getRunStream()
-                : new RunStreamProperties();
+        RunStreamProperties streamProps = properties.getRunStream();
         this.epochRetention = Duration.ofDays(Math.max(1, streamProps.getEpochRetentionDays()));
         this.maxPayloadBytes = Math.max(1024L, streamProps.getMaxPayloadBytesPerRun());
     }

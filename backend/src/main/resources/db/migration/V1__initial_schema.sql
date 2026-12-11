@@ -245,13 +245,15 @@ CREATE TABLE mcp_tools (
     description VARCHAR(8192) NOT NULL,
     input_schema_json JSONB NOT NULL,
     requires_approval BOOLEAN NOT NULL DEFAULT false,
+    side_effect_level VARCHAR(16) NOT NULL DEFAULT 'UNKNOWN',
     display_name VARCHAR(120),
     approval_summary_template VARCHAR(500),
     parameter_labels_json JSONB NOT NULL DEFAULT '{}'::jsonb,
     result_labels_json JSONB NOT NULL DEFAULT '{}'::jsonb,
     created_at TIMESTAMPTZ NOT NULL,
     CONSTRAINT uq_mcp_tools_server_remote UNIQUE (server_id, remote_name),
-    CONSTRAINT uq_mcp_tools_model_name UNIQUE (model_name)
+    CONSTRAINT uq_mcp_tools_model_name UNIQUE (model_name),
+    CONSTRAINT ck_mcp_tools_side_effect_level CHECK (side_effect_level IN ('READ_ONLY', 'WRITE', 'UNKNOWN'))
 );
 
 CREATE TABLE subagents (

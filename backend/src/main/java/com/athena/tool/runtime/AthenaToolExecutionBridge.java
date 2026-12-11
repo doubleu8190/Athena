@@ -1033,8 +1033,22 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
         Map<String, Object> args = validated.arguments();
         BuiltinToolSpec builtinSpec = validated.builtinSpec();
         if (context.options().interceptor() != null) {
+            ToolInterceptTarget interceptTarget =
+                    builtinSpec != null
+                            ? ToolInterceptTarget.BUILTIN
+                            : new ToolInterceptTarget(
+                                    true,
+                                    ToolModels.normalizeSideEffectLevel(
+                                            validated.resolvedMcpTool() != null
+                                                    ? validated
+                                                            .resolvedMcpTool()
+                                                            .getSideEffectLevel()
+                                                    : null));
             try {
-                ToolExecutionResult intercepted = context.options().interceptor().intercept(name, args);
+                ToolExecutionResult intercepted =
+                        context.options()
+                                .interceptor()
+                                .intercept(name, args, interceptTarget);
                 if (intercepted != null) {
                     return intercepted;
                 }

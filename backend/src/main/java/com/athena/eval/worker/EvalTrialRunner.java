@@ -259,11 +259,19 @@ public class EvalTrialRunner {
             String projectId = contextSetup.projectId();
             BudgetConfig budget = evalRun.getBudgetConfig();
             Integer maxToolCalls = budget != null ? budget.maxToolCalls() : null;
-            var interceptor = !payload.toolMocks().isEmpty()
-                    ? new EvalToolMockDecorator(payload.toolMocks())
-                    : null;
+            String defaultToolMode =
+                    properties != null
+                            && properties.getEval() != null
+                            && properties.getEval().getDefaultToolExecutionMode() != null
+                            ? properties.getEval().getDefaultToolExecutionMode()
+                            : EvalToolMockDecorator.MODE_MOCK_EXTERNAL;
+            String effectiveToolMode =
+                    executionOverrides.toolExecutionMode() != null
+                            ? executionOverrides.toolExecutionMode()
+                            : defaultToolMode;
+            var interceptor = new EvalToolMockDecorator(payload.toolMocks(), effectiveToolMode);
             RunExecutionOptions options = EvalExecutionOverrides.build(executionOverrides,
-                    interceptor == null ? null : interceptor::match,
+                    interceptor,
                     size -> maxToolCalls == null
                             || evalTrialMapper.countEvalTrialCalls(trialId) + size <= maxToolCalls);
             List<String> skillIds = contextSetup.defaultSkillIds().stream()

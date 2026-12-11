@@ -215,6 +215,10 @@ public class ToolGovernanceService {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_tool_policy_invalid");
         }
 
+        String normalizedSideEffectLevel =
+                patch.sideEffectLevelSet()
+                        ? ToolModels.validateSideEffectLevel(patch.sideEffectLevel())
+                        : null;
         String normalizedDisplayName =
                 patch.displayNameSet()
                         ? ToolModels.validateDisplayName(patch.displayName())
@@ -242,6 +246,9 @@ public class ToolGovernanceService {
                     }
                     if (patch.requiresApprovalSet()) {
                         locked.setRequiresApproval(patch.requiresApproval());
+                    }
+                    if (patch.sideEffectLevelSet()) {
+                        locked.setSideEffectLevel(normalizedSideEffectLevel);
                     }
                     if (patch.displayNameSet()) {
                         locked.setDisplayName(normalizedDisplayName);

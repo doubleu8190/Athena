@@ -33,6 +33,7 @@ import com.athena.tool.model.ToolModels.PublicToolListResponse;
 import com.athena.tool.model.ToolModels.ToolBatchApprovalRequest;
 import com.athena.tool.model.ToolModels.ToolMetadataPatch;
 import com.athena.web.DomainException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.athena.config.typehandler.JsonbStringMapTypeHandler;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -337,5 +338,31 @@ class ToolGovernanceServiceTest {
                 assertTrue(mapping.getTypeHandler() instanceof JsonbStringMapTypeHandler, prop);
             }
         }
+    }
+
+    @Test
+    void updatesAndValidatesSideEffectLevelViaToolMetadataPatch() throws Exception {
+        ObjectMapper mapper = new ObjectMapper();
+        McpToolEntity locked = new McpToolEntity();
+        locked.setId("tool_se");
+        locked.setServerId("srv_1");
+        locked.setRemoteName("crm_get");
+        locked.setModelName("mcp__crm_get");
+        locked.setSideEffectLevel("UNKNOWN");
+        when(toolMapper.selectActiveByIdForUpdate("tool_se")).thenReturn(locked);
+
+        ToolMetadataPatch patch = ToolMetadataPatch.fromJsonNode(
+                mapper.readTree("{\"side_effect_level\":\"READ_ONLY\"}"));
+        AdminToolResponse res = service.updateToolMetadata(adminCtx(), "tool_se", patch);
+        assertEquals("READ_ONLY", res.sideEffectLevel());
+        assertEquals("READ_ONLY", locked.getSideEffectLevel());
+
+        ToolMetadataPatch invalidPatch = ToolMetadataPatch.fromJsonNode(
+                mapper.readTree("{\"side_effect_level\":\"DANGEROUS\"}"));
+        DomainException ex = assertThrows(
+                DomainException.class,
+                () -> service.updateToolMetadata(adminCtx(), "tool_se", invalidPatch));
+        assertEquals(HttpStatus.UNPROCESSABLE_ENTITY, ex.getStatus());
+        assertEquals("mcp_tool_metadata_invalid", ex.getCode());
     }
 }

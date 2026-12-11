@@ -1165,6 +1165,7 @@ public class AthenaProperties {
         private int defaultTrialTimeoutSeconds = 120;
         private BigDecimal inputCostPer1mTokensUsd = BigDecimal.ZERO;
         private BigDecimal outputCostPer1mTokensUsd = BigDecimal.ZERO;
+        private String defaultToolExecutionMode = "MOCK_EXTERNAL";
 
         public boolean isEnabled() {
             return enabled;
@@ -1212,6 +1213,14 @@ public class AthenaProperties {
 
         public void setOutputCostPer1mTokensUsd(BigDecimal outputCostPer1mTokensUsd) {
             this.outputCostPer1mTokensUsd = outputCostPer1mTokensUsd;
+        }
+
+        public String getDefaultToolExecutionMode() {
+            return defaultToolExecutionMode;
+        }
+
+        public void setDefaultToolExecutionMode(String defaultToolExecutionMode) {
+            this.defaultToolExecutionMode = defaultToolExecutionMode;
         }
     }
 }

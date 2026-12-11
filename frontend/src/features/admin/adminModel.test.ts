@@ -532,6 +532,7 @@ describe("管理表单纯校验", () => {
       ],
     });
     expect(validated.input).toEqual({
+      side_effect_level: "UNKNOWN",
       display_name: null,
       approval_summary_template: "向 {payee} 付款 {amount}",
       parameter_labels: { payee: "收款人" },

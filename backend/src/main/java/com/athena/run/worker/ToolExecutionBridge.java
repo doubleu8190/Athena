@@ -61,10 +61,23 @@ public interface ToolExecutionBridge {
         }
     }
 
+    record ToolInterceptTarget(boolean externalMcp, String sideEffectLevel) {
+        public static final ToolInterceptTarget BUILTIN = new ToolInterceptTarget(false, null);
+    }
+
     @FunctionalInterface
     interface ToolInterceptor {
         /** Returns null when the validated call should execute normally. */
         ToolExecutionResult intercept(String name, Map<String, Object> arguments);
+
+        /**
+         * Target-aware interception hook used by eval/isolation layers to distinguish
+         * built-in/isolated tools from external MCP tools and inspect side-effect metadata.
+         */
+        default ToolExecutionResult intercept(
+                String name, Map<String, Object> arguments, ToolInterceptTarget target) {
+            return intercept(name, arguments);
+        }
     }
 
     /**

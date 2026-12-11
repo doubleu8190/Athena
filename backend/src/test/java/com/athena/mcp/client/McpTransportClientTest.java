@@ -466,4 +466,29 @@ class McpTransportClientTest {
                         Duration.ofSeconds(5));
         assertEquals("HOME=UNSET|ALLOWED=ok", callResult.get("content").get(0).get("text").asText());
     }
+
+    @Test
+    void mapsMcpToolAnnotationsToSideEffectLevel() {
+        assertEquals("UNKNOWN", McpTransportClient.resolveSideEffectLevel(null));
+        assertEquals(
+                "WRITE",
+                McpTransportClient.resolveSideEffectLevel(
+                        new io.modelcontextprotocol.spec.McpSchema.ToolAnnotations(
+                                null, true, true, null, null, null)));
+        assertEquals(
+                "READ_ONLY",
+                McpTransportClient.resolveSideEffectLevel(
+                        new io.modelcontextprotocol.spec.McpSchema.ToolAnnotations(
+                                null, true, false, null, null, null)));
+        assertEquals(
+                "WRITE",
+                McpTransportClient.resolveSideEffectLevel(
+                        new io.modelcontextprotocol.spec.McpSchema.ToolAnnotations(
+                                null, false, false, null, null, null)));
+        assertEquals(
+                "UNKNOWN",
+                McpTransportClient.resolveSideEffectLevel(
+                        new io.modelcontextprotocol.spec.McpSchema.ToolAnnotations(
+                                null, null, null, null, null, null)));
+    }
 }

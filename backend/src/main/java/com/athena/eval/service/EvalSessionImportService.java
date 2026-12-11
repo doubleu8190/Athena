@@ -20,6 +20,8 @@ import com.athena.message.entity.ConversationMessageEntity;
 import com.athena.message.mapper.ConversationMessageMapper;
 import com.athena.message.model.MessagePart;
 import com.athena.message.model.MessagePart.TextPart;
+import com.athena.message.model.MessagePart.ToolCallPart;
+import com.athena.message.model.MessagePart.ToolResultPart;
 import com.athena.run.entity.RunToolCallEntity;
 import com.athena.run.mapper.RunToolCallMapper;
 import com.athena.security.model.AuthContext;
@@ -160,10 +162,12 @@ public class EvalSessionImportService {
                 turns != null
                         ? mapper.convertValue(turns, new TypeReference<List<EvalTurn>>() {})
                         : List.of());
+        List<Object> rawToolMocks =
+                request.toolMocks() != null ? request.toolMocks() : preview.suggestedToolMocks();
         entity.setToolMocks(
-                request.toolMocks() != null
+                rawToolMocks != null
                         ? mapper.convertValue(
-                                request.toolMocks(), new TypeReference<List<ToolMockRule>>() {})
+                                rawToolMocks, new TypeReference<List<ToolMockRule>>() {})
                         : List.of());
         entity.setApprovalPolicy(
                 request.approvalPolicy() != null
@@ -225,8 +229,19 @@ public class EvalSessionImportService {
         List<TrialMessageView> previewMessages = new ArrayList<>();
         List<Object> turns = new ArrayList<>();
         String lastAssistantReply = null;
+        Map<String, ToolCallPart> callPartsByToolCallId = new LinkedHashMap<>();
+        Map<String, ToolResultPart> resultPartsByToolCallId = new LinkedHashMap<>();
 
         for (ConversationMessageEntity msg : msgRows) {
+            if (msg.getParts() != null) {
+                for (MessagePart part : msg.getParts()) {
+                    if (part instanceof ToolCallPart tcp && tcp.toolCallId() != null) {
+                        callPartsByToolCallId.put(tcp.toolCallId(), tcp);
+                    } else if (part instanceof ToolResultPart trp && trp.toolCallId() != null) {
+                        resultPartsByToolCallId.put(trp.toolCallId(), trp);
+                    }
+                }
+            }
             String rawText = extractTextFromParts(msg.getParts());
             RedactionResult redacted = EvalPiiRedactor.redact(rawText);
             collectedHits.addAll(redacted.hits());
@@ -265,6 +280,8 @@ public class EvalSessionImportService {
             }
         }
         List<String> observedTools = List.copyOf(observedToolsSet);
+        List<Object> suggestedToolMocks = buildSuggestedMcpToolMocks(
+                tcRows, callPartsByToolCallId, resultPartsByToolCallId, collectedHits);
 
         List<Object> suggestedGraders = new ArrayList<>();
         int toolGraderCount = 0;
@@ -312,10 +329,114 @@ public class EvalSessionImportService {
                 titleRedacted.redactedText(),
                 contextSetup,
                 turns,
+                suggestedToolMocks,
                 suggestedGraders,
                 previewMessages,
                 observedTools,
                 mergedHits);
+    }
+
+    private static List<Object> buildSuggestedMcpToolMocks(
+            List<RunToolCallEntity> tcRows,
+            Map<String, ToolCallPart> callPartsByToolCallId,
+            Map<String, ToolResultPart> resultPartsByToolCallId,
+            List<RedactionHit> collectedHits) {
+        if (tcRows == null || tcRows.isEmpty()) {
+            return List.of();
+        }
+        List<Object> mocks = new ArrayList<>();
+        Set<String> seenRuleKeys = new LinkedHashSet<>();
+        for (RunToolCallEntity tc : tcRows) {
+            if (!"mcp".equalsIgnoreCase(tc.getToolKind())) {
+                continue;
+            }
+            String toolName = tc.getModelName() != null ? tc.getModelName().trim() : null;
+            if (toolName == null || toolName.isBlank()) {
+                continue;
+            }
+            ToolResultPart tr = tc.getToolCallId() != null
+                    ? resultPartsByToolCallId.get(tc.getToolCallId())
+                    : null;
+            boolean hasOutcomeSummary = tc.getOutcome() != null && tc.getOutcome().get("summary") != null;
+            if (tr == null && !hasOutcomeSummary && tc.getSafeErrorCode() == null) {
+                continue;
+            }
+            ToolCallPart callPart = tc.getToolCallId() != null
+                    ? callPartsByToolCallId.get(tc.getToolCallId())
+                    : null;
+            Map<String, Object> redactedArgs = redactMap(
+                    callPart != null ? callPart.arguments() : null, collectedHits);
+            String dedupKey = toolName + "::" + redactedArgs;
+            if (!seenRuleKeys.add(dedupKey)) {
+                continue;
+            }
+
+            boolean isError = tr != null
+                    ? ("error".equalsIgnoreCase(tr.status()) || "failed".equalsIgnoreCase(tr.status()))
+                    : ("failed".equalsIgnoreCase(tc.getStatus())
+                            || "error".equalsIgnoreCase(tc.getStatus())
+                            || tc.getSafeErrorCode() != null);
+            String rawOutput = tr != null
+                    ? (tr.output() != null ? tr.output() : "")
+                    : (hasOutcomeSummary ? String.valueOf(tc.getOutcome().get("summary")) : "");
+            RedactionResult outRedacted = EvalPiiRedactor.redact(rawOutput);
+            collectedHits.addAll(outRedacted.hits());
+
+            Map<String, Object> rule = new LinkedHashMap<>();
+            rule.put("tool_name", toolName);
+            if (!redactedArgs.isEmpty()) {
+                rule.put("match", Map.of("args", redactedArgs));
+            }
+            Map<String, Object> response = new LinkedHashMap<>();
+            response.put("status", isError ? "error" : "success");
+            response.put("output", outRedacted.redactedText());
+            if (isError && tc.getSafeErrorCode() != null && !tc.getSafeErrorCode().isBlank()) {
+                response.put("error_code", tc.getSafeErrorCode());
+            }
+            rule.put("response", response);
+            mocks.add(rule);
+        }
+        return mocks;
+    }
+
+    private static Map<String, Object> redactMap(
+            Map<String, Object> source, List<RedactionHit> collectedHits) {
+        if (source == null || source.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, Object> out = new LinkedHashMap<>(source.size());
+        for (Map.Entry<String, Object> entry : source.entrySet()) {
+            if (entry.getKey() != null) {
+                out.put(entry.getKey(), redactValue(entry.getValue(), collectedHits));
+            }
+        }
+        return out;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Object redactValue(Object value, List<RedactionHit> collectedHits) {
+        if (value instanceof String str) {
+            RedactionResult res = EvalPiiRedactor.redact(str);
+            collectedHits.addAll(res.hits());
+            return res.redactedText();
+        }
+        if (value instanceof Map<?, ?> map) {
+            Map<String, Object> out = new LinkedHashMap<>(map.size());
+            for (Map.Entry<?, ?> entry : map.entrySet()) {
+                if (entry.getKey() != null) {
+                    out.put(entry.getKey().toString(), redactValue(entry.getValue(), collectedHits));
+                }
+            }
+            return out;
+        }
+        if (value instanceof List<?> list) {
+            List<Object> out = new ArrayList<>(list.size());
+            for (Object item : list) {
+                out.add(redactValue(item, collectedHits));
+            }
+            return out;
+        }
+        return value;
     }
 
     @SuppressWarnings("unchecked")

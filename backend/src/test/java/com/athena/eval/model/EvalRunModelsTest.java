@@ -35,10 +35,12 @@ class EvalRunModelsTest {
                         List.of("sub_1"),
                         5,
                         true,
-                        0.4);
+                        0.4,
+                        "READ_ONLY_LIVE");
         String overridesJson = JSONB.writeValueAsString(overrides);
         assertThat(overridesJson)
-                .contains("model_profile_id", "reasoning_effort", "skill_ids", "score_threshold")
+                .contains("model_profile_id", "reasoning_effort", "skill_ids", "score_threshold",
+                        "tool_execution_mode")
                 .doesNotContain("mcp_server_ids");
         ExecutionOverrides reparsedOverrides =
                 JSONB.readValue(overridesJson, ExecutionOverrides.class);
@@ -108,5 +110,30 @@ class EvalRunModelsTest {
                                                 null,
                                                 null)))
                 .isInstanceOf(DomainException.class);
+
+        assertThatThrownBy(
+                        () ->
+                                EvalExecutionOverrides.validate(
+                                        new ExecutionOverrides(
+                                                null,
+                                                null,
+                                                null,
+                                                null,
+                                                null,
+                                                null,
+                                                null,
+                                                null,
+                                                null,
+                                                null,
+                                                null,
+                                                null,
+                                                null,
+                                                "INVALID_MODE")))
+                .isInstanceOf(DomainException.class);
+
+        EvalExecutionOverrides.validate(
+                new ExecutionOverrides(
+                        null, null, null, null, null, null, null, null, null, null, null, null,
+                        null, "MOCK_EXTERNAL"));
     }
 }

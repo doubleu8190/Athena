@@ -562,7 +562,10 @@ export interface ToolParameterLabelRow {
   label: string;
 }
 
+export type ToolSideEffectLevel = "READ_ONLY" | "WRITE" | "UNKNOWN";
+
 export interface ToolMetadataFormValues {
+  side_effect_level?: ToolSideEffectLevel;
   display_name: string;
   approval_summary_template: string;
   parameter_labels: ToolParameterLabelRow[];
@@ -570,6 +573,7 @@ export interface ToolMetadataFormValues {
 }
 
 export type ToolMetadataField =
+  | "side_effect_level"
   | "display_name"
   | "approval_summary_template"
   | "parameter_labels"
@@ -672,7 +676,13 @@ function validateToolLabelMap(
 
 /** 构造工具业务展示表单初始值。 */
 export function toolMetadataForm(tool: AdminTool): ToolMetadataFormValues {
+  const level = tool.side_effect_level;
+  const side_effect_level: ToolSideEffectLevel =
+    level === "READ_ONLY" || level === "WRITE" || level === "UNKNOWN"
+      ? level
+      : "UNKNOWN";
   return {
+    side_effect_level,
     display_name: tool.display_name ?? "",
     approval_summary_template: tool.approval_summary_template ?? "",
     parameter_labels: mapToolLabelRows(tool.parameter_labels, "param"),
@@ -729,6 +739,7 @@ export function validateToolMetadataForm(values: ToolMetadataFormValues): {
   return {
     errors,
     input: {
+      side_effect_level: values.side_effect_level ?? "UNKNOWN",
       display_name: values.display_name.trim() || null,
       approval_summary_template:
         values.approval_summary_template.trim() || null,

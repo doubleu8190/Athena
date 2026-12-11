@@ -456,6 +456,7 @@ describe("管理工具页", () => {
     });
 
     expect(patchedBody).toEqual({
+      side_effect_level: "UNKNOWN",
       display_name: "发起付款",
       approval_summary_template: "{payee} {amount}",
       parameter_labels: {
@@ -574,6 +575,7 @@ describe("管理工具页", () => {
     });
 
     expect(patchedBody).toEqual({
+      side_effect_level: "UNKNOWN",
       display_name: "查询报销单",
       approval_summary_template: null,
       parameter_labels: { request_no: "报销单号" },

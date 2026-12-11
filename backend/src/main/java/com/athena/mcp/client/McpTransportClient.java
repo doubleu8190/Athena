@@ -366,7 +366,24 @@ public class McpTransportClient {
         } catch (Exception e) {
             throw new DomainException(HttpStatus.BAD_GATEWAY, "mcp_discovery_tool_invalid");
         }
-        return new DiscoveredMcpTool(remoteName, cleanDesc, schemaMap);
+        return new DiscoveredMcpTool(
+                remoteName, cleanDesc, schemaMap, resolveSideEffectLevel(tool.annotations()));
+    }
+
+    static String resolveSideEffectLevel(McpSchema.ToolAnnotations annotations) {
+        if (annotations == null) {
+            return "UNKNOWN";
+        }
+        if (Boolean.TRUE.equals(annotations.destructiveHint())) {
+            return "WRITE";
+        }
+        if (Boolean.TRUE.equals(annotations.readOnlyHint())) {
+            return "READ_ONLY";
+        }
+        if (Boolean.FALSE.equals(annotations.readOnlyHint())) {
+            return "WRITE";
+        }
+        return "UNKNOWN";
     }
 
     private static boolean containsControlChar(String s) {

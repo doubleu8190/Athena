@@ -38,6 +38,7 @@ import com.athena.run.worker.RunExecutionOptions.ToolOptions;
 import com.athena.run.worker.ToolExecutionBridge.ToolCallInspection;
 import com.athena.run.worker.ToolExecutionBridge.ToolExecutionContext;
 import com.athena.run.worker.ToolExecutionBridge.ToolExecutionResult;
+import com.athena.run.worker.ToolExecutionBridge.ToolInterceptTarget;
 import com.athena.run.worker.ToolExecutionBridge.ToolInterceptor;
 import com.athena.sandbox.SandboxToolExecutor;
 import com.athena.skill.entity.SkillEntity;
@@ -294,7 +295,8 @@ class AthenaToolExecutionBridgeTest {
         assertFalse(bridge.executeToolCall(invalid).success());
         verifyNoInteractions(interceptor, builtinToolExecutor);
 
-        when(interceptor.intercept("memory_save", Map.of("content", "测试偏好")))
+        when(interceptor.intercept(
+                "memory_save", Map.of("content", "测试偏好"), ToolInterceptTarget.BUILTIN))
                 .thenReturn(new ToolExecutionResult(true, "stored", null, Map.of(), true));
         var valid = new ToolExecutionContext("run_1", "sess_1", "usr_1", "good", "memory_save",
                 "{\"content\":\"测试偏好\"}", null, null, options);
@@ -302,6 +304,30 @@ class AthenaToolExecutionBridgeTest {
         assertTrue(result.mocked());
         assertEquals("stored", result.outputText());
         verifyNoInteractions(builtinToolExecutor);
+
+        McpToolEntity mcpTool = new McpToolEntity();
+        mcpTool.setId("tool_write");
+        mcpTool.setServerId("srv_1");
+        mcpTool.setModelName("mcp__crm_create");
+        mcpTool.setRemoteName("crm_create");
+        mcpTool.setSideEffectLevel("WRITE");
+        mcpTool.setInputSchemaJson(Map.of("type", "object", "properties", Map.of()));
+        McpServerEntity server = new McpServerEntity();
+        server.setId("srv_1");
+        server.setEnabled(true);
+        server.setVisibilityScope("company");
+        server.setTransport("streamable_http");
+        server.setConfig(new StreamableHttpConfig("https://example.com/mcp"));
+        allowMcpLookup(server, mcpTool);
+        when(interceptor.intercept(
+                "mcp__crm_create", Map.of(), new ToolInterceptTarget(true, "WRITE")))
+                .thenReturn(ToolExecutionResult.error("eval_tool_execution_blocked", "blocked"));
+        var mcpCall = new ToolExecutionContext("run_1", "sess_1", "usr_1", "mcp1", "mcp__crm_create",
+                "{}", null, null, options);
+        var mcpResult = bridge.executeToolCall(mcpCall);
+        assertFalse(mcpResult.success());
+        assertEquals("eval_tool_execution_blocked", mcpResult.errorCode());
+        verifyNoInteractions(mcpTransportClient);
     }
 
     @Test

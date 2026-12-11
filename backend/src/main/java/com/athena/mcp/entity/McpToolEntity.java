@@ -26,6 +26,7 @@ public class McpToolEntity {
     private Map<String, Object> inputSchemaJson;
 
     private Boolean requiresApproval;
+    private String sideEffectLevel;
     private String displayName;
     private String approvalSummaryTemplate;
 
@@ -91,6 +92,14 @@ public class McpToolEntity {
 
     public void setRequiresApproval(Boolean requiresApproval) {
         this.requiresApproval = requiresApproval;
+    }
+
+    public String getSideEffectLevel() {
+        return sideEffectLevel;
+    }
+
+    public void setSideEffectLevel(String sideEffectLevel) {
+        this.sideEffectLevel = sideEffectLevel;
     }
 
     public String getDisplayName() {

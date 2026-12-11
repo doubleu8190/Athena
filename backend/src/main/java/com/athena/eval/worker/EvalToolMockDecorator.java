@@ -4,6 +4,9 @@ import com.athena.eval.model.EvalCaseModels.ToolMockMatch;
 import com.athena.eval.model.EvalCaseModels.ToolMockResponse;
 import com.athena.eval.model.EvalCaseModels.ToolMockRule;
 import com.athena.run.worker.ToolExecutionBridge.ToolExecutionResult;
+import com.athena.run.worker.ToolExecutionBridge.ToolInterceptTarget;
+import com.athena.run.worker.ToolExecutionBridge.ToolInterceptor;
+import com.athena.tool.model.ToolModels;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.util.ArrayList;
@@ -15,11 +18,21 @@ import java.util.Objects;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
 
-final class EvalToolMockDecorator {
+final class EvalToolMockDecorator implements ToolInterceptor {
+
+    static final String MODE_MOCK_EXTERNAL = "MOCK_EXTERNAL";
+    static final String MODE_READ_ONLY_LIVE = "READ_ONLY_LIVE";
+    static final String MODE_LIVE_WITH_MOCK = "LIVE_WITH_MOCK";
 
     private final List<CompiledRule> rules;
+    private final String toolExecutionMode;
 
     EvalToolMockDecorator(List<ToolMockRule> mocks) {
+        this(mocks, MODE_LIVE_WITH_MOCK);
+    }
+
+    EvalToolMockDecorator(List<ToolMockRule> mocks, String toolExecutionMode) {
+        this.toolExecutionMode = normalizeMode(toolExecutionMode);
         if (mocks == null || mocks.isEmpty()) {
             this.rules = List.of();
             return;
@@ -46,6 +59,40 @@ final class EvalToolMockDecorator {
         this.rules = List.copyOf(compiled);
     }
 
+    @Override
+    public ToolExecutionResult intercept(String name, Map<String, Object> arguments) {
+        return intercept(name, arguments, ToolInterceptTarget.BUILTIN);
+    }
+
+    @Override
+    public ToolExecutionResult intercept(
+            String name, Map<String, Object> arguments, ToolInterceptTarget target) {
+        ToolExecutionResult mocked = match(name, arguments);
+        if (mocked != null) {
+            return mocked;
+        }
+        if (target == null || !target.externalMcp()) {
+            return null;
+        }
+        if (MODE_LIVE_WITH_MOCK.equals(toolExecutionMode)) {
+            return null;
+        }
+        String effectiveLevel = ToolModels.normalizeSideEffectLevel(target.sideEffectLevel());
+        if (MODE_READ_ONLY_LIVE.equals(toolExecutionMode)
+                && ToolModels.SIDE_EFFECT_READ_ONLY.equals(effectiveLevel)) {
+            return null;
+        }
+        return ToolExecutionResult.error(
+                "eval_tool_execution_blocked",
+                "评测工具执行策略 ("
+                        + toolExecutionMode
+                        + ") 禁止真实调用未 Mock 的外部 MCP 工具: "
+                        + name
+                        + " (side_effect_level="
+                        + effectiveLevel
+                        + ")");
+    }
+
     ToolExecutionResult match(String name, Map<String, Object> arguments) {
         for (CompiledRule rule : rules) {
             if (Objects.equals(name, rule.toolName()) && rule.matches(arguments)) {
@@ -53,6 +100,20 @@ final class EvalToolMockDecorator {
             }
         }
         return null;
+    }
+
+    private static String normalizeMode(String rawMode) {
+        if (rawMode == null || rawMode.isBlank()) {
+            return MODE_MOCK_EXTERNAL;
+        }
+        String normalized = rawMode.trim().toUpperCase(java.util.Locale.ROOT);
+        if (MODE_MOCK_EXTERNAL.equals(normalized)
+                || MODE_READ_ONLY_LIVE.equals(normalized)
+                || MODE_LIVE_WITH_MOCK.equals(normalized)) {
+            return normalized;
+        }
+        // Fail-Closed: 非法或未识别策略按最严格的 MOCK_EXTERNAL 处理
+        return MODE_MOCK_EXTERNAL;
     }
 
     private static ToolExecutionResult buildMockedResult(ToolMockResponse response) {

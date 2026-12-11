@@ -207,6 +207,7 @@ erDiagram
         varchar remote_name
         varchar model_name UK
         boolean requires_approval
+        varchar side_effect_level
     }
     subagents {
         varchar id PK
@@ -786,6 +787,7 @@ erDiagram
 | `description` | `VARCHAR(8192)` | NO | - | 工具描述 |
 | `input_schema_json` | `JSONB` | NO | - | JSON Schema |
 | `requires_approval` | `BOOLEAN` | NO | `false` | 是否需要人工审批 |
+| `side_effect_level` | `VARCHAR(16)` | NO | `'UNKNOWN'` | 副作用等级：`READ_ONLY` / `WRITE` / `UNKNOWN` |
 | `display_name` | `VARCHAR(120)` | YES | - | 前端展示名 |
 | `approval_summary_template` | `VARCHAR(500)` | YES | - | 审批摘要模板 |
 | `parameter_labels_json` | `JSONB` | NO | `'{}'` | 参数标签映射 |

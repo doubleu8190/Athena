@@ -239,7 +239,16 @@ public final class McpModels {
     }
 
     public record DiscoveredMcpTool(
-            String remoteName, String description, Map<String, Object> inputSchema) {}
+            String remoteName,
+            String description,
+            Map<String, Object> inputSchema,
+            String sideEffectLevel) {
+
+        public DiscoveredMcpTool(
+                String remoteName, String description, Map<String, Object> inputSchema) {
+            this(remoteName, description, inputSchema, "UNKNOWN");
+        }
+    }
 
     public record VisibilityGrantRequest(
             String targetType, String targetId, Boolean includeSubdepartments) {

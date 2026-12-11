@@ -43,14 +43,47 @@ public final class EvalRunModels {
             List<@NotBlank String> subagentIds,
             @Min(1) @Max(20) Integer topK,
             Boolean rerankEnabled,
-            @DecimalMin("0.0") @DecimalMax("1.0") Double scoreThreshold) {
+            @DecimalMin("0.0") @DecimalMax("1.0") Double scoreThreshold,
+            @Pattern(regexp = "^(MOCK_EXTERNAL|READ_ONLY_LIVE|LIVE_WITH_MOCK)$", message = "tool_execution_mode must be MOCK_EXTERNAL, READ_ONLY_LIVE, or LIVE_WITH_MOCK") String toolExecutionMode) {
 
         public static final ExecutionOverrides EMPTY = new ExecutionOverrides(
                 null, null, null, null, null, null, null, null, null, null, null, null,
-                null);
+                null, null);
+
+        public ExecutionOverrides(
+                String modelProfileId,
+                Double temperature,
+                Double topP,
+                Integer maxTokens,
+                String reasoningEffort,
+                String systemPromptOverride,
+                String projectInstructionsOverride,
+                List<String> skillIds,
+                List<String> mcpServerIds,
+                List<String> subagentIds,
+                Integer topK,
+                Boolean rerankEnabled,
+                Double scoreThreshold) {
+            this(
+                    modelProfileId,
+                    temperature,
+                    topP,
+                    maxTokens,
+                    reasoningEffort,
+                    systemPromptOverride,
+                    projectInstructionsOverride,
+                    skillIds,
+                    mcpServerIds,
+                    subagentIds,
+                    topK,
+                    rerankEnabled,
+                    scoreThreshold,
+                    null);
+        }
 
         public ExecutionOverrides {
             modelProfileId = normalizeBlank(modelProfileId);
+            toolExecutionMode = normalizeBlank(toolExecutionMode);
             skillIds = copyNullableList(skillIds);
             mcpServerIds = copyNullableList(mcpServerIds);
             subagentIds = copyNullableList(subagentIds);

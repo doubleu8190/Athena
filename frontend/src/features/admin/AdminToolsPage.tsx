@@ -288,6 +288,22 @@ export function AdminToolsPage() {
                         >
                           {tool.requires_approval ? "需要审批" : "无需审批"}
                         </Badge>
+                        <Badge
+                          className="rounded-full"
+                          variant={
+                            tool.side_effect_level === "READ_ONLY"
+                              ? "info"
+                              : tool.side_effect_level === "WRITE"
+                                ? "danger"
+                                : "neutral"
+                          }
+                        >
+                          {tool.side_effect_level === "READ_ONLY"
+                            ? "只读"
+                            : tool.side_effect_level === "WRITE"
+                              ? "写操作"
+                              : "未标注"}
+                        </Badge>
                       </div>
                       <p className="mt-[7px] max-w-[760px] text-sm leading-[1.65] text-text-secondary [overflow-wrap:anywhere]">
                         {tool.description || "后端未提供工具说明"}

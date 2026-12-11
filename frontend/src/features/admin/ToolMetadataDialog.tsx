@@ -397,6 +397,28 @@ export function ToolMetadataDialog({
           disabled={pending}
         >
           <div className={FIELD_CLASS}>
+            <label htmlFor={fieldId("side-effect-level")}>
+              副作用等级（评测隔离）
+            </label>
+            <select
+              className={FIELD_INPUT_CLASS}
+              id={fieldId("side-effect-level")}
+              onChange={(event) => {
+                const next = event.target.value;
+                setValues((current) => ({
+                  ...current,
+                  side_effect_level:
+                    next === "READ_ONLY" || next === "WRITE" ? next : "UNKNOWN",
+                }));
+              }}
+              value={values.side_effect_level}
+            >
+              <option value="UNKNOWN">未标注（UNKNOWN · 评测默认拦截）</option>
+              <option value="READ_ONLY">只读（READ_ONLY · 评测 READ_ONLY_LIVE 放行）</option>
+              <option value="WRITE">写操作（WRITE · 评测必须 Mock）</option>
+            </select>
+          </div>
+          <div className={FIELD_CLASS}>
             <label htmlFor={fieldId("display-name")}>中文展示名（可选）</label>
             <input
               aria-describedby={

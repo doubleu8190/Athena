@@ -2031,6 +2031,8 @@ export interface components {
             };
             /** Server Id */
             server_id: string;
+            /** Side Effect Level */
+            side_effect_level?: "READ_ONLY" | "WRITE" | "UNKNOWN";
             /** Tool Id */
             tool_id: string;
         };
@@ -4506,6 +4508,8 @@ export interface components {
             result_labels?: {
                 [key: string]: string;
             } | null;
+            /** Side Effect Level */
+            side_effect_level?: "READ_ONLY" | "WRITE" | "UNKNOWN" | null;
         };
         /**
          * ToolBatchApprovalRequest

@@ -616,9 +616,13 @@ public class McpService {
             if (existing == null) {
                 toolMapper.insert(newToolEntity(serverId, tool, now));
             } else {
-                // 仅更新描述与输入 Schema，完整保留 id、model_name、requires_approval 与中文审批元信息
+                // 仅更新描述与输入 Schema，完整保留 id、model_name、requires_approval、side_effect_level 与中文审批元信息
                 existing.setDescription(tool.description());
                 existing.setInputSchemaJson(tool.inputSchema());
+                if (existing.getSideEffectLevel() == null
+                        || existing.getSideEffectLevel().isBlank()) {
+                    existing.setSideEffectLevel(ToolModels.SIDE_EFFECT_UNKNOWN);
+                }
                 toolMapper.updateById(existing);
             }
         }
@@ -629,7 +633,8 @@ public class McpService {
             String modelName,
             String remoteName,
             String description,
-            Map<String, Object> inputSchema) {}
+            Map<String, Object> inputSchema,
+            String sideEffectLevel) {}
 
     private List<PreparedTool> prepareTools(
             String serverId, List<DiscoveredMcpTool> discovered) {
@@ -652,7 +657,8 @@ public class McpService {
                             modelName,
                             tool.remoteName(),
                             tool.description(),
-                            tool.inputSchema()));
+                            tool.inputSchema(),
+                            ToolModels.normalizeSideEffectLevel(tool.sideEffectLevel())));
         }
         return prepared;
     }
@@ -667,6 +673,7 @@ public class McpService {
         entity.setDescription(tool.description());
         entity.setInputSchemaJson(tool.inputSchema());
         entity.setRequiresApproval(false);
+        entity.setSideEffectLevel(ToolModels.normalizeSideEffectLevel(tool.sideEffectLevel()));
         entity.setDisplayName(null);
         entity.setApprovalSummaryTemplate(null);
         entity.setParameterLabelsJson(Map.of());

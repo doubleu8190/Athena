@@ -384,10 +384,34 @@ public final class EvalModels {
                         String suggestedTitle,
                         Map<String, Object> contextSetup,
                         List<Object> turns,
+                        List<Object> suggestedToolMocks,
                         List<Object> suggestedGraders,
                         List<TrialMessageView> previewMessages,
                         List<String> observedTools,
                         List<RedactionHit> redactions) {
+
+                public SessionImportPreviewResponse(
+                                String sessionId,
+                                String suggestedCaseKey,
+                                String suggestedTitle,
+                                Map<String, Object> contextSetup,
+                                List<Object> turns,
+                                List<Object> suggestedGraders,
+                                List<TrialMessageView> previewMessages,
+                                List<String> observedTools,
+                                List<RedactionHit> redactions) {
+                        this(
+                                        sessionId,
+                                        suggestedCaseKey,
+                                        suggestedTitle,
+                                        contextSetup,
+                                        turns,
+                                        List.of(),
+                                        suggestedGraders,
+                                        previewMessages,
+                                        observedTools,
+                                        redactions);
+                }
         }
 
         public record SessionImportRequest(

@@ -19,6 +19,8 @@ import com.athena.eval.model.EvalModels.SessionImportResponse;
 import com.athena.message.entity.ConversationMessageEntity;
 import com.athena.message.mapper.ConversationMessageMapper;
 import com.athena.message.model.MessagePart.TextPart;
+import com.athena.message.model.MessagePart.ToolCallPart;
+import com.athena.message.model.MessagePart.ToolResultPart;
 import com.athena.run.entity.RunToolCallEntity;
 import com.athena.run.mapper.RunToolCallMapper;
 import com.athena.security.model.AuthContext;
@@ -221,5 +223,51 @@ class EvalSessionImportServiceTest {
                                                 true)));
         assertEquals(HttpStatus.CONFLICT, conflict.getStatus());
         assertEquals("eval_case_key_exists", conflict.getCode());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void extractsAndRedactsSuggestedMcpToolMocksFromSession() {
+        SessionEntity session = new SessionEntity();
+        session.setId("sess_mcp_1");
+        session.setOrigin("user");
+        session.setTitle("工单查询");
+        when(sessionMapper.selectById("sess_mcp_1")).thenReturn(session);
+
+        ConversationMessageEntity userMsg = new ConversationMessageEntity();
+        userMsg.setId("msg_u1");
+        userMsg.setRole("user");
+        userMsg.setSequence(1L);
+        userMsg.setParts(List.of(new TextPart("查询订单 ORD-100")));
+
+        ConversationMessageEntity assistantMsg = new ConversationMessageEntity();
+        assistantMsg.setId("msg_a1");
+        assistantMsg.setRole("assistant");
+        assistantMsg.setSequence(2L);
+        assistantMsg.setParts(List.of(
+                new ToolCallPart("tc_1", "mcp__crm_get_order", Map.of("phone", "13812345678")),
+                new ToolResultPart("tc_1", "success", "用户邮箱 foo@example.com 订单正常", List.of()),
+                new TextPart("已查询完成")));
+
+        when(messageMapper.selectList(any())).thenReturn(List.of(userMsg, assistantMsg));
+
+        RunToolCallEntity tc = new RunToolCallEntity();
+        tc.setId("rtc_1");
+        tc.setToolCallId("tc_1");
+        tc.setToolKind("mcp");
+        tc.setModelName("mcp__crm_get_order");
+        tc.setStatus("completed");
+        when(toolCallMapper.selectList(any())).thenReturn(List.of(tc));
+
+        SessionImportPreviewResponse preview = service.previewSessionImport(admin, "sess_mcp_1");
+        assertEquals(1, preview.suggestedToolMocks().size());
+        Map<String, Object> mockRule = (Map<String, Object>) preview.suggestedToolMocks().get(0);
+        assertEquals("mcp__crm_get_order", mockRule.get("tool_name"));
+        Map<String, Object> match = (Map<String, Object>) mockRule.get("match");
+        Map<String, Object> args = (Map<String, Object>) match.get("args");
+        assertEquals("[REDACTED_PHONE]", args.get("phone"));
+        Map<String, Object> response = (Map<String, Object>) mockRule.get("response");
+        assertEquals("success", response.get("status"));
+        assertTrue(String.valueOf(response.get("output")).contains("[REDACTED_EMAIL]"));
     }
 }

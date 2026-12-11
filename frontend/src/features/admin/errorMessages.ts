@@ -77,6 +77,8 @@ const ADMIN_ERROR_COPY: Record<string, string> = {
   eval_trial_filter_invalid: "Trial 筛选条件无效。",
   eval_execution_overrides_invalid:
     "评测执行覆写参数无效，请检查模型参数、能力列表与检索阈值范围。",
+  eval_tool_execution_blocked:
+    "评测工具执行策略禁止真实调用未 Mock 的外部 MCP 工具。",
   session_not_found: "目标线上会话不存在或已被删除。",
   eval_session_origin_invalid: "不能从评测隔离会话导入，请选择真实线上会话。",
   eval_session_empty: "该会话不包含可用的用户输入消息，无法生成用例。",

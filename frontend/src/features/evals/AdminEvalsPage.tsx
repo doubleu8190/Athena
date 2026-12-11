@@ -855,6 +855,7 @@ function CreateRunDialog({
   const [name, setName] = useState("");
   const [trialsPerCase, setTrialsPerCase] = useState(1);
   const [modelProfileId, setModelProfileId] = useState("");
+  const [toolExecutionMode, setToolExecutionMode] = useState("");
   const [executionOverrides, setExecutionOverrides] = useState("");
   const [budgetConfig, setBudgetConfig] = useState("");
   const [configError, setConfigError] = useState("");
@@ -877,20 +878,26 @@ function CreateRunDialog({
       setConfigError("配置覆写和预算必须是 JSON 对象。");
       return;
     }
+    const mergedOverrides: Record<string, unknown> = { ...target };
+    if (modelProfileId.trim()) {
+      mergedOverrides.model_profile_id = modelProfileId.trim();
+    }
+    if (toolExecutionMode) {
+      mergedOverrides.tool_execution_mode = toolExecutionMode;
+    }
     mutation.mutate(
       {
         dataset_id: effectiveDatasetId,
         name: name.trim() || undefined,
         trials_per_case: trialsPerCase,
-        execution_overrides: modelProfileId.trim()
-          ? { ...target, model_profile_id: modelProfileId.trim() }
-          : target,
+        execution_overrides: mergedOverrides,
         budget_config: budget,
       },
       {
         onSuccess: (created) => {
           setName("");
           setModelProfileId("");
+          setToolExecutionMode("");
           setExecutionOverrides("");
           setBudgetConfig("");
           setConfigError("");
@@ -958,6 +965,21 @@ function CreateRunDialog({
                   onChange={(e) => setModelProfileId(e.target.value)}
                 />
               </div>
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium">
+                外部 MCP 工具执行模式
+              </label>
+              <select
+                className="w-full rounded-md border border-border-default bg-surface px-3 py-2 text-sm"
+                value={toolExecutionMode}
+                onChange={(e) => setToolExecutionMode(e.target.value)}
+              >
+                <option value="">默认服务配置（推荐 MOCK_EXTERNAL）</option>
+                <option value="MOCK_EXTERNAL">MOCK_EXTERNAL（外部 MCP 必须命中 Mock）</option>
+                <option value="READ_ONLY_LIVE">READ_ONLY_LIVE（仅只读 MCP 实跑，写操作/未标注拦截）</option>
+                <option value="LIVE_WITH_MOCK">LIVE_WITH_MOCK（未命中 Mock 时穿透实跑，仅 Staging 联调）</option>
+              </select>
             </div>
             <details className="space-y-2">
               <summary className="cursor-pointer text-sm">配置覆写与预算</summary>

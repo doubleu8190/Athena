@@ -6,6 +6,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.athena.eval.model.EvalCaseModels.ToolMockMatch;
 import com.athena.eval.model.EvalCaseModels.ToolMockResponse;
 import com.athena.eval.model.EvalCaseModels.ToolMockRule;
+import com.athena.run.worker.ToolExecutionBridge.ToolExecutionResult;
+import com.athena.run.worker.ToolExecutionBridge.ToolInterceptTarget;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -148,5 +150,45 @@ class EvalToolMockDecoratorTest {
                                                         new ToolMockResponse("unknown", "x", null)))))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("eval_tool_mock_status_invalid");
+    }
+
+    @Test
+    void enforcesLayeredToolExecutionModesWithFailClosedDefaults() {
+        var mockOnly = new EvalToolMockDecorator(
+                List.of(
+                        new ToolMockRule(
+                                "mcp__crm_create",
+                                null,
+                                new ToolMockResponse("success", "{\"ok\":true}", null))),
+                "MOCK_EXTERNAL");
+
+        assertThat(mockOnly.intercept("knowledge_search", Map.of("query", "x"), ToolInterceptTarget.BUILTIN))
+                .isNull();
+        assertThat(mockOnly.intercept(
+                "mcp__crm_create", Map.of(), new ToolInterceptTarget(true, "WRITE")).mocked())
+                .isTrue();
+
+        ToolExecutionResult blockedRead = mockOnly.intercept(
+                "mcp__crm_get", Map.of(), new ToolInterceptTarget(true, "READ_ONLY"));
+        assertThat(blockedRead).isNotNull();
+        assertThat(blockedRead.success()).isFalse();
+        assertThat(blockedRead.mocked()).isFalse();
+        assertThat(blockedRead.errorCode()).isEqualTo("eval_tool_execution_blocked");
+
+        var readOnlyLive = new EvalToolMockDecorator(List.of(), "READ_ONLY_LIVE");
+        assertThat(readOnlyLive.intercept(
+                "mcp__crm_get", Map.of(), new ToolInterceptTarget(true, "READ_ONLY")))
+                .isNull();
+        assertThat(readOnlyLive.intercept(
+                "mcp__crm_create", Map.of(), new ToolInterceptTarget(true, "WRITE")).errorCode())
+                .isEqualTo("eval_tool_execution_blocked");
+        assertThat(readOnlyLive.intercept(
+                "mcp__crm_unknown", Map.of(), new ToolInterceptTarget(true, "UNKNOWN")).errorCode())
+                .isEqualTo("eval_tool_execution_blocked");
+
+        var liveWithMock = new EvalToolMockDecorator(List.of(), "LIVE_WITH_MOCK");
+        assertThat(liveWithMock.intercept(
+                "mcp__crm_create", Map.of(), new ToolInterceptTarget(true, "WRITE")))
+                .isNull();
     }
 }

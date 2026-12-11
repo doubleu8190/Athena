@@ -23,6 +23,12 @@ public final class ToolModels {
     public static final int MAX_PARAMETER_LABEL_KEY_LENGTH = 128;
     public static final int MAX_PARAMETER_LABEL_VALUE_LENGTH = 120;
 
+    public static final String SIDE_EFFECT_READ_ONLY = "READ_ONLY";
+    public static final String SIDE_EFFECT_WRITE = "WRITE";
+    public static final String SIDE_EFFECT_UNKNOWN = "UNKNOWN";
+    public static final Set<String> VALID_SIDE_EFFECT_LEVELS =
+            Set.of(SIDE_EFFECT_READ_ONLY, SIDE_EFFECT_WRITE, SIDE_EFFECT_UNKNOWN);
+
     public record PublicToolResponse(String toolId, String displayName, String description) {}
 
     public record AdminToolResponse(
@@ -33,10 +39,39 @@ public final class ToolModels {
             String serverId,
             String remoteName,
             boolean requiresApproval,
+            String sideEffectLevel,
             String displayName,
             String approvalSummaryTemplate,
             Map<String, String> parameterLabels,
-            Map<String, String> resultLabels) {}
+            Map<String, String> resultLabels) {
+
+        public AdminToolResponse(
+                String toolId,
+                String modelName,
+                String description,
+                Map<String, Object> inputSchema,
+                String serverId,
+                String remoteName,
+                boolean requiresApproval,
+                String displayName,
+                String approvalSummaryTemplate,
+                Map<String, String> parameterLabels,
+                Map<String, String> resultLabels) {
+            this(
+                    toolId,
+                    modelName,
+                    description,
+                    inputSchema,
+                    serverId,
+                    remoteName,
+                    requiresApproval,
+                    SIDE_EFFECT_UNKNOWN,
+                    displayName,
+                    approvalSummaryTemplate,
+                    parameterLabels,
+                    resultLabels);
+        }
+    }
 
     public record PublicToolListResponse(
             List<PublicToolResponse> items, long total, int page, int pageSize) {}
@@ -73,6 +108,8 @@ public final class ToolModels {
     public record ToolMetadataPatch(
             boolean requiresApprovalSet,
             Boolean requiresApproval,
+            boolean sideEffectLevelSet,
+            String sideEffectLevel,
             boolean displayNameSet,
             String displayName,
             boolean approvalSummaryTemplateSet,
@@ -82,6 +119,32 @@ public final class ToolModels {
             boolean resultLabelsSet,
             Map<String, String> resultLabels) {
 
+        public ToolMetadataPatch(
+                boolean requiresApprovalSet,
+                Boolean requiresApproval,
+                boolean displayNameSet,
+                String displayName,
+                boolean approvalSummaryTemplateSet,
+                String approvalSummaryTemplate,
+                boolean parameterLabelsSet,
+                Map<String, String> parameterLabels,
+                boolean resultLabelsSet,
+                Map<String, String> resultLabels) {
+            this(
+                    requiresApprovalSet,
+                    requiresApproval,
+                    false,
+                    null,
+                    displayNameSet,
+                    displayName,
+                    approvalSummaryTemplateSet,
+                    approvalSummaryTemplate,
+                    parameterLabelsSet,
+                    parameterLabels,
+                    resultLabelsSet,
+                    resultLabels);
+        }
+
         public static ToolMetadataPatch fromJsonNode(JsonNode body) {
             if (body == null || !body.isObject() || body.isEmpty()) {
                 throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_request_invalid");
@@ -89,6 +152,7 @@ public final class ToolModels {
             Set<String> allowed =
                     Set.of(
                             "requires_approval",
+                            "side_effect_level",
                             "display_name",
                             "approval_summary_template",
                             "parameter_labels",
@@ -110,6 +174,17 @@ public final class ToolModels {
                             HttpStatus.UNPROCESSABLE_ENTITY, "mcp_request_invalid");
                 }
                 requiresApproval = ra.asBoolean();
+            }
+
+            boolean sideEffectLevelSet = body.has("side_effect_level");
+            String sideEffectLevel = null;
+            if (sideEffectLevelSet) {
+                JsonNode sel = body.get("side_effect_level");
+                if (sel.isNull() || !sel.isTextual() || sel.asText().isBlank()) {
+                    throw new DomainException(
+                            HttpStatus.UNPROCESSABLE_ENTITY, "mcp_request_invalid");
+                }
+                sideEffectLevel = sel.asText();
             }
 
             boolean displayNameSet = body.has("display_name");
@@ -153,6 +228,8 @@ public final class ToolModels {
             return new ToolMetadataPatch(
                     requiresApprovalSet,
                     requiresApproval,
+                    sideEffectLevelSet,
+                    sideEffectLevel,
                     displayNameSet,
                     displayName,
                     templateSet,
@@ -165,6 +242,7 @@ public final class ToolModels {
 
         public boolean hasUpdates() {
             return requiresApprovalSet
+                    || sideEffectLevelSet
                     || displayNameSet
                     || approvalSummaryTemplateSet
                     || parameterLabelsSet
@@ -208,10 +286,32 @@ public final class ToolModels {
                 row.getServerId(),
                 row.getRemoteName(),
                 Boolean.TRUE.equals(row.getRequiresApproval()),
+                normalizeSideEffectLevel(row.getSideEffectLevel()),
                 row.getDisplayName(),
                 row.getApprovalSummaryTemplate(),
                 safeStringMap(row.getParameterLabelsJson()),
                 safeStringMap(row.getResultLabelsJson()));
+    }
+
+    public static String normalizeSideEffectLevel(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return SIDE_EFFECT_UNKNOWN;
+        }
+        String normalized = raw.trim().toUpperCase(java.util.Locale.ROOT);
+        return VALID_SIDE_EFFECT_LEVELS.contains(normalized) ? normalized : SIDE_EFFECT_UNKNOWN;
+    }
+
+    public static String validateSideEffectLevel(String value) {
+        if (value == null || value.isBlank()) {
+            throw new DomainException(
+                    HttpStatus.UNPROCESSABLE_ENTITY, "mcp_tool_metadata_invalid");
+        }
+        String normalized = value.trim().toUpperCase(java.util.Locale.ROOT);
+        if (!VALID_SIDE_EFFECT_LEVELS.contains(normalized)) {
+            throw new DomainException(
+                    HttpStatus.UNPROCESSABLE_ENTITY, "mcp_tool_metadata_invalid");
+        }
+        return normalized;
     }
 
     private static Map<String, String> safeStringMap(Map<String, String> raw) {

@@ -71,7 +71,7 @@ public class SessionService {
         entity.setLastMessageSequence(0L);
         entity.setCreatedAt(now);
         entity.setUpdatedAt(now);
-        entity.setDeletedTime(null);
+        entity.setDeletedAt(null);
         entity.setOrigin("user");
         sessionMapper.insert(entity);
         return SessionResponse.fromEntity(entity);
@@ -87,7 +87,7 @@ public class SessionService {
                 new LambdaQueryWrapper<SessionEntity>()
                         .eq(SessionEntity::getId, sid)
                         .eq(SessionEntity::getOwnerId, owner)
-                        .isNull(SessionEntity::getDeletedTime));
+                        .isNull(SessionEntity::getDeletedAt));
         if (entity == null) {
             throw new DomainException(HttpStatus.NOT_FOUND, "session_not_found");
         }
@@ -132,7 +132,7 @@ public class SessionService {
         LambdaQueryWrapper<SessionEntity> wrapper = new LambdaQueryWrapper<SessionEntity>()
                 .eq(SessionEntity::getOwnerId, owner)
                 .eq(SessionEntity::getOrigin, "user")
-                .isNull(SessionEntity::getDeletedTime);
+                .isNull(SessionEntity::getDeletedAt);
         if (normalizedProjectId != null) {
             wrapper.eq(SessionEntity::getProjectId, normalizedProjectId);
         }
@@ -213,7 +213,7 @@ public class SessionService {
         LambdaUpdateWrapper<SessionEntity> updateWrapper = new LambdaUpdateWrapper<SessionEntity>()
                 .eq(SessionEntity::getId, sid)
                 .eq(SessionEntity::getOwnerId, owner)
-                .isNull(SessionEntity::getDeletedTime)
+                .isNull(SessionEntity::getDeletedAt)
                 .set(SessionEntity::getUpdatedAt, nextUpdatedAt);
         if (titleChanged) {
             updateWrapper.set(SessionEntity::getTitle, normalizedTitle);
@@ -237,7 +237,7 @@ public class SessionService {
         if (existing == null) {
             throw new DomainException(HttpStatus.NOT_FOUND, "session_not_found");
         }
-        if (existing.getDeletedTime() != null) {
+        if (existing.getDeletedAt() != null) {
             return;
         }
         if (sessionMapper.countActiveRuns(sid) > 0) {
@@ -254,8 +254,8 @@ public class SessionService {
                 new LambdaUpdateWrapper<SessionEntity>()
                         .eq(SessionEntity::getId, sid)
                         .eq(SessionEntity::getOwnerId, owner)
-                        .isNull(SessionEntity::getDeletedTime)
-                        .set(SessionEntity::getDeletedTime, now)
+                        .isNull(SessionEntity::getDeletedAt)
+                        .set(SessionEntity::getDeletedAt, now)
                         .set(SessionEntity::getUpdatedAt, nextUpdatedAt));
     }
 

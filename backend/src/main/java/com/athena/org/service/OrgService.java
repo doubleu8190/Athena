@@ -170,7 +170,7 @@ public class OrgService {
         }
 
         LambdaQueryWrapper<UserEntity> userQuery = new LambdaQueryWrapper<UserEntity>()
-                .isNull(UserEntity::getDeletedTime);
+                .isNull(UserEntity::getDeletedAt);
         if (filteredUserIds != null) {
             userQuery.in(UserEntity::getId, filteredUserIds);
         }
@@ -348,7 +348,7 @@ public class OrgService {
         Instant now = clock.instant();
         List<DepartmentEntity> existingDepartments = departmentMapper.selectList(null);
         List<UserEntity> nonDeletedUsers = userMapper.selectList(
-                new LambdaQueryWrapper<UserEntity>().isNull(UserEntity::getDeletedTime));
+                new LambdaQueryWrapper<UserEntity>().isNull(UserEntity::getDeletedAt));
 
         // 空名单熔断保护，防止飞书权限误配导致存量组织树被清空或全员误吊销
         boolean hasActiveNonMockDept = existingDepartments.stream()
@@ -576,7 +576,7 @@ public class OrgService {
                 new LambdaQueryWrapper<UserEntity>()
                         .eq(UserEntity::getAuthProvider, "mock")
                         .eq(UserEntity::getStatus, STATUS_ACTIVE)
-                        .isNull(UserEntity::getDeletedTime)
+                        .isNull(UserEntity::getDeletedAt)
                         .orderByAsc(UserEntity::getEmployeeNo)
                         .orderByAsc(UserEntity::getId));
         List<String> userIds = rows.stream().map(UserEntity::getId).toList();
@@ -675,7 +675,7 @@ public class OrgService {
                 new LambdaQueryWrapper<UserEntity>()
                         .eq(UserEntity::getId, actor.user().id())
                         .eq(UserEntity::getStatus, STATUS_ACTIVE)
-                        .isNull(UserEntity::getDeletedTime));
+                        .isNull(UserEntity::getDeletedAt));
         if (user == null || !UserRole.SUPER_ADMIN.value().equals(user.getRole())) {
             throw new DomainException(HttpStatus.FORBIDDEN, "admin_required");
         }
@@ -692,7 +692,7 @@ public class OrgService {
         List<UserEntity> activeUsers = userMapper.selectList(
                 new LambdaQueryWrapper<UserEntity>()
                         .eq(UserEntity::getStatus, STATUS_ACTIVE)
-                        .isNull(UserEntity::getDeletedTime));
+                        .isNull(UserEntity::getDeletedAt));
         if (activeUsers.isEmpty()) {
             return Map.of();
         }

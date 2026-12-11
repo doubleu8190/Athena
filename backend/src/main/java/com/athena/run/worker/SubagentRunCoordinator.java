@@ -20,6 +20,7 @@ import com.athena.run.mapper.RunMapper;
 import com.athena.run.mapper.RunToolCallMapper;
 import com.athena.run.model.RunModels;
 import com.athena.run.service.RunEventPublisher;
+import com.athena.run.service.RunSnapshotService;
 import com.athena.run.worker.ToolExecutionBridge.ToolExecutionResult;
 import com.athena.subagent.entity.SubagentEntity;
 import com.athena.subagent.mapper.SubagentMapper;
@@ -144,6 +145,34 @@ public class SubagentRunCoordinator {
     private final RunEventPublisher eventPublisher;
     private final Clock clock;
     private final TransactionTemplate transactionTemplate;
+    private final RunSnapshotService runSnapshotService;
+
+    public SubagentRunCoordinator(
+            RunMapper runMapper,
+            RunToolCallMapper runToolCallMapper,
+            RunInputRequestMapper runInputRequestMapper,
+            ExecutionMessageMapper executionMessageMapper,
+            ExecutionMessageWriter executionMessageWriter,
+            SubagentMapper subagentMapper,
+            AccessPolicyService accessPolicyService,
+            ModelProfileService modelProfileService,
+            RunEventPublisher eventPublisher,
+            Clock clock,
+            TransactionTemplate transactionTemplate) {
+        this(
+                runMapper,
+                runToolCallMapper,
+                runInputRequestMapper,
+                executionMessageMapper,
+                executionMessageWriter,
+                subagentMapper,
+                accessPolicyService,
+                modelProfileService,
+                eventPublisher,
+                clock,
+                transactionTemplate,
+                java.util.Optional.empty());
+    }
 
     @Autowired
     public SubagentRunCoordinator(
@@ -157,7 +186,8 @@ public class SubagentRunCoordinator {
             ModelProfileService modelProfileService,
             RunEventPublisher eventPublisher,
             Clock clock,
-            TransactionTemplate transactionTemplate) {
+            TransactionTemplate transactionTemplate,
+            java.util.Optional<RunSnapshotService> runSnapshotService) {
         this.runMapper = runMapper;
         this.runToolCallMapper = runToolCallMapper;
         this.runInputRequestMapper = runInputRequestMapper;
@@ -171,6 +201,8 @@ public class SubagentRunCoordinator {
         this.transactionTemplate =
                 Objects.requireNonNull(
                         transactionTemplate, "transactionTemplate must not be null");
+        this.runSnapshotService =
+                runSnapshotService != null ? runSnapshotService.orElse(null) : null;
     }
 
     /**
@@ -289,6 +321,9 @@ public class SubagentRunCoordinator {
                             lockedParent, parentRun.getWorkerId(), executionEpoch)) {
                         return DispatchOutcome.leaseLostOrCancelled();
                     }
+                    if (runSnapshotService != null && parentRun.getModelSnapshotJson() == null) {
+                        runSnapshotService.hydrate(parentRun);
+                    }
 
                     long existingCount = runMapper.countByParentRunId(parentRun.getId());
                     int remainingTotal =
@@ -337,14 +372,18 @@ public class SubagentRunCoordinator {
 
                         String subRunId = Ids.newId("run");
                         subRunIds.add(subRunId);
-                        runMapper.insert(
+                        RunEntity subRun =
                                 buildSubRunEntity(
                                         parentRun,
                                         item,
                                         subRunId,
                                         rootRunId,
                                         nextTaskIndex++,
-                                        now));
+                                        now);
+                        runMapper.insert(subRun);
+                        if (runSnapshotService != null) {
+                            runSnapshotService.saveSnapshot(subRun);
+                        }
 
                         executionMessageWriter.writeText(
                                 parentRun.getSessionId(), subRunId, "user", prep.taskPrompt(), now);

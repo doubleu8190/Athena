@@ -195,7 +195,7 @@ public interface RunMapper extends BaseMapper<RunEntity> {
                     + "FROM eval_trials t "
                     + "WHERE r.eval_trial_id = t.id "
                     + "AND r.origin = 'eval' "
-                    + "AND t.status IN ('COMPLETED', 'FAILED', 'TIMEOUT', 'CANCELLED') "
+                    + "AND t.status IN ('completed', 'failed', 'timeout', 'cancelled') "
                     + "AND r.status IN ('queued', 'running', 'waiting_for_input', "
                     + "'waiting_for_approval', 'waiting_for_subagents', 'cancelling')")
     int reclaimOrphanedEvalRuns(
@@ -213,7 +213,7 @@ public interface RunMapper extends BaseMapper<RunEntity> {
                     + "JOIN eval_trials t ON t.id = r.eval_trial_id "
                     + "WHERE tc.run_id = r.id "
                     + "AND r.origin = 'eval' "
-                    + "AND t.status IN ('COMPLETED', 'FAILED', 'TIMEOUT', 'CANCELLED') "
+                    + "AND t.status IN ('completed', 'failed', 'timeout', 'cancelled') "
                     + "AND tc.status IN ('pending_approval', 'approved', 'executing')")
     int reclaimOrphanedEvalToolCalls(
             @Param("errorCode") String errorCode, @Param("now") Instant now);
@@ -229,7 +229,7 @@ public interface RunMapper extends BaseMapper<RunEntity> {
                     + "JOIN eval_trials t ON t.id = r.eval_trial_id "
                     + "WHERE ir.run_id = r.id "
                     + "AND r.origin = 'eval' "
-                    + "AND t.status IN ('COMPLETED', 'FAILED', 'TIMEOUT', 'CANCELLED') "
+                    + "AND t.status IN ('completed', 'failed', 'timeout', 'cancelled') "
                     + "AND ir.status = 'pending'")
     int reclaimOrphanedEvalInputRequests(@Param("now") Instant now);
 

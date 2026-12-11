@@ -19,7 +19,7 @@ public class SessionEntity {
     private Long lastMessageSequence;
     private Instant createdAt;
     private Instant updatedAt;
-    private Instant deletedTime;
+    private Instant deletedAt;
     private String origin;
     private String evalTrialId;
 
@@ -79,12 +79,12 @@ public class SessionEntity {
         this.updatedAt = updatedAt;
     }
 
-    public Instant getDeletedTime() {
-        return deletedTime;
+    public Instant getDeletedAt() {
+        return deletedAt;
     }
 
-    public void setDeletedTime(Instant deletedTime) {
-        this.deletedTime = deletedTime;
+    public void setDeletedAt(Instant deletedAt) {
+        this.deletedAt = deletedAt;
     }
 
     public String getOrigin() {

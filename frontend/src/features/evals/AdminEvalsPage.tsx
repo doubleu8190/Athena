@@ -453,7 +453,7 @@ export function AdminEvalsPage() {
                             <Download className="h-3.5 w-3.5" aria-hidden="true" />
                             导出 JUnit XML
                           </Button>
-                          {run.status === "QUEUED" || run.status === "RUNNING" ? (
+                          {run.status === "queued" || run.status === "running" ? (
                             <Button
                               type="button"
                               size="sm"

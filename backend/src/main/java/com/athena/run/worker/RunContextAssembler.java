@@ -345,7 +345,7 @@ public class RunContextAssembler {
             return null;
         }
         ProjectEntity project = projectMapper.selectById(session.getProjectId());
-        if (project == null || project.getDeletedTime() != null) {
+        if (project == null || project.getDeletedAt() != null) {
             return null;
         }
         return project;
@@ -356,7 +356,7 @@ public class RunContextAssembler {
             return;
         }
         UserEntity user = userMapper.selectById(ownerId);
-        if (user == null || !"active".equals(user.getStatus()) || user.getDeletedTime() != null) {
+        if (user == null || !"active".equals(user.getStatus()) || user.getDeletedAt() != null) {
             return;
         }
         StringBuilder sb = new StringBuilder("【当前登录用户】\n");

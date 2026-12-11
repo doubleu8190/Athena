@@ -79,7 +79,7 @@ class EvalTrialRunnerSubagentTest {
 
         EvalRunEntity evalRun = new EvalRunEntity();
         evalRun.setId("erun_1");
-        evalRun.setStatus("RUNNING");
+        evalRun.setStatus("running");
         evalRun.setTriggeredBy("admin_1");
         when(evalRunMapper.selectById("erun_1")).thenReturn(evalRun);
 
@@ -148,7 +148,7 @@ class EvalTrialRunnerSubagentTest {
 
         runner.executeTrial(trial);
 
-        assertThat(trial.getStatus()).isEqualTo("COMPLETED");
+        assertThat(trial.getStatus()).isEqualTo("completed");
         assertThat(trial.getFinalPassed()).isTrue();
         assertThat(trial.getInputTokens()).isEqualTo(130);
         assertThat(trial.getOutputTokens()).isEqualTo(60);
@@ -190,7 +190,7 @@ class EvalTrialRunnerSubagentTest {
 
         EvalRunEntity evalRun = new EvalRunEntity();
         evalRun.setId("erun_timeout");
-        evalRun.setStatus("RUNNING");
+        evalRun.setStatus("running");
         evalRun.setTriggeredBy("admin_1");
         when(evalRunMapper.selectById("erun_timeout")).thenReturn(evalRun);
 
@@ -214,7 +214,7 @@ class EvalTrialRunnerSubagentTest {
 
         runner.executeTrial(trial);
 
-        assertThat(trial.getStatus()).isEqualTo("FAILED");
+        assertThat(trial.getStatus()).isEqualTo("failed");
         assertThat(trial.getErrorMessage()).isEqualTo("eval_trial_timeout");
         verify(runMapper)
                 .failUnfinishedEvalRuns(eq("etrial_timeout"), eq("eval_trial_terminated"), any());
@@ -264,7 +264,7 @@ class EvalTrialRunnerSubagentTest {
 
         EvalRunEntity evalRun = new EvalRunEntity();
         evalRun.setId("erun_clamp");
-        evalRun.setStatus("RUNNING");
+        evalRun.setStatus("running");
         evalRun.setTriggeredBy("admin_1");
         when(evalRunMapper.selectById("erun_clamp")).thenReturn(evalRun);
 
@@ -343,7 +343,7 @@ class EvalTrialRunnerSubagentTest {
 
         runner.executeTrial(trial);
 
-        assertThat(trial.getStatus()).isEqualTo("COMPLETED");
+        assertThat(trial.getStatus()).isEqualTo("completed");
         assertThat(trial.getFinalPassed()).isTrue();
         verify(runMapper)
                 .claimEvalRunById(

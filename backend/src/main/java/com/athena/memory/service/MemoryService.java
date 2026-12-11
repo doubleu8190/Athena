@@ -843,7 +843,7 @@ public class MemoryService {
                 new LambdaQueryWrapper<ProjectEntity>()
                         .eq(ProjectEntity::getId, projectId)
                         .eq(ProjectEntity::getOwnerId, userId)
-                        .isNull(ProjectEntity::getDeletedTime));
+                        .isNull(ProjectEntity::getDeletedAt));
     }
 
     private String resolveProjectName(String userId, String projectId) {
@@ -900,7 +900,7 @@ public class MemoryService {
                         new LambdaQueryWrapper<ProjectEntity>()
                                 .eq(ProjectEntity::getOwnerId, userId)
                                 .in(ProjectEntity::getId, projectIds)
-                                .isNull(ProjectEntity::getDeletedTime));
+                                .isNull(ProjectEntity::getDeletedAt));
         Map<String, String> names = new LinkedHashMap<>();
         for (ProjectEntity project : projects) {
             names.put(project.getId(), project.getName());

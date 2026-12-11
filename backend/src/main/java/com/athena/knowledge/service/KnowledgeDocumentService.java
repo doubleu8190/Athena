@@ -462,7 +462,7 @@ public class KnowledgeDocumentService {
             throw new DomainException(HttpStatus.NOT_FOUND, "document_not_found");
         }
         Instant now = clock.instant();
-        doc.setDeletedTime(now);
+        doc.setDeletedAt(now);
         doc.setUpdatedAt(now);
         documentMapper.updateById(doc);
         knowledgeService.enqueueCleanupJob(owner, "doc:" + documentId, now);

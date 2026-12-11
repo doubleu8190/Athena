@@ -162,7 +162,7 @@ class ProjectServiceExtendedTest {
                 .hasMessage("project_not_found");
 
         ProjectEntity deleted = project("p_del", "u1", "Del");
-        deleted.setDeletedTime(NOW);
+        deleted.setDeletedAt(NOW);
         when(projectMapper.selectByIdAndOwnerForUpdate("p_del", "u1")).thenReturn(deleted);
         service.delete("u1", "p_del", false);
         verify(projectMapper, never()).deleteProjectKnowledgeBindings(any(), any());

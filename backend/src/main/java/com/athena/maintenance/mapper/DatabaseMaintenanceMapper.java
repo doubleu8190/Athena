@@ -44,15 +44,15 @@ public interface DatabaseMaintenanceMapper {
 
     @Select(
             "SELECT s.id FROM sessions s "
-                    + "WHERE s.deleted_time IS NOT NULL "
-                    + "  AND s.deleted_time < #{cutoff} "
+                    + "WHERE s.deleted_at IS NOT NULL "
+                    + "  AND s.deleted_at < #{cutoff} "
                     + "  AND NOT EXISTS ("
                     + "      SELECT 1 FROM runs r "
                     + "      WHERE r.session_id = s.id "
                     + "        AND r.status IN ('queued', 'running', 'waiting_for_input', "
                     + "'waiting_for_approval', 'waiting_for_subagents', 'cancelling')"
                     + "  ) "
-                    + "ORDER BY s.deleted_time ASC "
+                    + "ORDER BY s.deleted_at ASC "
                     + "LIMIT #{limit}")
     List<String> selectExpiredSoftDeletedSessionIds(
             @Param("cutoff") Instant cutoff, @Param("limit") int limit);
@@ -179,6 +179,15 @@ public interface DatabaseMaintenanceMapper {
                     + "<foreach collection='sessionIds' item='sid' open='(' separator=',' close=')'>#{sid}</foreach>"
                     + "</script>")
     int deleteConversationMessagesBySessionIds(@Param("sessionIds") List<String> sessionIds);
+
+    @Delete(
+            "<script>"
+                    + "DELETE FROM run_snapshots WHERE run_id IN ("
+                    + "SELECT id FROM runs WHERE session_id IN "
+                    + "<foreach collection='sessionIds' item='sid' open='(' separator=',' close=')'>#{sid}</foreach>"
+                    + ")"
+                    + "</script>")
+    int deleteRunSnapshotsBySessionIds(@Param("sessionIds") List<String> sessionIds);
 
     @Delete(
             "<script>"

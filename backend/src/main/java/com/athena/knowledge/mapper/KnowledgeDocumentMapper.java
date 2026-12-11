@@ -20,7 +20,7 @@ public interface KnowledgeDocumentMapper extends BaseMapper<KnowledgeDocumentEnt
      */
     @Select("""
             SELECT COUNT(*) FROM knowledge_documents
-            WHERE owner_id = #{ownerId} AND deleted_time IS NULL
+            WHERE owner_id = #{ownerId} AND deleted_at IS NULL
             """)
     long countActiveByOwnerId(@Param("ownerId") String ownerId);
 
@@ -33,7 +33,7 @@ public interface KnowledgeDocumentMapper extends BaseMapper<KnowledgeDocumentEnt
     /**
      * 加行锁查询未删除文档记录。
      */
-    @Select("SELECT * FROM knowledge_documents WHERE id = #{id} AND deleted_time IS NULL FOR UPDATE")
+    @Select("SELECT * FROM knowledge_documents WHERE id = #{id} AND deleted_at IS NULL FOR UPDATE")
     KnowledgeDocumentEntity lockActiveById(@Param("id") String id);
 
     /**
@@ -44,8 +44,8 @@ public interface KnowledgeDocumentMapper extends BaseMapper<KnowledgeDocumentEnt
             FROM knowledge_documents d
             JOIN knowledge_bases kb ON kb.id = d.knowledge_base_id
             WHERE d.knowledge_base_id = #{baseId}
-              AND d.deleted_time IS NULL
-              AND kb.deleted_time IS NULL
+              AND d.deleted_at IS NULL
+              AND kb.deleted_at IS NULL
               AND (kb.visibility_scope <> 'personal' OR d.owner_id = #{ownerId})
             ORDER BY d.updated_at DESC, d.id DESC
             LIMIT #{limit} OFFSET #{offset}
@@ -65,8 +65,8 @@ public interface KnowledgeDocumentMapper extends BaseMapper<KnowledgeDocumentEnt
             JOIN knowledge_bases kb ON kb.id = d.knowledge_base_id
             WHERE d.id = #{documentId}
               AND d.knowledge_base_id = #{baseId}
-              AND d.deleted_time IS NULL
-              AND kb.deleted_time IS NULL
+              AND d.deleted_at IS NULL
+              AND kb.deleted_at IS NULL
               AND (kb.visibility_scope <> 'personal' OR d.owner_id = #{ownerId})
             """)
     KnowledgeDocumentEntity findVisibleDocument(

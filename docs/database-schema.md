@@ -1,6 +1,6 @@
-# Athena 数据库表结构字典（基于 Flyway V1–V11 有效态）
+# Athena 数据库表结构字典（基于基线重构后 V1 有效态）
 
-> 本文档基于 `backend/src/main/resources/db/migration/V1`–`V11`、`infra/docker/postgres/init/10-create-databases.sh` 以及 `backend/src/main/java/com/athena/**/entity|mapper` 整理，反映 **V11 迁移完成后 PostgreSQL 的有效表结构**（共 **48 张业务表**，不含 Flyway 元数据表 `flyway_schema_history`）。
+> 本文档基于 `backend/src/main/resources/db/migration/V1__initial_schema.sql`（由原 V1–V11 合并）、`infra/docker/postgres/init/10-create-databases.sh` 以及 `backend/src/main/java/com/athena/**/entity|mapper` 整理，反映 **基线重构后 PostgreSQL 的有效表结构**（共 **49 张业务表**，不含 Flyway 元数据表 `flyway_schema_history`）。
 >
 > 配套结构诊断与重构建议请见 [database-schema-audit.md](./database-schema-audit.md)。
 
@@ -12,7 +12,7 @@
 
 - **数据库引擎**：PostgreSQL（开发/测试库 `athena` / `athena_test`，通过 `10-create-databases.sh` 创建）。
 - **ORM / 迁移框架**：MyBatis-Plus（`map-underscore-to-camel-case: true`，`id-type: INPUT`）+ Flyway（`classpath:db/migration`，`baseline-on-migrate: false`）。
-- **扩展**：`vector`（`pgvector`）在 `10-create-databases.sh` 和 `V1` 中启用；**自 `V5` 起知识库检索已全量切换至 Qdrant，运行时不再使用 `pgvector`**。
+- **扩展**：不依赖任何第三方扩展（已彻底移除 `pgvector` 依赖，全部向量与 BM25 检索由 Qdrant 承担）。
 - **主键风格**：全部业务表均由应用层生成带前缀的字符串 ID（`com.athena.common.Ids`，`VARCHAR(64)` 或 `VARCHAR(128)`），或采用联合主键 / 单例整型主键（`singleton_id = 1`）。
 
 ### 1.2 Flyway V1–V9 演进脉络
@@ -72,7 +72,7 @@ erDiagram
         varchar status
         varchar role
         varchar auth_provider
-        timestamptz deleted_time
+        timestamptz deleted_at
     }
     auth_sessions {
         varchar id PK
@@ -259,14 +259,14 @@ erDiagram
         varchar owner_id FK
         varchar name
         jsonb default_skill_ids
-        timestamptz deleted_time
+        timestamptz deleted_at
     }
     knowledge_bases {
         varchar id PK
         varchar owner_id FK
         varchar visibility_scope
         varchar owner_department_id FK
-        timestamptz deleted_time
+        timestamptz deleted_at
     }
     project_knowledge_bases {
         varchar project_id PK,FK
@@ -283,7 +283,7 @@ erDiagram
         varchar knowledge_base_id FK
         varchar active_version_id
         varchar pending_version_id
-        timestamptz deleted_time
+        timestamptz deleted_at
     }
     knowledge_document_versions {
         varchar id PK
@@ -320,7 +320,7 @@ erDiagram
     }
 ```
 
-### 域 6：会话与 Agent 执行链路（12 张表）
+### 域 6：会话与 Agent 执行链路（13 张表）
 `sessions`、`conversation_messages`、`execution_messages`、`run_requests`、`runs`、`run_events`、`run_input_requests`、`run_tool_calls`、`run_reasoning_rounds`、`session_context_summaries`、`session_files`、`skill_executions`
 
 ```mermaid
@@ -350,7 +350,7 @@ erDiagram
         bigint last_message_sequence
         varchar origin
         varchar eval_trial_id
-        timestamptz deleted_time
+        timestamptz deleted_at
     }
     conversation_messages {
         varchar id PK
@@ -501,7 +501,7 @@ erDiagram
 
 ---
 
-## 3. 完整表结构字典（48 张表）
+## 3. 完整表结构字典（49 张表）
 
 ### 域 1：组织架构与认证授权
 
@@ -546,10 +546,10 @@ erDiagram
 | `last_synced_at` | `TIMESTAMPTZ` | YES | - | 最近组织同步时间 |
 | `created_at` | `TIMESTAMPTZ` | NO | - | 创建时间 |
 | `updated_at` | `TIMESTAMPTZ` | NO | - | 更新时间 |
-| `deleted_time` | `TIMESTAMPTZ` | YES | - | 软删除时间戳 |
+| `deleted_at` | `TIMESTAMPTZ` | YES | - | 软删除时间戳 |
 
 - **约束**：`PRIMARY KEY (id)`；`ck_users_status`；`ck_users_role`；`ck_users_email_normalized`；`ck_users_auth_provider`；`ck_users_local_password`
-- **索引**：`uq_users_email_active (email) WHERE email IS NOT NULL AND deleted_time IS NULL`；`uq_users_external_union_id`；`uq_users_external_open_id`
+- **索引**：`uq_users_email_active (email) WHERE email IS NOT NULL AND deleted_at IS NULL`；`uq_users_external_union_id`；`uq_users_external_open_id`
 
 #### 1.3 `auth_sessions`
 - **业务职责**：用户登录态 Token 会话记录（支持滑动续期与主动吊销）。
@@ -888,9 +888,9 @@ erDiagram
 | `default_skill_ids` | `JSONB` | NO | `'[]'` | 默认 Skill ID 列表 |
 | `created_at` | `TIMESTAMPTZ` | NO | - | 创建时间 |
 | `updated_at` | `TIMESTAMPTZ` | NO | - | 更新时间 |
-| `deleted_time` | `TIMESTAMPTZ` | YES | - | 软删除时间 |
+| `deleted_at` | `TIMESTAMPTZ` | YES | - | 软删除时间 |
 
-- **约束 & 索引**：`uq_projects_id_owner (id, owner_id)`；`ix_projects_owner_active_updated (owner_id, updated_at DESC, id DESC) WHERE deleted_time IS NULL`
+- **约束 & 索引**：`uq_projects_id_owner (id, owner_id)`；`ix_projects_owner_active_updated (owner_id, updated_at DESC, id DESC) WHERE deleted_at IS NULL`
 
 #### 5.2 `knowledge_bases`
 - **业务职责**：知识库容器（支持个人、部门、全公司三种可见性）。
@@ -906,9 +906,9 @@ erDiagram
 | `owner_department_id` | `VARCHAR(64)` | YES | - | FK → `departments(id) ON DELETE RESTRICT` |
 | `created_at` | `TIMESTAMPTZ` | NO | - | 创建时间 |
 | `updated_at` | `TIMESTAMPTZ` | NO | - | 更新时间 |
-| `deleted_time` | `TIMESTAMPTZ` | YES | - | 软删除时间 |
+| `deleted_at` | `TIMESTAMPTZ` | YES | - | 软删除时间 |
 
-- **索引**：`ix_knowledge_bases_owner_updated (owner_id, updated_at)`；`ix_knowledge_bases_visibility_dept (visibility_scope, owner_department_id, deleted_time)`
+- **索引**：`ix_knowledge_bases_owner_updated (owner_id, updated_at)`；`ix_knowledge_bases_visibility_dept (visibility_scope, owner_department_id, deleted_at)`
 
 #### 5.3 `project_knowledge_bases`
 - **业务职责**：项目与知识库的多对多绑定关系表。
@@ -952,9 +952,9 @@ erDiagram
 | `pending_version_id` | `VARCHAR(64)` | YES | - | 处理中版本 ID（逻辑引用，无外键） |
 | `created_at` | `TIMESTAMPTZ` | NO | - | 创建时间 |
 | `updated_at` | `TIMESTAMPTZ` | NO | - | 更新时间 |
-| `deleted_time` | `TIMESTAMPTZ` | YES | - | 软删除时间 |
+| `deleted_at` | `TIMESTAMPTZ` | YES | - | 软删除时间 |
 
-- **索引**：`ix_knowledge_documents_owner_kb (owner_id, knowledge_base_id, updated_at)`；`ix_knowledge_documents_kb_active_updated (knowledge_base_id, updated_at DESC, id DESC) WHERE deleted_time IS NULL`
+- **索引**：`ix_knowledge_documents_owner_kb (owner_id, knowledge_base_id, updated_at)`；`ix_knowledge_documents_kb_active_updated (knowledge_base_id, updated_at DESC, id DESC) WHERE deleted_at IS NULL`
 
 #### 5.6 `knowledge_document_versions`
 - **业务职责**：文档的每次解析/入库版本记录。
@@ -1057,11 +1057,11 @@ erDiagram
 | `last_message_sequence` | `BIGINT` | NO | `0` | 话轮/消息序号计数器（>=0） |
 | `created_at` | `TIMESTAMPTZ` | NO | - | 创建时间 |
 | `updated_at` | `TIMESTAMPTZ` | NO | - | 更新时间 |
-| `deleted_time` | `TIMESTAMPTZ` | YES | - | 软删除时间 |
+| `deleted_at` | `TIMESTAMPTZ` | YES | - | 软删除时间 |
 | `origin` | `VARCHAR(16)` | NO | `'user'` | `[V9]` 来源：`user` / `eval` |
 | `eval_trial_id` | `VARCHAR(64)` | YES | - | `[V9]` 关联评测 Trial ID（无外键） |
 
-- **约束 & 索引**：`uq_sessions_id_owner (id, owner_id)`；`ix_sessions_owner_active_updated (owner_id, updated_at DESC, id DESC) WHERE deleted_time IS NULL`；`ix_sessions_owner_project_active_updated (owner_id, project_id, updated_at DESC, id DESC) WHERE deleted_time IS NULL`；`[V9] ix_sessions_origin_owner_updated (origin, owner_id, updated_at DESC, id DESC) WHERE deleted_time IS NULL`；`[V11] ix_sessions_deleted_time (deleted_time) WHERE deleted_time IS NOT NULL`；`[V11] ix_sessions_eval_trial (eval_trial_id) WHERE eval_trial_id IS NOT NULL`
+- **约束 & 索引**：`uq_sessions_id_owner (id, owner_id)`；`ix_sessions_owner_active_updated (owner_id, updated_at DESC, id DESC) WHERE deleted_at IS NULL`；`ix_sessions_owner_project_active_updated (owner_id, project_id, updated_at DESC, id DESC) WHERE deleted_at IS NULL`；`[V9] ix_sessions_origin_owner_updated (origin, owner_id, updated_at DESC, id DESC) WHERE deleted_at IS NULL`；`[V11] ix_sessions_deleted_at (deleted_at) WHERE deleted_at IS NOT NULL`；`[V11] ix_sessions_eval_trial (eval_trial_id) WHERE eval_trial_id IS NOT NULL`
 
 #### 6.2 `conversation_messages`
 - **业务职责**：面向前端展示的正式对话消息表（仅记录用户提问与主 Run 最终回答/状态，隔离内部子代理和工具轨迹）。
@@ -1123,7 +1123,7 @@ erDiagram
 - **约束 & 索引**：`uq_run_requests_scope_key (owner_id, session_id, operation, request_id)`；`ix_run_requests_session_created (session_id, created_at)`；`[V11] ix_run_requests_created_at (created_at)`
 
 #### 6.5 `runs`
-- **业务职责**：Agent 执行任务核心状态机、配置快照、Worker 租约队列及 Subagent 父子树表（共 45 列，V9 新增 `origin` 与 `eval_trial_id`）。
+- **业务职责**：Agent 执行任务核心状态机、配置快照、Worker 租约队列及 Subagent 父子树表（已将 6 个不可变大快照列垂直拆分至 `run_snapshots`）。
 - **Java 映射**：`RunEntity` / `RunMapper`
 
 | 字段 | 类型 | 可空 | 默认值 | 说明 |
@@ -1136,14 +1136,9 @@ erDiagram
 | `context_cutoff_sequence` | `BIGINT` | NO | - | 上下文截断序号（>=0） |
 | `retry_of_run_id` | `VARCHAR(128)` | YES | - | 复合 FK `(retry_of_run_id, session_id)` → `runs` `ON DELETE RESTRICT` |
 | `model_config_version_id` | `VARCHAR(64)` | NO | - | FK → `llm_model_profile_versions(id) ON DELETE RESTRICT` |
-| `model_snapshot_json` | `JSONB` | NO | - | 运行时模型配置快照 |
 | `main_prompt_version_id` | `VARCHAR(128)` | NO | - | FK → `system_prompt_versions(id) ON DELETE RESTRICT` |
 | `compression_prompt_version_id` | `VARCHAR(128)` | NO | - | FK → `system_prompt_versions(id) ON DELETE RESTRICT` |
 | `compression_policy_version_id` | `VARCHAR(64)` | YES | - | FK → `llm_compression_policy_versions(id) ON DELETE RESTRICT` |
-| `skill_snapshot` | `JSONB` | YES | - | Skill 版本快照 |
-| `input_file_ids` | `JSONB` | NO | `'[]'` | 输入文件 ID 列表 |
-| `knowledge_base_ids` | `JSONB` | YES | - | 关联知识库 ID 列表 |
-| `tool_snapshot` | `JSONB` | YES | - | 可用工具快照 |
 | `auth_session_id` | `VARCHAR(128)` | YES | - | 发起时的认证会话 ID（弱引用） |
 | `llm_request_count` | `BIGINT` | NO | `0` | LLM 请求计数（0–50） |
 | `event_sequence` | `BIGINT` | NO | `0` | 持久事件序号计数器（>=0） |
@@ -1168,13 +1163,27 @@ erDiagram
 | `subagent_profile_id` | `VARCHAR(64)` | YES | - | 子智能体档案 ID |
 | `subagent_slug` | `VARCHAR(64)` | YES | - | 子智能体 Slug |
 | `subagent_name` | `VARCHAR(100)` | YES | - | 子智能体名称 |
-| `subagent_system_prompt` | `TEXT` | YES | - | 子智能体系统提示词快照 |
 | `max_llm_requests` | `INTEGER` | YES | - | 最大 LLM 请求数覆盖 |
 | `timeout_seconds` | `INTEGER` | YES | - | 超时秒数覆盖 |
 | `origin` | `VARCHAR(16)` | NO | `'user'` | `[V9]` 来源：`user` / `eval` |
 | `eval_trial_id` | `VARCHAR(64)` | YES | - | `[V9]` 关联评测 Trial ID（无外键） |
 
 - **约束 & 索引**：`uq_runs_id_session_pair (id, session_id)`；`uq_runs_active_session (session_id) WHERE depth = 0 AND status IN (...)`；`ix_runs_lease (status, lease_expires_at)`；`ix_runs_session_created (session_id, created_at DESC, id DESC)`；`ix_runs_session_status (session_id, status)`；`ix_runs_parent_run_id`；`ix_runs_root_run_id`；`[V9] ix_runs_origin_status_queued (origin, status, queued_at ASC, id ASC)`；`[V10] ix_runs_eval_trial (eval_trial_id) WHERE eval_trial_id IS NOT NULL`（`[V11]` 已移除冗余索引 `ix_runs_claim`；表存储参数 `[V10] fillfactor=80`）
+
+
+#### 6.5.1 `run_snapshots`
+- **业务职责**：Run 不可变配置快照表（与 `runs` 1:1 垂直拆分，减少高频心跳/状态更新时的行宽与 MVCC 膨胀）。
+- **Java 映射**：`RunSnapshotEntity` / `RunSnapshotMapper` / `RunSnapshotService`
+
+| 字段 | 类型 | 可空 | 默认值 | 说明 |
+| --- | --- | --- | --- | --- |
+| `run_id` | `VARCHAR(128)` | NO | - | 主键，FK → `runs(id) ON DELETE CASCADE` |
+| `model_snapshot_json` | `JSONB` | NO | - | 运行时模型配置快照 |
+| `skill_snapshot` | `JSONB` | YES | - | Skill 版本快照 |
+| `tool_snapshot` | `JSONB` | YES | - | 可用工具快照 |
+| `input_file_ids` | `JSONB` | NO | `'[]'` | 输入文件 ID 列表 |
+| `knowledge_base_ids` | `JSONB` | YES | - | 关联知识库 ID 列表 |
+| `subagent_system_prompt` | `TEXT` | YES | - | 子智能体系统提示词快照 |
 
 #### 6.6 `run_events`
 - **业务职责**：Run 持久化业务事件流表（用于 SSE 断线重放与审计）。
@@ -1432,7 +1441,7 @@ erDiagram
 | `judge_config_json` | `JSONB` | NO | `'{}'` | Judge 模型配置 |
 | `trials_per_case` | `INTEGER` | NO | `1` | 每用例采样次数（1–10） |
 | `budget_config_json` | `JSONB` | NO | `'{}'` | 预算熔断配置 |
-| `status` | `VARCHAR(24)` | NO | - | `QUEUED` / `RUNNING` / `COMPLETED` / `FAILED` / `CANCELLED` / `BUDGET_EXCEEDED` |
+| `status` | `VARCHAR(24)` | NO | - | `queued` / `running` / `completed` / `failed` / `cancelled` / `budget_exceeded` |
 | `summary_metrics_json` | `JSONB` | NO | `'{}'` | 汇总指标 JSON |
 | `trigger_source` | `VARCHAR(16)` | NO | `'web'` | `web` / `api` / `ci` |
 | `git_commit` | `VARCHAR(64)` | YES | - | 触发时的 Git Commit |
@@ -1457,7 +1466,7 @@ erDiagram
 | `trial_index` | `INTEGER` | NO | - | 采样序号 |
 | `session_id` | `VARCHAR(64)` | YES | - | 关联沙盒评测会话 ID（弱引用） |
 | `run_ids_json` | `JSONB` | NO | `'[]'` | 产生的 `runs.id` 列表 |
-| `status` | `VARCHAR(24)` | NO | - | `PENDING` / `RUNNING` / `COMPLETED` / `FAILED` / `TIMEOUT` / `CANCELLED` |
+| `status` | `VARCHAR(24)` | NO | - | `pending` / `running` / `completed` / `failed` / `timeout` / `cancelled` |
 | `latency_ms` | `BIGINT` | YES | - | 端到端耗时（ms） |
 | `input_tokens` | `INTEGER` | NO | `0` | 输入 Token |
 | `output_tokens` | `INTEGER` | NO | `0` | 输出 Token |

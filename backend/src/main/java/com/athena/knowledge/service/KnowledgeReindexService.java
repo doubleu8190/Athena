@@ -65,7 +65,7 @@ public class KnowledgeReindexService {
                     JOIN knowledge_documents d ON d.id=c.document_id AND d.active_version_id=c.version_id
                     JOIN knowledge_document_versions v ON v.id=c.version_id
                     JOIN knowledge_bases kb ON kb.id=d.knowledge_base_id
-                    WHERE d.deleted_time IS NULL AND kb.deleted_time IS NULL AND c.id > ?
+                    WHERE d.deleted_at IS NULL AND kb.deleted_at IS NULL AND c.id > ?
                     ORDER BY c.id LIMIT ?
                     """, cursor, pageSize);
             if (rows.isEmpty()) {
@@ -134,7 +134,7 @@ public class KnowledgeReindexService {
                     SELECT c.id FROM knowledge_chunks c
                     JOIN knowledge_documents d ON d.id=c.document_id AND d.active_version_id=c.version_id
                     JOIN knowledge_bases kb ON kb.id=d.knowledge_base_id
-                    WHERE d.deleted_time IS NULL AND kb.deleted_time IS NULL AND c.id > ?
+                    WHERE d.deleted_at IS NULL AND kb.deleted_at IS NULL AND c.id > ?
                     ORDER BY c.id LIMIT ?
                     """, String.class, verifyCursor, pageSize);
             if (ids.isEmpty()) {

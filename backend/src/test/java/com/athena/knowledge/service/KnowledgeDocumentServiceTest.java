@@ -276,7 +276,7 @@ class KnowledgeDocumentServiceTest {
 
         // deleteDocument
         service.deleteDocument("u1", "kb_1", "kdoc_1");
-        assertThat(d1.getDeletedTime()).isEqualTo(NOW);
+        assertThat(d1.getDeletedAt()).isEqualTo(NOW);
         verify(knowledgeService).enqueueCleanupJob("u1", "doc:kdoc_1", NOW);
     }
 

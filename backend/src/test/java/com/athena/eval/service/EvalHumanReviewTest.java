@@ -89,7 +89,7 @@ class EvalHumanReviewTest {
         trial.setCaseId("ecase_1");
         trial.setVersionCaseId("evc_1");
         trial.setTrialIndex(1);
-        trial.setStatus("COMPLETED");
+        trial.setStatus("completed");
         trial.setAutoScore(new BigDecimal("0.4000"));
         trial.setAutoPassed(false);
         trial.setFinalPassed(false);
@@ -103,7 +103,7 @@ class EvalHumanReviewTest {
         trial2.setCaseId("ecase_2");
         trial2.setVersionCaseId("evc_2");
         trial2.setTrialIndex(1);
-        trial2.setStatus("COMPLETED");
+        trial2.setStatus("completed");
         trial2.setAutoScore(new BigDecimal("1.0000"));
         trial2.setAutoPassed(true);
         trial2.setHumanOverrideScore(new BigDecimal("1.0000"));
@@ -115,7 +115,7 @@ class EvalHumanReviewTest {
 
         EvalRunEntity run = new EvalRunEntity();
         run.setId("erun_1");
-        run.setStatus("COMPLETED");
+        run.setStatus("completed");
         run.setFinishedAt(NOW);
 
         EvalVersionCaseEntity vc = new EvalVersionCaseEntity();
@@ -159,7 +159,7 @@ class EvalHumanReviewTest {
     void rejectsReviewForNonTerminalTrialAndInvalidFilter() {
         EvalTrialEntity pending = new EvalTrialEntity();
         pending.setId("etrial_p");
-        pending.setStatus("RUNNING");
+        pending.setStatus("running");
         when(evalTrialMapper.selectById("etrial_p")).thenReturn(pending);
 
         DomainException conflict =

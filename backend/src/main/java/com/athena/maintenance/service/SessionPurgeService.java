@@ -79,6 +79,7 @@ public class SessionPurgeService {
         maintenanceMapper.deleteExecutionMessagesBySessionIds(ids);
         maintenanceMapper.clearConversationReplyLinksBySessionIds(ids);
         maintenanceMapper.deleteConversationMessagesBySessionIds(ids);
+        maintenanceMapper.deleteRunSnapshotsBySessionIds(ids);
         maintenanceMapper.deleteRunsBySessionIds(ids);
         maintenanceMapper.deleteRunRequestsBySessionIds(ids);
         int deleted = maintenanceMapper.deleteSessionsByIds(ids);

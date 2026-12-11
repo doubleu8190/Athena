@@ -105,7 +105,7 @@ public class KnowledgeService {
         entity.setOwnerDepartmentId(resolved.ownerDepartmentId());
         entity.setCreatedAt(now);
         entity.setUpdatedAt(now);
-        entity.setDeletedTime(null);
+        entity.setDeletedAt(null);
         baseMapper.insert(entity);
 
         List<VisibilityGrant> savedGrants = List.of();
@@ -131,7 +131,7 @@ public class KnowledgeService {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "invalid_pagination");
         }
         LambdaQueryWrapper<KnowledgeBaseEntity> qw =
-                new LambdaQueryWrapper<KnowledgeBaseEntity>().isNull(KnowledgeBaseEntity::getDeletedTime);
+                new LambdaQueryWrapper<KnowledgeBaseEntity>().isNull(KnowledgeBaseEntity::getDeletedAt);
         if (visibilityScope != null && !visibilityScope.isBlank()) {
             qw.eq(KnowledgeBaseEntity::getVisibilityScope, VisibilityScope.fromValue(visibilityScope).value());
         }
@@ -275,7 +275,7 @@ public class KnowledgeService {
             throw new DomainException(HttpStatus.NOT_FOUND, "knowledge_base_not_found");
         }
         Instant now = clock.instant();
-        locked.setDeletedTime(now);
+        locked.setDeletedAt(now);
         locked.setUpdatedAt(now);
         baseMapper.updateById(locked);
         // 清理原有授权记录并投递后台 cleanup 任务回收 MinIO 原件
@@ -350,7 +350,7 @@ public class KnowledgeService {
                 baseMapper.selectOne(
                         new LambdaQueryWrapper<KnowledgeBaseEntity>()
                                 .eq(KnowledgeBaseEntity::getId, baseId)
-                                .isNull(KnowledgeBaseEntity::getDeletedTime));
+                                .isNull(KnowledgeBaseEntity::getDeletedAt));
         accessPolicyService.requireReadableOrNotFound(
                 owner, base != null ? toAccessTarget(base) : null, "knowledge_base_not_found");
         return base;
@@ -362,7 +362,7 @@ public class KnowledgeService {
                 baseMapper.selectOne(
                         new LambdaQueryWrapper<KnowledgeBaseEntity>()
                                 .eq(KnowledgeBaseEntity::getId, baseId)
-                                .isNull(KnowledgeBaseEntity::getDeletedTime));
+                                .isNull(KnowledgeBaseEntity::getDeletedAt));
         accessPolicyService.requireManageable(
                 owner, base != null ? toAccessTarget(base) : null, "knowledge_base_not_found");
     }
@@ -386,7 +386,7 @@ public class KnowledgeService {
                 baseMapper.selectList(
                         new LambdaQueryWrapper<KnowledgeBaseEntity>()
                                 .in(KnowledgeBaseEntity::getId, baseIds)
-                                .isNull(KnowledgeBaseEntity::getDeletedTime));
+                                .isNull(KnowledgeBaseEntity::getDeletedAt));
         List<KnowledgeBaseEntity> readable = filterReadableBases(ownerId, bases);
         Set<String> ids = new LinkedHashSet<>();
         for (KnowledgeBaseEntity b : readable) {

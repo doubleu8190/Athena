@@ -252,7 +252,7 @@ public class KnowledgeSearchService {
         List<KnowledgeBaseEntity> sharedCandidates =
                 baseMapper.selectList(
                         new LambdaQueryWrapper<KnowledgeBaseEntity>()
-                                .isNull(KnowledgeBaseEntity::getDeletedTime)
+                                .isNull(KnowledgeBaseEntity::getDeletedAt)
                                 .in(
                                         KnowledgeBaseEntity::getVisibilityScope,
                                         List.of(

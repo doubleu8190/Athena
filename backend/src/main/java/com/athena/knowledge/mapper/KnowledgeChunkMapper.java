@@ -118,8 +118,8 @@ public interface KnowledgeChunkMapper extends BaseMapper<KnowledgeChunkEntity> {
             JOIN knowledge_bases kb ON kb.id = d.knowledge_base_id
             WHERE c.id = #{chunkId}
               AND d.knowledge_base_id = #{baseId}
-              AND d.deleted_time IS NULL
-              AND kb.deleted_time IS NULL
+              AND d.deleted_at IS NULL
+              AND kb.deleted_at IS NULL
               AND (kb.visibility_scope <> 'personal' OR d.owner_id = #{ownerId})
             """)
     @Results(id = "chunkProjectionMap", value = {
@@ -145,7 +145,7 @@ public interface KnowledgeChunkMapper extends BaseMapper<KnowledgeChunkEntity> {
             JOIN knowledge_bases kb ON kb.id = d.knowledge_base_id
             WHERE d.knowledge_base_id IN
             <foreach collection="baseIds" item="id" open="(" separator="," close=")">#{id}</foreach>
-            AND d.deleted_time IS NULL AND kb.deleted_time IS NULL
+            AND d.deleted_at IS NULL AND kb.deleted_at IS NULL
             AND (kb.visibility_scope &lt;&gt; 'personal' OR d.owner_id = #{ownerId})
             </script>
             """)
@@ -164,7 +164,7 @@ public interface KnowledgeChunkMapper extends BaseMapper<KnowledgeChunkEntity> {
             <foreach collection="chunkIds" item="id" open="(" separator="," close=")">#{id}</foreach>
             AND d.knowledge_base_id IN
             <foreach collection="baseIds" item="id" open="(" separator="," close=")">#{id}</foreach>
-            AND d.deleted_time IS NULL AND kb.deleted_time IS NULL
+            AND d.deleted_at IS NULL AND kb.deleted_at IS NULL
             AND (kb.visibility_scope &lt;&gt; 'personal' OR d.owner_id = #{ownerId})
             </script>
             """)

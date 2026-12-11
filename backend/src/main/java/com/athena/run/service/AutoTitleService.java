@@ -73,7 +73,7 @@ public class AutoTitleService {
         SessionEntity session = sessionMapper.selectById(sessionId);
         if (session == null
                 || !ownerId.equals(session.getOwnerId())
-                || session.getDeletedTime() != null
+                || session.getDeletedAt() != null
                 || session.getTitle() != null) {
             // 已有标题或会话已删除时直接跳过，避免浪费 LLM 调用
             return;
@@ -109,7 +109,7 @@ public class AutoTitleService {
             return;
         }
 
-        // 条件更新：仅在 title IS NULL AND deleted_time IS NULL 时写入，绝不覆盖用户手工标题
+        // 条件更新：仅在 title IS NULL AND deleted_at IS NULL 时写入，绝不覆盖用户手工标题
         sessionMapper.setTitleIfEmpty(ownerId, sessionId, title);
     }
 

@@ -268,7 +268,7 @@ public class KnowledgeWorkerScheduler {
                     }
                     KnowledgeDocumentEntity doc = documentMapper.selectById(version.getDocumentId());
                     if (doc == null
-                            || doc.getDeletedTime() != null
+                            || doc.getDeletedAt() != null
                             || !("reindex".equals(job.getKind()) ? version.getId().equals(doc.getActiveVersionId())
                                     : version.getId().equals(doc.getPendingVersionId()))) {
                         markJobDead(job, "version_not_pending", now);
@@ -411,7 +411,7 @@ public class KnowledgeWorkerScheduler {
             }
             if ("reindex".equals(job.kind())) {
                 KnowledgeDocumentEntity doc = documentMapper.selectById(job.documentId());
-                if (doc != null && doc.getDeletedTime() == null) {
+                if (doc != null && doc.getDeletedAt() == null) {
                     indexService.indexVersion(
                             job.versionId(), doc.getKnowledgeBaseId(), job.title(), job.profileId());
                 }
@@ -556,7 +556,7 @@ public class KnowledgeWorkerScheduler {
             return;
         }
         KnowledgeDocumentEntity probe = documentMapper.selectById(job.documentId());
-        if (probe == null || probe.getDeletedTime() != null) {
+        if (probe == null || probe.getDeletedAt() != null) {
             transactionTemplate.executeWithoutResult(
                     status -> {
                         KnowledgeJobEntity task = jobMapper.lockById(job.jobId());

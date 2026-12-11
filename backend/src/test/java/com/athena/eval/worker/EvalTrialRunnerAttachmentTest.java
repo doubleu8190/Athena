@@ -68,7 +68,7 @@ class EvalTrialRunnerAttachmentTest {
 
         EvalRunEntity run = new EvalRunEntity();
         run.setId("erun_1");
-        run.setStatus("RUNNING");
+        run.setStatus("running");
         run.setTriggeredBy("admin_1");
         when(evalRunMapper.selectById("erun_1")).thenReturn(run);
 
@@ -92,7 +92,7 @@ class EvalTrialRunnerAttachmentTest {
         SessionEntity deletedSession = new SessionEntity();
         deletedSession.setId("sess_old");
         deletedSession.setOwnerId("admin_1");
-        deletedSession.setDeletedTime(NOW.minusSeconds(60));
+        deletedSession.setDeletedAt(NOW.minusSeconds(60));
         when(sessionMapper.selectById("sess_old")).thenReturn(deletedSession);
 
         EvalTrialEntity trial = new EvalTrialEntity();
@@ -104,7 +104,7 @@ class EvalTrialRunnerAttachmentTest {
         runner.executeTrial(trial);
 
         verify(evalTrialMapper, atLeastOnce()).updateById(trial);
-        assertThat(trial.getStatus()).isEqualTo("FAILED");
+        assertThat(trial.getStatus()).isEqualTo("failed");
         assertThat(trial.getErrorMessage()).contains("eval_attachment_not_found");
     }
 }

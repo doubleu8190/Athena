@@ -625,7 +625,7 @@ public class ModelProfileService {
                         new LambdaQueryWrapper<UserEntity>()
                                 .eq(UserEntity::getId, actor.user().id())
                                 .eq(UserEntity::getStatus, "active")
-                                .isNull(UserEntity::getDeletedTime));
+                                .isNull(UserEntity::getDeletedAt));
         if (user == null || !UserRole.SUPER_ADMIN.value().equals(user.getRole())) {
             throw new DomainException(HttpStatus.FORBIDDEN, "llm_model_profile_forbidden");
         }

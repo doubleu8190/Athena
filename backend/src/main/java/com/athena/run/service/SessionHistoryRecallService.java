@@ -284,7 +284,7 @@ public class SessionHistoryRecallService {
         }
         SessionEntity session = sessionMapper.selectById(sessionId);
         if (session == null
-                || session.getDeletedTime() != null
+                || session.getDeletedAt() != null
                 || !ownerId.equals(session.getOwnerId())) {
             throw new DomainException(HttpStatus.NOT_FOUND, "session_history_not_found");
         }

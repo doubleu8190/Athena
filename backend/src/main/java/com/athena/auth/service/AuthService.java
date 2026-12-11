@@ -128,7 +128,7 @@ public class AuthService implements Authenticator {
                 new LambdaQueryWrapper<UserEntity>()
                         .eq(UserEntity::getId, session.getUserId())
                         .eq(UserEntity::getStatus, "active")
-                        .isNull(UserEntity::getDeletedTime));
+                        .isNull(UserEntity::getDeletedAt));
         if (user == null) {
             return null;
         }
@@ -164,7 +164,7 @@ public class AuthService implements Authenticator {
                 new LambdaQueryWrapper<UserEntity>()
                         .eq(UserEntity::getId, userId)
                         .eq(UserEntity::getStatus, "active")
-                        .isNull(UserEntity::getDeletedTime));
+                        .isNull(UserEntity::getDeletedAt));
         return user != null ? toAuthUser(user) : null;
     }
 
@@ -199,7 +199,7 @@ public class AuthService implements Authenticator {
         UserEntity user = userMapper.selectOne(
                 new LambdaQueryWrapper<UserEntity>()
                         .eq(UserEntity::getEmail, normalizedEmail)
-                        .isNull(UserEntity::getDeletedTime));
+                        .isNull(UserEntity::getDeletedAt));
         if (user == null
                 || !"local".equals(user.getAuthProvider())
                 || user.getPasswordHash() == null) {
@@ -268,7 +268,7 @@ public class AuthService implements Authenticator {
             UserEntity existing = findFeishuUserForUpdate(identity.unionId(), identity.openId());
             if (existing != null) {
                 if (!"active".equals(existing.getStatus())
-                        || existing.getDeletedTime() != null
+                        || existing.getDeletedAt() != null
                         || !"feishu".equals(existing.getAuthProvider())) {
                     authSessionMapper.revokeAllByUserId(existing.getId(), now);
                     return null;
@@ -437,7 +437,7 @@ public class AuthService implements Authenticator {
         UserEntity user = userMapper.selectById(cleanedId);
         if (user == null
                 || !"mock".equals(user.getAuthProvider())
-                || user.getDeletedTime() != null) {
+                || user.getDeletedAt() != null) {
             throw new DomainException(HttpStatus.NOT_FOUND, "mock_user_not_found");
         }
         if (!"active".equals(user.getStatus())) {
@@ -462,7 +462,7 @@ public class AuthService implements Authenticator {
         UserEntity existing = userMapper.selectOne(
                 new LambdaQueryWrapper<UserEntity>()
                         .eq(UserEntity::getEmail, normalizedEmail)
-                        .isNull(UserEntity::getDeletedTime)
+                        .isNull(UserEntity::getDeletedAt)
                         .last("LIMIT 1 FOR UPDATE"));
         if (existing != null) {
             if (!"local".equals(existing.getAuthProvider())) {
@@ -521,7 +521,7 @@ public class AuthService implements Authenticator {
             user = userMapper.selectOne(
                     new LambdaQueryWrapper<UserEntity>()
                             .eq(UserEntity::getEmail, normalizedEmail)
-                            .isNull(UserEntity::getDeletedTime)
+                            .isNull(UserEntity::getDeletedAt)
                             .last("LIMIT 1 FOR UPDATE"));
         }
 
@@ -591,7 +591,7 @@ public class AuthService implements Authenticator {
     private boolean isEmailUsedByOther(String email, String excludeUserId) {
         LambdaQueryWrapper<UserEntity> query = new LambdaQueryWrapper<UserEntity>()
                 .eq(UserEntity::getEmail, email)
-                .isNull(UserEntity::getDeletedTime);
+                .isNull(UserEntity::getDeletedAt);
         if (excludeUserId != null) {
             query.ne(UserEntity::getId, excludeUserId);
         }

@@ -353,7 +353,7 @@ public class ToolGovernanceService {
                         new LambdaQueryWrapper<UserEntity>()
                                 .eq(UserEntity::getId, actor.user().id())
                                 .eq(UserEntity::getStatus, "active")
-                                .isNull(UserEntity::getDeletedTime));
+                                .isNull(UserEntity::getDeletedAt));
         if (user == null) {
             throw new DomainException(HttpStatus.UNAUTHORIZED, "mcp_session_invalid");
         }

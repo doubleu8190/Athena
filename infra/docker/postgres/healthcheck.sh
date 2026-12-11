@@ -7,14 +7,12 @@ postgres_user="$(cat /run/secrets/postgres_user)"
 postgres_password="$(cat /run/secrets/postgres_password)"
 pg_isready -h 127.0.0.1 -U "$postgres_user" -d "$POSTGRES_DB"
 
-has_extensions() {
+check_database() {
   database="$1"
-  extension_count="$(PGPASSWORD="$postgres_password" psql -X -h 127.0.0.1 \
-    -U "$postgres_user" -d "$database" -v ON_ERROR_STOP=1 -Atqc \
-    "SELECT count(*) FROM pg_extension WHERE extname = 'vector'")" || return 1
-  [ "$extension_count" = 1 ]
+  PGPASSWORD="$postgres_password" psql -X -h 127.0.0.1 \
+    -U "$postgres_user" -d "$database" -v ON_ERROR_STOP=1 -Atqc "SELECT 1" >/dev/null || return 1
 }
 
-# 两个应用数据库都必须可连接且具备迁移依赖的扩展，才能报告服务健康。
-has_extensions "$POSTGRES_DB"
-has_extensions "$POSTGRES_TEST_DB"
+# 两个应用数据库都必须可连接，才能报告服务健康。
+check_database "$POSTGRES_DB"
+check_database "$POSTGRES_TEST_DB"

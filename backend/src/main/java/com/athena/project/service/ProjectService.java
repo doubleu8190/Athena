@@ -80,7 +80,7 @@ public class ProjectService {
         entity.setDefaultSkillIds(defaultSkillIds);
         entity.setCreatedAt(now);
         entity.setUpdatedAt(now);
-        entity.setDeletedTime(null);
+        entity.setDeletedAt(null);
         projectMapper.insert(entity);
         return ProjectResponse.fromEntity(entity);
     }
@@ -94,7 +94,7 @@ public class ProjectService {
                 new LambdaQueryWrapper<ProjectEntity>()
                         .eq(ProjectEntity::getId, projectId)
                         .eq(ProjectEntity::getOwnerId, owner)
-                        .isNull(ProjectEntity::getDeletedTime));
+                        .isNull(ProjectEntity::getDeletedAt));
         if (entity == null) {
             throw new DomainException(HttpStatus.NOT_FOUND, "project_not_found");
         }
@@ -114,7 +114,7 @@ public class ProjectService {
                 pageRequest,
                 new LambdaQueryWrapper<ProjectEntity>()
                         .eq(ProjectEntity::getOwnerId, owner)
-                        .isNull(ProjectEntity::getDeletedTime)
+                        .isNull(ProjectEntity::getDeletedAt)
                         .orderByDesc(ProjectEntity::getUpdatedAt)
                         .orderByDesc(ProjectEntity::getId));
         List<ProjectResponse> items = result.getRecords().stream()
@@ -147,7 +147,7 @@ public class ProjectService {
                 updateDefaultSkills ? normalizeDefaultSkillIds(request.getDefaultSkillIds()) : null;
 
         ProjectEntity existing = projectMapper.selectByIdAndOwnerForUpdate(projectId, owner);
-        if (existing == null || existing.getDeletedTime() != null) {
+        if (existing == null || existing.getDeletedAt() != null) {
             throw new DomainException(HttpStatus.NOT_FOUND, "project_not_found");
         }
 
@@ -181,7 +181,7 @@ public class ProjectService {
         if (locked == null) {
             throw new DomainException(HttpStatus.NOT_FOUND, "project_not_found");
         }
-        if (locked.getDeletedTime() != null) {
+        if (locked.getDeletedAt() != null) {
             // 重复软删除保持幂等
             return;
         }
@@ -215,8 +215,8 @@ public class ProjectService {
                 new LambdaUpdateWrapper<ProjectEntity>()
                         .eq(ProjectEntity::getId, projectId)
                         .eq(ProjectEntity::getOwnerId, owner)
-                        .isNull(ProjectEntity::getDeletedTime)
-                        .set(ProjectEntity::getDeletedTime, now)
+                        .isNull(ProjectEntity::getDeletedAt)
+                        .set(ProjectEntity::getDeletedAt, now)
                         .set(ProjectEntity::getUpdatedAt, now));
     }
 

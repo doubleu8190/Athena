@@ -63,7 +63,7 @@ export function useEvalRuns(datasetId?: string) {
     refetchInterval: (query) => {
       const items = query.state.data?.items ?? [];
       const hasActive = items.some(
-        (r) => r.status === "QUEUED" || r.status === "RUNNING",
+        (r) => r.status === "queued" || r.status === "running",
       );
       return hasActive ? 3000 : false;
     },

@@ -254,10 +254,10 @@ public class EvalReportService {
                     .append(timeSec)
                     .append("\">");
 
-            if ("CANCELLED".equals(t.getStatus())) {
+            if ("cancelled".equals(t.getStatus())) {
                 skipped++;
                 casesXml.append("<skipped message=\"Trial cancelled\"/>");
-            } else if ("FAILED".equals(t.getStatus()) || "TIMEOUT".equals(t.getStatus())) {
+            } else if ("failed".equals(t.getStatus()) || "timeout".equals(t.getStatus())) {
                 errors++;
                 String errMsg =
                         t.getErrorMessage() != null && !t.getErrorMessage().isBlank()
@@ -371,7 +371,7 @@ public class EvalReportService {
         }
         if (gatePassRate != null) {
             boolean gatePassed =
-                    "COMPLETED".equals(run.getStatus())
+                    "completed".equals(run.getStatus())
                             && intVal(m.get("error_trials")) == 0
                             && passRate >= gatePassRate;
             md.append("- **CI Gate (threshold ")
@@ -412,8 +412,8 @@ public class EvalReportService {
                         .filter(
                                 t ->
                                         !Boolean.TRUE.equals(t.getFinalPassed())
-                                                || "FAILED".equals(t.getStatus())
-                                                || "TIMEOUT".equals(t.getStatus()))
+                                                || "failed".equals(t.getStatus())
+                                                || "timeout".equals(t.getStatus()))
                         .toList();
 
         md.append("### Failed / Error Trials (").append(failedTrials.size()).append(")\n\n");

@@ -90,6 +90,7 @@ public class RunService {
     private final SubagentRunCoordinator subagentRunCoordinator;
     private final SkillService skillService;
     private final ProjectMapper projectMapper;
+    private final RunSnapshotService runSnapshotService;
 
     public RunService(
             SessionMapper sessionMapper,
@@ -124,6 +125,46 @@ public class RunService {
                 subagentProjectionService,
                 subagentRunCoordinator,
                 Optional.empty(),
+                Optional.empty(),
+                Optional.empty());
+    }
+
+    public RunService(
+            SessionMapper sessionMapper,
+            RunMapper runMapper,
+            RunRequestMapper runRequestMapper,
+            RunEventMapper runEventMapper,
+            RunInputRequestMapper runInputRequestMapper,
+            RunToolCallMapper runToolCallMapper,
+            ConversationMessageMapper conversationMessageMapper,
+            ExecutionMessageWriter executionMessageWriter,
+            SystemPromptSettingMapper systemPromptSettingMapper,
+            ModelProfileService modelProfileService,
+            RunEventPublisher eventPublisher,
+            Clock clock,
+            ToolCallProjectionHelper toolCallProjectionHelper,
+            SubagentProjectionService subagentProjectionService,
+            SubagentRunCoordinator subagentRunCoordinator,
+            Optional<SkillService> skillService,
+            Optional<ProjectMapper> projectMapper) {
+        this(
+                sessionMapper,
+                runMapper,
+                runRequestMapper,
+                runEventMapper,
+                runInputRequestMapper,
+                runToolCallMapper,
+                conversationMessageMapper,
+                executionMessageWriter,
+                systemPromptSettingMapper,
+                modelProfileService,
+                eventPublisher,
+                clock,
+                toolCallProjectionHelper,
+                subagentProjectionService,
+                subagentRunCoordinator,
+                skillService,
+                projectMapper,
                 Optional.empty());
     }
 
@@ -145,7 +186,8 @@ public class RunService {
             SubagentProjectionService subagentProjectionService,
             SubagentRunCoordinator subagentRunCoordinator,
             Optional<SkillService> skillService,
-            Optional<ProjectMapper> projectMapper) {
+            Optional<ProjectMapper> projectMapper,
+            Optional<RunSnapshotService> runSnapshotService) {
         this.sessionMapper = sessionMapper;
         this.runMapper = runMapper;
         this.runRequestMapper = runRequestMapper;
@@ -163,6 +205,8 @@ public class RunService {
         this.subagentRunCoordinator = subagentRunCoordinator;
         this.skillService = skillService != null ? skillService.orElse(null) : null;
         this.projectMapper = projectMapper != null ? projectMapper.orElse(null) : null;
+        this.runSnapshotService =
+                runSnapshotService != null ? runSnapshotService.orElse(null) : null;
     }
 
     /**
@@ -276,6 +320,9 @@ public class RunService {
         run.setOrigin(origin);
         run.setEvalTrialId(evalTrialId);
         runMapper.insert(run);
+        if (runSnapshotService != null) {
+            runSnapshotService.saveSnapshot(run);
+        }
 
         recordRunRequest(
                 ownerId, sessionId, "submit", req.requestId(), fingerprint, Map.of("run_id", runId), now);
@@ -297,7 +344,7 @@ public class RunService {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "run_limit_invalid");
         }
         SessionEntity session = sessionMapper.selectById(sessionId);
-        if (session == null || !ownerId.equals(session.getOwnerId()) || session.getDeletedTime() != null) {
+        if (session == null || !ownerId.equals(session.getOwnerId()) || session.getDeletedAt() != null) {
             throw new DomainException(HttpStatus.NOT_FOUND, "session_not_found");
         }
         DecodedCursor decoded = RunModels.decodeCursor(cursor);
@@ -314,6 +361,9 @@ public class RunService {
         if (hasMore && !page.isEmpty()) {
             RunEntity last = page.get(page.size() - 1);
             nextCursor = RunModels.encodeCursor(last.getCreatedAt(), last.getId());
+        }
+        if (runSnapshotService != null) {
+            runSnapshotService.hydrateAll(page);
         }
         List<RunResponse> items = page.stream().map(r -> toRunResponse(r, false)).toList();
         return new RunListResponse(items, nextCursor);
@@ -438,6 +488,9 @@ public class RunService {
         if (source == null) {
             throw new DomainException(HttpStatus.NOT_FOUND, "run_not_found");
         }
+        if (runSnapshotService != null) {
+            runSnapshotService.hydrate(source);
+        }
         RunEntity latest = runMapper.selectLatestMainRun(sessionId, ownerId);
         if (latest == null || !runId.equals(latest.getId())) {
             throw new DomainException(HttpStatus.CONFLICT, "run_not_latest");
@@ -478,6 +531,9 @@ public class RunService {
         newRun.setRetryOfRunId(source.getId());
         newRun.setSkillSnapshot(source.getSkillSnapshot());
         runMapper.insert(newRun);
+        if (runSnapshotService != null) {
+            runSnapshotService.saveSnapshot(newRun);
+        }
 
         recordRunRequest(
                 ownerId, sessionId, "retry", req.requestId(), fingerprint, Map.of("run_id", newRunId), now);
@@ -934,7 +990,7 @@ public class RunService {
         } else if (session.getProjectId() != null && projectMapper != null) {
             ProjectEntity project = projectMapper.selectById(session.getProjectId());
             if (project != null
-                    && project.getDeletedTime() == null
+                    && project.getDeletedAt() == null
                     && project.getDefaultSkillIds() != null
                     && !project.getDefaultSkillIds().isEmpty()) {
                 Set<String> inherited = new LinkedHashSet<>();
@@ -1006,6 +1062,9 @@ public class RunService {
     }
 
     private RunResponse toRunResponse(RunEntity run, boolean replayed) {
+        if (runSnapshotService != null && run != null && run.getModelSnapshotJson() == null) {
+            runSnapshotService.hydrate(run);
+        }
         RunInputRequestEntity pendingInput = runInputRequestMapper.selectPendingByRunId(run.getId());
         List<RunToolCallEntity> pendingApprovals =
                 RunModels.STATUS_WAITING_FOR_APPROVAL.equals(run.getStatus())

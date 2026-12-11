@@ -75,6 +75,7 @@ public class RunStreamService {
     private final ObjectMapper objectMapper;
     private final Clock clock;
     private final SubagentProjectionService subagentProjectionService;
+    private final RunSnapshotService runSnapshotService;
     private final long reconcileIntervalMs;
     private final long heartbeatIntervalMs;
     private final long readBlockMs;
@@ -93,7 +94,8 @@ public class RunStreamService {
             ObjectMapper objectMapper,
             Clock clock,
             SubagentProjectionService subagentProjectionService,
-            ObjectProvider<AthenaProperties> propertiesProvider) {
+            ObjectProvider<AthenaProperties> propertiesProvider,
+            ObjectProvider<RunSnapshotService> runSnapshotServiceProvider) {
         this(
                 runMapper,
                 runEventMapper,
@@ -105,7 +107,8 @@ public class RunStreamService {
                 objectMapper,
                 clock,
                 subagentProjectionService,
-                propertiesProvider.getIfAvailable());
+                propertiesProvider.getIfAvailable(),
+                runSnapshotServiceProvider != null ? runSnapshotServiceProvider.getIfAvailable() : null);
     }
 
     RunStreamService(
@@ -120,6 +123,34 @@ public class RunStreamService {
             Clock clock,
             SubagentProjectionService subagentProjectionService,
             AthenaProperties properties) {
+        this(
+                runMapper,
+                runEventMapper,
+                runReasoningMapper,
+                conversationMessageMapper,
+                redisTemplate,
+                blockingConnectionProvider,
+                eventPublisher,
+                objectMapper,
+                clock,
+                subagentProjectionService,
+                properties,
+                null);
+    }
+
+    RunStreamService(
+            RunMapper runMapper,
+            RunEventMapper runEventMapper,
+            RunReasoningMapper runReasoningMapper,
+            ConversationMessageMapper conversationMessageMapper,
+            StringRedisTemplate redisTemplate,
+            BlockingRedisConnectionProvider blockingConnectionProvider,
+            RunEventPublisher eventPublisher,
+            ObjectMapper objectMapper,
+            Clock clock,
+            SubagentProjectionService subagentProjectionService,
+            AthenaProperties properties,
+            RunSnapshotService runSnapshotService) {
         this.runMapper = runMapper;
         this.runEventMapper = runEventMapper;
         this.runReasoningMapper = runReasoningMapper;
@@ -130,6 +161,7 @@ public class RunStreamService {
         this.objectMapper = objectMapper;
         this.clock = clock;
         this.subagentProjectionService = subagentProjectionService;
+        this.runSnapshotService = runSnapshotService;
         RunStreamProperties props =
                 properties != null && properties.getRunStream() != null
                         ? properties.getRunStream()
@@ -149,6 +181,9 @@ public class RunStreamService {
         RunEntity run = runMapper.selectByIdSessionOwner(runId, sessionId, ownerId);
         if (run == null) {
             throw new DomainException(HttpStatus.NOT_FOUND, "run_not_found");
+        }
+        if (runSnapshotService != null) {
+            runSnapshotService.hydrate(run);
         }
 
         SseEmitter emitter = new SseEmitter(0L);

@@ -21,6 +21,6 @@ public interface KnowledgeBaseMapper extends BaseMapper<KnowledgeBaseEntity> {
     /**
      * 加行锁查询未删除知识库。
      */
-    @Select("SELECT * FROM knowledge_bases WHERE id = #{id} AND deleted_time IS NULL FOR UPDATE")
+    @Select("SELECT * FROM knowledge_bases WHERE id = #{id} AND deleted_at IS NULL FOR UPDATE")
     KnowledgeBaseEntity lockActiveById(@Param("id") String id);
 }

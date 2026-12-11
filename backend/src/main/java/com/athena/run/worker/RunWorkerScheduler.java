@@ -21,6 +21,7 @@ import com.athena.run.entity.RunEntity;
 import com.athena.run.mapper.RunMapper;
 import com.athena.run.model.RunModels;
 import com.athena.run.service.RunEventPublisher;
+import com.athena.run.service.RunSnapshotService;
 import com.athena.run.service.RunStreamEpochRegistry;
 import org.springframework.beans.factory.ObjectProvider;
 
@@ -43,6 +44,7 @@ public class RunWorkerScheduler {
     private final SubagentRunCoordinator subagentRunCoordinator;
     private final RunStreamEpochRegistry streamEpochRegistry;
     private final RunEventPublisher eventPublisher;
+    private final RunSnapshotService runSnapshotService;
     private final String workerId;
     private final Semaphore concurrencyLimiter;
     private final AtomicBoolean running = new AtomicBoolean(false);
@@ -55,14 +57,18 @@ public class RunWorkerScheduler {
             AthenaProperties properties,
             SubagentRunCoordinator subagentRunCoordinator,
             RunStreamEpochRegistry streamEpochRegistry,
-            ObjectProvider<RunEventPublisher> eventPublisherProvider) {
+            ObjectProvider<RunEventPublisher> eventPublisherProvider,
+            ObjectProvider<RunSnapshotService> runSnapshotServiceProvider) {
         this(
                 runMapper,
                 runExecutor,
                 properties,
                 subagentRunCoordinator,
                 streamEpochRegistry,
-                eventPublisherProvider != null ? eventPublisherProvider.getIfAvailable() : null);
+                eventPublisherProvider != null ? eventPublisherProvider.getIfAvailable() : null,
+                runSnapshotServiceProvider != null
+                        ? runSnapshotServiceProvider.getIfAvailable()
+                        : null);
     }
 
     RunWorkerScheduler(
@@ -71,7 +77,7 @@ public class RunWorkerScheduler {
             AthenaProperties properties,
             SubagentRunCoordinator subagentRunCoordinator,
             RunStreamEpochRegistry streamEpochRegistry) {
-        this(runMapper, runExecutor, properties, subagentRunCoordinator, streamEpochRegistry, (RunEventPublisher) null);
+        this(runMapper, runExecutor, properties, subagentRunCoordinator, streamEpochRegistry, (RunEventPublisher) null, null);
     }
 
     RunWorkerScheduler(
@@ -81,6 +87,17 @@ public class RunWorkerScheduler {
             SubagentRunCoordinator subagentRunCoordinator,
             RunStreamEpochRegistry streamEpochRegistry,
             RunEventPublisher eventPublisher) {
+        this(runMapper, runExecutor, properties, subagentRunCoordinator, streamEpochRegistry, eventPublisher, null);
+    }
+
+    RunWorkerScheduler(
+            RunMapper runMapper,
+            RunExecutor runExecutor,
+            AthenaProperties properties,
+            SubagentRunCoordinator subagentRunCoordinator,
+            RunStreamEpochRegistry streamEpochRegistry,
+            RunEventPublisher eventPublisher,
+            RunSnapshotService runSnapshotService) {
         this.runMapper = runMapper;
         this.runExecutor = runExecutor;
         this.props =
@@ -90,6 +107,7 @@ public class RunWorkerScheduler {
         this.subagentRunCoordinator = subagentRunCoordinator;
         this.streamEpochRegistry = streamEpochRegistry;
         this.eventPublisher = eventPublisher;
+        this.runSnapshotService = runSnapshotService;
         this.workerId = Ids.newId("wrk");
         int concurrency = Math.max(1, this.props.getWorkerConcurrency());
         this.concurrencyLimiter = new Semaphore(concurrency);
@@ -142,6 +160,9 @@ public class RunWorkerScheduler {
             if (claimed == null) {
                 concurrencyLimiter.release();
                 return;
+            }
+            if (runSnapshotService != null) {
+                runSnapshotService.hydrate(claimed);
             }
 
             final RunEntity targetRun = claimed;

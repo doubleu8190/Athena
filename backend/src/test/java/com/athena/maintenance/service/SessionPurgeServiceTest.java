@@ -65,6 +65,7 @@ class SessionPurgeServiceTest {
                         "deleteExecutionMessagesBySessionIds",
                         "clearConversationReplyLinksBySessionIds",
                         "deleteConversationMessagesBySessionIds",
+                        "deleteRunSnapshotsBySessionIds",
                         "deleteRunsBySessionIds",
                         "deleteRunRequestsBySessionIds",
                         "deleteSessionsByIds");

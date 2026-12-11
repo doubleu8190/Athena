@@ -60,7 +60,7 @@ public class RunReasoningService {
         RunEntity run = runMapper.selectByIdSessionOwner(runId, sessionId, ownerId);
         SessionEntity session = sessionMapper.selectById(sessionId);
         if (run == null || !Integer.valueOf(0).equals(run.getDepth())
-                || session == null || session.getDeletedTime() != null || !ownerId.equals(session.getOwnerId())) {
+                || session == null || session.getDeletedAt() != null || !ownerId.equals(session.getOwnerId())) {
             throw new DomainException(HttpStatus.NOT_FOUND, "run_not_found");
         }
         List<RoundRow> rows = reasoningMapper.listPage(runId, afterRound, limit);

@@ -822,7 +822,7 @@ public class McpService {
                         new LambdaQueryWrapper<UserEntity>()
                                 .eq(UserEntity::getId, actor.user().id())
                                 .eq(UserEntity::getStatus, "active")
-                                .isNull(UserEntity::getDeletedTime));
+                                .isNull(UserEntity::getDeletedAt));
         if (user == null || !UserRole.SUPER_ADMIN.value().equals(user.getRole())) {
             throw new DomainException(forbiddenStatus, forbiddenCode);
         }

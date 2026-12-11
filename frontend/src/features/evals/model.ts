@@ -230,16 +230,16 @@ export function evalRunStatusBadge(status: string): {
   variant: NonNullable<BadgeProps["variant"]>;
 } {
   switch (status) {
-    case "COMPLETED":
+    case "completed":
       return { label: "已完成", variant: "success" };
-    case "RUNNING":
+    case "running":
       return { label: "运行中", variant: "info" };
-    case "QUEUED":
+    case "queued":
       return { label: "排队中", variant: "neutral" };
-    case "FAILED":
-    case "BUDGET_EXCEEDED":
-      return { label: status === "BUDGET_EXCEEDED" ? "预算熔断" : "失败", variant: "danger" };
-    case "CANCELLED":
+    case "failed":
+    case "budget_exceeded":
+      return { label: status === "budget_exceeded" ? "预算熔断" : "失败", variant: "danger" };
+    case "cancelled":
       return { label: "已取消", variant: "warning" };
     default:
       return { label: status, variant: "neutral" };

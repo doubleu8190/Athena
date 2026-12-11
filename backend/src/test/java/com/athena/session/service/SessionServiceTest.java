@@ -181,7 +181,7 @@ class SessionServiceTest {
                 .hasMessage("session_not_found");
 
         SessionEntity alreadyDeleted = session("sess_1", "u1", "T", null);
-        alreadyDeleted.setDeletedTime(NOW);
+        alreadyDeleted.setDeletedAt(NOW);
         when(sessionMapper.selectByIdAndOwnerForUpdate("sess_1", "u1")).thenReturn(alreadyDeleted);
         service.delete("u1", "sess_1");
         verify(sessionMapper, never()).update(any(), any());

@@ -18,6 +18,7 @@ import com.athena.mcp.mapper.McpToolMapper;
 import com.athena.mcp.client.McpTransportClient;
 import com.athena.run.entity.RunEntity;
 import com.athena.run.mapper.RunMapper;
+import com.athena.run.service.RunSnapshotService;
 import com.athena.run.worker.ToolExecutionBridge;
 import com.athena.sandbox.SandboxModels;
 import com.athena.sandbox.SandboxToolExecutor;
@@ -664,6 +665,7 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
     private final SandboxToolExecutor sandboxToolExecutor;
     private final AthenaProperties athenaProperties;
     private final McpIdentityArgumentBinder identityArgumentBinder;
+    private final RunSnapshotService runSnapshotService;
 
     public AthenaToolExecutionBridge(
             BuiltinToolExecutor builtinToolExecutor,
@@ -768,6 +770,46 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
                 argumentsValidator,
                 sandboxToolExecutor,
                 athenaProperties,
+                Optional.empty(),
+                Optional.empty());
+    }
+
+    public AthenaToolExecutionBridge(
+            BuiltinToolExecutor builtinToolExecutor,
+            McpServerMapper mcpServerMapper,
+            McpToolMapper mcpToolMapper,
+            McpService mcpService,
+            McpTransportClient mcpTransportClient,
+            SkillService skillService,
+            SkillScriptExecutor skillScriptExecutor,
+            SubagentService subagentService,
+            AccessPolicyService accessPolicyService,
+            ToolApprovalFormatter approvalFormatter,
+            RunMapper runMapper,
+            Optional<SessionMapper> sessionMapper,
+            Optional<SessionFileMapper> sessionFileMapper,
+            ToolArgumentsValidator argumentsValidator,
+            Optional<SandboxToolExecutor> sandboxToolExecutor,
+            Optional<AthenaProperties> athenaProperties,
+            Optional<McpIdentityArgumentBinder> identityArgumentBinder) {
+        this(
+                builtinToolExecutor,
+                mcpServerMapper,
+                mcpToolMapper,
+                mcpService,
+                mcpTransportClient,
+                skillService,
+                skillScriptExecutor,
+                subagentService,
+                accessPolicyService,
+                approvalFormatter,
+                runMapper,
+                sessionMapper,
+                sessionFileMapper,
+                argumentsValidator,
+                sandboxToolExecutor,
+                athenaProperties,
+                identityArgumentBinder,
                 Optional.empty());
     }
 
@@ -789,7 +831,8 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
             ToolArgumentsValidator argumentsValidator,
             Optional<SandboxToolExecutor> sandboxToolExecutor,
             Optional<AthenaProperties> athenaProperties,
-            Optional<McpIdentityArgumentBinder> identityArgumentBinder) {
+            Optional<McpIdentityArgumentBinder> identityArgumentBinder,
+            Optional<RunSnapshotService> runSnapshotService) {
         this.builtinToolExecutor = builtinToolExecutor;
         this.mcpServerMapper = mcpServerMapper;
         this.mcpToolMapper = mcpToolMapper;
@@ -810,6 +853,8 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
         this.athenaProperties = athenaProperties != null ? athenaProperties.orElse(null) : null;
         this.identityArgumentBinder =
                 identityArgumentBinder != null ? identityArgumentBinder.orElse(null) : null;
+        this.runSnapshotService =
+                runSnapshotService != null ? runSnapshotService.orElse(null) : null;
     }
 
     /**
@@ -1130,6 +1175,11 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
                         : (context.runId() != null && runMapper != null
                                 ? runMapper.selectById(context.runId())
                                 : null);
+        if (currentRun != null
+                && runSnapshotService != null
+                && currentRun.getModelSnapshotJson() == null) {
+            runSnapshotService.hydrate(currentRun);
+        }
         BuiltinToolSpec builtinSpec = BUILTIN_TOOLS_BY_KEY.get(name);
         boolean isSubagentRun =
                 currentRun != null

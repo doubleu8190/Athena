@@ -28,7 +28,7 @@ public class UserEntity {
     private Instant lastSyncedAt;
     private Instant createdAt;
     private Instant updatedAt;
-    private Instant deletedTime;
+    private Instant deletedAt;
 
     public String getId() {
         return id;
@@ -150,11 +150,11 @@ public class UserEntity {
         this.updatedAt = updatedAt;
     }
 
-    public Instant getDeletedTime() {
-        return deletedTime;
+    public Instant getDeletedAt() {
+        return deletedAt;
     }
 
-    public void setDeletedTime(Instant deletedTime) {
-        this.deletedTime = deletedTime;
+    public void setDeletedAt(Instant deletedAt) {
+        this.deletedAt = deletedAt;
     }
 }

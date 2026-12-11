@@ -128,7 +128,7 @@ class QdrantRealIntegrationTest {
             assertThat(qdrant.query(List.of("v_incompatible"),"",vectors.get(0),embedding.profileId(),0,40)).isEmpty();
             jdbc.update("UPDATE knowledge_documents SET active_version_id=NULL WHERE id='d_hidden'");
             assertThat(mapper.activeChunks("u1",List.of("kb"),List.of("hidden"))).isEmpty();
-            jdbc.update("UPDATE knowledge_documents SET deleted_time=now() WHERE id='d_travel'");
+            jdbc.update("UPDATE knowledge_documents SET deleted_at=now() WHERE id='d_travel'");
             assertThat(mapper.activeChunks("u1",List.of("kb"),List.of("travel"))).isEmpty();
             assertThat(mapper.getVisibleChunk("u1","kb","travel")).isNull();
             // A historical version remains readable by ID but is excluded from retrieval.
@@ -235,7 +235,7 @@ class QdrantRealIntegrationTest {
             assertThat(qdrant.query(List.of("v_runtime"),"runtime",null,embedding.profileId(),0,40)).isEmpty();
             assertThat(chunks.getVisibleChunk("u1","kb",before.get(0))).isNotNull();
             assertThat(chunks.activeChunks("u1",List.of("kb"),before)).isEmpty();
-            jdbc.update("UPDATE knowledge_documents SET deleted_time=now() WHERE id='d_runtime'");
+            jdbc.update("UPDATE knowledge_documents SET deleted_at=now() WHERE id='d_runtime'");
             knowledge.enqueueIndexJob("u1","cleanup","doc:d_runtime",java.time.Instant.now());
             awaitJob(jdbc,"cleanup","doc:d_runtime","done");
             assertThat(qdrant.query(List.of("v_runtime2"),"replacement",null,embedding.profileId(),0,40)).isEmpty();

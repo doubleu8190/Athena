@@ -166,7 +166,7 @@ public class EvalSessionImportService {
         }
         String sessionId = rawSessionId.trim();
         SessionEntity session = sessionMapper.selectById(sessionId);
-        if (session == null || session.getDeletedTime() != null) {
+        if (session == null || session.getDeletedAt() != null) {
             throw new DomainException(HttpStatus.NOT_FOUND, "session_not_found");
         }
         if ("eval".equalsIgnoreCase(session.getOrigin())) {

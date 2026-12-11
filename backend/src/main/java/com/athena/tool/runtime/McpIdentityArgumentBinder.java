@@ -135,7 +135,7 @@ public class McpIdentityArgumentBinder {
         }
 
         UserEntity user = userMapper.selectById(ownerId);
-        if (user == null || !"active".equals(user.getStatus()) || user.getDeletedTime() != null) {
+        if (user == null || !"active".equals(user.getStatus()) || user.getDeletedAt() != null) {
             return BindResult.error("user_not_found", "当前登录用户无效或已停用，无法执行该工具。");
         }
 
@@ -217,7 +217,7 @@ public class McpIdentityArgumentBinder {
             return arguments;
         }
         UserEntity user = userMapper.selectById(ownerId);
-        if (user == null || !"active".equals(user.getStatus()) || user.getDeletedTime() != null) {
+        if (user == null || !"active".equals(user.getStatus()) || user.getDeletedAt() != null) {
             return arguments;
         }
         Map<String, Object> updated =

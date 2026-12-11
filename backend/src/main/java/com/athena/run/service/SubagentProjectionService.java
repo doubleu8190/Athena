@@ -18,6 +18,7 @@ import com.athena.tool.model.ToolModels.ApprovalCardProjection;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
@@ -44,6 +45,22 @@ public class SubagentProjectionService {
     private final RunInputRequestMapper runInputRequestMapper;
     private final ConversationMessageMapper conversationMessageMapper;
     private final ToolCallProjectionHelper toolCallProjectionHelper;
+    private final RunSnapshotService runSnapshotService;
+
+    public SubagentProjectionService(
+            RunMapper runMapper,
+            RunToolCallMapper runToolCallMapper,
+            RunInputRequestMapper runInputRequestMapper,
+            ConversationMessageMapper conversationMessageMapper,
+            ToolCallProjectionHelper toolCallProjectionHelper) {
+        this(
+                runMapper,
+                runToolCallMapper,
+                runInputRequestMapper,
+                conversationMessageMapper,
+                toolCallProjectionHelper,
+                Optional.empty());
+    }
 
     @Autowired
     public SubagentProjectionService(
@@ -51,12 +68,15 @@ public class SubagentProjectionService {
             RunToolCallMapper runToolCallMapper,
             RunInputRequestMapper runInputRequestMapper,
             ConversationMessageMapper conversationMessageMapper,
-            ToolCallProjectionHelper toolCallProjectionHelper) {
+            ToolCallProjectionHelper toolCallProjectionHelper,
+            Optional<RunSnapshotService> runSnapshotService) {
         this.runMapper = runMapper;
         this.runToolCallMapper = runToolCallMapper;
         this.runInputRequestMapper = runInputRequestMapper;
         this.conversationMessageMapper = conversationMessageMapper;
         this.toolCallProjectionHelper = toolCallProjectionHelper;
+        this.runSnapshotService =
+                runSnapshotService != null ? runSnapshotService.orElse(null) : null;
     }
 
     /**
@@ -69,6 +89,9 @@ public class SubagentProjectionService {
         List<RunEntity> children = runMapper.listByParentRunId(run.getId());
         if (children == null || children.isEmpty()) {
             return SubagentProjectionBundle.EMPTY;
+        }
+        if (runSnapshotService != null) {
+            runSnapshotService.hydrateAll(children);
         }
 
         List<SubagentTaskResponse> tasks = new ArrayList<>(children.size());

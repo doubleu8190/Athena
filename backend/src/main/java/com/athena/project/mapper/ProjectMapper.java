@@ -25,7 +25,7 @@ public interface ProjectMapper extends BaseMapper<ProjectEntity> {
      */
     @Select(
             "SELECT * FROM projects "
-                    + "WHERE id = #{id} AND owner_id = #{ownerId} AND deleted_time IS NULL "
+                    + "WHERE id = #{id} AND owner_id = #{ownerId} AND deleted_at IS NULL "
                     + "FOR SHARE")
     @ResultMap("mybatis-plus_ProjectEntity")
     ProjectEntity selectActiveByIdAndOwnerForShare(
@@ -41,7 +41,7 @@ public interface ProjectMapper extends BaseMapper<ProjectEntity> {
                     + "instructions = #{instructions}, "
                     + "default_skill_ids = #{defaultSkillIds, typeHandler=com.athena.config.typehandler.StringListJsonbTypeHandler}, "
                     + "updated_at = #{updatedAt} "
-                    + "WHERE id = #{id} AND owner_id = #{ownerId} AND deleted_time IS NULL")
+                    + "WHERE id = #{id} AND owner_id = #{ownerId} AND deleted_at IS NULL")
     int updateProjectFields(ProjectEntity entity);
 
     /**

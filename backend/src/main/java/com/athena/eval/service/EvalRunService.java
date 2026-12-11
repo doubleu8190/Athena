@@ -54,7 +54,7 @@ public class EvalRunService {
 
     private static final int MAX_PAGE_SIZE = 100;
     private static final Set<String> TERMINAL_TRIAL_STATUSES =
-            Set.of("COMPLETED", "FAILED", "TIMEOUT", "CANCELLED");
+            Set.of("completed", "failed", "timeout", "cancelled");
 
     private final EvalDatasetService datasetService;
     private final EvalVersionCaseMapper versionCaseMapper;
@@ -148,7 +148,7 @@ public class EvalRunService {
         run.setTrialsPerCase(trialsPerCase);
         run.setBudgetConfigJson(
                 request.budgetConfig() != null ? request.budgetConfig() : Map.of());
-        run.setStatus("QUEUED");
+        run.setStatus("queued");
         run.setSummaryMetricsJson(
                 Map.of(
                         "total_trials",
@@ -175,7 +175,7 @@ public class EvalRunService {
                 trial.setVersionCaseId(vc.getId());
                 trial.setTrialIndex(i);
                 trial.setRunIdsJson(List.of());
-                trial.setStatus("PENDING");
+                trial.setStatus("pending");
                 trial.setInputTokens(0);
                 trial.setOutputTokens(0);
                 trial.setTotalCostUsd(BigDecimal.ZERO);
@@ -214,12 +214,12 @@ public class EvalRunService {
     public EvalRunResponse cancelRun(AuthContext actor, String runId) {
         EvalAuthHelper.requireSuperAdmin(actor);
         EvalRunEntity run = requireRun(runId);
-        if (Set.of("COMPLETED", "FAILED", "CANCELLED", "BUDGET_EXCEEDED").contains(run.getStatus())) {
+        if (Set.of("completed", "failed", "cancelled", "budget_exceeded").contains(run.getStatus())) {
             return EvalRunResponse.fromEntity(run);
         }
         evalTrialMapper.cancelPendingTrials(runId);
         Instant now = clock.instant();
-        run.setStatus("CANCELLED");
+        run.setStatus("cancelled");
         run.setFinishedAt(now);
         run.setUpdatedAt(now);
         evalRunMapper.updateById(run);
@@ -469,14 +469,14 @@ public class EvalRunService {
         boolean anyStarted = false;
         for (EvalTrialEntity t : trials) {
             byCase.computeIfAbsent(t.getCaseId(), k -> new ArrayList<>()).add(t);
-            if (!"PENDING".equals(t.getStatus())) {
+            if (!"pending".equals(t.getStatus())) {
                 anyStarted = true;
             }
             if (!TERMINAL_TRIAL_STATUSES.contains(t.getStatus())) {
                 allTerminal = false;
             } else {
                 completedTrials++;
-                if ("FAILED".equals(t.getStatus()) || "TIMEOUT".equals(t.getStatus())) {
+                if ("failed".equals(t.getStatus()) || "timeout".equals(t.getStatus())) {
                     errorTrials++;
                 }
                 if (Boolean.TRUE.equals(t.getFinalPassed())) {
@@ -583,15 +583,15 @@ public class EvalRunService {
         Instant now = clock.instant();
         run.setSummaryMetricsJson(summary);
         run.setUpdatedAt(now);
-        if (!"CANCELLED".equals(run.getStatus()) && !"BUDGET_EXCEEDED".equals(run.getStatus())) {
+        if (!"cancelled".equals(run.getStatus()) && !"budget_exceeded".equals(run.getStatus())) {
             if (allTerminal) {
                 run.setStatus(
-                        errorTrials > 0 && errorTrials == totalTrials ? "FAILED" : "COMPLETED");
+                        errorTrials > 0 && errorTrials == totalTrials ? "failed" : "completed");
                 if (run.getFinishedAt() == null) {
                     run.setFinishedAt(now);
                 }
-            } else if (anyStarted && "QUEUED".equals(run.getStatus())) {
-                run.setStatus("RUNNING");
+            } else if (anyStarted && "queued".equals(run.getStatus())) {
+                run.setStatus("running");
                 if (run.getStartedAt() == null) {
                     run.setStartedAt(now);
                 }

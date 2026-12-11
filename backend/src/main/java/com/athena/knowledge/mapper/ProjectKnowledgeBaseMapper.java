@@ -24,7 +24,7 @@ public interface ProjectKnowledgeBaseMapper {
             JOIN knowledge_bases kb ON kb.id = pkb.knowledge_base_id
             WHERE pkb.project_id = #{projectId}
               AND pkb.owner_id = #{ownerId}
-              AND kb.deleted_time IS NULL
+              AND kb.deleted_at IS NULL
             ORDER BY pkb.created_at DESC, kb.id DESC
             """)
     List<KnowledgeBaseEntity> listProjectBases(
@@ -39,7 +39,7 @@ public interface ProjectKnowledgeBaseMapper {
             JOIN knowledge_bases kb ON kb.id = pkb.knowledge_base_id
             WHERE pkb.project_id = #{projectId}
               AND pkb.owner_id = #{ownerId}
-              AND kb.deleted_time IS NULL
+              AND kb.deleted_at IS NULL
             """)
     long countProjectBases(@Param("ownerId") String ownerId, @Param("projectId") String projectId);
 

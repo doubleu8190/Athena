@@ -16,7 +16,7 @@ public interface SessionMapper extends BaseMapper<SessionEntity> {
      */
     @Select(
             "SELECT * FROM sessions "
-                    + "WHERE id = #{id} AND owner_id = #{ownerId} AND deleted_time IS NULL "
+                    + "WHERE id = #{id} AND owner_id = #{ownerId} AND deleted_at IS NULL "
                     + "FOR UPDATE")
     SessionEntity selectActiveByIdAndOwnerForUpdate(
             @Param("id") String id, @Param("ownerId") String ownerId);
@@ -34,7 +34,7 @@ public interface SessionMapper extends BaseMapper<SessionEntity> {
     @Update(
             "UPDATE sessions SET title = #{title} "
                     + "WHERE id = #{sessionId} AND owner_id = #{ownerId} "
-                    + "AND deleted_time IS NULL AND title IS NULL")
+                    + "AND deleted_at IS NULL AND title IS NULL")
     int setTitleIfEmpty(
             @Param("ownerId") String ownerId,
             @Param("sessionId") String sessionId,
@@ -55,7 +55,7 @@ public interface SessionMapper extends BaseMapper<SessionEntity> {
     @Select(
             "SELECT EXISTS(SELECT 1 FROM sessions "
                     + "WHERE owner_id = #{ownerId} AND project_id = #{projectId} "
-                    + "AND deleted_time IS NULL)")
+                    + "AND deleted_at IS NULL)")
     boolean hasActiveSessionForProject(
             @Param("ownerId") String ownerId, @Param("projectId") String projectId);
 
@@ -65,7 +65,7 @@ public interface SessionMapper extends BaseMapper<SessionEntity> {
     @Select(
             "SELECT id FROM sessions "
                     + "WHERE owner_id = #{ownerId} AND project_id = #{projectId} "
-                    + "AND deleted_time IS NULL ORDER BY id FOR UPDATE")
+                    + "AND deleted_at IS NULL ORDER BY id FOR UPDATE")
     List<String> selectActiveSessionIdsByProjectForUpdate(
             @Param("ownerId") String ownerId, @Param("projectId") String projectId);
 
@@ -89,7 +89,7 @@ public interface SessionMapper extends BaseMapper<SessionEntity> {
     @Update(
             "UPDATE sessions SET project_id = NULL "
                     + "WHERE owner_id = #{ownerId} AND project_id = #{projectId} "
-                    + "AND deleted_time IS NULL")
+                    + "AND deleted_at IS NULL")
     int detachProjectSessions(
             @Param("ownerId") String ownerId, @Param("projectId") String projectId);
 }

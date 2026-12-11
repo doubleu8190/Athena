@@ -37,23 +37,23 @@ public class RunEntity {
     private String retryOfRunId;
     private String modelConfigVersionId;
 
-    @TableField(typeHandler = JsonbMapTypeHandler.class)
+    @TableField(exist = false)
     private Map<String, Object> modelSnapshotJson;
 
     private String mainPromptVersionId;
     private String compressionPromptVersionId;
     private String compressionPolicyVersionId;
 
-    @TableField(typeHandler = JsonbMapTypeHandler.class)
+    @TableField(exist = false)
     private Map<String, Object> skillSnapshot;
 
-    @TableField(typeHandler = StringListJsonbTypeHandler.class)
+    @TableField(exist = false)
     private List<String> inputFileIds;
 
-    @TableField(typeHandler = StringListJsonbTypeHandler.class)
+    @TableField(exist = false)
     private List<String> knowledgeBaseIds;
 
-    @TableField(typeHandler = JsonbMapTypeHandler.class)
+    @TableField(exist = false)
     private Map<String, Object> toolSnapshot;
 
     private String authSessionId;
@@ -83,7 +83,10 @@ public class RunEntity {
     private String subagentProfileId;
     private String subagentSlug;
     private String subagentName;
+
+    @TableField(exist = false)
     private String subagentSystemPrompt;
+
     private Integer maxLlmRequests;
     private Integer timeoutSeconds;
     private String origin;
@@ -91,6 +94,21 @@ public class RunEntity {
 
     public String getId() {
         return id;
+    }
+
+    /**
+     * 将 run_snapshots 表中的只读快照字段回填到内存实体。
+     */
+    public void applySnapshot(RunSnapshotEntity snapshot) {
+        if (snapshot == null) {
+            return;
+        }
+        this.modelSnapshotJson = snapshot.getModelSnapshotJson();
+        this.skillSnapshot = snapshot.getSkillSnapshot();
+        this.toolSnapshot = snapshot.getToolSnapshot();
+        this.inputFileIds = snapshot.getInputFileIds();
+        this.knowledgeBaseIds = snapshot.getKnowledgeBaseIds();
+        this.subagentSystemPrompt = snapshot.getSubagentSystemPrompt();
     }
 
     public void setId(String id) {

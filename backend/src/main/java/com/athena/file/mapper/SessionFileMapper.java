@@ -37,7 +37,7 @@ public interface SessionFileMapper extends BaseMapper<SessionFileEntity> {
                     + "AND sf.session_id = #{sessionId} "
                     + "AND sf.owner_id = #{ownerId} "
                     + "AND s.owner_id = #{ownerId} "
-                    + "AND s.deleted_time IS NULL")
+                    + "AND s.deleted_at IS NULL")
     SessionFileEntity getVisible(
             @Param("sessionId") String sessionId,
             @Param("ownerId") String ownerId,

@@ -144,7 +144,7 @@ class KnowledgeServiceExtendedTest {
 
         // deleteBase
         service.deleteBase("u1", "kb_1");
-        assertThat(b1.getDeletedTime()).isEqualTo(NOW);
+        assertThat(b1.getDeletedAt()).isEqualTo(NOW);
         verify(jobMapper).insert(any(KnowledgeJobEntity.class));
     }
 

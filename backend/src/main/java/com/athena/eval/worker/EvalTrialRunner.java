@@ -27,6 +27,7 @@ import com.athena.run.mapper.RunToolCallMapper;
 import com.athena.run.model.RunModels.RunResponse;
 import com.athena.run.model.RunModels.RunSubmitRequest;
 import com.athena.run.service.RunService;
+import com.athena.run.service.RunSnapshotService;
 import com.athena.run.worker.RunExecutor;
 import com.athena.session.entity.SessionEntity;
 import com.athena.session.mapper.SessionMapper;
@@ -71,10 +72,10 @@ public class EvalTrialRunner {
     private final SessionFileMapper sessionFileMapper;
     private final ObjectStorageService objectStorageService;
     private final MemoryService memoryService;
+    private final RunSnapshotService runSnapshotService;
     private final AthenaProperties properties;
     private final Clock clock;
 
-    @Autowired
     public EvalTrialRunner(
             EvalRunMapper evalRunMapper,
             EvalTrialMapper evalTrialMapper,
@@ -93,6 +94,47 @@ public class EvalTrialRunner {
             Optional<MemoryService> memoryService,
             AthenaProperties properties,
             Clock clock) {
+        this(
+                evalRunMapper,
+                evalTrialMapper,
+                versionCaseMapper,
+                evalRunService,
+                graderEngine,
+                sessionMapper,
+                runService,
+                runMapper,
+                runExecutor,
+                messageMapper,
+                toolCallMapper,
+                userMemoryMapper,
+                sessionFileMapper,
+                objectStorageService,
+                memoryService,
+                Optional.empty(),
+                properties,
+                clock);
+    }
+
+    @Autowired
+    public EvalTrialRunner(
+            EvalRunMapper evalRunMapper,
+            EvalTrialMapper evalTrialMapper,
+            EvalVersionCaseMapper versionCaseMapper,
+            EvalRunService evalRunService,
+            EvalGraderEngine graderEngine,
+            SessionMapper sessionMapper,
+            RunService runService,
+            RunMapper runMapper,
+            RunExecutor runExecutor,
+            ConversationMessageMapper messageMapper,
+            RunToolCallMapper toolCallMapper,
+            UserMemoryMapper userMemoryMapper,
+            Optional<SessionFileMapper> sessionFileMapper,
+            Optional<ObjectStorageService> objectStorageService,
+            Optional<MemoryService> memoryService,
+            Optional<RunSnapshotService> runSnapshotService,
+            AthenaProperties properties,
+            Clock clock) {
         this.evalRunMapper = evalRunMapper;
         this.evalTrialMapper = evalTrialMapper;
         this.versionCaseMapper = versionCaseMapper;
@@ -109,6 +151,8 @@ public class EvalTrialRunner {
         this.objectStorageService =
                 objectStorageService != null ? objectStorageService.orElse(null) : null;
         this.memoryService = memoryService != null ? memoryService.orElse(null) : null;
+        this.runSnapshotService =
+                runSnapshotService != null ? runSnapshotService.orElse(null) : null;
         this.properties = properties;
         this.clock = clock != null ? clock : Clock.systemUTC();
     }
@@ -121,8 +165,8 @@ public class EvalTrialRunner {
         try {
             EvalRunEntity evalRun = evalRunMapper.selectById(evalRunId);
             if (evalRun == null
-                    || "CANCELLED".equals(evalRun.getStatus())
-                    || "BUDGET_EXCEEDED".equals(evalRun.getStatus())) {
+                    || "cancelled".equals(evalRun.getStatus())
+                    || "budget_exceeded".equals(evalRun.getStatus())) {
                 markTrialCancelled(trial);
                 return;
             }
@@ -238,7 +282,7 @@ public class EvalTrialRunner {
             trial.setTrajectorySummaryJson(trajectory);
 
             if (lastError != null) {
-                trial.setStatus("FAILED");
+                trial.setStatus("failed");
                 trial.setAutoScore(BigDecimal.ZERO);
                 trial.setAutoPassed(false);
                 trial.setFinalPassed(false);
@@ -262,7 +306,7 @@ public class EvalTrialRunner {
             GradingOutcome outcome = graderEngine.evaluateAndPersist(evidence);
 
             if (outcome.hasGraderError()) {
-                trial.setStatus("FAILED");
+                trial.setStatus("failed");
                 trial.setAutoScore(outcome.autoScore());
                 trial.setAutoPassed(false);
                 trial.setFinalPassed(false);
@@ -272,7 +316,7 @@ public class EvalTrialRunner {
                 return;
             }
 
-            trial.setStatus("COMPLETED");
+            trial.setStatus("completed");
             trial.setAutoScore(outcome.autoScore());
             trial.setAutoPassed(outcome.autoPassed());
             trial.setFinalPassed(outcome.autoPassed());
@@ -311,6 +355,9 @@ public class EvalTrialRunner {
                             deadline);
             if (claimed == null) {
                 return "failed_to_claim_eval_run";
+            }
+            if (runSnapshotService != null) {
+                runSnapshotService.hydrate(claimed);
             }
             runExecutor.execute(claimed, false);
 
@@ -442,7 +489,7 @@ public class EvalTrialRunner {
                             : null;
             if (sourceSession == null
                     || !ownerId.equals(sourceSession.getOwnerId())
-                    || sourceSession.getDeletedTime() != null) {
+                    || sourceSession.getDeletedAt() != null) {
                 throw new DomainException(HttpStatus.NOT_FOUND, "eval_attachment_not_found");
             }
             String newFileId = Ids.newId("sfile");
@@ -498,13 +545,13 @@ public class EvalTrialRunner {
     }
 
     private void markTrialCancelled(EvalTrialEntity trial) {
-        trial.setStatus("CANCELLED");
+        trial.setStatus("cancelled");
         trial.setFinishedAt(clock.instant());
         evalTrialMapper.updateById(trial);
     }
 
     private void markTrialFailed(EvalTrialEntity trial, String error, long startNs) {
-        trial.setStatus("FAILED");
+        trial.setStatus("failed");
         trial.setLatencyMs((System.nanoTime() - startNs) / 1_000_000L);
         trial.setAutoScore(BigDecimal.ZERO);
         trial.setAutoPassed(false);

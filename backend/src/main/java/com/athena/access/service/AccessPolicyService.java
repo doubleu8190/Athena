@@ -75,7 +75,7 @@ public class AccessPolicyService {
         UserEntity user = userMapper.selectOne(
                 new LambdaQueryWrapper<UserEntity>()
                         .eq(UserEntity::getId, normalizedUserId)
-                        .isNull(UserEntity::getDeletedTime));
+                        .isNull(UserEntity::getDeletedAt));
         if (user == null) {
             return null;
         }

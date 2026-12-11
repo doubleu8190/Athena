@@ -51,7 +51,7 @@ public class MessageService {
                 new LambdaQueryWrapper<SessionEntity>()
                         .eq(SessionEntity::getId, sessionId)
                         .eq(SessionEntity::getOwnerId, viewerId)
-                        .isNull(SessionEntity::getDeletedTime));
+                        .isNull(SessionEntity::getDeletedAt));
         if (visibleSession == null) {
             throw new DomainException(HttpStatus.NOT_FOUND, "session_not_found");
         }

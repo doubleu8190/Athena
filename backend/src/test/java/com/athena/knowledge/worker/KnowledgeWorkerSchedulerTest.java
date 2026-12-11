@@ -85,7 +85,7 @@ class KnowledgeWorkerSchedulerTest {
             row.setId(inv.getArgument(0));
             staged.add(row);
             return null;
-        }).when(chunkMapper).insertChunk(anyString(), anyString(), anyString(), anyInt(), anyString(), anyString(), anyInt());
+        }).when(chunkMapper).insertChunk(anyString(), anyString(), anyString(), anyInt(), anyString(), any(ChunkLocator.class), anyInt());
         properties = new AthenaProperties();
         properties.getWorkers().getKnowledge().setWorkerConcurrency(2);
         properties.getWorkers().getKnowledge().setOwnerConcurrency(2);
@@ -212,7 +212,7 @@ class KnowledgeWorkerSchedulerTest {
         assertThat(ver.getChunkCount()).isEqualTo(1);
         assertThat(doc.getActiveVersionId()).isEqualTo("kver_1");
         assertThat(doc.getPendingVersionId()).isNull();
-        verify(chunkMapper).insertChunk(any(), eq("kdoc_1"), eq("kver_1"), eq(0), any(), any(), anyInt());
+        verify(chunkMapper).insertChunk(any(), eq("kdoc_1"), eq("kver_1"), eq(0), any(), any(ChunkLocator.class), anyInt());
     }
 
     @Test

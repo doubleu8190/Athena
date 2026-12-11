@@ -173,7 +173,7 @@ public class McpService {
                         entity.setId(serverId);
                         entity.setName(normalizedName);
                         entity.setTransport(config.transport().value());
-                        entity.setConfigJson(McpModels.toConfigJson(config));
+                        entity.setConfig(config);
                         applySealedSecrets(entity, serverId, config.secretPurpose(), secrets);
                         entity.setConfigVersion(1);
                         entity.setEnabled(true);
@@ -302,7 +302,7 @@ public class McpService {
                         Instant now = clock.instant();
                         locked.setName(normalizedName);
                         locked.setTransport(config.transport().value());
-                        locked.setConfigJson(McpModels.toConfigJson(config));
+                        locked.setConfig(config);
                         applySealedSecrets(locked, serverId, config.secretPurpose(), secrets);
                         locked.setVisibilityScope(visibility.visibilityScope().value());
                         locked.setOwnerDepartmentId(visibility.ownerDepartmentId());
@@ -336,8 +336,7 @@ public class McpService {
             throw new DomainException(HttpStatus.CONFLICT, "mcp_config_version_conflict");
         }
 
-        McpServerConfig currentConfig =
-                McpModels.parseStoredConfig(existing.getTransport(), existing.getConfigJson());
+        McpServerConfig currentConfig = existing.requireConfig();
         Map<String, String> currentSecrets = decryptSecrets(existing);
 
         String finalName =
@@ -416,7 +415,7 @@ public class McpService {
                         }
                         Instant now = clock.instant();
                         locked.setName(finalName);
-                        locked.setConfigJson(McpModels.toConfigJson(finalConfig));
+                        locked.setConfig(finalConfig);
                         applySealedSecrets(
                                 locked, serverId, finalConfig.secretPurpose(), validatedSecrets);
                         locked.setEnabled(finalEnabled);
@@ -495,8 +494,7 @@ public class McpService {
         requireSuperAdmin(actor);
         McpServerEntity existing = loadActiveServer(serverId);
         int readVersion = existing.getConfigVersion();
-        McpServerConfig config =
-                McpModels.parseStoredConfig(existing.getTransport(), existing.getConfigJson());
+        McpServerConfig config = existing.requireConfig();
         Map<String, String> secrets = decryptSecrets(existing);
 
         // 事务外远端发现，避免占用 DB 连接与行锁
@@ -748,8 +746,7 @@ public class McpService {
 
     private McpServerResponse toServerResponse(
             McpServerEntity row, Set<String> secretNames, List<VisibilityGrant> grants) {
-        McpServerConfig config =
-                McpModels.parseStoredConfig(row.getTransport(), row.getConfigJson());
+        McpServerConfig config = row.requireConfig();
         Object configDto;
         if (config instanceof StreamableHttpConfig http) {
             configDto = new McpHttpConfigResponse(http.url());

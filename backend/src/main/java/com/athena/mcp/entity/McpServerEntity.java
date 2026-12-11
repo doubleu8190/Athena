@@ -3,13 +3,16 @@ package com.athena.mcp.entity;
 import com.athena.access.model.AccessModels.ResourceAccessTarget;
 import com.athena.access.model.ResourceType;
 import com.athena.access.model.VisibilityScope;
-import com.athena.config.typehandler.JsonbMapTypeHandler;
+import com.athena.mcp.model.McpModels.McpServerConfig;
+import com.athena.mcp.model.McpModels.McpTransport;
+import com.athena.mcp.typehandler.McpServerConfigTypeHandler;
+import com.athena.web.DomainException;
 import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import java.time.Instant;
-import java.util.Map;
+import org.springframework.http.HttpStatus;
 
 /**
  * MCP Server 持久化实体（对应 mcp_servers 表）。
@@ -23,8 +26,8 @@ public class McpServerEntity {
     private String name;
     private String transport;
 
-    @TableField(typeHandler = JsonbMapTypeHandler.class)
-    private Map<String, Object> configJson;
+    @TableField(value = "config_json", typeHandler = McpServerConfigTypeHandler.class)
+    private McpServerConfig config;
 
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private byte[] secretsCiphertext;
@@ -76,12 +79,31 @@ public class McpServerEntity {
         this.transport = transport;
     }
 
-    public Map<String, Object> getConfigJson() {
-        return configJson;
+    public McpServerConfig getConfig() {
+        return config;
     }
 
-    public void setConfigJson(Map<String, Object> configJson) {
-        this.configJson = configJson;
+    public void setConfig(McpServerConfig config) {
+        this.config = config;
+    }
+
+    /**
+     * 校验已落库连接配置非空且与 transport 列一致，不一致时抛出 500 mcp_config_invalid。
+     */
+    public McpServerConfig requireConfig() {
+        if (transport == null || config == null) {
+            throw new DomainException(HttpStatus.INTERNAL_SERVER_ERROR, "mcp_config_invalid");
+        }
+        McpTransport expected;
+        try {
+            expected = McpTransport.fromValue(transport);
+        } catch (DomainException e) {
+            throw new DomainException(HttpStatus.INTERNAL_SERVER_ERROR, "mcp_config_invalid");
+        }
+        if (config.transport() != expected) {
+            throw new DomainException(HttpStatus.INTERNAL_SERVER_ERROR, "mcp_config_invalid");
+        }
+        return config;
     }
 
     public byte[] getSecretsCiphertext() {

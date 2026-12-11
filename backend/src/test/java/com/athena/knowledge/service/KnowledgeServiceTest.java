@@ -21,6 +21,7 @@ import com.athena.knowledge.client.RemoteRerankClient;
 import com.athena.knowledge.client.RemoteRerankClient.RerankException;
 import com.athena.knowledge.client.RemoteRerankClient.RerankItem;
 import com.athena.knowledge.mapper.KnowledgeChunkMapper.ChunkProjection;
+import com.athena.knowledge.model.KnowledgeModels.ChunkLocator;
 import com.athena.knowledge.model.KnowledgeModels.KnowledgeBaseRequest;
 import com.athena.knowledge.model.KnowledgeModels.KnowledgeBaseResponse;
 import com.athena.knowledge.model.KnowledgeModels.SearchResult;
@@ -137,7 +138,7 @@ class KnowledgeServiceTest {
         p1.setVersionId("ver_1");
         p1.setOrdinal(0);
         p1.setContent("差旅标准：一线城市住宿上限 800 元。");
-        p1.setLocator(Map.of("kind", "text", "start_line", 1, "end_line", 1));
+        p1.setLocator(ChunkLocator.textLine(1, 1));
         p1.setTitle("财务制度");
         p1.setKnowledgeBaseId("kb_1");
 
@@ -147,7 +148,7 @@ class KnowledgeServiceTest {
         p2.setVersionId("ver_1");
         p2.setOrdinal(1);
         p2.setContent("二线城市住宿上限 600 元。");
-        p2.setLocator(Map.of("kind", "text", "start_line", 2, "end_line", 2));
+        p2.setLocator(ChunkLocator.textLine(2, 2));
         p2.setTitle("财务制度");
         p2.setKnowledgeBaseId("kb_1");
 
@@ -247,7 +248,7 @@ class KnowledgeServiceTest {
                         "ver_1",
                         0,
                         "一级标题说明。",
-                        Map.of("kind", "markdown", "start_line", 1, "end_line", 5, "heading", "第一章 差旅"),
+                        ChunkLocator.markdown(1, 5, "第一章 差旅"),
                         "财务制度");
         ChunkProjection p2 =
                 chunkProjection(
@@ -256,7 +257,7 @@ class KnowledgeServiceTest {
                         "ver_2",
                         0,
                         "二线城市住宿上限 600 元。",
-                        Map.of("kind", "markdown", "start_line", 6, "end_line", 10, "heading", "第二章 住宿"),
+                        ChunkLocator.markdown(6, 10, "第二章 住宿"),
                         "财务制度");
 
         when(embeddingClient.embed(List.of("差旅住宿标准")))
@@ -291,10 +292,10 @@ class KnowledgeServiceTest {
         RemoteRerankClient rerankClient = configuredRerankMock();
         KnowledgeSearchService rerankSearchService = newSearchServiceWithRerank(rerankClient);
 
-        ChunkProjection p1 = chunkProjection("chk_1", "doc_1", "ver_1", 0, "段落一。", Map.of("kind", "text"), "制度");
-        ChunkProjection p2 = chunkProjection("chk_2", "doc_1", "ver_1", 1, "噪音段落二。", Map.of("kind", "text"), "制度");
-        ChunkProjection p3 = chunkProjection("chk_3", "doc_1", "ver_1", 2, "段落三。", Map.of("kind", "text"), "制度");
-        ChunkProjection p4 = chunkProjection("chk_4", "doc_1", "ver_1", 3, "段落四。", Map.of("kind", "text"), "制度");
+        ChunkProjection p1 = chunkProjection("chk_1", "doc_1", "ver_1", 0, "段落一。", new ChunkLocator("text"), "制度");
+        ChunkProjection p2 = chunkProjection("chk_2", "doc_1", "ver_1", 1, "噪音段落二。", new ChunkLocator("text"), "制度");
+        ChunkProjection p3 = chunkProjection("chk_3", "doc_1", "ver_1", 2, "段落三。", new ChunkLocator("text"), "制度");
+        ChunkProjection p4 = chunkProjection("chk_4", "doc_1", "ver_1", 3, "段落四。", new ChunkLocator("text"), "制度");
 
         when(embeddingClient.embed(List.of("差旅")))
                 .thenReturn(List.of(new float[] {0.1f, 0.2f, 0.3f}));
@@ -322,8 +323,8 @@ class KnowledgeServiceTest {
         RemoteRerankClient rerankClient = configuredRerankMock();
         KnowledgeSearchService rerankSearchService = newSearchServiceWithRerank(rerankClient);
 
-        ChunkProjection p1 = chunkProjection("chk_1", "doc_1", "ver_1", 0, "弱相关片段一。", Map.of("kind", "text"), "文档");
-        ChunkProjection p2 = chunkProjection("chk_2", "doc_2", "ver_2", 0, "弱相关片段二。", Map.of("kind", "text"), "文档");
+        ChunkProjection p1 = chunkProjection("chk_1", "doc_1", "ver_1", 0, "弱相关片段一。", new ChunkLocator("text"), "文档");
+        ChunkProjection p2 = chunkProjection("chk_2", "doc_2", "ver_2", 0, "弱相关片段二。", new ChunkLocator("text"), "文档");
 
         when(embeddingClient.embed(List.of("差旅")))
                 .thenReturn(List.of(new float[] {0.1f, 0.2f, 0.3f}));
@@ -344,7 +345,7 @@ class KnowledgeServiceTest {
         RemoteRerankClient rerankClient = configuredRerankMock();
         KnowledgeSearchService rerankSearchService = newSearchServiceWithRerank(rerankClient);
 
-        ChunkProjection p1 = chunkProjection("chk_1", "doc_1", "ver_1", 0, "单条弱相关内容。", Map.of("kind", "text"), "文档");
+        ChunkProjection p1 = chunkProjection("chk_1", "doc_1", "ver_1", 0, "单条弱相关内容。", new ChunkLocator("text"), "文档");
 
         when(embeddingClient.embed(List.of("差旅")))
                 .thenReturn(List.of(new float[] {0.1f, 0.2f, 0.3f}));
@@ -365,8 +366,8 @@ class KnowledgeServiceTest {
         RemoteRerankClient rerankClient = configuredRerankMock();
         KnowledgeSearchService rerankSearchService = newSearchServiceWithRerank(rerankClient);
 
-        ChunkProjection p1 = chunkProjection("chk_1", "doc_1", "ver_1", 0, "主命中片段。", Map.of("kind", "text"), "制度");
-        ChunkProjection p2 = chunkProjection("chk_2", "doc_2", "ver_2", 0, "次命中片段。", Map.of("kind", "text"), "制度");
+        ChunkProjection p1 = chunkProjection("chk_1", "doc_1", "ver_1", 0, "主命中片段。", new ChunkLocator("text"), "制度");
+        ChunkProjection p2 = chunkProjection("chk_2", "doc_2", "ver_2", 0, "次命中片段。", new ChunkLocator("text"), "制度");
 
         when(embeddingClient.embed(List.of("差旅")))
                 .thenReturn(List.of(new float[] {0.1f, 0.2f, 0.3f}));
@@ -392,8 +393,8 @@ class KnowledgeServiceTest {
         RemoteRerankClient rerankClient = configuredRerankMock();
         KnowledgeSearchService rerankSearchService = newSearchServiceWithRerank(rerankClient);
 
-        ChunkProjection active = chunkProjection("chk_active", "doc_1", "ver_1", 0, "有效内容。", Map.of("kind", "text"), "制度");
-        ChunkProjection inactive = chunkProjection("chk_inactive", "doc_2", "ver_1", 0, "已过期内容。", Map.of("kind", "text"), "制度");
+        ChunkProjection active = chunkProjection("chk_active", "doc_1", "ver_1", 0, "有效内容。", new ChunkLocator("text"), "制度");
+        ChunkProjection inactive = chunkProjection("chk_inactive", "doc_2", "ver_1", 0, "已过期内容。", new ChunkLocator("text"), "制度");
 
         when(embeddingClient.embed(List.of("差旅")))
                 .thenReturn(List.of(new float[] {0.1f, 0.2f, 0.3f}));
@@ -439,7 +440,7 @@ class KnowledgeServiceTest {
             String versionId,
             int ordinal,
             String content,
-            Map<String, Object> locator,
+            ChunkLocator locator,
             String title) {
         ChunkProjection p = new ChunkProjection();
         p.setId(id);

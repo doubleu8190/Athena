@@ -20,6 +20,7 @@ import com.athena.knowledge.entity.KnowledgeBaseEntity;
 import com.athena.knowledge.mapper.KnowledgeBaseMapper;
 import com.athena.knowledge.mapper.KnowledgeChunkMapper;
 import com.athena.knowledge.mapper.KnowledgeChunkMapper.ChunkProjection;
+import com.athena.knowledge.model.KnowledgeModels.ChunkLocator;
 import com.athena.knowledge.model.KnowledgeModels.KnowledgeBaseResponse;
 import com.athena.knowledge.model.KnowledgeModels.SearchResult;
 import com.athena.knowledge.pipeline.ChineseTokenizer;
@@ -78,7 +79,7 @@ class KnowledgeSearchServiceTest {
         c.setTitle("Guide");
         c.setContent(text);
         c.setOrdinal(ordinal);
-        c.setLocator(Map.of("kind", "text"));
+        c.setLocator(new ChunkLocator("text"));
         return c;
     }
 

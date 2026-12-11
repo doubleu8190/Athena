@@ -24,6 +24,7 @@ import com.athena.file.entity.SessionFileEntity;
 import com.athena.file.mapper.SessionFileMapper;
 import com.athena.mcp.entity.McpServerEntity;
 import com.athena.mcp.mapper.McpServerMapper;
+import com.athena.mcp.model.McpModels.StreamableHttpConfig;
 import com.athena.mcp.service.McpService;
 import com.athena.mcp.entity.McpToolEntity;
 import com.athena.mcp.mapper.McpToolMapper;
@@ -222,7 +223,7 @@ class AthenaToolExecutionBridgeTest {
         srv.setTransport("streamable_http");
         srv.setVisibilityScope("company");
         srv.setEnabled(true);
-        srv.setConfigJson(Map.of("url", "https://mcp.corp.internal/rpc"));
+        srv.setConfig(new StreamableHttpConfig("https://mcp.corp.internal/rpc"));
         McpToolEntity mcpTool = new McpToolEntity();
         mcpTool.setId("tool_1");
         mcpTool.setServerId("srv_1");
@@ -398,7 +399,7 @@ class AthenaToolExecutionBridgeTest {
         srv.setTransport("streamable_http");
         srv.setVisibilityScope("company");
         srv.setEnabled(true);
-        srv.setConfigJson(Map.of("url", "https://mcp.corp.internal/rpc"));
+        srv.setConfig(new StreamableHttpConfig("https://mcp.corp.internal/rpc"));
         McpToolEntity mcpTool = new McpToolEntity();
         mcpTool.setId("tool_1");
         mcpTool.setServerId("srv_1");
@@ -837,7 +838,7 @@ class AthenaToolExecutionBridgeTest {
         srv.setTransport("streamable_http");
         srv.setVisibilityScope("company");
         srv.setEnabled(true);
-        srv.setConfigJson(Map.of("url", "https://mcp.corp.internal/rpc"));
+        srv.setConfig(new StreamableHttpConfig("https://mcp.corp.internal/rpc"));
         McpToolEntity mcpTool = new McpToolEntity();
         mcpTool.setId("tool_1");
         mcpTool.setServerId("srv_1");
@@ -1314,7 +1315,7 @@ class AthenaToolExecutionBridgeTest {
         srv.setTransport("streamable_http");
         srv.setVisibilityScope("company");
         srv.setEnabled(true);
-        srv.setConfigJson(Map.of("url", "https://mcp.corp.internal/hr"));
+        srv.setConfig(new StreamableHttpConfig("https://mcp.corp.internal/hr"));
 
         McpToolEntity mcpTool = new McpToolEntity();
         mcpTool.setId("tool_hr_terminate");

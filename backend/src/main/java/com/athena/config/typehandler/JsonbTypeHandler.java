@@ -28,13 +28,21 @@ public abstract class JsonbTypeHandler<T> extends BaseTypeHandler<T> {
         this.objectWriter = MAPPER.writerFor(typeReference);
     }
 
+    protected static ObjectMapper jsonbMapper() {
+        return MAPPER;
+    }
+
+    protected String serialize(T parameter) throws JsonProcessingException {
+        return objectWriter.writeValueAsString(parameter);
+    }
+
     @Override
     public void setNonNullParameter(PreparedStatement ps, int i, T parameter, JdbcType jdbcType)
             throws SQLException {
         PGobject pgObject = new PGobject();
         pgObject.setType("jsonb");
         try {
-            pgObject.setValue(objectWriter.writeValueAsString(parameter));
+            pgObject.setValue(serialize(parameter));
         } catch (JsonProcessingException e) {
             throw new SQLException("Failed to serialize JSONB parameter", e);
         }

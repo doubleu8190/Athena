@@ -1,6 +1,5 @@
 package com.athena.knowledge.worker;
 
-import com.athena.knowledge.model.KnowledgeModels.ChunkLocator;
 import com.athena.knowledge.model.KnowledgeModels.SearchHit;
 import com.athena.knowledge.model.KnowledgeModels.SearchResult;
 import com.athena.tool.runtime.BuiltinToolExecutor.BuiltinExecutionContext;
@@ -111,11 +110,7 @@ public class KnowledgeSearchHookImpl implements KnowledgeSearchHook {
         map.put("knowledge_base_id", hit.knowledgeBaseId());
         map.put("title", hit.title());
         map.put("text", hit.text());
-        map.put(
-                "locators",
-                hit.locators() == null
-                        ? List.of()
-                        : hit.locators().stream().map(ChunkLocator::toMap).toList());
+        map.put("locators", hit.locators() == null ? List.of() : hit.locators());
         map.put("channels", hit.channels());
         return map;
     }

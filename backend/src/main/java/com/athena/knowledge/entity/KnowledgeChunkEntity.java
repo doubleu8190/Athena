@@ -1,11 +1,11 @@
 package com.athena.knowledge.entity;
 
-import com.athena.config.typehandler.JsonbMapTypeHandler;
+import com.athena.knowledge.model.KnowledgeModels.ChunkLocator;
+import com.athena.knowledge.typehandler.ChunkLocatorTypeHandler;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
-import java.util.Map;
 
 /**
  * 知识库分片实体（映射 knowledge_chunks 表，正文与来源定位）。
@@ -21,8 +21,8 @@ public class KnowledgeChunkEntity {
     private Integer ordinal;
     private String content;
 
-    @TableField(typeHandler = JsonbMapTypeHandler.class)
-    private Map<String, Object> locator;
+    @TableField(typeHandler = ChunkLocatorTypeHandler.class)
+    private ChunkLocator locator;
 
     private Integer tokenCount;
 
@@ -66,11 +66,11 @@ public class KnowledgeChunkEntity {
         this.content = content;
     }
 
-    public Map<String, Object> getLocator() {
+    public ChunkLocator getLocator() {
         return locator;
     }
 
-    public void setLocator(Map<String, Object> locator) {
+    public void setLocator(ChunkLocator locator) {
         this.locator = locator;
     }
 

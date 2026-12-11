@@ -8,7 +8,6 @@ import com.athena.config.JacksonConfig;
 import com.athena.file.entity.SessionFileEntity;
 import com.athena.file.mapper.SessionFileMapper;
 import com.athena.file.service.SessionFileService;
-import com.athena.mcp.model.McpModels;
 import com.athena.mcp.model.McpModels.McpServerConfig;
 import com.athena.mcp.entity.McpServerEntity;
 import com.athena.mcp.mapper.McpServerMapper;
@@ -1869,8 +1868,7 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
         }
 
         try {
-            McpServerConfig config =
-                    McpModels.parseStoredConfig(server.getTransport(), server.getConfigJson());
+            McpServerConfig config = server.requireConfig();
             Map<String, String> secrets = mcpService.decryptServerSecrets(server);
             JsonNode resultNode =
                     mcpTransportClient.callTool(

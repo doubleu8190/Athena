@@ -13,6 +13,7 @@ import com.athena.file.mapper.SessionFileMapper;
 import com.athena.mcp.client.McpTransportClient;
 import com.athena.mcp.entity.McpServerEntity;
 import com.athena.mcp.entity.McpToolEntity;
+import com.athena.mcp.model.McpModels.StreamableHttpConfig;
 import com.athena.mcp.mapper.McpServerMapper;
 import com.athena.mcp.mapper.McpToolMapper;
 import com.athena.mcp.service.McpService;
@@ -162,7 +163,7 @@ class AthenaToolExecutionBridgeExtendedTest {
         // MCP tool execution: structuredContent, isError=true, exception
         McpServerEntity srv = new McpServerEntity();
         srv.setId("srv_1"); srv.setEnabled(true); srv.setVisibilityScope("company"); srv.setTransport("streamable_http");
-        srv.setConfigJson(Map.of("url", "https://mcp.example.com/rpc"));
+        srv.setConfig(new StreamableHttpConfig("https://mcp.example.com/rpc"));
         McpToolEntity mcpTool = new McpToolEntity();
         mcpTool.setId("mt_1"); mcpTool.setServerId("srv_1"); mcpTool.setModelName("crm__get"); mcpTool.setRemoteName("get");
         when(mcpToolMapper.selectByModelName("crm__get")).thenReturn(mcpTool);

@@ -1,17 +1,17 @@
 package com.athena.knowledge.mapper;
 
-import com.athena.config.typehandler.JsonbMapTypeHandler;
+import com.athena.knowledge.entity.KnowledgeChunkEntity;
+import com.athena.knowledge.model.KnowledgeModels.ChunkLocator;
+import com.athena.knowledge.typehandler.ChunkLocatorTypeHandler;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import java.util.List;
-import java.util.Map;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Result;
+import org.apache.ibatis.annotations.ResultMap;
 import org.apache.ibatis.annotations.Results;
 import org.apache.ibatis.annotations.Select;
-import org.apache.ibatis.annotations.ResultMap;
-import com.athena.knowledge.entity.KnowledgeChunkEntity;
 
 /**
  * 知识库分片 Mapper（knowledge_chunks）：正文、来源定位及活动版本校验。
@@ -28,7 +28,7 @@ public interface KnowledgeChunkMapper extends BaseMapper<KnowledgeChunkEntity> {
         private String versionId;
         private Integer ordinal;
         private String content;
-        private Map<String, Object> locator;
+        private ChunkLocator locator;
         private String title;
         private String knowledgeBaseId;
 
@@ -72,11 +72,11 @@ public interface KnowledgeChunkMapper extends BaseMapper<KnowledgeChunkEntity> {
             this.content = content;
         }
 
-        public Map<String, Object> getLocator() {
+        public ChunkLocator getLocator() {
             return locator;
         }
 
-        public void setLocator(Map<String, Object> locator) {
+        public void setLocator(ChunkLocator locator) {
             this.locator = locator;
         }
 
@@ -99,11 +99,11 @@ public interface KnowledgeChunkMapper extends BaseMapper<KnowledgeChunkEntity> {
 
     @Insert("""
             INSERT INTO knowledge_chunks(id, document_id, version_id, ordinal, content, locator, token_count)
-            VALUES(#{id}, #{documentId}, #{versionId}, #{ordinal}, #{content}, CAST(#{locatorJson} AS jsonb), #{tokenCount})
+            VALUES(#{id}, #{documentId}, #{versionId}, #{ordinal}, #{content}, #{locator, typeHandler=com.athena.knowledge.typehandler.ChunkLocatorTypeHandler}, #{tokenCount})
             """)
     void insertChunk(@Param("id") String id, @Param("documentId") String documentId,
             @Param("versionId") String versionId, @Param("ordinal") int ordinal,
-            @Param("content") String content, @Param("locatorJson") String locatorJson,
+            @Param("content") String content, @Param("locator") ChunkLocator locator,
             @Param("tokenCount") int tokenCount);
 
     /**
@@ -128,7 +128,7 @@ public interface KnowledgeChunkMapper extends BaseMapper<KnowledgeChunkEntity> {
         @Result(column = "version_id", property = "versionId"),
         @Result(column = "ordinal", property = "ordinal"),
         @Result(column = "content", property = "content"),
-        @Result(column = "locator", property = "locator", typeHandler = JsonbMapTypeHandler.class),
+        @Result(column = "locator", property = "locator", typeHandler = ChunkLocatorTypeHandler.class),
         @Result(column = "title", property = "title"),
         @Result(column = "knowledge_base_id", property = "knowledgeBaseId")
     })

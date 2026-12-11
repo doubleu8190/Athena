@@ -435,7 +435,8 @@ public class KnowledgeSearchService {
     }
 
     private static SearchHit toSearchHit(ChunkProjection row, List<String> channels) {
-        ChunkLocator locator = ChunkLocator.fromMap(row.getLocator());
+        ChunkLocator locator =
+                row.getLocator() != null ? row.getLocator() : new ChunkLocator("text");
         return new SearchHit(
                 row.getId(),
                 row.getDocumentId(),

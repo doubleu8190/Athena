@@ -4,17 +4,19 @@ import com.athena.access.model.AccessModels.VisibilityGrant;
 import com.athena.access.model.AccessModels.VisibilityGrantInput;
 import com.athena.access.model.GrantTargetType;
 import com.athena.access.model.VisibilityScope;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonSetter;
 import com.fasterxml.jackson.annotation.JsonValue;
+import com.fasterxml.jackson.databind.PropertyNamingStrategies;
+import com.fasterxml.jackson.databind.annotation.JsonNaming;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 import java.time.Instant;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import com.athena.knowledge.entity.KnowledgeBaseEntity;
 import com.athena.knowledge.entity.KnowledgeDocumentEntity;
 import com.athena.knowledge.entity.KnowledgeDocumentVersionEntity;
@@ -66,6 +68,9 @@ public final class KnowledgeModels {
     /**
      * 知识片段在原始资料中的定位信息。
      */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
+    @JsonInclude(JsonInclude.Include.NON_NULL)
     public record ChunkLocator(
             String kind,
             Integer page,
@@ -77,6 +82,12 @@ public final class KnowledgeModels {
             Integer slide,
             String shape,
             String mediaId) {
+
+        public ChunkLocator {
+            if (kind == null || kind.isBlank()) {
+                kind = "text";
+            }
+        }
 
         public ChunkLocator(String kind) {
             this(kind, null, null, null, null, null, null, null, null, null);
@@ -104,46 +115,6 @@ public final class KnowledgeModels {
 
         public static ChunkLocator ocr(Integer page, String mediaId) {
             return new ChunkLocator("ocr", page, null, null, null, null, null, null, null, mediaId);
-        }
-
-        public Map<String, Object> toMap() {
-            Map<String, Object> map = new LinkedHashMap<>();
-            map.put("kind", kind);
-            map.put("page", page);
-            map.put("start_line", startLine);
-            map.put("end_line", endLine);
-            map.put("heading", heading);
-            map.put("sheet", sheet);
-            map.put("cell_range", cellRange);
-            map.put("slide", slide);
-            map.put("shape", shape);
-            map.put("media_id", mediaId);
-            return map;
-        }
-
-        public static ChunkLocator fromMap(Map<String, Object> map) {
-            if (map == null || map.isEmpty()) {
-                return new ChunkLocator("text");
-            }
-            return new ChunkLocator(
-                    strVal(map.get("kind"), "text"),
-                    intVal(map.get("page")),
-                    intVal(map.get("start_line")),
-                    intVal(map.get("end_line")),
-                    strVal(map.get("heading"), null),
-                    strVal(map.get("sheet"), null),
-                    strVal(map.get("cell_range"), null),
-                    intVal(map.get("slide")),
-                    strVal(map.get("shape"), null),
-                    strVal(map.get("media_id"), null));
-        }
-
-        private static String strVal(Object raw, String fallback) {
-            return raw instanceof String s ? s : fallback;
-        }
-
-        private static Integer intVal(Object raw) {
-            return raw instanceof Number n ? n.intValue() : null;
         }
     }
 
@@ -468,7 +439,7 @@ public final class KnowledgeModels {
             String versionId,
             String title,
             String text,
-            List<Map<String, Object>> locators,
+            List<ChunkLocator> locators,
             List<String> channels) {
 
         public static KnowledgeSearchHit fromDomain(SearchHit hit) {
@@ -476,10 +447,8 @@ public final class KnowledgeModels {
                     hit.chunkIds() != null && !hit.chunkIds().isEmpty()
                             ? hit.chunkIds()
                             : List.of(hit.chunkId());
-            List<Map<String, Object>> locatorMaps =
-                    hit.locators() == null
-                            ? List.of()
-                            : hit.locators().stream().map(ChunkLocator::toMap).toList();
+            List<ChunkLocator> locators =
+                    hit.locators() == null ? List.of() : List.copyOf(hit.locators());
             return new KnowledgeSearchHit(
                     hit.chunkId(),
                     ids,
@@ -487,7 +456,7 @@ public final class KnowledgeModels {
                     hit.versionId(),
                     hit.title(),
                     hit.text(),
-                    locatorMaps,
+                    locators,
                     hit.channels() != null ? hit.channels() : List.of());
         }
     }

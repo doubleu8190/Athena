@@ -13,7 +13,6 @@ import com.athena.knowledge.model.KnowledgeModels;
 import com.athena.llm.model.LlmModels;
 import com.athena.skill.model.SkillModels;
 import java.time.Instant;
-import java.util.Map;
 import okhttp3.OkHttpClient;
 import org.junit.jupiter.api.Test;
 
@@ -79,14 +78,14 @@ class DelegatingSandboxExecutionClientTest {
         chunk.setOrdinal(0);
         chunk.setContent("hello");
         chunk.setTokenCount(2);
-        chunk.setLocator(Map.of("page", 1));
+        chunk.setLocator(KnowledgeModels.ChunkLocator.pdfPage(1));
         assertThat(chunk.getId()).isEqualTo("ck_1");
         assertThat(chunk.getDocumentId()).isEqualTo("doc_1");
         assertThat(chunk.getVersionId()).isEqualTo("ver_1");
         assertThat(chunk.getOrdinal()).isEqualTo(0);
         assertThat(chunk.getContent()).isEqualTo("hello");
         assertThat(chunk.getTokenCount()).isEqualTo(2);
-        assertThat(chunk.getLocator()).containsEntry("page", 1);
+        assertThat(chunk.getLocator().page()).isEqualTo(1);
 
         ProjectKnowledgeBaseEntity pkb = new ProjectKnowledgeBaseEntity();
         pkb.setProjectId("proj_1");

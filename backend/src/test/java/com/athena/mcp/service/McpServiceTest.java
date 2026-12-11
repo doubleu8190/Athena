@@ -22,11 +22,16 @@ import com.athena.access.model.VisibilityScope;
 import com.athena.auth.entity.AuthSessionEntity;
 import com.athena.auth.mapper.AuthSessionMapper;
 import com.athena.common.SecretPurpose;
+import com.athena.config.JacksonConfig;
 import com.athena.mcp.model.McpModels.DiscoveredMcpTool;
 import com.athena.mcp.model.McpModels.McpSecretMetadataResponse;
+import com.athena.mcp.model.McpModels.McpServerConfig;
 import com.athena.mcp.model.McpModels.McpServerCreateRequest;
 import com.athena.mcp.model.McpModels.McpServerPatchRequest;
 import com.athena.mcp.model.McpModels.McpServerResponse;
+import com.athena.mcp.model.McpModels.StdioConfig;
+import com.athena.mcp.model.McpModels.StreamableHttpConfig;
+import com.athena.mcp.typehandler.McpServerConfigTypeHandler;
 import com.athena.org.entity.UserEntity;
 import com.athena.org.mapper.UserMapper;
 import com.athena.security.model.AuthContext;
@@ -34,7 +39,17 @@ import com.athena.security.model.AuthUser;
 import com.athena.security.crypto.SecretCipher;
 import com.athena.security.model.UserRole;
 import com.athena.web.DomainException;
+import com.fasterxml.jackson.databind.JsonMappingException;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import org.apache.ibatis.mapping.MappedStatement;
+import org.apache.ibatis.mapping.ResultMap;
+import org.apache.ibatis.mapping.ResultMapping;
+import org.apache.ibatis.type.JdbcType;
+import org.postgresql.util.PGobject;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
@@ -288,7 +303,7 @@ class McpServiceTest {
         server.setId("mcp_00000000000000000000000000000001");
         server.setName("HR MCP");
         server.setTransport("stdio");
-        server.setConfigJson(Map.of("command", "/usr/bin/python3", "args", List.of("srv.py")));
+        server.setConfig(new StdioConfig("/usr/bin/python3", List.of("srv.py"), null));
         SecretCipher.SealedSecrets sealed =
                 secretCipher.seal(
                         server.getId(),
@@ -367,7 +382,7 @@ class McpServiceTest {
         active.setId("mcp_01");
         active.setName("SharedName");
         active.setTransport("streamable_http");
-        active.setConfigJson(Map.of("url", "https://mcp.example.com/rpc"));
+        active.setConfig(new StreamableHttpConfig("https://mcp.example.com/rpc"));
         active.setSecretsCiphertext(new byte[] {1, 2});
         active.setSecretsNonce(new byte[12]);
         active.setKeyVersion(1);
@@ -471,8 +486,8 @@ class McpServiceTest {
         stored.setId("mcp_dept_1");
         stored.setName("DeptOps");
         stored.setTransport("stdio");
-        stored.setConfigJson(
-                Map.of("command", "/usr/bin/python3", "args", List.of("/app/mcp_servers/demo.py")));
+        stored.setConfig(
+                new StdioConfig("/usr/bin/python3", List.of("/app/mcp_servers/demo.py"), null));
         SecretCipher.SealedSecrets sealed =
                 secretCipher.seal(
                         stored.getId(), SecretPurpose.STDIO_ENVIRONMENT, Map.of("TOKEN", "abc"));
@@ -519,5 +534,129 @@ class McpServiceTest {
         assertNull(stored.getSecretsCiphertext());
         assertNull(stored.getSecretsNonce());
         assertNull(stored.getKeyVersion());
+    }
+
+    @Test
+    void mcpServerConfigJsonbRoundTripPreservesWireFormatWithoutDiscriminator() throws Exception {
+        ObjectMapper jsonbMapper = JacksonConfig.createJsonbMapper();
+
+        StreamableHttpConfig httpConfig = new StreamableHttpConfig("https://mcp.example.com/rpc");
+        String httpJson = jsonbMapper.writeValueAsString(httpConfig);
+        JsonNode httpNode = jsonbMapper.readTree(httpJson);
+        assertEquals("https://mcp.example.com/rpc", httpNode.get("url").asText());
+        assertFalse(httpNode.has("transport"));
+        assertFalse(httpNode.has("secret_purpose"));
+        assertEquals(httpConfig, jsonbMapper.readValue(httpJson, McpServerConfig.class));
+
+        StdioConfig stdioNoCwd = new StdioConfig("/usr/bin/python3", List.of("srv.py", "--stdio"), null);
+        String stdioJson = jsonbMapper.writeValueAsString(stdioNoCwd);
+        JsonNode stdioNode = jsonbMapper.readTree(stdioJson);
+        assertEquals("/usr/bin/python3", stdioNode.get("command").asText());
+        assertEquals(2, stdioNode.get("args").size());
+        assertFalse(stdioNode.has("cwd"));
+        assertFalse(stdioNode.has("transport"));
+        assertEquals(stdioNoCwd, jsonbMapper.readValue(stdioJson, McpServerConfig.class));
+
+        // 兼容历史带显式 "cwd": null 和未知字段的 JSONB
+        String legacyStdioJson = "{\"command\":\"/usr/bin/python3\",\"args\":[\"srv.py\"],\"cwd\":null,\"legacy_extra\":1}";
+        assertEquals(
+                new StdioConfig("/usr/bin/python3", List.of("srv.py"), null),
+                jsonbMapper.readValue(legacyStdioJson, McpServerConfig.class));
+
+        // 非法配置在反序列化阶段报错
+        assertThrows(
+                JsonMappingException.class,
+                () -> jsonbMapper.readValue("{}", McpServerConfig.class));
+        assertThrows(
+                JsonMappingException.class,
+                () -> jsonbMapper.readValue("{\"url\":\"https://a.example.com\",\"command\":\"/usr/bin/python3\"}", McpServerConfig.class));
+    }
+
+    @Test
+    void mcpServerEntityRequireConfigValidatesTransportConsistency() {
+        McpServerEntity entity = new McpServerEntity();
+        entity.setTransport("streamable_http");
+        entity.setConfig(new StdioConfig("/usr/bin/python3", List.of("srv.py"), null));
+
+        DomainException mismatch = assertThrows(DomainException.class, entity::requireConfig);
+        assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, mismatch.getStatus());
+        assertEquals("mcp_config_invalid", mismatch.getCode());
+
+        entity.setConfig(null);
+        DomainException missing = assertThrows(DomainException.class, entity::requireConfig);
+        assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, missing.getStatus());
+        assertEquals("mcp_config_invalid", missing.getCode());
+    }
+
+    @Test
+    void mcpServerConfigTypeHandlerWritesJsonbPgObjectAndReadsBack() throws Exception {
+        McpServerConfigTypeHandler handler = new McpServerConfigTypeHandler();
+
+        // 1. StreamableHttpConfig 写入与读回往返
+        PreparedStatement httpPs = mock(PreparedStatement.class);
+        StreamableHttpConfig httpConfig = new StreamableHttpConfig("https://mcp.example.com/rpc");
+        handler.setNonNullParameter(httpPs, 1, httpConfig, JdbcType.OTHER);
+        ArgumentCaptor<Object> httpCaptor = ArgumentCaptor.forClass(Object.class);
+        verify(httpPs).setObject(eq(1), httpCaptor.capture());
+
+        assertTrue(httpCaptor.getValue() instanceof PGobject);
+        PGobject httpPgObject = (PGobject) httpCaptor.getValue();
+        assertEquals("jsonb", httpPgObject.getType());
+        JsonNode httpWritten = MAPPER.readTree(httpPgObject.getValue());
+        assertEquals("https://mcp.example.com/rpc", httpWritten.get("url").asText());
+
+        ResultSet httpRs = mock(ResultSet.class);
+        when(httpRs.getString("config_json")).thenReturn(httpPgObject.getValue());
+        assertEquals(httpConfig, handler.getNullableResult(httpRs, "config_json"));
+
+        // 2. StdioConfig 写入与读回往返
+        PreparedStatement stdioPs = mock(PreparedStatement.class);
+        StdioConfig stdioConfig =
+                new StdioConfig("/usr/bin/python3", List.of("srv.py"), "/app/mcp");
+        handler.setNonNullParameter(stdioPs, 1, stdioConfig, JdbcType.OTHER);
+        ArgumentCaptor<Object> stdioCaptor = ArgumentCaptor.forClass(Object.class);
+        verify(stdioPs).setObject(eq(1), stdioCaptor.capture());
+
+        assertTrue(stdioCaptor.getValue() instanceof PGobject);
+        PGobject stdioPgObject = (PGobject) stdioCaptor.getValue();
+        assertEquals("jsonb", stdioPgObject.getType());
+        JsonNode stdioWritten = MAPPER.readTree(stdioPgObject.getValue());
+        assertEquals("/usr/bin/python3", stdioWritten.get("command").asText());
+        assertEquals("srv.py", stdioWritten.get("args").get(0).asText());
+        assertEquals("/app/mcp", stdioWritten.get("cwd").asText());
+
+        ResultSet stdioRs = mock(ResultSet.class);
+        when(stdioRs.getString("config_json")).thenReturn(stdioPgObject.getValue());
+        assertEquals(stdioConfig, handler.getNullableResult(stdioRs, "config_json"));
+
+        when(stdioRs.getString("config_json")).thenReturn(null);
+        assertNull(handler.getNullableResult(stdioRs, "config_json"));
+    }
+
+    @Test
+    void selectActiveByIdForUpdateUsesEntityResultMapWithConfigTypeHandler() throws Exception {
+        MybatisConfiguration configuration = new MybatisConfiguration();
+        configuration.setMapUnderscoreToCamelCase(true);
+        configuration.addMapper(McpServerMapper.class);
+
+        MappedStatement selectById = configuration.getMappedStatement(
+                McpServerMapper.class.getName() + ".selectById");
+        MappedStatement selectForUpdate = configuration.getMappedStatement(
+                McpServerMapper.class.getName() + ".selectActiveByIdForUpdate");
+
+        assertFalse(selectForUpdate.getResultMaps().isEmpty());
+        ResultMap forUpdateMap = selectForUpdate.getResultMaps().get(0);
+        assertEquals(selectById.getResultMaps().get(0).getId(), forUpdateMap.getId());
+
+        ResultMapping configMapping = forUpdateMap.getResultMappings().stream()
+                .filter(m -> "config_json".equals(m.getColumn()) && "config".equals(m.getProperty()))
+                .findFirst()
+                .orElseThrow();
+        assertTrue(configMapping.getTypeHandler() instanceof McpServerConfigTypeHandler);
+
+        ResultSet rs = mock(ResultSet.class);
+        when(rs.getString("config_json")).thenReturn("{\"url\":\"https://mcp.example.com/rpc\"}");
+        Object mapped = configMapping.getTypeHandler().getResult(rs, "config_json");
+        assertEquals(new StreamableHttpConfig("https://mcp.example.com/rpc"), mapped);
     }
 }

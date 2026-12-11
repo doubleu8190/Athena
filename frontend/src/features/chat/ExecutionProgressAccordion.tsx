@@ -291,10 +291,10 @@ export function ToolStepRow({
   const [expanded, setExpanded] = useState(false);
   const details = useToolCallDetail(sessionId, runId, call.id, expanded);
 
-  // 安全铁律：凡属技能工具（按 tool_id / model_name 或后端返回 safe_skill_projection 任一命中的），
+  // 安全铁律：凡属技能工具（按 tool_id / function_name 或后端返回 safe_skill_projection 任一命中的），
   // 严格只渲染 SafeSkillProjection；缺失安全投影时展示安全阻断提示，绝不回退展示原始 arguments 或 outcome。
   const skillCall =
-    isSkillTool(call.model_name, call.tool_id) ||
+    isSkillTool(call.function_name, call.tool_id) ||
     Boolean(details.data?.safe_skill_projection);
   const skillProjection = details.data?.safe_skill_projection ?? null;
   const artifacts = details.data?.artifacts ?? [];

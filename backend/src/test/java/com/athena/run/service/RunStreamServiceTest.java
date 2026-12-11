@@ -189,7 +189,7 @@ class RunStreamServiceTest {
         pendingCall.setToolCallId("call_sub_mcp");
         pendingCall.setCallMessageId("emsg_1");
         pendingCall.setOrdinal(1L);
-        pendingCall.setModelName("crm__search");
+        pendingCall.setFunctionName("crm__search");
         pendingCall.setToolKind("mcp");
         pendingCall.setRequestedAt(now);
 

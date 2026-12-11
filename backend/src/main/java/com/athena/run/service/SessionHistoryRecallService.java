@@ -272,9 +272,9 @@ public class SessionHistoryRecallService {
         if (call == null) {
             return false;
         }
-        String modelName = call.getModelName();
+        String functionName = call.getFunctionName();
         String toolId = call.getToolId();
-        return (modelName != null && RECALL_TOOL_IDENTIFIERS.contains(modelName.trim()))
+        return (functionName != null && RECALL_TOOL_IDENTIFIERS.contains(functionName.trim()))
                 || (toolId != null && RECALL_TOOL_IDENTIFIERS.contains(toolId.trim()));
     }
 
@@ -494,8 +494,8 @@ public class SessionHistoryRecallService {
     }
 
     private static String resolveToolName(RunToolCallEntity call) {
-        if (call.getModelName() != null && !call.getModelName().isBlank()) {
-            return call.getModelName();
+        if (call.getFunctionName() != null && !call.getFunctionName().isBlank()) {
+            return call.getFunctionName();
         }
         return call.getToolId() != null ? call.getToolId() : "";
     }

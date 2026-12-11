@@ -353,7 +353,7 @@ public class EvalRunService {
                             tc -> new TrialToolCallView(
                                     tc.getId(),
                                     tc.getToolId(),
-                                    tc.getModelName(),
+                                    tc.getFunctionName(),
                                     tc.getStatus(),
                                     Boolean.TRUE.equals(tc.getMocked()),
                                     tc.getOutcome() != null

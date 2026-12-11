@@ -66,7 +66,7 @@ class EvalInterruptHandler {
         }
         List<ApprovalDecision> resolvedDecisions = new ArrayList<>(pending.size());
         for (RunToolCallEntity call : pending) {
-            ApprovalDecision decision = approvalDecision(safePolicy, call.getModelName());
+            ApprovalDecision decision = approvalDecision(safePolicy, call.getFunctionName());
             if (!"approve".equals(decision.action()) && !"reject".equals(decision.action())) {
                 decisions.add(InterruptDecision.approvalFailed(run.getId(), call.getToolCallId()));
                 return false;

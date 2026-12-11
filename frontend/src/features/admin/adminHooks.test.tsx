@@ -157,13 +157,13 @@ describe("工具审批身份边界", () => {
   it("延迟取消查询期间切换身份会在发送 PATCH 前中止", async () => {
     const client = createTestQueryClient();
     const toolA = makeAdminTool({
-      model_name: "mcp__aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      function_name: "mcp__aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
       requires_approval: false,
       tool_id: "shared-tool",
     });
     const toolB = makeAdminTool({
       description: "B 管理员工具快照",
-      model_name: "mcp__bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      function_name: "mcp__bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
       requires_approval: true,
       tool_id: "shared-tool",
     });
@@ -226,13 +226,13 @@ describe("工具审批身份边界", () => {
   it("旧身份的迟到失败不会回滚 A 快照或覆盖 B 缓存", async () => {
     const client = createTestQueryClient();
     const toolA = makeAdminTool({
-      model_name: "mcp__aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      function_name: "mcp__aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
       requires_approval: false,
       tool_id: "shared-tool",
     });
     const toolB = makeAdminTool({
       description: "B 管理员看到的工具",
-      model_name: "mcp__bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      function_name: "mcp__bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
       requires_approval: true,
       tool_id: "shared-tool",
     });

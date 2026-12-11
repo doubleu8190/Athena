@@ -527,7 +527,7 @@ export function AdminEvalsPage() {
                         <div key={tc.id} className={ADMIN_CARD_CLASS}>
                           <div className={ADMIN_CARD_HEADING_CLASS}>
                             <span className="font-mono text-xs">
-                              {tc.model_name || tc.tool_id}
+                              {tc.function_name || tc.tool_id}
                             </span>
                             <div className="flex gap-1">
                               {tc.mocked ? <Badge variant="warning">MOCKED</Badge> : null}

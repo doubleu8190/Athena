@@ -138,7 +138,7 @@ public class SubagentService {
                             null),
                     new AvailableToolItemResponse(
                             SandboxModels.SANDBOX_EXECUTE_TOOL_ID,
-                            SandboxModels.SANDBOX_EXECUTE_MODEL_NAME,
+                            SandboxModels.SANDBOX_EXECUTE_FUNCTION_NAME,
                             "在隔离沙盒容器中执行临时编写的 Python / Bash / Node.js 脚本",
                             "builtin",
                             true,
@@ -264,14 +264,14 @@ public class SubagentService {
                         mcpToolMapper.selectList(
                                 new LambdaQueryWrapper<McpToolEntity>()
                                         .in(McpToolEntity::getServerId, serverIds)
-                                        .orderByAsc(McpToolEntity::getModelName));
+                                        .orderByAsc(McpToolEntity::getFunctionName));
                 List<AvailableToolItemResponse> mcpItems = new ArrayList<>();
                 for (McpToolEntity t : tools) {
                     McpServerEntity srv = serverMap.get(t.getServerId());
                     mcpItems.add(
                             new AvailableToolItemResponse(
                                     t.getId(),
-                                    t.getModelName(),
+                                    t.getFunctionName(),
                                     t.getDescription() != null ? t.getDescription() : "",
                                     "mcp",
                                     Boolean.TRUE.equals(t.getRequiresApproval()),

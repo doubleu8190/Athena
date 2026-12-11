@@ -62,20 +62,6 @@ import com.athena.session.mapper.SessionMapper;
 import com.athena.storage.ObjectStorageService;
 import com.athena.web.DomainException;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import java.math.BigDecimal;
-import java.math.RoundingMode;
-import java.time.Clock;
-import java.time.Instant;
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Optional;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.http.HttpStatus;
-import org.springframework.stereotype.Component;
 
 /**
  * 单个评测 Trial 执行器：构建隔离会话与上下文、按脚本驱动单轮/多轮执行、收集轨迹并触发评分。
@@ -221,8 +207,7 @@ public class EvalTrialRunner {
         this.sessionFileMapper = sessionFileMapper != null ? sessionFileMapper.orElse(null) : null;
         this.objectStorageService = objectStorageService != null ? objectStorageService.orElse(null) : null;
         this.memoryService = memoryService != null ? memoryService.orElse(null) : null;
-        this.runSnapshotService =
-                runSnapshotService != null ? runSnapshotService.orElse(null) : null;
+        this.runSnapshotService = runSnapshotService != null ? runSnapshotService.orElse(null) : null;
         this.properties = properties;
         this.clock = clock != null ? clock : Clock.systemUTC();
         this.interrupts = interrupts != null ? interrupts.orElse(null) : null;
@@ -312,14 +297,12 @@ public class EvalTrialRunner {
             trial.setSessionId(sessionId);
             evalTrialMapper.updateById(trial);
 
-            seedInitialMemories(
-                    ownerId, projectId, sessionId, trialId, contextSetup.initialMemories());
+            seedInitialMemories(ownerId, projectId, sessionId, trialId, contextSetup.initialMemories());
             List<String> evalInputFileIds = cloneAttachmentsForEvalSession(
                     ownerId, sessionId, trialId, inputFileIds, now);
 
             List<String> userTurns = extractUserTurns(payload.turns(), false);
-            if (budget != null && budget.maxTurns() != null
-                    && userTurns.size() > budget.maxTurns()) {
+            if (budget != null && budget.maxTurns() != null && userTurns.size() > budget.maxTurns()) {
                 markTrialFailed(trial, "eval_max_turns_exceeded", startNs);
                 return;
             }
@@ -378,7 +361,7 @@ public class EvalTrialRunner {
                             .orderByAsc(RunToolCallEntity::getOrdinal));
 
             List<String> toolNames = toolCalls.stream()
-                    .map(tc -> tc.getModelName() != null ? tc.getModelName() : tc.getToolId())
+                    .map(tc -> tc.getFunctionName() != null ? tc.getFunctionName() : tc.getToolId())
                     .toList();
             long mockCallCount = toolCalls.stream()
                     .filter(tc -> Boolean.TRUE.equals(tc.getMocked()))

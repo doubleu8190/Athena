@@ -551,7 +551,7 @@ describe("M2.5 吸底沉浸式对话工作台（下）", () => {
         duration_ms: null,
         finished_at: null,
         id: "tc-kb",
-        model_name: "knowledge_search",
+        function_name: "knowledge_search",
         ordinal: 1,
         status: "executing",
         tool_call_id: "call-kb",
@@ -611,7 +611,7 @@ describe("M2.5 吸底沉浸式对话工作台（下）", () => {
       makeToolCall({
         duration_ms: 1200,
         id: "tc-kb",
-        model_name: "knowledge_search",
+        function_name: "knowledge_search",
         ordinal: 1,
         status: "completed",
         tool_call_id: "call-kb",
@@ -621,7 +621,7 @@ describe("M2.5 吸底沉浸式对话工作台（下）", () => {
         display_name: "提交费用报销单",
         duration_ms: 2600,
         id: "tc-erp",
-        model_name: "erp_expense_mcp__submit_expense",
+        function_name: "erp_expense_mcp__submit_expense",
         ordinal: 2,
         status: "completed",
         tool_call_id: "call-erp",
@@ -692,7 +692,7 @@ describe("M2.5 吸底沉浸式对话工作台（下）", () => {
             { key: "cost_center", label: "cost_center", value: "CC-2026" },
           ],
           hidden_argument_count: 0,
-          model_name: "erp_expense_mcp__submit_expense",
+          function_name: "erp_expense_mcp__submit_expense",
           ordinal: 1,
           requested_at: "2026-11-20T09:20:00Z",
           safe_skill_projection: null,
@@ -705,7 +705,7 @@ describe("M2.5 吸底沉浸式对话工作台（下）", () => {
           display_name: null,
           formatted_arguments: [],
           hidden_argument_count: 0,
-          model_name: "skill_execute",
+          function_name: "skill_execute",
           ordinal: 2,
           requested_at: "2026-11-20T09:20:01Z",
           safe_skill_projection: blockedSkillProjection,
@@ -722,7 +722,7 @@ describe("M2.5 吸底沉浸式对话工作台（下）", () => {
             { key: "receiver", label: "接收人", value: "财务主管" },
           ],
           hidden_argument_count: 0,
-          model_name: "feishu_mcp__send_notice",
+          function_name: "feishu_mcp__send_notice",
           ordinal: 1,
           requested_at: "2026-11-20T09:20:02Z",
           safe_skill_projection: null,
@@ -1107,7 +1107,7 @@ describe("M2.5 吸底沉浸式对话工作台（下）", () => {
           display_name: "外部自动化脚本",
           formatted_arguments: [],
           hidden_argument_count: 0,
-          model_name: "skill_execute",
+          function_name: "skill_execute",
           ordinal: 1,
           requested_at: "2026-11-20T09:20:00Z",
           safe_skill_projection: null,
@@ -1120,7 +1120,7 @@ describe("M2.5 吸底沉浸式对话工作台（下）", () => {
           display_name: "财务凭证脚本",
           formatted_arguments: [],
           hidden_argument_count: 0,
-          model_name: "skill_execute",
+          function_name: "skill_execute",
           ordinal: 2,
           requested_at: "2026-11-20T09:20:01Z",
           safe_skill_projection: blockedDetailProjection,
@@ -1133,7 +1133,7 @@ describe("M2.5 吸底沉浸式对话工作台（下）", () => {
           display_name: "同步组织状态",
           formatted_arguments: [],
           hidden_argument_count: 0,
-          model_name: "org_sync_status",
+          function_name: "org_sync_status",
           ordinal: 3,
           requested_at: "2026-11-20T09:20:02Z",
           safe_skill_projection: null,
@@ -1363,7 +1363,7 @@ describe("M2.5 吸底沉浸式对话工作台（下）", () => {
         display_name: null,
         duration_ms: 350,
         id: "tc-mcp-anon",
-        model_name: "mcp__secret_erp_create_order",
+        function_name: "mcp__secret_erp_create_order",
         ordinal: 1,
         status: "completed",
         tool_call_id: "call-mcp-anon",
@@ -1374,7 +1374,7 @@ describe("M2.5 吸底沉浸式对话工作台（下）", () => {
         display_name: "提交退款审批",
         duration_ms: 180,
         id: "tc-mcp-cancelled",
-        model_name: "mcp__refund_apply",
+        function_name: "mcp__refund_apply",
         ordinal: 2,
         status: "cancelled",
         tool_call_id: "call-mcp-cancelled",
@@ -1385,7 +1385,7 @@ describe("M2.5 吸底沉浸式对话工作台（下）", () => {
         display_name: "查询外部额度",
         duration_ms: 90,
         id: "tc-mcp-unknown",
-        model_name: "mcp__quota_query",
+        function_name: "mcp__quota_query",
         ordinal: 3,
         status: "unknown",
         tool_call_id: "call-mcp-unknown",
@@ -1406,7 +1406,7 @@ describe("M2.5 吸底沉浸式对话工作台（下）", () => {
             ],
             hidden_argument_count: 2,
             id: "tc-mcp-anon",
-            model_name: "mcp__secret_erp_create_order",
+            function_name: "mcp__secret_erp_create_order",
             ordinal: 1,
             outcome: {
               formatted_results: [
@@ -1428,7 +1428,7 @@ describe("M2.5 吸底沉浸式对话工作台（下）", () => {
             formatted_arguments: [],
             hidden_argument_count: 0,
             id: "tc-mcp-cancelled",
-            model_name: "mcp__refund_apply",
+            function_name: "mcp__refund_apply",
             ordinal: 2,
             outcome: {
               formatted_results: [],
@@ -1447,7 +1447,7 @@ describe("M2.5 吸底沉浸式对话工作台（下）", () => {
           formatted_arguments: [],
           hidden_argument_count: 1,
           id: "tc-mcp-unknown",
-          model_name: "mcp__quota_query",
+          function_name: "mcp__quota_query",
           ordinal: 3,
           outcome: {
             formatted_results: [],
@@ -1539,7 +1539,7 @@ describe("M2.5 吸底沉浸式对话工作台（下）", () => {
             { key: "month", label: "核算月份", value: "2026-11" },
           ],
           hidden_argument_count: 3,
-          model_name: "mcp__internal_ledger_reconcile",
+          function_name: "mcp__internal_ledger_reconcile",
           ordinal: 1,
           requested_at: "2026-11-20T09:30:00Z",
           safe_skill_projection: null,
@@ -1552,7 +1552,7 @@ describe("M2.5 吸底沉浸式对话工作台（下）", () => {
           display_name: "同步凭证状态",
           formatted_arguments: [],
           hidden_argument_count: 2,
-          model_name: "mcp__internal_sync_voucher",
+          function_name: "mcp__internal_sync_voucher",
           ordinal: 2,
           requested_at: "2026-11-20T09:30:01Z",
           safe_skill_projection: null,
@@ -1594,11 +1594,11 @@ describe("M2.5 吸底沉浸式对话工作台（下）", () => {
   });
 
   it("resolveToolDisplayName 纵深防御拒绝无效 mcp__/原名别名并完整对齐内置中文映射", () => {
-    // 1. 即使历史或异常载荷将 display_name 设为 mcp__xxxx 或等于 model_name，也不得穿透展示底层名称
+    // 1. 即使历史或异常载荷将 display_name 设为 mcp__xxxx 或等于 function_name，也不得穿透展示底层名称
     expect(
       resolveToolDisplayName({
         display_name: "mcp__secret_erp_call",
-        model_name: "mcp__secret_erp_call",
+        function_name: "mcp__secret_erp_call",
         tool_kind: "mcp",
       }),
     ).toBe("业务工具操作");
@@ -1606,7 +1606,7 @@ describe("M2.5 吸底沉浸式对话工作台（下）", () => {
       resolveToolDisplayName(
         {
           display_name: "MCP__UPPER_SECRET",
-          model_name: "opaque_tool",
+          function_name: "opaque_tool",
           tool_kind: "mcp",
         },
         "mcp__fallback_secret",
@@ -1615,7 +1615,7 @@ describe("M2.5 吸底沉浸式对话工作台（下）", () => {
     expect(
       resolveToolDisplayName({
         display_name: "read_session_file",
-        model_name: "read_session_file",
+        function_name: "read_session_file",
         tool_kind: "builtin",
       }),
     ).toBe("读取会话文件");
@@ -1624,42 +1624,42 @@ describe("M2.5 吸底沉浸式对话工作台（下）", () => {
     expect(
       resolveToolDisplayName({
         display_name: null,
-        model_name: "request_user_input",
+        function_name: "request_user_input",
         tool_id: "builtin_request_user_input",
       }),
     ).toBe("请求补充信息");
     expect(
       resolveToolDisplayName({
         display_name: null,
-        model_name: "list_session_files",
+        function_name: "list_session_files",
         tool_id: "builtin_session_file_list",
       }),
     ).toBe("查看会话文件");
     expect(
       resolveToolDisplayName({
         display_name: null,
-        model_name: "read_session_file",
+        function_name: "read_session_file",
         tool_id: "builtin_session_file_read",
       }),
     ).toBe("读取会话文件");
     expect(
       resolveToolDisplayName({
         display_name: null,
-        model_name: "skill_load",
+        function_name: "skill_load",
         tool_id: "builtin_skill_load",
       }),
     ).toBe("加载技能指南");
     expect(
       resolveToolDisplayName({
         display_name: null,
-        model_name: "skill_read_resource",
+        function_name: "skill_read_resource",
         tool_id: "builtin_skill_read_resource",
       }),
     ).toBe("读取技能资源");
     expect(
       resolveToolDisplayName({
         display_name: null,
-        model_name: "sandbox_execute",
+        function_name: "sandbox_execute",
         tool_id: "builtin_sandbox_execute",
       }),
     ).toBe("沙盒执行脚本");
@@ -1785,7 +1785,7 @@ it("多轮工具调用仅渲染一个统一折叠条，展开后按轮次严格�
       makeToolCall({
         display_name: "查询员工档案",
         id: "tc-1",
-        model_name: "hroa_get_employee_profile",
+        function_name: "hroa_get_employee_profile",
         ordinal: 1,
         round_no: 1,
         tool_call_id: "call-1",
@@ -1793,7 +1793,7 @@ it("多轮工具调用仅渲染一个统一折叠条，展开后按轮次严格�
       makeToolCall({
         display_name: "查询年假余额",
         id: "tc-2",
-        model_name: "hroa_get_leave_balance",
+        function_name: "hroa_get_leave_balance",
         ordinal: 2,
         round_no: 2,
         tool_call_id: "call-2",

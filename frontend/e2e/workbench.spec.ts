@@ -228,7 +228,7 @@ async function installWorkbenchFixtures(
                 { key: "budget", label: "预计费用", value: "4,800 元" },
               ],
               hidden_argument_count: 0,
-              model_name: "mcp__oa_create_travel_request",
+              function_name: "mcp__oa_create_travel_request",
               ordinal: 1,
               requested_at: NOW,
               safe_skill_projection: null,
@@ -635,7 +635,7 @@ async function installWorkbenchFixtures(
               ? "2026-11-24T09:00:02Z"
               : null,
             id: "call-travel-1",
-            model_name: "mcp__oa_create_travel_request",
+            function_name: "mcp__oa_create_travel_request",
             ordinal: 1,
             safe_error_code: null,
             started_at: NOW,

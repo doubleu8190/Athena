@@ -65,12 +65,12 @@ public class ToolApprovalFormatter {
     public ApprovalCardProjection formatApprovalCard(
             String toolId,
             String toolKind,
-            String modelName,
+            String functionName,
             String metaDisplayName,
             String approvalSummaryTemplate,
             Map<String, String> parameterLabels,
             Map<String, Object> arguments) {
-        String displayName = resolveDisplayName(toolId, toolKind, modelName, metaDisplayName);
+        String displayName = resolveDisplayName(toolId, toolKind, functionName, metaDisplayName);
         Map<String, Object> safeArgs = arguments != null ? arguments : Map.of();
         Map<String, String> safeLabels = parameterLabels != null ? parameterLabels : Map.of();
 
@@ -87,13 +87,13 @@ public class ToolApprovalFormatter {
      * 统一解析面向普通用户展示的工具业务名称。
      */
     public String resolveDisplayName(
-            String toolId, String toolKind, String modelName, String metaDisplayName) {
+            String toolId, String toolKind, String functionName, String metaDisplayName) {
         if (!"mcp".equalsIgnoreCase(toolKind)) {
             if (toolId != null && BUILTIN_DISPLAY_NAMES.containsKey(toolId)) {
                 return BUILTIN_DISPLAY_NAMES.get(toolId);
             }
-            if (modelName != null && BUILTIN_DISPLAY_NAMES.containsKey(modelName)) {
-                return BUILTIN_DISPLAY_NAMES.get(modelName);
+            if (functionName != null && BUILTIN_DISPLAY_NAMES.containsKey(functionName)) {
+                return BUILTIN_DISPLAY_NAMES.get(functionName);
             }
         }
         return metaDisplayName;

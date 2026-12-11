@@ -157,7 +157,7 @@ describe("SSE 纯解析层（sseParsers）边界与容错", () => {
         {
           batch_message_id: "msg-batch-1",
           call_id: "call-1",
-          model_name: "skill_execute",
+          function_name: "skill_execute",
           ordinal: 1,
           requested_at: "2026-11-27T00:00:00Z",
           safe_skill_projection: {
@@ -177,7 +177,7 @@ describe("SSE 纯解析层（sseParsers）边界与容错", () => {
         {
           batch_message_id: "msg-batch-2",
           call_id: "call-2",
-          model_name: "mcp_tool",
+          function_name: "mcp_tool",
           ordinal: 2,
           requested_at: "2026-11-27T00:00:01Z",
           safe_skill_projection: {

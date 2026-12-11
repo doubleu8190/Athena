@@ -109,7 +109,7 @@ class ToolControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.total").value(1))
                 .andExpect(jsonPath("$.items[0].tool_id").value("tool_1"))
-                .andExpect(jsonPath("$.items[0].model_name").doesNotExist());
+                .andExpect(jsonPath("$.items[0].function_name").doesNotExist());
 
         // 2. GET /api/v1/tools/{tool_id}
         mvc.perform(
@@ -124,7 +124,7 @@ class ToolControllerTest {
                                 .requestAttr(AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR, ctx))
                 .andExpect(status().isOk())
                 .andExpect(header().string("Cache-Control", "no-store"))
-                .andExpect(jsonPath("$.items[0].model_name").value("mcp__1"));
+                .andExpect(jsonPath("$.items[0].function_name").value("mcp__1"));
 
         // 4. GET /api/v1/admin/tools/{tool_id}
         mvc.perform(

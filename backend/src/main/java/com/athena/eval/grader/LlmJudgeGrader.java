@@ -179,7 +179,7 @@ public class LlmJudgeGrader {
         } else {
             for (RunToolCallEntity tc : calls) {
                 sb.append("- ")
-                        .append(tc.getModelName() != null ? tc.getModelName() : tc.getToolId())
+                        .append(tc.getFunctionName() != null ? tc.getFunctionName() : tc.getToolId())
                         .append(" [status=").append(tc.getStatus())
                         .append(Boolean.TRUE.equals(tc.getMocked()) ? ", MOCKED" : "")
                         .append("]\n");

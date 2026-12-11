@@ -194,7 +194,7 @@ class RunServiceExtendedTest {
         tc1.setRunId("run_1");
         tc1.setSessionId("ses_1");
         tc1.setOrdinal(1L);
-        tc1.setModelName("search");
+        tc1.setFunctionName("search");
         tc1.setToolKind("builtin");
         tc1.setStatus("succeeded");
         tc1.setRequestedAt(NOW);
@@ -204,7 +204,7 @@ class RunServiceExtendedTest {
         tc2.setRunId("run_1");
         tc2.setSessionId("ses_1");
         tc2.setOrdinal(2L);
-        tc2.setModelName("search");
+        tc2.setFunctionName("search");
         tc2.setToolKind("builtin");
         tc2.setStatus("succeeded");
         tc2.setRequestedAt(NOW);

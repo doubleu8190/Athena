@@ -110,7 +110,7 @@ class EvalSessionImportServiceTest {
         RunToolCallEntity tc = new RunToolCallEntity();
         tc.setId("tc_1");
         tc.setToolId("kb_search");
-        tc.setModelName("knowledge_search");
+        tc.setFunctionName("knowledge_search");
         when(toolCallMapper.selectList(any())).thenReturn(List.of(tc));
 
         SessionImportPreviewResponse preview =
@@ -255,7 +255,7 @@ class EvalSessionImportServiceTest {
         tc.setId("rtc_1");
         tc.setToolCallId("tc_1");
         tc.setToolKind("mcp");
-        tc.setModelName("mcp__crm_get_order");
+        tc.setFunctionName("mcp__crm_get_order");
         tc.setStatus("completed");
         when(toolCallMapper.selectList(any())).thenReturn(List.of(tc));
 

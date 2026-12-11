@@ -71,7 +71,7 @@ interface ToolFixture {
   description: string;
   display_name: string | null;
   input_schema: Record<string, unknown>;
-  model_name: string;
+  function_name: string;
   parameter_labels: Record<string, string>;
   remote_name: string;
   requires_approval: boolean;
@@ -184,7 +184,7 @@ export async function installAdminFixtures(
         description: "查询端到端知识索引",
         display_name: "企业知识索引检索",
         input_schema: { type: "object" },
-        model_name: "mcp__eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        function_name: "mcp__eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
         parameter_labels: { query: "检索关键词" },
         remote_name: "knowledge_search",
         requires_approval: false,

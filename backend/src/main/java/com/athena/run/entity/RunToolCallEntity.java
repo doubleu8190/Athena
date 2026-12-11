@@ -22,7 +22,7 @@ public class RunToolCallEntity {
     private Long ordinal;
     private String toolId;
     private String toolKind;
-    private String modelName;
+    private String functionName;
     private Long executionEpoch;
     private String status;
     private String callMessageId;
@@ -101,12 +101,12 @@ public class RunToolCallEntity {
         this.toolKind = toolKind;
     }
 
-    public String getModelName() {
-        return modelName;
+    public String getFunctionName() {
+        return functionName;
     }
 
-    public void setModelName(String modelName) {
-        this.modelName = modelName;
+    public void setFunctionName(String functionName) {
+        this.functionName = functionName;
     }
 
     public Long getExecutionEpoch() {

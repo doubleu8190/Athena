@@ -241,7 +241,7 @@ CREATE TABLE mcp_tools (
     id VARCHAR(64) PRIMARY KEY,
     server_id VARCHAR(64) NOT NULL REFERENCES mcp_servers(id) ON DELETE CASCADE,
     remote_name VARCHAR(256) NOT NULL,
-    model_name VARCHAR(128) NOT NULL,
+    function_name VARCHAR(128) NOT NULL,
     description VARCHAR(8192) NOT NULL,
     input_schema_json JSONB NOT NULL,
     requires_approval BOOLEAN NOT NULL DEFAULT false,
@@ -252,7 +252,7 @@ CREATE TABLE mcp_tools (
     result_labels_json JSONB NOT NULL DEFAULT '{}'::jsonb,
     created_at TIMESTAMPTZ NOT NULL,
     CONSTRAINT uq_mcp_tools_server_remote UNIQUE (server_id, remote_name),
-    CONSTRAINT uq_mcp_tools_model_name UNIQUE (model_name),
+    CONSTRAINT uq_mcp_tools_function_name UNIQUE (function_name),
     CONSTRAINT ck_mcp_tools_side_effect_level CHECK (side_effect_level IN ('READ_ONLY', 'WRITE', 'UNKNOWN'))
 );
 
@@ -821,7 +821,7 @@ CREATE TABLE run_tool_calls (
     ordinal BIGINT NOT NULL,
     tool_id VARCHAR(64),
     tool_kind VARCHAR(16),
-    model_name VARCHAR(256) NOT NULL,
+    function_name VARCHAR(256) NOT NULL,
     execution_epoch BIGINT NOT NULL,
     status VARCHAR(16) NOT NULL,
     call_message_id VARCHAR(64) NOT NULL,

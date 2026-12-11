@@ -151,7 +151,7 @@ public class RuleGraderEvaluator {
         return calls.stream()
                 .filter(
                         c ->
-                                toolName.equals(c.getModelName())
+                                toolName.equals(c.getFunctionName())
                                         || toolName.equals(c.getToolId()))
                 .count();
     }

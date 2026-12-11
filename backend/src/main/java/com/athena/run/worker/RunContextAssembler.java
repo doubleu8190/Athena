@@ -706,8 +706,8 @@ public class RunContextAssembler {
     }
 
     private static String resolveToolDisplayName(RunToolCallEntity call) {
-        if (call.getModelName() != null && !call.getModelName().isBlank()) {
-            return call.getModelName();
+        if (call.getFunctionName() != null && !call.getFunctionName().isBlank()) {
+            return call.getFunctionName();
         }
         return call.getToolId() != null ? call.getToolId() : "";
     }

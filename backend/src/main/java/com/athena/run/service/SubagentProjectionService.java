@@ -163,7 +163,7 @@ public class SubagentProjectionService {
                                         nonNull(call.getToolCallId()),
                                         nonNull(call.getCallMessageId()),
                                         call.getOrdinal() != null ? call.getOrdinal() : 0L,
-                                        nonNull(call.getModelName()),
+                                        nonNull(call.getFunctionName()),
                                         card.displayName(),
                                         card.approvalSummary(),
                                         com.athena.tool.model.ToolModels.toFormattedArgumentMaps(

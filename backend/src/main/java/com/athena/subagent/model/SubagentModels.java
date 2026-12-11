@@ -18,9 +18,9 @@ public final class SubagentModels {
     private SubagentModels() {}
 
     public static final String DISPATCH_SUBAGENTS_TOOL_ID = "builtin_dispatch_subagents";
-    public static final String DISPATCH_SUBAGENTS_MODEL_NAME = "dispatch_subagents";
+    public static final String DISPATCH_SUBAGENTS_FUNCTION_NAME = "dispatch_subagents";
     public static final Set<String> FORBIDDEN_TOOL_IDS =
-            Set.of(DISPATCH_SUBAGENTS_TOOL_ID, DISPATCH_SUBAGENTS_MODEL_NAME);
+            Set.of(DISPATCH_SUBAGENTS_TOOL_ID, DISPATCH_SUBAGENTS_FUNCTION_NAME);
     public static final Set<String> RESERVED_SUBAGENT_SLUGS =
             Set.of("main", "default", "system", "subagent");
     public static final Pattern SUBAGENT_SLUG_PATTERN =

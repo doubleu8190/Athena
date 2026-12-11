@@ -29,7 +29,7 @@ interface SkillListResponse {
 interface Run {
   id: string;
   input_file_ids: string[];
-  pending_approvals: Array<{ call_id: string; model_name: string }>;
+  pending_approvals: Array<{ call_id: string; function_name: string }>;
   skill_snapshot: {
     selected_skill_ids: string[];
     skills: Array<{ skill_id: string; version_label: string }>;
@@ -45,7 +45,7 @@ interface RunListResponse {
 interface ToolCallListResponse {
   items: Array<{
     id: string;
-    model_name: string;
+    function_name: string;
     status: string;
     tool_call_id: string;
     tool_id: string | null;
@@ -358,8 +358,8 @@ async function waitForExecutingSkillCall(
           result.body.items.find(
             (call) =>
               call.tool_id === "builtin_skill_execute" ||
-              call.model_name === "skill_execute" ||
-              call.model_name.endsWith("_skill_execute"),
+              call.function_name === "skill_execute" ||
+              Boolean(call.function_name?.endsWith("_skill_execute")),
           ) ?? null;
         return executingCall?.status ?? "missing";
       },
@@ -387,8 +387,8 @@ async function runArtifacts(
   const call = callsResult.body.items.find(
     (item) =>
       item.tool_id === "builtin_skill_execute" ||
-      item.model_name === "skill_execute" ||
-      item.model_name.endsWith("_skill_execute"),
+      item.function_name === "skill_execute" ||
+      Boolean(item.function_name?.endsWith("_skill_execute")),
   );
   expect(call).toBeDefined();
   const detail = await apiJSON<ToolCallDetail>(
@@ -888,7 +888,7 @@ test.describe.serial("Skills 真实浏览器闭环", () => {
           "/tool-calls?limit=100",
       );
       const fileReadCall = followUpCalls.body.items.find(
-        (call) => call.model_name === "session_file_read",
+        (call) => call.function_name === "session_file_read",
       );
       expect(fileReadCall).toBeDefined();
       const fileReadDetail = await apiJSON<ToolCallDetail>(

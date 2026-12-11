@@ -272,8 +272,8 @@ public class EvalSessionImportService {
         Set<String> observedToolsSet = new LinkedHashSet<>();
         for (RunToolCallEntity tc : tcRows) {
             String toolName =
-                    tc.getModelName() != null && !tc.getModelName().isBlank()
-                            ? tc.getModelName().trim()
+                    tc.getFunctionName() != null && !tc.getFunctionName().isBlank()
+                            ? tc.getFunctionName().trim()
                             : (tc.getToolId() != null ? tc.getToolId().trim() : null);
             if (toolName != null && !toolName.isBlank()) {
                 observedToolsSet.add(toolName);
@@ -350,7 +350,7 @@ public class EvalSessionImportService {
             if (!"mcp".equalsIgnoreCase(tc.getToolKind())) {
                 continue;
             }
-            String toolName = tc.getModelName() != null ? tc.getModelName().trim() : null;
+            String toolName = tc.getFunctionName() != null ? tc.getFunctionName().trim() : null;
             if (toolName == null || toolName.isBlank()) {
                 continue;
             }

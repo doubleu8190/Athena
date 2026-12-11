@@ -188,7 +188,7 @@ class ToolGovernanceServiceTest {
         t1.setId("tool_1");
         t1.setServerId("mcp_1");
         t1.setRemoteName("a");
-        t1.setModelName("mcp__1");
+        t1.setFunctionName("mcp__1");
         t1.setDescription("A");
         t1.setInputSchemaJson(Map.of("type", "object"));
         t1.setRequiresApproval(false);
@@ -197,7 +197,7 @@ class ToolGovernanceServiceTest {
         t2.setId("tool_2");
         t2.setServerId("mcp_1");
         t2.setRemoteName("b");
-        t2.setModelName("mcp__2");
+        t2.setFunctionName("mcp__2");
         t2.setDescription("B");
         t2.setInputSchemaJson(Map.of("type", "object"));
         t2.setRequiresApproval(false);
@@ -237,7 +237,7 @@ class ToolGovernanceServiceTest {
         tool.setId("tool_1");
         tool.setServerId("mcp_1");
         tool.setRemoteName("r1");
-        tool.setModelName("mcp__1");
+        tool.setFunctionName("mcp__1");
         tool.setDescription("desc");
         tool.setInputSchemaJson(Map.of("type", "object"));
         tool.setRequiresApproval(false);
@@ -347,7 +347,7 @@ class ToolGovernanceServiceTest {
         locked.setId("tool_se");
         locked.setServerId("srv_1");
         locked.setRemoteName("crm_get");
-        locked.setModelName("mcp__crm_get");
+        locked.setFunctionName("mcp__crm_get");
         locked.setSideEffectLevel("UNKNOWN");
         when(toolMapper.selectActiveByIdForUpdate("tool_se")).thenReturn(locked);
 

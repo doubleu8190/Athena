@@ -1217,7 +1217,7 @@ describe("消息流原图灯箱、助手交付产物在线预览、文件抽屉�
     const toolCall = makeToolCall({
       display_name: "生成合规核验报告",
       id: "call-report",
-      model_name: "report_builder",
+      function_name: "report_builder",
       ordinal: 1,
       tool_call_id: "tc-report",
     });

@@ -206,7 +206,7 @@ export interface EvalTrialMessageView {
 export interface EvalTrialToolCallView {
   id: string;
   tool_id: string;
-  model_name: string;
+  function_name: string;
   status: string;
   mocked: boolean;
   outcome: Record<string, unknown>;

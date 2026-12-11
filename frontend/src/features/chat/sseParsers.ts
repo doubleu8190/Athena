@@ -305,7 +305,7 @@ function parsePendingSubagentInput(value: unknown): PendingSubagentInput | null 
 function parsePendingSubagentApproval(value: unknown): PendingSubagentApproval | null {
   if (!isRecord(value)) return null;
   const base = parseSubagentBase(value);
-  const fields = reqStrings(value, ["batch_message_id", "call_id", "model_name", "requested_at"]);
+  const fields = reqStrings(value, ["batch_message_id", "call_id", "function_name", "requested_at"]);
   const ordinal = num(value, "ordinal");
   if (!base || !fields || ordinal === null) return null;
   // 规范化待审批卡片的可空字段与默认空数组，保证审批卡片强契约不被击穿。

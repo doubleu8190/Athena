@@ -34,14 +34,14 @@ function deferred<T>() {
 
 const TOOL_A = makeAdminTool({
   description: "查询内部知识库",
-  model_name: "mcp__aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  function_name: "mcp__aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
   remote_name: "knowledge_search",
   requires_approval: false,
   tool_id: "tool-a",
 });
 const TOOL_B = makeAdminTool({
   description: "创建外部工单",
-  model_name: "mcp__bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  function_name: "mcp__bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
   remote_name: "ticket_create",
   requires_approval: true,
   server_id: "mcp-2",
@@ -87,14 +87,14 @@ describe("管理工具页", () => {
       }),
     ).toBeInTheDocument();
     expect(await screen.findByText("后端返回 21 个工具")).toBeInTheDocument();
-    expect(screen.getByText(TOOL_A.model_name)).toBeInTheDocument();
+    expect(screen.getByText(TOOL_A.function_name)).toBeInTheDocument();
     expect(screen.getByText(TOOL_A.description)).toBeInTheDocument();
     expect(screen.getByText(TOOL_A.tool_id)).toBeInTheDocument();
     expect(screen.getByText(TOOL_A.server_id)).toBeInTheDocument();
     expect(screen.getByText(TOOL_A.remote_name)).toBeInTheDocument();
     expect(
       screen.getByRole("switch", {
-        name: `${TOOL_A.model_name} 需要审批`,
+        name: `${TOOL_A.function_name} 需要审批`,
       }),
     ).toHaveAttribute("aria-checked", "false");
     expect(
@@ -105,10 +105,10 @@ describe("管理工具页", () => {
     ).toBeDisabled();
 
     await user.click(screen.getByRole("button", { name: "下一页" }));
-    expect(await screen.findByText(TOOL_B.model_name)).toBeInTheDocument();
+    expect(await screen.findByText(TOOL_B.function_name)).toBeInTheDocument();
     expect(
       screen.getByRole("switch", {
-        name: `${TOOL_B.model_name} 需要审批`,
+        name: `${TOOL_B.function_name} 需要审批`,
       }),
     ).toHaveAttribute("aria-checked", "true");
   });
@@ -136,7 +136,7 @@ describe("管理工具页", () => {
                   : [
                       makeAdminTool({
                         tool_id: "stale-tool",
-                        model_name:
+                        function_name:
                           "mcp__ffffffffffffffffffffffffffffffff",
                       }),
                     ],
@@ -156,7 +156,7 @@ describe("管理工具页", () => {
     const app = renderApp("/admin/tools?page=4");
 
     expect(
-      await screen.findByText(TOOL_B.model_name),
+      await screen.findByText(TOOL_B.function_name),
     ).toBeInTheDocument();
     expect(app.getLocation().search).toBe("?page=2");
     expect(requestedPages).toEqual([4, 2]);
@@ -196,12 +196,12 @@ describe("管理工具页", () => {
 
     renderApp("/admin/tools");
 
-    await screen.findByText(TOOL_A.model_name);
+    await screen.findByText(TOOL_A.function_name);
     const switchA = screen.getByRole("switch", {
-      name: `${TOOL_A.model_name} 需要审批`,
+      name: `${TOOL_A.function_name} 需要审批`,
     });
     const switchB = screen.getByRole("switch", {
-      name: `${TOOL_B.model_name} 需要审批`,
+      name: `${TOOL_B.function_name} 需要审批`,
     });
     await user.click(switchA);
 
@@ -312,11 +312,11 @@ describe("管理工具页", () => {
 
     const app = renderApp("/admin/tools");
 
-    await screen.findByText(TOOL_A.model_name);
+    await screen.findByText(TOOL_A.function_name);
     app.client.setQueryData(projectKeys.directory(), [PROJECT_A]);
     await user.click(
       screen.getByRole("switch", {
-        name: `${TOOL_A.model_name} 需要审批`,
+        name: `${TOOL_A.function_name} 需要审批`,
       }),
     );
 
@@ -334,7 +334,7 @@ describe("管理工具页", () => {
     expect(
       app.client.getQueryData(projectKeys.directory()),
     ).toEqual([PROJECT_A]);
-    expect(screen.queryByText(TOOL_A.model_name)).not.toBeInTheDocument();
+    expect(screen.queryByText(TOOL_A.function_name)).not.toBeInTheDocument();
   });
 
   it("兼容展示一期工具中文展示名 display_name", async () => {
@@ -362,7 +362,7 @@ describe("管理工具页", () => {
     renderApp("/admin/tools");
 
     expect(await screen.findByText("文档检索工具")).toBeInTheDocument();
-    expect(screen.getByText(TOOL_A.model_name)).toBeInTheDocument();
+    expect(screen.getByText(TOOL_A.function_name)).toBeInTheDocument();
   });
 
   it("支持编辑工具业务展示元信息，一键带入 Schema 参数与占位符", async () => {
@@ -376,7 +376,7 @@ describe("管理工具页", () => {
           amount: { type: "number" },
         },
       },
-      model_name: "mcp__11111111111111111111111111111111",
+      function_name: "mcp__11111111111111111111111111111111",
       parameter_labels: {},
       remote_name: "pay_invoice",
       tool_id: "tool-pay",
@@ -423,7 +423,7 @@ describe("管理工具页", () => {
 
     await user.click(
       await screen.findByRole("button", {
-        name: `编辑业务展示：${tool.model_name}`,
+        name: `编辑业务展示：${tool.function_name}`,
       }),
     );
     const dialog = screen.getByRole("dialog", { name: "编辑工具业务展示" });
@@ -474,7 +474,7 @@ describe("管理工具页", () => {
   it("支持可展示结果字段（result_labels）回显、校验、提交与工具卡片展示", async () => {
     let tool = makeAdminTool({
       display_name: "查询报销单",
-      model_name: "mcp__22222222222222222222222222222222",
+      function_name: "mcp__22222222222222222222222222222222",
       parameter_labels: { request_no: "报销单号" },
       remote_name: "get_expense",
       result_labels: { approval_status: "审批状态" },
@@ -521,7 +521,7 @@ describe("管理工具页", () => {
 
     await user.click(
       screen.getByRole("button", {
-        name: `编辑业务展示：${tool.model_name}`,
+        name: `编辑业务展示：${tool.function_name}`,
       }),
     );
     const dialog = screen.getByRole("dialog", { name: "编辑工具业务展示" });
@@ -623,7 +623,7 @@ describe("管理工具页", () => {
 
     renderApp("/admin/tools");
 
-    await screen.findByText(TOOL_A.model_name);
+    await screen.findByText(TOOL_A.function_name);
     const selectAll = screen.getByRole("checkbox", { name: "全选当前页工具" });
     await user.click(selectAll);
     expect(screen.getByText("已选 2 项")).toBeInTheDocument();
@@ -637,7 +637,7 @@ describe("管理工具页", () => {
     ).toBeInTheDocument();
     expect(batchEnableBtn).toBeDisabled();
     expect(
-      screen.getByRole("switch", { name: `${TOOL_A.model_name} 需要审批` }),
+      screen.getByRole("switch", { name: `${TOOL_A.function_name} 需要审批` }),
     ).toBeDisabled();
 
     const updatedItems = [
@@ -655,7 +655,7 @@ describe("管理工具页", () => {
     await waitFor(() => {
       expect(screen.getByText("已选 0 项")).toBeInTheDocument();
       expect(
-        screen.getByRole("switch", { name: `${TOOL_A.model_name} 需要审批` }),
+        screen.getByRole("switch", { name: `${TOOL_A.function_name} 需要审批` }),
       ).toHaveAttribute("aria-checked", "true");
     });
     expect(batchBody).toEqual({

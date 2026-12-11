@@ -14,7 +14,7 @@
 | **2. 交互形态** | **混合形态**：内置于 Athena 管理后台（Web UI 维护评测集、查看报告/Diff 与人工复核）+ **Admin REST API 接口**（`/api/v1/admin/evals/...`，供 CI/自动化脚本远程触发与轮询，由 `EvalWorkerScheduler` 统一调度执行）。 |
 | **3. 权限边界** | **仅管理员（`admin` / `super_admin`）可见与操作**：评测管理、运行、人工复核及线上会话脱敏导入统一归口管理后台，防止普通用户越权访问他人会话或触发高额 Token 费用。 |
 | **4. 用例形态** | **单轮 + 固定脚本多轮对话**：支持为每条用例配置测试项目、关联知识库、默认 Skill、输入附件与预设用户记忆（`initial_memories`）。 |
-| **5. 工具与审批** | **真实执行 + 按用例 Tool Mock**：默认真实执行内置工具、沙盒与只读 MCP；支持按用例配置 Tool Mock/Stub（拦截写操作或外部依赖）；审批中断（`WAITING_APPROVAL`）与用户输入中断（`WAITING_USER_INPUT`）按用例策略自动处理并记录轨迹。 |
+| **5. 工具与审批** | **分层受控真实执行 + Fail-Closed Tool Mock**：平台内置且已隔离工具（`knowledge_search`、`memory_*`、沙盒、Skill/Subagent）允许真实执行；外部 MCP 按 `tool_execution_mode`（`MOCK_EXTERNAL` / `READ_ONLY_LIVE` / `LIVE_WITH_MOCK`）与 `mcp_tools.side_effect_level` 分层管控，写操作与未标注工具默认 Fail-Closed 拦截（必须命中 `tool_mocks` 或在 Staging 联调模式下显式放行）；审批中断（`WAITING_APPROVAL`）与用户输入中断（`WAITING_USER_INPUT`）按用例策略自动处理并记录轨迹。 |
 | **6. 隔离策略** | **同库逻辑隔离 + 用例级上下文隔离 + 独立并发配额**：`sessions` / `runs` 标记 `origin = 'eval'`（常规列表默认过滤）；每个 Trial 拥有独立隔离记忆空间并自动清理；`EvalWorkerScheduler` 独立控并发，不挤占线上 `RunWorkerScheduler`。 |
 | **7. 评分体系** | **规则断言 + LLM-as-a-Judge + 人工复核三者结合**：规则断言检轨迹/格式/性能/成本，LLM Judge 按 Rubric 评语义/忠实度/合理性，Web 端支持人工校准改分并保留原始自动分。 |
 | **8. 随机性与回归** | **多次采样 + Baseline Diff + CI 门禁**：单用例支持重复运行 $N$ 次（统计均值、`pass@k`、`pass^k`）；支持锁定 Baseline 做逐条回归 Diff；CLI/CI 支持阈值门禁与退出码判定。 |
@@ -103,6 +103,10 @@ flowchart TB
    - 约束：`RunWorkerScheduler` 在抢占任务时按 `origin` 区分线上队列与评测队列（或由 `EvalTrialRunner` 同步/受控调用 `RunExecutor`），确保评测不抢占线上用户槽位。
 3. **`run_tool_calls` 表**：
    - `mocked BOOLEAN NOT NULL DEFAULT false`（标记该次工具调用是否由 `EvalToolMockDecorator` 拦截返回）。
+4. **`mcp_tools` 表**：
+   - `side_effect_level VARCHAR(16) NOT NULL DEFAULT 'UNKNOWN'`（枚举：`READ_ONLY` / `WRITE` / `UNKNOWN`），语义独立于 `requires_approval`（审批面向线上人机交互，副作用等级面向安全与评测隔离）。
+   - 同步上游 MCP 工具列表时支持从标准 `ToolAnnotations`（如 `readOnlyHint`）自动映射初值，同时允许管理员在 `ToolGovernanceService` 中手动覆写。
+   - 评测拦截时采用 Fail-Closed 原则：`UNKNOWN` 一律按 `WRITE` 对待，防止未标注的新接入工具意外触发真实写入。
 
 ### 3.2 新增评测核心表
 
@@ -335,14 +339,22 @@ cases:
 - Prompt 覆写：临时 `systemPromptOverride`、`projectInstructionsOverride`。
 - 能力范围覆写：限定启用的 `skillIds`、`mcpServerIds`、`subagentIds`。
 - RAG 参数覆写：覆写 `topK`、`rerankEnabled`、`scoreThreshold`。
+- 工具执行模式覆写：`toolExecutionMode`（`MOCK_EXTERNAL` / `READ_ONLY_LIVE` / `LIVE_WITH_MOCK`），控制外部 MCP 未命中 `tool_mocks` 时是否允许穿透真实调用。
 业务组件只消费各自所需的执行参数。未指定的字段回退到平台默认配置，评测数据的读取和工具调用预算留在评测模块。
 
-### 4.4 Tool Mock / Stub 与审批自动处理
+### 4.4 Tool Mock / Stub、分层拦截与审批自动处理
 
-1. **Tool Mock 拦截（`EvalToolMockDecorator`）**：
-   - 评测执行器根据冻结用例构造工具拦截器，将其显式传给 `AthenaToolExecutionBridge`。工具桥完成权限与参数校验后调用拦截器。
-   - 若命中用例的 `tool_mocks` 规则（按 `tool_name` + 参数精确匹配 / 正则匹配），直接短路真实执行，返回预设的 `output` 或模拟异常；同时照常写入 `run_tool_calls` 表并置 `mocked = true`。
-   - 未命中 Mock 规则的工具（如 `knowledge_search`、沙盒只读分析或只读 MCP）走真实执行链路。
+1. **Tool Mock 拦截与分层执行模式（`EvalToolMockDecorator`）**：
+   - 评测执行器根据冻结用例与 `tool_execution_mode` 构造工具拦截器，显式传给 `AthenaToolExecutionBridge`。工具桥完成权限与参数校验后调用拦截器。
+   - **Mock 命中优先**：若命中用例的 `tool_mocks` 规则（按 `tool_name` + 参数精确匹配 / 正则匹配），直接短路真实执行，返回预设的 `output` 或模拟异常；同时照常写入 `run_tool_calls` 表并置 `mocked = true`。
+   - **未命中 Mock 时的分层管控**：
+     - 平台内置且已隔离工具（`knowledge_search`、`memory_*`、沙盒、Skill/Subagent）默认允许走真实执行链路，以保障 Prompt/模型/RAG 端到端评测效果。
+     - 外部 MCP 工具根据 `tool_execution_mode` 与 `mcp_tools.side_effect_level` 决定是否放行：
+       - **`MOCK_EXTERNAL`（严格回归 / CI 推荐）**：所有外部 MCP 工具必须命中 `tool_mocks`，未命中直接拦截返回错误（如 `eval_tool_execution_blocked`），彻底消除外部环境抖动对 Baseline Diff 的干扰。
+       - **`READ_ONLY_LIVE`（Staging 只读数据稳定时适用）**：仅 `side_effect_level = READ_ONLY` 的外部 MCP 允许实跑；`WRITE` 与 `UNKNOWN` 未命中 Mock 时一律 Fail-Closed 拦截报错。
+       - **`LIVE_WITH_MOCK`（Staging 端到端联调）**：未命中 Mock 即穿透真实调用，仅限在独立测试/Staging 环境做集成联调时于 Run 级别显式开启。
+   - **多次采样（`trials_per_case > 1`）注意**：回归对比场景下，外部写操作原则上只走 Mock，避免第 1 次 Trial 改写 Staging 状态后污染第 2~N 次 Trial 的结果。
+   - **降低 Mock 维护成本**：结合「线上会话脱敏转用例（`EvalSessionImportService`）」能力，导入会话时可将轨迹中外部 MCP 的真实入参及脱敏后的返回值自动提取生成 `tool_mocks` 规则。
 2. **审批与用户输入中断处理**：
    - 当 `RunExecutor` 因敏感工具或 `memory_delete` 进入 `WAITING_APPROVAL` 时，`EvalTrialRunner` 监听/轮询状态变化，读取用例 `approval_policy_json`：
      - `approve`：自动调用审批通过接口并附带 `comment`，推进 `RunExecutor` 继续执行；
@@ -481,7 +493,7 @@ CI 流水线通过上述 Admin REST API（使用管理员凭据）触发与轮�
 - `GET /api/v1/admin/evals/datasets/{id}/export?format=yaml|json` 导出草稿；附加 `version_id` 导出该评测集的冻结快照。
 - `POST /api/v1/admin/evals/runs/{id}/baseline` 接收 `{"enabled": true}` 或 `{"enabled": false}`。每个评测集最多有一个推荐基线。新建实验时省略 `baseline_run_id` 会采用当前推荐基线；也可显式指定同一评测集内已完成的实验。
 - `GET /api/v1/admin/evals/runs/{id}/diff?baseline={baseline_run_id}` 通过稳定的用例 ID 对齐两个实验。结果包含两侧样本数、通过率、`pass@k`、`pass^k`、平均分、平均延迟和平均 Token。通过率下降计为回归。
-- `execution_overrides` 支持 `model_profile_id`、`temperature`、`top_p`、`max_tokens`、`reasoning_effort`、`system_prompt_override`、`project_instructions_override`、`skill_ids`、`mcp_server_ids`、`subagent_ids`、`top_k`、`rerank_enabled`、`score_threshold`。能力 ID 列表在现有权限范围内生效，空列表关闭对应能力。模型供应商决定是否接受模型参数。知识检索的阈值使用当前排序通道的分值。
+- `execution_overrides` 支持 `model_profile_id`、`temperature`、`top_p`、`max_tokens`、`reasoning_effort`、`system_prompt_override`、`project_instructions_override`、`skill_ids`、`mcp_server_ids`、`subagent_ids`、`top_k`、`rerank_enabled`、`score_threshold`、`tool_execution_mode`（`MOCK_EXTERNAL` / `READ_ONLY_LIVE` / `LIVE_WITH_MOCK`）。能力 ID 列表在现有权限范围内生效，空列表关闭对应能力。模型供应商决定是否接受模型参数。知识检索的阈值使用当前排序通道的分值。
 - `budget_config` 支持 `trial_timeout_seconds`、`max_turns`、`max_tool_calls`、`max_tokens` 和 `max_cost_usd`。费用熔断须同时给出 `input_cost_per_million_tokens`、`output_cost_per_million_tokens`，以配置的统一单价估算 Agent 和 Judge 的已知用量。每个 Trial 结束后检查实验预算，超额时取消待执行 Trial。已经开始的 Trial 仍可完成，用量可能超过设定阈值。
-- Tool Mock 在权限和参数校验通过后拦截实际调用，仍遵循工具审批。按配置顺序采用第一个符合的规则。支持在 `match.args` 指定完整参数对象，在 `match.args_regex` 指定逐字段正则。二者都省略时匹配同名工具的任意合法调用。审批默认动作是 `fail`。
+- Tool Mock 在权限和参数校验通过后拦截实际调用，仍遵循工具审批。按配置顺序采用第一个符合的规则。支持在 `match.args` 指定参数子集匹配，在 `match.args_regex` 指定逐字段正则（子串匹配）。二者都省略时匹配同名工具的任意合法调用。未命中 Mock 时受 `tool_execution_mode` 与 `mcp_tools.side_effect_level` 约束，禁止实跑的外部 MCP 直接拦截并返回错误（`eval_tool_execution_blocked`）。审批默认动作是 `fail`。
 - 用例可用 `trigger: on_waiting_for_input` 标记脚本中的预置补充回答，或在 `approval_policy.input_answers` 提供后续回答。回答按顺序消费，耗尽时使用 `default_input_answer`，未设置则结束 Trial。

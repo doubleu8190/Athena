@@ -19,26 +19,134 @@ class EvalToolMockDecoratorTest {
                         List.of(
                                 new ToolMockRule(
                                         "ticket_create",
-                                        new ToolMockMatch(null, Map.of("order_id", "ORD-[0-9]+")),
+                                        new ToolMockMatch(
+                                                null,
+                                                Map.of("order_id", "ORD-[0-9]+", "reason", "退款")),
                                         new ToolMockResponse("success", "TCK-1", null))));
 
-        var mocked = decorator.match("ticket_create", Map.of("order_id", "ORD-9021"));
+        var mocked =
+                decorator.match(
+                        "ticket_create",
+                        Map.of("order_id", "ORD-9021", "reason", "我要申请退款"));
+        assertThat(mocked).isNotNull();
         assertThat(mocked.mocked()).isTrue();
         assertThat(mocked.success()).isTrue();
         assertThat(mocked.outputText()).isEqualTo("TCK-1");
-        assertThat(decorator.match("ticket_create", Map.of("order_id", "other"))).isNull();
+        assertThat(
+                        decorator.match(
+                                "ticket_create",
+                                Map.of("order_id", "other", "reason", "我要申请退款")))
+                .isNull();
     }
 
     @Test
-    void malformedMatchingRuleFailsBeforeRealToolExecution() {
+    void argsMatchUsesSubsetSemanticsAndNumericEquivalence() {
         var decorator =
                 new EvalToolMockDecorator(
                         List.of(
                                 new ToolMockRule(
-                                        "ticket_create",
-                                        new ToolMockMatch(null, Map.of("order_id", "[invalid")),
-                                        new ToolMockResponse("success", "TCK-1", null))));
-        assertThatThrownBy(() -> decorator.match("ticket_create", Map.of("order_id", "ORD-1")))
-                .isInstanceOf(IllegalArgumentException.class);
+                                        "order_query",
+                                        new ToolMockMatch(
+                                                Map.of(
+                                                        "order_id", "ORD-1",
+                                                        "count", 2,
+                                                        "filter", Map.of("region", "cn")),
+                                                null),
+                                        new ToolMockResponse("success", "FOUND", null))));
+
+        var matched =
+                decorator.match(
+                        "order_query",
+                        Map.of(
+                                "order_id", "ORD-1",
+                                "count", 2L,
+                                "extra", "ignored",
+                                "filter", Map.of("region", "cn", "currency", "CNY")));
+        assertThat(matched).isNotNull();
+        assertThat(matched.outputText()).isEqualTo("FOUND");
+
+        var matchedDouble =
+                decorator.match(
+                        "order_query",
+                        Map.of(
+                                "order_id", "ORD-1",
+                                "count", 2.0,
+                                "filter", Map.of("region", "cn")));
+        assertThat(matchedDouble).isNotNull();
+        assertThat(matchedDouble.outputText()).isEqualTo("FOUND");
+
+        assertThat(
+                        decorator.match(
+                                "order_query",
+                                Map.of("order_id", "ORD-1", "count", 2)))
+                .isNull();
+        assertThat(
+                        decorator.match(
+                                "order_query",
+                                Map.of(
+                                        "order_id", "ORD-1",
+                                        "count", 3,
+                                        "filter", Map.of("region", "cn"))))
+                .isNull();
+    }
+
+    @Test
+    void firstMatchWinsAndNullMatchActsAsFallback() {
+        var decorator =
+                new EvalToolMockDecorator(
+                        List.of(
+                                new ToolMockRule(
+                                        "order_query",
+                                        new ToolMockMatch(Map.of("order_id", "ORD-1"), null),
+                                        new ToolMockResponse("success", "ORDER_1_DETAIL", null)),
+                                new ToolMockRule(
+                                        "order_query",
+                                        null,
+                                        new ToolMockResponse("error", "not_found", "ORD_404"))));
+
+        var specific = decorator.match("order_query", Map.of("order_id", "ORD-1", "verbose", true));
+        assertThat(specific).isNotNull();
+        assertThat(specific.success()).isTrue();
+        assertThat(specific.outputText()).isEqualTo("ORDER_1_DETAIL");
+
+        var fallback = decorator.match("order_query", Map.of("order_id", "ORD-999"));
+        assertThat(fallback).isNotNull();
+        assertThat(fallback.mocked()).isTrue();
+        assertThat(fallback.success()).isFalse();
+        assertThat(fallback.errorCode()).isEqualTo("ORD_404");
+        assertThat(fallback.outputText()).isEqualTo("not_found");
+    }
+
+    @Test
+    void malformedMatchingRuleFailsAtConstruction() {
+        assertThatThrownBy(
+                        () ->
+                                new EvalToolMockDecorator(
+                                        List.of(
+                                                new ToolMockRule(
+                                                        "ticket_create",
+                                                        new ToolMockMatch(
+                                                                null, Map.of("order_id", "[invalid")),
+                                                        new ToolMockResponse("success", "TCK-1", null)))))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("eval_tool_mock_match_invalid");
+
+        assertThatThrownBy(
+                        () ->
+                                new EvalToolMockDecorator(
+                                        List.of(new ToolMockRule("ticket_create", null, null))))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("eval_tool_mock_response_required");
+
+        assertThatThrownBy(
+                        () ->
+                                new EvalToolMockDecorator(
+                                        List.of(
+                                                new ToolMockRule(
+                                                        "ticket_create",
+                                                        null,
+                                                        new ToolMockResponse("unknown", "x", null)))))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("eval_tool_mock_status_invalid");
     }
 }

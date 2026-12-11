@@ -19,7 +19,7 @@ import com.athena.eval.model.EvalCaseModels.ToolMockRule;
 import com.athena.eval.model.EvalRunModels.BudgetConfig;
 import com.athena.eval.model.EvalRunModels.JudgeConfig;
 import com.athena.eval.model.EvalRunModels.RunSummaryMetrics;
-import com.athena.eval.model.EvalRunModels.TargetConfig;
+import com.athena.eval.model.EvalRunModels.ExecutionOverrides;
 import com.athena.eval.model.EvalTrialModels.TrajectorySummary;
 
 import jakarta.validation.Valid;
@@ -187,7 +187,7 @@ public final class EvalModels {
                         String datasetVersionId,
                         String name,
                         String baselineRunId,
-                        @Valid TargetConfig targetConfig,
+                        @Valid ExecutionOverrides executionOverrides,
                         @Valid JudgeConfig judgeConfig,
                         Integer trialsPerCase,
                         @Valid BudgetConfig budgetConfig,
@@ -201,7 +201,7 @@ public final class EvalModels {
                         String datasetVersionId,
                         String baselineRunId,
                         Boolean isBaseline,
-                        TargetConfig targetConfig,
+                        ExecutionOverrides executionOverrides,
                         JudgeConfig judgeConfig,
                         Integer trialsPerCase,
                         BudgetConfig budgetConfig,
@@ -222,9 +222,9 @@ public final class EvalModels {
                                         entity.getDatasetVersionId(),
                                         entity.getBaselineRunId(),
                                         entity.getIsBaseline(),
-                                        entity.getTargetConfig() != null
-                                                        ? entity.getTargetConfig()
-                                                        : TargetConfig.EMPTY,
+                                        entity.getExecutionOverrides() != null
+                                                        ? entity.getExecutionOverrides()
+                                                        : ExecutionOverrides.EMPTY,
                                         entity.getJudgeConfig() != null
                                                         ? entity.getJudgeConfig()
                                                         : JudgeConfig.EMPTY,

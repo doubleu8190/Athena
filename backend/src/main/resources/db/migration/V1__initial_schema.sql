@@ -1029,7 +1029,7 @@ CREATE TABLE eval_runs (
     dataset_version_id VARCHAR(64) NOT NULL REFERENCES eval_dataset_versions(id) ON DELETE RESTRICT,
     baseline_run_id VARCHAR(64) NULL,
     is_baseline BOOLEAN NOT NULL DEFAULT false,
-    target_config_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    execution_overrides_json JSONB NOT NULL DEFAULT '{}'::jsonb,
     judge_config_json JSONB NOT NULL DEFAULT '{}'::jsonb,
     trials_per_case INTEGER NOT NULL DEFAULT 1,
     budget_config_json JSONB NOT NULL DEFAULT '{}'::jsonb,

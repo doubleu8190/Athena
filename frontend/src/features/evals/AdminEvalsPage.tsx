@@ -855,7 +855,7 @@ function CreateRunDialog({
   const [name, setName] = useState("");
   const [trialsPerCase, setTrialsPerCase] = useState(1);
   const [modelProfileId, setModelProfileId] = useState("");
-  const [targetConfig, setTargetConfig] = useState("");
+  const [executionOverrides, setExecutionOverrides] = useState("");
   const [budgetConfig, setBudgetConfig] = useState("");
   const [configError, setConfigError] = useState("");
   const mutation = useCreateEvalRunMutation();
@@ -870,7 +870,7 @@ function CreateRunDialog({
     let target: Record<string, unknown>;
     let budget: Record<string, unknown>;
     try {
-      target = parseEvalConfig(targetConfig);
+      target = parseEvalConfig(executionOverrides);
       budget = parseEvalConfig(budgetConfig);
       setConfigError("");
     } catch {
@@ -882,7 +882,7 @@ function CreateRunDialog({
         dataset_id: effectiveDatasetId,
         name: name.trim() || undefined,
         trials_per_case: trialsPerCase,
-        target_config: modelProfileId.trim()
+        execution_overrides: modelProfileId.trim()
           ? { ...target, model_profile_id: modelProfileId.trim() }
           : target,
         budget_config: budget,
@@ -891,7 +891,7 @@ function CreateRunDialog({
         onSuccess: (created) => {
           setName("");
           setModelProfileId("");
-          setTargetConfig("");
+          setExecutionOverrides("");
           setBudgetConfig("");
           setConfigError("");
           onCreated(created);
@@ -962,12 +962,12 @@ function CreateRunDialog({
             <details className="space-y-2">
               <summary className="cursor-pointer text-sm">配置覆写与预算</summary>
               <label className="block text-xs font-medium">
-                目标配置（JSON）
+                执行覆写（JSON）
                 <Textarea
                   rows={3}
-                  value={targetConfig}
+                  value={executionOverrides}
                   placeholder={'{"temperature": 0, "top_k": 5}'}
-                  onChange={(event) => setTargetConfig(event.target.value)}
+                  onChange={(event) => setExecutionOverrides(event.target.value)}
                 />
               </label>
               <label className="block text-xs font-medium">

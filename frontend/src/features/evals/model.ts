@@ -114,7 +114,7 @@ export interface EvalRun {
   dataset_version_id: string;
   baseline_run_id: string | null;
   is_baseline: boolean;
-  target_config: Record<string, unknown>;
+  execution_overrides: Record<string, unknown>;
   judge_config: Record<string, unknown>;
   trials_per_case: number;
   budget_config: Record<string, unknown>;
@@ -141,7 +141,7 @@ export interface EvalRunCreateInput {
   dataset_id: string;
   name?: string;
   trials_per_case?: number;
-  target_config?: Record<string, unknown>;
+  execution_overrides?: Record<string, unknown>;
   judge_config?: Record<string, unknown>;
   budget_config?: Record<string, unknown>;
 }

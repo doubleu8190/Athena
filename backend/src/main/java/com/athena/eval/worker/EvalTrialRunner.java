@@ -32,7 +32,7 @@ import com.athena.eval.model.EvalCaseModels.EvalCasePayload;
 import com.athena.eval.model.EvalCaseModels.EvalTurn;
 import com.athena.eval.model.EvalCaseModels.InitialMemory;
 import com.athena.eval.model.EvalRunModels.BudgetConfig;
-import com.athena.eval.model.EvalRunModels.TargetConfig;
+import com.athena.eval.model.EvalRunModels.ExecutionOverrides;
 import com.athena.eval.model.EvalTrialModels.InterruptDecision;
 import com.athena.eval.model.EvalTrialModels.TrajectorySummary;
 import com.athena.eval.service.EvalRunService;
@@ -251,9 +251,9 @@ public class EvalTrialRunner {
             }
             EvalCasePayload payload = versionCase.getPayload();
             ContextSetup contextSetup = payload.contextSetup();
-            TargetConfig targetConfig = evalRun.getTargetConfig() != null
-                    ? evalRun.getTargetConfig()
-                    : TargetConfig.EMPTY;
+            ExecutionOverrides executionOverrides = evalRun.getExecutionOverrides() != null
+                    ? evalRun.getExecutionOverrides()
+                    : ExecutionOverrides.EMPTY;
 
             String ownerId = evalRun.getTriggeredBy();
             String projectId = contextSetup.projectId();
@@ -262,7 +262,7 @@ public class EvalTrialRunner {
             var interceptor = !payload.toolMocks().isEmpty()
                     ? new EvalToolMockDecorator(payload.toolMocks())
                     : null;
-            RunExecutionOptions options = EvalExecutionOverrides.build(targetConfig,
+            RunExecutionOptions options = EvalExecutionOverrides.build(executionOverrides,
                     interceptor == null ? null : interceptor::match,
                     size -> maxToolCalls == null
                             || evalTrialMapper.countEvalTrialCalls(trialId) + size <= maxToolCalls);
@@ -273,7 +273,7 @@ public class EvalTrialRunner {
                     .map(AttachmentRef::fileId)
                     .filter(id -> id != null && !id.isBlank())
                     .toList();
-            String modelProfileId = targetConfig.modelProfileId();
+            String modelProfileId = executionOverrides.modelProfileId();
 
             Instant now = clock.instant();
             String sessionId = Ids.newId("sess");

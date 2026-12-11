@@ -1437,7 +1437,7 @@ erDiagram
 | `dataset_version_id` | `VARCHAR(64)` | NO | - | FK → `eval_dataset_versions(id) ON DELETE RESTRICT` |
 | `baseline_run_id` | `VARCHAR(64)` | YES | - | 对比基线 Run ID（无外键） |
 | `is_baseline` | `BOOLEAN` | NO | `false` | 是否设为 Baseline |
-| `target_config_json` | `JSONB` | NO | `'{}'` | 被测模型/Prompt/参数覆写配置 |
+| `execution_overrides_json` | `JSONB` | NO | `'{}'` | 被测模型/Prompt/参数覆写配置 |
 | `judge_config_json` | `JSONB` | NO | `'{}'` | Judge 模型配置 |
 | `trials_per_case` | `INTEGER` | NO | `1` | 每用例采样次数（1–10） |
 | `budget_config_json` | `JSONB` | NO | `'{}'` | 预算熔断配置 |

@@ -24,13 +24,13 @@ public final class EvalRunModels {
     }
 
     /**
-     * 被测目标覆盖配置（映射 target_config_json）。
+     * 评测执行覆写配置（映射 execution_overrides_json）。
      * 注意：skillIds / mcpServerIds / subagentIds 保留 null（不覆盖）与空列表（显式禁止全部）的语义差异。
      */
     @JsonIgnoreProperties(ignoreUnknown = true)
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     @JsonInclude(JsonInclude.Include.NON_NULL)
-    public record TargetConfig(
+    public record ExecutionOverrides(
             String modelProfileId,
             @DecimalMin("0.0") @DecimalMax("2.0") Double temperature,
             @DecimalMin("0.0") @DecimalMax("1.0") Double topP,
@@ -45,11 +45,11 @@ public final class EvalRunModels {
             Boolean rerankEnabled,
             @DecimalMin("0.0") @DecimalMax("1.0") Double scoreThreshold) {
 
-        public static final TargetConfig EMPTY = new TargetConfig(
+        public static final ExecutionOverrides EMPTY = new ExecutionOverrides(
                 null, null, null, null, null, null, null, null, null, null, null, null,
                 null);
 
-        public TargetConfig {
+        public ExecutionOverrides {
             modelProfileId = normalizeBlank(modelProfileId);
             skillIds = copyNullableList(skillIds);
             mcpServerIds = copyNullableList(mcpServerIds);

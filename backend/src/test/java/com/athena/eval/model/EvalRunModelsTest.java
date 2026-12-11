@@ -7,7 +7,7 @@ import com.athena.config.JacksonConfig;
 import com.athena.eval.model.EvalRunModels.BudgetConfig;
 import com.athena.eval.model.EvalRunModels.JudgeConfig;
 import com.athena.eval.model.EvalRunModels.RunSummaryMetrics;
-import com.athena.eval.model.EvalRunModels.TargetConfig;
+import com.athena.eval.model.EvalRunModels.ExecutionOverrides;
 import com.athena.eval.worker.EvalExecutionOverrides;
 import com.athena.web.DomainException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -21,8 +21,8 @@ class EvalRunModelsTest {
 
     @Test
     void roundTripsSnakeCaseJsonbAndPreservesNullableOverrideLists() throws Exception {
-        TargetConfig target =
-                new TargetConfig(
+        ExecutionOverrides overrides =
+                new ExecutionOverrides(
                         "mprof_1",
                         0.3,
                         0.9,
@@ -36,14 +36,15 @@ class EvalRunModelsTest {
                         5,
                         true,
                         0.4);
-        String targetJson = JSONB.writeValueAsString(target);
-        assertThat(targetJson)
+        String overridesJson = JSONB.writeValueAsString(overrides);
+        assertThat(overridesJson)
                 .contains("model_profile_id", "reasoning_effort", "skill_ids", "score_threshold")
                 .doesNotContain("mcp_server_ids");
-        TargetConfig reparsedTarget = JSONB.readValue(targetJson, TargetConfig.class);
-        assertThat(reparsedTarget).isEqualTo(target);
-        assertThat(reparsedTarget.skillIds()).isEmpty();
-        assertThat(reparsedTarget.mcpServerIds()).isNull();
+        ExecutionOverrides reparsedOverrides =
+                JSONB.readValue(overridesJson, ExecutionOverrides.class);
+        assertThat(reparsedOverrides).isEqualTo(overrides);
+        assertThat(reparsedOverrides.skillIds()).isEmpty();
+        assertThat(reparsedOverrides.mcpServerIds()).isNull();
 
         BudgetConfig budget =
                 new BudgetConfig(
@@ -72,11 +73,11 @@ class EvalRunModelsTest {
     }
 
     @Test
-    void validatesTargetConfigBoundsAndEnums() {
+    void validatesExecutionOverridesBoundsAndEnums() {
         assertThatThrownBy(
                         () ->
                                 EvalExecutionOverrides.validate(
-                                        new TargetConfig(
+                                        new ExecutionOverrides(
                                                 null, 2.5, null, null, null, null, null, null, null,
                                                 null, null, null, null)))
                 .isInstanceOf(DomainException.class);
@@ -84,7 +85,7 @@ class EvalRunModelsTest {
         assertThatThrownBy(
                         () ->
                                 EvalExecutionOverrides.validate(
-                                        new TargetConfig(
+                                        new ExecutionOverrides(
                                                 null, null, null, null, "ultra", null, null, null,
                                                 null, null, null, null, null)))
                 .isInstanceOf(DomainException.class);
@@ -92,7 +93,7 @@ class EvalRunModelsTest {
         assertThatThrownBy(
                         () ->
                                 EvalExecutionOverrides.validate(
-                                        new TargetConfig(
+                                        new ExecutionOverrides(
                                                 null,
                                                 null,
                                                 null,

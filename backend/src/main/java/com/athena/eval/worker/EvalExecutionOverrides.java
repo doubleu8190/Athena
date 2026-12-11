@@ -1,6 +1,6 @@
 package com.athena.eval.worker;
 
-import com.athena.eval.model.EvalRunModels.TargetConfig;
+import com.athena.eval.model.EvalRunModels.ExecutionOverrides;
 import com.athena.run.worker.RunExecutionOptions;
 import com.athena.run.worker.RunExecutionOptions.ModelOptions;
 import com.athena.run.worker.RunExecutionOptions.PromptOptions;
@@ -22,8 +22,8 @@ public final class EvalExecutionOverrides {
     }
 
     static RunExecutionOptions build(
-            TargetConfig config, ToolInterceptor interceptor, IntPredicate allowToolBatch) {
-        TargetConfig safe = config != null ? config : TargetConfig.EMPTY;
+            ExecutionOverrides config, ToolInterceptor interceptor, IntPredicate allowToolBatch) {
+        ExecutionOverrides safe = config != null ? config : ExecutionOverrides.EMPTY;
         Set<String> skills = toUnmodifiableSet(safe.skillIds());
         return new RunExecutionOptions(
                 new ModelOptions(
@@ -45,7 +45,7 @@ public final class EvalExecutionOverrides {
                 allowToolBatch);
     }
 
-    public static void validate(TargetConfig config) {
+    public static void validate(ExecutionOverrides config) {
         if (config == null) {
             return;
         }
@@ -84,6 +84,7 @@ public final class EvalExecutionOverrides {
     }
 
     private static DomainException invalid() {
-        return new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "eval_target_config_invalid");
+        return new DomainException(
+                HttpStatus.UNPROCESSABLE_ENTITY, "eval_execution_overrides_invalid");
     }
 }

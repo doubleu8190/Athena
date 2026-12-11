@@ -47,7 +47,7 @@ import com.athena.eval.model.GraderEvidence;
 import com.athena.eval.model.EvalRunModels.BudgetConfig;
 import com.athena.eval.model.EvalRunModels.JudgeConfig;
 import com.athena.eval.model.EvalRunModels.RunSummaryMetrics;
-import com.athena.eval.model.EvalRunModels.TargetConfig;
+import com.athena.eval.model.EvalRunModels.ExecutionOverrides;
 import com.athena.eval.model.EvalTrialModels.TrajectorySummary;
 import com.athena.eval.worker.EvalExecutionOverrides;
 import com.athena.message.entity.ConversationMessageEntity;
@@ -138,7 +138,7 @@ public class EvalRunService {
         }
 
         validateBudget(request.budgetConfig());
-        EvalExecutionOverrides.validate(request.targetConfig());
+        EvalExecutionOverrides.validate(request.executionOverrides());
 
         Instant now = clock.instant();
         String runId = Ids.newId("erun");
@@ -157,8 +157,10 @@ public class EvalRunService {
         EvalRunEntity baseline = findBaseline(version.getDatasetId(), request.baselineRunId());
         run.setBaselineRunId(baseline == null ? null : baseline.getId());
         run.setIsBaseline(false);
-        run.setTargetConfig(
-                request.targetConfig() != null ? request.targetConfig() : TargetConfig.EMPTY);
+        run.setExecutionOverrides(
+                request.executionOverrides() != null
+                        ? request.executionOverrides()
+                        : ExecutionOverrides.EMPTY);
         run.setJudgeConfig(
                 request.judgeConfig() != null ? request.judgeConfig() : JudgeConfig.EMPTY);
         run.setTrialsPerCase(trialsPerCase);

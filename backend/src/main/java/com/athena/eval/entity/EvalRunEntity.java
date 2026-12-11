@@ -5,11 +5,11 @@ import java.time.Instant;
 import com.athena.eval.model.EvalRunModels.BudgetConfig;
 import com.athena.eval.model.EvalRunModels.JudgeConfig;
 import com.athena.eval.model.EvalRunModels.RunSummaryMetrics;
-import com.athena.eval.model.EvalRunModels.TargetConfig;
+import com.athena.eval.model.EvalRunModels.ExecutionOverrides;
 import com.athena.eval.typehandler.BudgetConfigTypeHandler;
 import com.athena.eval.typehandler.JudgeConfigTypeHandler;
 import com.athena.eval.typehandler.RunSummaryMetricsTypeHandler;
-import com.athena.eval.typehandler.TargetConfigTypeHandler;
+import com.athena.eval.typehandler.ExecutionOverridesTypeHandler;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
@@ -30,8 +30,8 @@ public class EvalRunEntity {
     private String baselineRunId;
     private Boolean isBaseline;
 
-    @TableField(value = "target_config_json", typeHandler = TargetConfigTypeHandler.class)
-    private TargetConfig targetConfig;
+    @TableField(value = "execution_overrides_json", typeHandler = ExecutionOverridesTypeHandler.class)
+    private ExecutionOverrides executionOverrides;
 
     @TableField(value = "judge_config_json", typeHandler = JudgeConfigTypeHandler.class)
     private JudgeConfig judgeConfig;
@@ -102,12 +102,12 @@ public class EvalRunEntity {
         this.isBaseline = isBaseline;
     }
 
-    public TargetConfig getTargetConfig() {
-        return targetConfig;
+    public ExecutionOverrides getExecutionOverrides() {
+        return executionOverrides;
     }
 
-    public void setTargetConfig(TargetConfig targetConfigJson) {
-        this.targetConfig = targetConfigJson;
+    public void setExecutionOverrides(ExecutionOverrides executionOverrides) {
+        this.executionOverrides = executionOverrides;
     }
 
     public JudgeConfig getJudgeConfig() {

@@ -177,7 +177,7 @@ flowchart TB
 | `dataset_version_id` | `VARCHAR(64) NOT NULL FK` | 绑定的不可变数据集版本 ID |
 | `baseline_run_id` | `VARCHAR(64) NULL` | 对比的 Baseline Run ID |
 | `is_baseline` | `BOOLEAN NOT NULL DEFAULT false` | 是否被标记为当前推荐基线 |
-| `target_config_json` | `JSONB NOT NULL DEFAULT '{}'` | 待测对象覆写配置（模型/Prompt/Skill/RAG 参数） |
+| `execution_overrides_json` | `JSONB NOT NULL DEFAULT '{}'` | 待测对象覆写配置（模型/Prompt/Skill/RAG 参数） |
 | `judge_config_json` | `JSONB NOT NULL DEFAULT '{}'` | LLM Judge 模型与默认参数 |
 | `trials_per_case` | `INTEGER NOT NULL DEFAULT 1` | 每条用例重复采样次数 $N$（1–10） |
 | `budget_config_json` | `JSONB NOT NULL DEFAULT '{}'` | 超时、最大 Token、最大费用 USD 熔断阈值 |
@@ -481,7 +481,7 @@ CI 流水线通过上述 Admin REST API（使用管理员凭据）触发与轮�
 - `GET /api/v1/admin/evals/datasets/{id}/export?format=yaml|json` 导出草稿；附加 `version_id` 导出该评测集的冻结快照。
 - `POST /api/v1/admin/evals/runs/{id}/baseline` 接收 `{"enabled": true}` 或 `{"enabled": false}`。每个评测集最多有一个推荐基线。新建实验时省略 `baseline_run_id` 会采用当前推荐基线；也可显式指定同一评测集内已完成的实验。
 - `GET /api/v1/admin/evals/runs/{id}/diff?baseline={baseline_run_id}` 通过稳定的用例 ID 对齐两个实验。结果包含两侧样本数、通过率、`pass@k`、`pass^k`、平均分、平均延迟和平均 Token。通过率下降计为回归。
-- `target_config` 支持 `model_profile_id`、`temperature`、`top_p`、`max_tokens`、`reasoning_effort`、`system_prompt_override`、`project_instructions_override`、`skill_ids`、`mcp_server_ids`、`subagent_ids`、`top_k`、`rerank_enabled`、`score_threshold`。能力 ID 列表在现有权限范围内生效，空列表关闭对应能力。模型供应商决定是否接受模型参数。知识检索的阈值使用当前排序通道的分值。
+- `execution_overrides` 支持 `model_profile_id`、`temperature`、`top_p`、`max_tokens`、`reasoning_effort`、`system_prompt_override`、`project_instructions_override`、`skill_ids`、`mcp_server_ids`、`subagent_ids`、`top_k`、`rerank_enabled`、`score_threshold`。能力 ID 列表在现有权限范围内生效，空列表关闭对应能力。模型供应商决定是否接受模型参数。知识检索的阈值使用当前排序通道的分值。
 - `budget_config` 支持 `trial_timeout_seconds`、`max_turns`、`max_tool_calls`、`max_tokens` 和 `max_cost_usd`。费用熔断须同时给出 `input_cost_per_million_tokens`、`output_cost_per_million_tokens`，以配置的统一单价估算 Agent 和 Judge 的已知用量。每个 Trial 结束后检查实验预算，超额时取消待执行 Trial。已经开始的 Trial 仍可完成，用量可能超过设定阈值。
 - Tool Mock 在权限和参数校验通过后拦截实际调用，仍遵循工具审批。按配置顺序采用第一个符合的规则。支持在 `match.args` 指定完整参数对象，在 `match.args_regex` 指定逐字段正则。二者都省略时匹配同名工具的任意合法调用。审批默认动作是 `fail`。
 - 用例可用 `trigger: on_waiting_for_input` 标记脚本中的预置补充回答，或在 `approval_policy.input_answers` 提供后续回答。回答按顺序消费，耗尽时使用 `default_input_answer`，未设置则结束 Trial。

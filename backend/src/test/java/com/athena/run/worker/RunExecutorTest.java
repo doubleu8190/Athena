@@ -61,7 +61,11 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -102,6 +106,7 @@ class RunExecutorTest {
     private RunReasoningService reasoningService;
     private AutoTitleService autoTitleService;
     private SubagentRunCoordinator coordinator;
+    private RunContextAssembler contextAssembler;
     private RunExecutor executor;
     private final Instant now = Instant.parse("2026-01-01T00:00:00Z");
 
@@ -130,7 +135,7 @@ class RunExecutorTest {
         com.athena.memory.service.MemoryService memoryService = mock(com.athena.memory.service.MemoryService.class);
         when(memoryService.buildMemoryPromptSections(any(), any(), any(), any()))
                 .thenReturn(com.athena.memory.service.MemoryService.MemoryPromptSections.empty());
-        RunContextAssembler contextAssembler =
+        contextAssembler =
                 new RunContextAssembler(
                         projectMapper,
                         conversationMessageMapper,
@@ -149,24 +154,7 @@ class RunExecutorTest {
                         memoryService,
                         mock(com.athena.run.service.RunMidCompactionCheckpointStore.class));
 
-        executor =
-                new RunExecutor(
-                        runMapper,
-                        runToolCallMapper,
-                        sessionMapper,
-                        conversationMessageMapper,
-                        new ExecutionMessageWriter(
-                                executionMessageMapper, TestTransactionTemplates.passthrough()),
-                        modelProfileService,
-                        llmClient,
-                        toolBridge,
-                        eventPublisher,
-                        autoTitleService,
-                        Clock.fixed(now, ZoneOffset.UTC),
-                        props,
-                        coordinator,
-                        contextAssembler,
-                        reasoningService);
+        executor = buildExecutorWithToolConcurrency(4);
 
         when(modelProfileService.resolveRuntimeCredentials("llmprof_1"))
                 .thenReturn(
@@ -203,6 +191,29 @@ class RunExecutorTest {
         when(sessionMapper.selectById("ses_1")).thenReturn(session);
         when(sessionMapper.selectActiveByIdAndOwnerForUpdate("ses_1", "usr_1")).thenReturn(session);
         when(runMapper.updateUsageIfOwner(any(), any(), anyLong(), any(), any())).thenReturn(1);
+    }
+
+    private RunExecutor buildExecutorWithToolConcurrency(int toolConcurrency) {
+        AthenaProperties props = new AthenaProperties();
+        props.getWorkers().getRun().setCancelPollSeconds(0.25);
+        props.getWorkers().getRun().setToolConcurrency(toolConcurrency);
+        return new RunExecutor(
+                runMapper,
+                runToolCallMapper,
+                sessionMapper,
+                conversationMessageMapper,
+                new ExecutionMessageWriter(
+                        executionMessageMapper, TestTransactionTemplates.passthrough()),
+                modelProfileService,
+                llmClient,
+                toolBridge,
+                eventPublisher,
+                autoTitleService,
+                Clock.fixed(now, ZoneOffset.UTC),
+                props,
+                coordinator,
+                contextAssembler,
+                reasoningService);
     }
 
     private RunEntity sampleRun() {
@@ -292,7 +303,8 @@ class RunExecutorTest {
                         eq("run_1"), eq("wrk_1"), eq(2L), any(), any(), any()))
                 .thenReturn(1);
 
-        executor.execute(run);
+        RunExecutor serialExecutor = buildExecutorWithToolConcurrency(1);
+        serialExecutor.execute(run);
 
         // 验证真实 argumentsJson 被传递给 toolBridge
         ArgumentCaptor<ToolExecutionContext> toolCtxCaptor =
@@ -337,7 +349,8 @@ class RunExecutorTest {
         when(runMapper.incrementLlmRequestCountIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any()))
                 .thenReturn(0);
 
-        executor.execute(run);
+        RunExecutor serialExecutor = buildExecutorWithToolConcurrency(1);
+        serialExecutor.execute(run);
 
         verify(llmClient, never()).stream(any(), any(), any(), any(), any());
         verify(runMapper, never()).markCompletedIfOwner(any(), any(), anyLong(), any(), any(), any());
@@ -396,7 +409,8 @@ class RunExecutorTest {
                         eq("run_1"), eq("wrk_1"), eq(2L), any(), any(), any()))
                 .thenReturn(0);
 
-        executor.execute(run);
+        RunExecutor serialExecutor = buildExecutorWithToolConcurrency(1);
+        serialExecutor.execute(run);
 
         assertNotNull(run);
         verify(eventPublisher, never()).publish(eq("run_1"), eq("ses_1"), eq("run_completed"), any());
@@ -429,7 +443,8 @@ class RunExecutorTest {
                                 "tool_calls",
                                 new UsageInfo(10, 5, 15)));
 
-        executor.execute(run);
+        RunExecutor serialExecutor = buildExecutorWithToolConcurrency(1);
+        serialExecutor.execute(run);
 
         ArgumentCaptor<RunToolCallEntity> captor = ArgumentCaptor.forClass(RunToolCallEntity.class);
         verify(runToolCallMapper).insert(captor.capture());
@@ -495,7 +510,8 @@ class RunExecutorTest {
         when(runMapper.markCancelledIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any()))
                 .thenReturn(1);
 
-        executor.execute(run);
+        RunExecutor serialExecutor = buildExecutorWithToolConcurrency(1);
+        serialExecutor.execute(run);
 
         verify(runMapper).markCancelledIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any());
         verify(runMapper, never()).markFailedIfOwner(any(), any(), anyLong(), any(), any());
@@ -514,7 +530,8 @@ class RunExecutorTest {
         when(llmClient.stream(any(), any(), any(), any(), any()))
                 .thenThrow(new LlmClientException("llm_interrupted", "LLM stream interrupted"));
 
-        executor.execute(run);
+        RunExecutor serialExecutor = buildExecutorWithToolConcurrency(1);
+        serialExecutor.execute(run);
 
         verify(runMapper, never()).markCancelledIfOwner(any(), any(), anyLong(), any());
         verify(runMapper, never()).markFailedIfOwner(any(), any(), anyLong(), any(), any());
@@ -546,7 +563,8 @@ class RunExecutorTest {
                         });
 
         try {
-            executor.execute(run);
+            RunExecutor serialExecutor = buildExecutorWithToolConcurrency(1);
+        serialExecutor.execute(run);
             assertFalse(Thread.currentThread().isInterrupted());
             verify(runMapper).markCancelledIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any());
             verify(runMapper, never()).markFailedIfOwner(any(), any(), anyLong(), any(), any());
@@ -592,7 +610,8 @@ class RunExecutorTest {
                         });
 
         try {
-            executor.execute(run);
+            RunExecutor serialExecutor = buildExecutorWithToolConcurrency(1);
+        serialExecutor.execute(run);
             assertFalse(Thread.currentThread().isInterrupted());
             verify(llmClient, never()).stream(any(), any(), any(), any(), any());
             verify(runMapper, never()).markFailedIfOwner(any(), any(), anyLong(), any(), any());
@@ -643,7 +662,8 @@ class RunExecutorTest {
                         new UsageInfo(20, 10, 30));
         when(llmClient.stream(any(), any(), any(), any(), any())).thenReturn(round1, round2);
 
-        executor.execute(run);
+        RunExecutor serialExecutor = buildExecutorWithToolConcurrency(1);
+        serialExecutor.execute(run);
 
         // 不得进入 pending_approval 或调用实际工具执行
         verify(runMapper, never()).markWaitingForApprovalIfOwner(any(), any(), anyLong(), any());
@@ -733,7 +753,8 @@ class RunExecutorTest {
                                 "tool_calls",
                                 new UsageInfo(10, 5, 15)));
 
-        executor.execute(run);
+        RunExecutor serialExecutor = buildExecutorWithToolConcurrency(1);
+        serialExecutor.execute(run);
 
         ArgumentCaptor<RunToolCallEntity> callCaptor =
                 ArgumentCaptor.forClass(RunToolCallEntity.class);
@@ -803,7 +824,8 @@ class RunExecutorTest {
                                 "tool_calls",
                                 new UsageInfo(10, 5, 15)));
 
-        executor.execute(run);
+        RunExecutor serialExecutor = buildExecutorWithToolConcurrency(1);
+        serialExecutor.execute(run);
 
         ArgumentCaptor<ToolExecutionContext> ctxCaptor =
                 ArgumentCaptor.forClass(ToolExecutionContext.class);
@@ -853,12 +875,14 @@ class RunExecutorTest {
         when(runMapper.markCancelledIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any()))
                 .thenReturn(1);
 
-        executor.execute(run);
+        RunExecutor serialExecutor = buildExecutorWithToolConcurrency(1);
+        serialExecutor.execute(run);
 
         ArgumentCaptor<ToolExecutionContext> ctxCaptor =
                 ArgumentCaptor.forClass(ToolExecutionContext.class);
         verify(toolBridge, org.mockito.Mockito.times(1)).executeToolCall(ctxCaptor.capture());
-        assertEquals("call_1", ctxCaptor.getValue().protocolToolCallId());
+        assertTrue(
+                List.of("call_1", "call_2").contains(ctxCaptor.getValue().protocolToolCallId()));
         verify(llmClient, never()).stream(any(), any(), any(), any(), any());
         verify(runMapper).markCancelledIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any());
         verify(eventPublisher).publish(eq("run_1"), eq("ses_1"), eq("run_cancelled"), any());
@@ -934,7 +958,8 @@ class RunExecutorTest {
                                 "tool_calls",
                                 new UsageInfo(10, 5, 15)));
 
-        executor.execute(run);
+        RunExecutor serialExecutor = buildExecutorWithToolConcurrency(1);
+        serialExecutor.execute(run);
 
         verify(llmClient, org.mockito.Mockito.times(1))
                 .stream(any(), any(), any(), any(), any());
@@ -990,7 +1015,8 @@ class RunExecutorTest {
                                 "tool_calls",
                                 new UsageInfo(10, 5, 15)));
 
-        executor.execute(run);
+        RunExecutor serialExecutor = buildExecutorWithToolConcurrency(1);
+        serialExecutor.execute(run);
 
         verify(coordinator, never()).dispatchSubRunsAndSuspendParent(any(), anyLong(), any());
         verify(runMapper).markWaitingForApprovalIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any());
@@ -1166,7 +1192,8 @@ class RunExecutorTest {
         when(coordinator.dispatchSubRunsAndSuspendParent(eq(run), eq(2L), any()))
                 .thenReturn(DispatchOutcome.suspended(List.of()));
 
-        executor.execute(run);
+        RunExecutor serialExecutor = buildExecutorWithToolConcurrency(1);
+        serialExecutor.execute(run);
 
         verify(toolBridge, org.mockito.Mockito.times(1)).executeToolCall(any());
         @SuppressWarnings("unchecked")
@@ -1214,7 +1241,8 @@ class RunExecutorTest {
                         "最终答复", "", List.of(), "stop", new UsageInfo(15, 8, 23));
         when(llmClient.stream(any(), any(), any(), any(), any())).thenReturn(round3, round4);
 
-        executor.execute(run);
+        RunExecutor serialExecutor = buildExecutorWithToolConcurrency(1);
+        serialExecutor.execute(run);
 
         assertEquals(5L, run.getLlmRequestCount());
         verify(runMapper, org.mockito.Mockito.times(2))
@@ -1256,7 +1284,8 @@ class RunExecutorTest {
                         any()))
                 .thenReturn(1);
 
-        executor.execute(run);
+        RunExecutor serialExecutor = buildExecutorWithToolConcurrency(1);
+        serialExecutor.execute(run);
 
         verify(llmClient, never()).stream(any(), any(), any(), any(), any());
         verify(toolBridge, never()).executeToolCall(any());
@@ -1360,7 +1389,8 @@ class RunExecutorTest {
                         any()))
                 .thenReturn(1);
 
-        executor.execute(run);
+        RunExecutor serialExecutor = buildExecutorWithToolConcurrency(1);
+        serialExecutor.execute(run);
 
         verify(llmClient, never()).stream(any(), any(), any(), any(), any());
         verify(runMapper, never()).markCompletedIfOwner(any(), any(), anyLong(), any(), any(), any());
@@ -1411,7 +1441,8 @@ class RunExecutorTest {
                         new StreamResult(
                                 "", "", calls, "tool_calls", new UsageInfo(10, 5, 15)));
 
-        executor.execute(run);
+        RunExecutor serialExecutor = buildExecutorWithToolConcurrency(1);
+        serialExecutor.execute(run);
 
         verify(runMapper, never()).countByParentRunId(any());
         verify(runToolCallMapper, never()).insert(any(RunToolCallEntity.class));
@@ -1841,7 +1872,8 @@ class RunExecutorTest {
                 .thenReturn(round1)
                 .thenThrow(new LlmClientException("llm_timeout", "stream timeout"));
 
-        executor.execute(run);
+        RunExecutor serialExecutor = buildExecutorWithToolConcurrency(1);
+        serialExecutor.execute(run);
 
         ArgumentCaptor<RunUsage> usageCaptor = ArgumentCaptor.forClass(RunUsage.class);
         org.mockito.InOrder inOrder = org.mockito.Mockito.inOrder(runMapper);
@@ -1887,7 +1919,8 @@ class RunExecutorTest {
                                 "tool_calls",
                                 new UsageInfo(10, 5, 15)));
 
-        executor.execute(run);
+        RunExecutor serialExecutor = buildExecutorWithToolConcurrency(1);
+        serialExecutor.execute(run);
 
         verify(toolBridge, never()).executeToolCall(any());
         verify(coordinator, never()).dispatchSubRunsAndSuspendParent(any(), anyLong(), any());
@@ -1915,7 +1948,8 @@ class RunExecutorTest {
                         new StreamResult(
                                 "兜底回复", "", List.of(), "stop", new UsageInfo(50, 25, 75)));
 
-        executor.execute(run);
+        RunExecutor serialExecutor = buildExecutorWithToolConcurrency(1);
+        serialExecutor.execute(run);
 
         ArgumentCaptor<RunUsage> finalUsageCaptor = ArgumentCaptor.forClass(RunUsage.class);
         verify(runMapper)
@@ -2191,5 +2225,421 @@ class RunExecutorTest {
         assertEquals(Boolean.TRUE, inserted.get(4).getOutcome().get("circuit_broken"));
 
         verify(eventPublisher).publish(eq("run_1"), eq("ses_1"), eq("run_completed"), any());
+    }
+
+    @Test
+    void executesToolBatchInParallelAndPreservesMessageOrder() {
+        RunEntity run = sampleRun();
+        when(runMapper.selectStatusById("run_1")).thenReturn(RunModels.STATUS_RUNNING);
+        when(conversationMessageMapper.selectList(any())).thenReturn(List.of());
+        when(executionMessageMapper.selectList(any())).thenReturn(List.of());
+        when(runMapper.incrementLlmRequestCountIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any()))
+                .thenReturn(1);
+        when(runMapper.markCompletedIfOwner(
+                        eq("run_1"), eq("wrk_1"), eq(2L), any(), any(), any()))
+                .thenReturn(1);
+        when(toolBridge.inspectToolCall(eq(run), any()))
+                .thenReturn(ToolCallInspection.ok("tool_kb", "builtin", false));
+
+        CountDownLatch allStarted = new CountDownLatch(3);
+        when(toolBridge.executeToolCall(any()))
+                .thenAnswer(
+                        inv -> {
+                            ToolExecutionContext ctx = inv.getArgument(0);
+                            allStarted.countDown();
+                            assertTrue(
+                                    allStarted.await(2, TimeUnit.SECONDS),
+                                    "3 个工具应并发启动");
+                            if ("tc_1".equals(ctx.protocolToolCallId())) {
+                                Thread.sleep(60);
+                            } else if ("tc_2".equals(ctx.protocolToolCallId())) {
+                                Thread.sleep(20);
+                            }
+                            return ToolExecutionResult.ok(
+                                    "result_" + ctx.protocolToolCallId(),
+                                    Map.of("status", "ok", "truncated", false));
+                        });
+
+        List<List<ChatMessage>> capturedMessages = new CopyOnWriteArrayList<>();
+        when(llmClient.stream(any(), any(), any(), any(), any()))
+                .thenAnswer(
+                        inv -> {
+                            ChatCompletionRequest req = inv.getArgument(1);
+                            capturedMessages.add(List.copyOf(req.messages()));
+                            if (capturedMessages.size() == 1) {
+                                return new StreamResult(
+                                        "",
+                                        "",
+                                        List.of(
+                                                new OpenAiStreamingClient.MergedToolCall(
+                                                        "tc_1", "knowledge_search", "{\"query\":\"1\"}"),
+                                                new OpenAiStreamingClient.MergedToolCall(
+                                                        "tc_2", "knowledge_search", "{\"query\":\"2\"}"),
+                                                new OpenAiStreamingClient.MergedToolCall(
+                                                        "tc_3", "knowledge_search", "{\"query\":\"3\"}")),
+                                        "tool_calls",
+                                        new UsageInfo(10, 5, 15));
+                            }
+                            return new StreamResult(
+                                    "全部完成", "", List.of(), "stop", new UsageInfo(10, 5, 15));
+                        });
+
+        executor.execute(run);
+
+        assertEquals(2, capturedMessages.size());
+        List<ChatMessage> secondRoundMsgs = capturedMessages.get(1);
+        List<ChatMessage> toolResultMsgs =
+                secondRoundMsgs.stream().filter(m -> "tool".equals(m.role())).toList();
+        assertEquals(3, toolResultMsgs.size());
+        assertEquals("tc_1", toolResultMsgs.get(0).toolCallId());
+        assertEquals("result_tc_1", toolResultMsgs.get(0).content());
+        assertEquals("tc_2", toolResultMsgs.get(1).toolCallId());
+        assertEquals("result_tc_2", toolResultMsgs.get(1).content());
+        assertEquals("tc_3", toolResultMsgs.get(2).toolCallId());
+        assertEquals("result_tc_3", toolResultMsgs.get(2).content());
+        verify(eventPublisher).publish(eq("run_1"), eq("ses_1"), eq("run_completed"), any());
+    }
+
+    @Test
+    void enforcesToolConcurrencyLimitPerRun() {
+        RunExecutor limitedExecutor = buildExecutorWithToolConcurrency(2);
+        RunEntity run = sampleRun();
+        when(runMapper.selectStatusById("run_1")).thenReturn(RunModels.STATUS_RUNNING);
+        when(conversationMessageMapper.selectList(any())).thenReturn(List.of());
+        when(executionMessageMapper.selectList(any())).thenReturn(List.of());
+        when(runMapper.incrementLlmRequestCountIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any()))
+                .thenReturn(1);
+        when(runMapper.markCompletedIfOwner(
+                        eq("run_1"), eq("wrk_1"), eq(2L), any(), any(), any()))
+                .thenReturn(1);
+        when(toolBridge.inspectToolCall(eq(run), any()))
+                .thenReturn(ToolCallInspection.ok("tool_kb", "builtin", false));
+
+        AtomicInteger inFlight = new AtomicInteger(0);
+        AtomicInteger maxInFlight = new AtomicInteger(0);
+        when(toolBridge.executeToolCall(any()))
+                .thenAnswer(
+                        inv -> {
+                            int current = inFlight.incrementAndGet();
+                            maxInFlight.accumulateAndGet(current, Math::max);
+                            try {
+                                Thread.sleep(40);
+                                ToolExecutionContext ctx = inv.getArgument(0);
+                                return ToolExecutionResult.ok(
+                                        "ok_" + ctx.protocolToolCallId(),
+                                        Map.of("status", "ok", "truncated", false));
+                            } finally {
+                                inFlight.decrementAndGet();
+                            }
+                        });
+
+        when(llmClient.stream(any(), any(), any(), any(), any()))
+                .thenReturn(
+                        new StreamResult(
+                                "",
+                                "",
+                                List.of(
+                                        new OpenAiStreamingClient.MergedToolCall("c1", "knowledge_search", "{}"),
+                                        new OpenAiStreamingClient.MergedToolCall("c2", "knowledge_search", "{}"),
+                                        new OpenAiStreamingClient.MergedToolCall("c3", "knowledge_search", "{}"),
+                                        new OpenAiStreamingClient.MergedToolCall("c4", "knowledge_search", "{}")),
+                                "tool_calls",
+                                new UsageInfo(10, 5, 15)))
+                .thenReturn(new StreamResult("ok", "", List.of(), "stop", new UsageInfo(10, 5, 15)));
+
+        limitedExecutor.execute(run);
+
+        assertEquals(2, maxInFlight.get(), "峰值并发工具数应受 toolConcurrency=2 限制");
+        verify(toolBridge, org.mockito.Mockito.times(4)).executeToolCall(any());
+        verify(eventPublisher).publish(eq("run_1"), eq("ses_1"), eq("run_completed"), any());
+    }
+
+    @Test
+    void executesApprovedToolsInParallel() {
+        RunEntity run = sampleRun();
+        when(runMapper.selectStatusById("run_1")).thenReturn(RunModels.STATUS_RUNNING);
+        when(conversationMessageMapper.selectList(any())).thenReturn(List.of());
+        when(executionMessageMapper.selectList(any())).thenReturn(List.of());
+        when(runMapper.incrementLlmRequestCountIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any()))
+                .thenReturn(1);
+        when(runMapper.markCompletedIfOwner(
+                        eq("run_1"), eq("wrk_1"), eq(2L), any(), any(), any()))
+                .thenReturn(1);
+
+        RunToolCallEntity call1 = new RunToolCallEntity();
+        call1.setId("rtc_1");
+        call1.setRunId("run_1");
+        call1.setSessionId("ses_1");
+        call1.setToolCallId("call_1");
+        call1.setFunctionName("crm__step1");
+        call1.setStatus("approved");
+        call1.setOrdinal(1L);
+
+        RunToolCallEntity call2 = new RunToolCallEntity();
+        call2.setId("rtc_2");
+        call2.setRunId("run_1");
+        call2.setSessionId("ses_1");
+        call2.setToolCallId("call_2");
+        call2.setFunctionName("crm__step2");
+        call2.setStatus("approved");
+        call2.setOrdinal(2L);
+
+        when(runToolCallMapper.selectApprovedCalls("run_1")).thenReturn(List.of(call1, call2));
+        CountDownLatch bothEntered = new CountDownLatch(2);
+        when(toolBridge.executeToolCall(any()))
+                .thenAnswer(
+                        inv -> {
+                            bothEntered.countDown();
+                            assertTrue(bothEntered.await(2, TimeUnit.SECONDS));
+                            return ToolExecutionResult.ok(
+                                    "done", Map.of("status", "ok", "truncated", false));
+                        });
+        when(llmClient.stream(any(), any(), any(), any(), any()))
+                .thenReturn(new StreamResult("完成", "", List.of(), "stop", new UsageInfo(10, 5, 15)));
+
+        executor.execute(run);
+
+        verify(toolBridge, org.mockito.Mockito.times(2)).executeToolCall(any());
+        verify(eventPublisher).publish(eq("run_1"), eq("ses_1"), eq("run_completed"), any());
+    }
+
+    @Test
+    void executesApprovedToolsAndStagesPendingApprovalInMixedRound() {
+        RunEntity run = sampleRun();
+        when(runMapper.selectStatusById("run_1")).thenReturn(RunModels.STATUS_RUNNING);
+        when(conversationMessageMapper.selectList(any())).thenReturn(List.of());
+        when(executionMessageMapper.selectList(any())).thenReturn(List.of());
+        when(runMapper.incrementLlmRequestCountIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any()))
+                .thenReturn(1);
+        when(runMapper.markWaitingForApprovalIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any()))
+                .thenReturn(1);
+
+        when(toolBridge.inspectToolCall(eq(run), any()))
+                .thenAnswer(
+                        inv -> {
+                            ToolExecutionContext ctx = inv.getArgument(1);
+                            if ("crm__write".equals(ctx.toolName())) {
+                                return ToolCallInspection.ok("mcp_write", "mcp", true);
+                            }
+                            return ToolCallInspection.ok("tool_kb", "builtin", false);
+                        });
+        when(toolBridge.executeToolCall(any()))
+                .thenReturn(ToolExecutionResult.ok("ok", Map.of("status", "ok", "truncated", false)));
+
+        when(llmClient.stream(any(), any(), any(), any(), any()))
+                .thenReturn(
+                        new StreamResult(
+                                "",
+                                "",
+                                List.of(
+                                        new OpenAiStreamingClient.MergedToolCall("c1", "knowledge_search", "{}"),
+                                        new OpenAiStreamingClient.MergedToolCall("c2", "crm__write", "{}"),
+                                        new OpenAiStreamingClient.MergedToolCall("c3", "knowledge_search", "{}")),
+                                "tool_calls",
+                                new UsageInfo(10, 5, 15)));
+
+        executor.execute(run);
+
+        verify(toolBridge, org.mockito.Mockito.times(2)).executeToolCall(any());
+        verify(runMapper).markWaitingForApprovalIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any());
+        verify(eventPublisher)
+                .publish(eq("run_1"), eq("ses_1"), eq("run_waiting_for_approval"), any());
+    }
+
+    @Test
+    void cancelsInFlightParallelToolsImmediatelyWhenRunCancelled() throws Exception {
+        RunEntity run = sampleRun();
+        AtomicBoolean cancelled = new AtomicBoolean(false);
+        when(runMapper.selectStatusById("run_1"))
+                .thenAnswer(
+                        inv ->
+                                cancelled.get()
+                                        ? RunModels.STATUS_CANCELLING
+                                        : RunModels.STATUS_RUNNING);
+        when(conversationMessageMapper.selectList(any())).thenReturn(List.of());
+        when(executionMessageMapper.selectList(any())).thenReturn(List.of());
+        when(runMapper.incrementLlmRequestCountIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any()))
+                .thenReturn(1);
+        when(runMapper.markCancelledIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any()))
+                .thenReturn(1);
+        when(toolBridge.inspectToolCall(eq(run), any()))
+                .thenReturn(ToolCallInspection.ok("tool_kb", "builtin", false));
+
+        CountDownLatch bothStarted = new CountDownLatch(2);
+        AtomicInteger interruptedCount = new AtomicInteger(0);
+        when(toolBridge.executeToolCall(any()))
+                .thenAnswer(
+                        inv -> {
+                            bothStarted.countDown();
+                            try {
+                                Thread.sleep(10_000);
+                            } catch (InterruptedException e) {
+                                interruptedCount.incrementAndGet();
+                                Thread.currentThread().interrupt();
+                            }
+                            return ToolExecutionResult.ok(
+                                    "late", Map.of("status", "ok", "truncated", false));
+                        });
+
+        when(llmClient.stream(any(), any(), any(), any(), any()))
+                .thenReturn(
+                        new StreamResult(
+                                "",
+                                "",
+                                List.of(
+                                        new OpenAiStreamingClient.MergedToolCall("c1", "knowledge_search", "{}"),
+                                        new OpenAiStreamingClient.MergedToolCall("c2", "knowledge_search", "{}")),
+                                "tool_calls",
+                                new UsageInfo(10, 5, 15)));
+
+        Thread worker = Thread.ofVirtual().start(() -> executor.execute(run));
+        assertTrue(bothStarted.await(2, TimeUnit.SECONDS));
+        cancelled.set(true);
+        worker.join(3000);
+        assertFalse(worker.isAlive(), "取消后 RunExecutor 应迅速退出");
+        assertEquals(2, interruptedCount.get(), "所有在途并行工具线程应被中断");
+        verify(runMapper).markCancelledIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any());
+        verify(eventPublisher, never())
+                .publish(eq("run_1"), eq("ses_1"), eq("tool_call_finished"), any());
+    }
+
+    @Test
+    void abortsInFlightParallelToolsOnThreadInterruptWithoutMarkingFailed() throws Exception {
+        RunEntity run = sampleRun();
+        when(runMapper.selectStatusById("run_1")).thenReturn(RunModels.STATUS_RUNNING);
+        when(conversationMessageMapper.selectList(any())).thenReturn(List.of());
+        when(executionMessageMapper.selectList(any())).thenReturn(List.of());
+        when(runMapper.incrementLlmRequestCountIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any()))
+                .thenReturn(1);
+        when(toolBridge.inspectToolCall(eq(run), any()))
+                .thenReturn(ToolCallInspection.ok("tool_kb", "builtin", false));
+
+        CountDownLatch bothStarted = new CountDownLatch(2);
+        AtomicInteger interruptedCount = new AtomicInteger(0);
+        when(toolBridge.executeToolCall(any()))
+                .thenAnswer(
+                        inv -> {
+                            bothStarted.countDown();
+                            try {
+                                Thread.sleep(10_000);
+                            } catch (InterruptedException e) {
+                                interruptedCount.incrementAndGet();
+                                Thread.currentThread().interrupt();
+                            }
+                            return ToolExecutionResult.ok(
+                                    "late", Map.of("status", "ok", "truncated", false));
+                        });
+
+        when(llmClient.stream(any(), any(), any(), any(), any()))
+                .thenReturn(
+                        new StreamResult(
+                                "",
+                                "",
+                                List.of(
+                                        new OpenAiStreamingClient.MergedToolCall("c1", "knowledge_search", "{}"),
+                                        new OpenAiStreamingClient.MergedToolCall("c2", "knowledge_search", "{}")),
+                                "tool_calls",
+                                new UsageInfo(10, 5, 15)));
+
+        Thread worker = Thread.ofVirtual().start(() -> executor.execute(run));
+        assertTrue(bothStarted.await(2, TimeUnit.SECONDS));
+        worker.interrupt();
+        worker.join(3000);
+        assertFalse(worker.isAlive(), "租约丢失中断后 RunExecutor 应迅速退出");
+        assertEquals(2, interruptedCount.get());
+        verify(runMapper, never()).markFailedIfOwner(any(), any(), anyLong(), any(), any());
+        verify(runMapper, never()).markCancelledIfOwner(any(), any(), anyLong(), any());
+    }
+
+    @Test
+    void publishesToolCallEventsForMainRunOnlyAndPassesParallelToolCallsFlag() {
+        when(modelProfileService.resolveRuntimeCredentials("llmprof_1"))
+                .thenReturn(
+                        new RuntimeModelProfile(
+                                "llmprof_1",
+                                "GPT-4o",
+                                "https://api.openai.com/v1",
+                                "gpt-4o",
+                                "sk-test",
+                                128_000,
+                                "o200k_base",
+                                true,
+                                true,
+                                true,
+                                4096,
+                                60,
+                                300,
+                                4,
+                                0.2,
+                                false,
+                                1));
+
+        RunEntity mainRun = sampleRun();
+        when(runMapper.selectStatusById("run_1")).thenReturn(RunModels.STATUS_RUNNING);
+        when(conversationMessageMapper.selectList(any())).thenReturn(List.of());
+        when(executionMessageMapper.selectList(any())).thenReturn(List.of());
+        when(runMapper.incrementLlmRequestCountIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any()))
+                .thenReturn(1);
+        when(runMapper.markCompletedIfOwner(
+                        eq("run_1"), eq("wrk_1"), eq(2L), any(), any(), any()))
+                .thenReturn(1);
+        when(toolBridge.listToolsForRun(eq(mainRun)))
+                .thenReturn(List.of(Map.of("type", "function", "function", Map.of("name", "knowledge_search"))));
+        when(toolBridge.inspectToolCall(eq(mainRun), any()))
+                .thenReturn(ToolCallInspection.ok("tool_kb", "builtin", false));
+        when(toolBridge.executeToolCall(any()))
+                .thenReturn(ToolExecutionResult.ok("ok", Map.of("status", "ok", "truncated", false)));
+
+        ArgumentCaptor<ChatCompletionRequest> reqCaptor =
+                ArgumentCaptor.forClass(ChatCompletionRequest.class);
+        when(llmClient.stream(any(), reqCaptor.capture(), any(), any(), any()))
+                .thenReturn(
+                        new StreamResult(
+                                "",
+                                "",
+                                List.of(
+                                        new OpenAiStreamingClient.MergedToolCall("c1", "knowledge_search", "{}"),
+                                        new OpenAiStreamingClient.MergedToolCall("c2", "knowledge_search", "{}")),
+                                "tool_calls",
+                                new UsageInfo(10, 5, 15)))
+                .thenReturn(new StreamResult("done", "", List.of(), "stop", new UsageInfo(10, 5, 15)));
+
+        executor.execute(mainRun);
+
+        assertEquals(Boolean.TRUE, reqCaptor.getValue().parallelToolCalls());
+        verify(eventPublisher, org.mockito.Mockito.times(2))
+                .publish(eq("run_1"), eq("ses_1"), eq("tool_call_started"), any());
+        verify(eventPublisher, org.mockito.Mockito.times(2))
+                .publish(eq("run_1"), eq("ses_1"), eq("tool_call_finished"), any());
+
+        // 子 Run 不发布 tool_call_started / tool_call_finished
+        RunEntity subRun = sampleRun();
+        subRun.setId("sub_1");
+        subRun.setParentRunId("run_1");
+        subRun.setDepth(1);
+        when(runMapper.selectStatusById("sub_1")).thenReturn(RunModels.STATUS_RUNNING);
+        when(runMapper.incrementLlmRequestCountIfOwner(eq("sub_1"), eq("wrk_1"), eq(2L), any()))
+                .thenReturn(1);
+        when(runMapper.markCompletedIfOwner(
+                        eq("sub_1"), eq("wrk_1"), eq(2L), any(), any(), any()))
+                .thenReturn(1);
+        when(toolBridge.inspectToolCall(eq(subRun), any()))
+                .thenReturn(ToolCallInspection.ok("tool_kb", "builtin", false));
+        when(llmClient.stream(any(), any(), any(), any(), any()))
+                .thenReturn(
+                        new StreamResult(
+                                "",
+                                "",
+                                List.of(new OpenAiStreamingClient.MergedToolCall("sc1", "knowledge_search", "{}")),
+                                "tool_calls",
+                                new UsageInfo(10, 5, 15)))
+                .thenReturn(new StreamResult("sub_done", "", List.of(), "stop", new UsageInfo(10, 5, 15)));
+
+        executor.execute(subRun);
+
+        verify(eventPublisher, never())
+                .publish(eq("sub_1"), eq("ses_1"), eq("tool_call_started"), any());
+        verify(eventPublisher, never())
+                .publish(eq("sub_1"), eq("ses_1"), eq("tool_call_finished"), any());
     }
 }

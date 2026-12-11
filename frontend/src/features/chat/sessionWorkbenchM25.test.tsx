@@ -1827,3 +1827,140 @@ it("多轮工具调用仅渲染一个统一折叠条，展开后按轮次严格�
     r2Text.compareDocumentPosition(t2Text) & Node.DOCUMENT_POSITION_FOLLOWING,
   ).toBeTruthy();
 });
+
+it("ExecutionProgressAccordion 同时存在多个 executing 工具时展示并行调用摘要", async () => {
+  const currentRun = makeRun({
+    first_started_at: "2026-11-20T09:00:00Z",
+    finished_at: null,
+    id: "run-parallel-tools",
+    session_id: "session-m25",
+    status: "running",
+  });
+  let toolCalls: RunToolCallSummary[] = [
+    makeToolCall({
+      display_name: "查阅企业知识库",
+      duration_ms: null,
+      finished_at: null,
+      function_name: "knowledge_search",
+      id: "tc-p1",
+      ordinal: 1,
+      status: "executing",
+      tool_call_id: "call-p1",
+      tool_id: "builtin_knowledge_search",
+    }),
+    makeToolCall({
+      display_name: "查询员工档案",
+      duration_ms: null,
+      finished_at: null,
+      function_name: "hroa_get_employee",
+      id: "tc-p2",
+      ordinal: 2,
+      status: "executing",
+      tool_call_id: "call-p2",
+    }),
+  ];
+
+  installM25Fetch({
+    messages: [
+      makeMessage({
+        id: "msg-user-parallel",
+        parts: [{ text: "并发查询资料", type: "text" }],
+        role: "user",
+        run_id: currentRun.id,
+        sequence: 1,
+        session_id: "session-m25",
+      }),
+    ],
+    runs: () => [currentRun],
+    toolCalls: () => toolCalls,
+  });
+
+  renderApp("/chat/session-m25");
+
+  const progress = await screen.findByRole("region", { name: "执行进度" });
+  expect(
+    await within(progress).findByText("正在并行调用「查阅企业知识库」「查询员工档案」…"),
+  ).toBeInTheDocument();
+
+  // 追加第 3 个并行工具后切换为「等 3 个工具…」摘要
+  toolCalls = [
+    ...toolCalls,
+    makeToolCall({
+      display_name: "查询年假余额",
+      duration_ms: null,
+      finished_at: null,
+      function_name: "hroa_get_leave_balance",
+      id: "tc-p3",
+      ordinal: 3,
+      status: "executing",
+      tool_call_id: "call-p3",
+    }),
+  ];
+  await waitFor(() => {
+    expect(FakeSseStream.instances.length).toBeGreaterThan(0);
+  });
+  await act(async () => {
+    FakeSseStream.instances[0]?.emit("run_event", {
+      payload: {
+        event: {
+          created_at: "2026-11-20T09:00:01Z",
+          id: "ev-p3",
+          payload: { tool_call_id: "call-p3" },
+          run_id: currentRun.id,
+          sequence: 2,
+          type: "tool_call_started",
+        },
+      },
+    });
+  });
+
+  expect(
+    await within(progress).findByText(
+      "正在并行调用「查阅企业知识库」「查询员工档案」等 3 个工具…",
+    ),
+  ).toBeInTheDocument();
+
+  // 多个同名工具并行时展示计数摘要
+  toolCalls = [
+    makeToolCall({
+      display_name: "查阅企业知识库",
+      duration_ms: null,
+      finished_at: null,
+      function_name: "knowledge_search",
+      id: "tc-s1",
+      ordinal: 1,
+      status: "executing",
+      tool_call_id: "call-s1",
+      tool_id: "builtin_knowledge_search",
+    }),
+    makeToolCall({
+      display_name: "查阅企业知识库",
+      duration_ms: null,
+      finished_at: null,
+      function_name: "knowledge_search",
+      id: "tc-s2",
+      ordinal: 2,
+      status: "executing",
+      tool_call_id: "call-s2",
+      tool_id: "builtin_knowledge_search",
+    }),
+  ];
+  await act(async () => {
+    FakeSseStream.instances[0]?.emit("run_event", {
+      payload: {
+        event: {
+          created_at: "2026-11-20T09:00:02Z",
+          id: "ev-s2",
+          payload: { tool_call_id: "call-s2" },
+          run_id: currentRun.id,
+          sequence: 3,
+          type: "tool_call_started",
+        },
+      },
+    });
+  });
+
+  expect(
+    await within(progress).findByText("正在并行调用 2 个「查阅企业知识库」…"),
+  ).toBeInTheDocument();
+});

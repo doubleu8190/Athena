@@ -106,7 +106,31 @@ public class OpenAiStreamingClient {
             Integer timeoutSeconds,
             Integer totalTimeoutSeconds,
             Double topP,
-            String reasoningEffort) {
+            String reasoningEffort,
+            Boolean parallelToolCalls) {
+
+        public ChatCompletionRequest(
+                List<ChatMessage> messages,
+                List<Map<String, Object>> tools,
+                String toolChoice,
+                Integer maxTokens,
+                Double temperature,
+                Integer timeoutSeconds,
+                Integer totalTimeoutSeconds,
+                Double topP,
+                String reasoningEffort) {
+            this(
+                    messages,
+                    tools,
+                    toolChoice,
+                    maxTokens,
+                    temperature,
+                    timeoutSeconds,
+                    totalTimeoutSeconds,
+                    topP,
+                    reasoningEffort,
+                    null);
+        }
 
         public ChatCompletionRequest(
                 List<ChatMessage> messages,
@@ -116,7 +140,7 @@ public class OpenAiStreamingClient {
                 Double temperature,
                 Integer timeoutSeconds,
                 Integer totalTimeoutSeconds) {
-            this(messages, tools, toolChoice, maxTokens, temperature, timeoutSeconds, totalTimeoutSeconds, null, null);
+            this(messages, tools, toolChoice, maxTokens, temperature, timeoutSeconds, totalTimeoutSeconds, null, null, null);
         }
 
         public ChatCompletionRequest(
@@ -538,6 +562,9 @@ public class OpenAiStreamingClient {
         }
         if (req.tools() != null && !req.tools().isEmpty()) {
             b.putAdditionalBodyProperty("tools", JsonValue.from(req.tools()));
+            if (Boolean.TRUE.equals(req.parallelToolCalls())) {
+                b.putAdditionalBodyProperty("parallel_tool_calls", JsonValue.from(true));
+            }
         }
         if (req.toolChoice() != null && !req.toolChoice().isBlank()) {
             b.putAdditionalBodyProperty("tool_choice", JsonValue.from(req.toolChoice()));

@@ -35,8 +35,17 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -87,6 +96,7 @@ public class RunExecutor {
     private final RunContextAssembler contextAssembler;
     private final RunReasoningService reasoningService;
     private final ToolRetryPolicy toolRetryPolicy;
+    private final int toolConcurrency;
 
     @Autowired
     public RunExecutor(
@@ -121,6 +131,16 @@ public class RunExecutor {
         this.contextAssembler = contextAssembler;
         this.reasoningService = reasoningService;
         this.toolRetryPolicy = ToolRetryPolicy.from(properties);
+        this.toolConcurrency = resolveToolConcurrency(properties);
+    }
+
+    private static int resolveToolConcurrency(AthenaProperties properties) {
+        if (properties == null
+                || properties.getWorkers() == null
+                || properties.getWorkers().getRun() == null) {
+            return 4;
+        }
+        return Math.max(1, properties.getWorkers().getRun().getToolConcurrency());
     }
 
     private static Duration resolveCancelPollInterval(AthenaProperties properties) {
@@ -273,6 +293,10 @@ public class RunExecutor {
                 // 拆分单块空闲超时（requestTimeoutSeconds）与总超时（受 executionTimeoutSeconds 与任务剩余截止时间封顶）
                 int readTimeoutSec = Math.max(1, modelProfile.requestTimeoutSeconds());
                 int totalTimeoutSec = resolveStreamTotalTimeoutSeconds(run, modelProfile);
+                Boolean parallelToolCalls =
+                        tools != null && !tools.isEmpty() && modelProfile.supportsParallelToolCalls()
+                                ? Boolean.TRUE
+                                : null;
                 ChatCompletionRequest req = new ChatCompletionRequest(
                         messages,
                         tools,
@@ -282,7 +306,8 @@ public class RunExecutor {
                         readTimeoutSec,
                         totalTimeoutSec,
                         modelOptions.topP(),
-                        modelOptions.reasoningEffort());
+                        modelOptions.reasoningEffort(),
+                        parallelToolCalls);
 
                 StreamListener listener = subagentRun || !streamAllowed
                         ? new StreamListener() {
@@ -458,6 +483,17 @@ public class RunExecutor {
         CANCELLED
     }
 
+    private record RunnableToolTask(
+            int slotIndex,
+            RunToolCallEntity entity,
+            String functionName,
+            String argumentsJson,
+            boolean insertBeforeExecute) {}
+
+    private record BatchExecutionResult(
+            ToolRoundOutcome outcome,
+            Map<Integer, ToolExecutionResult> resultsBySlot) {}
+
     private ToolRoundOutcome handleToolCallRound(
             RunEntity run,
             StreamResult result,
@@ -498,8 +534,13 @@ public class RunExecutor {
         long nextOrdinal = runToolCallMapper.selectMaxOrdinal(runId) + 1L;
         boolean waitingApproval = false;
         List<PendingSubagentDispatch> pendingSubagentDispatches = new ArrayList<>();
+        int totalCalls = result.toolCalls().size();
+        ChatMessage[] slotMessages = new ChatMessage[totalCalls];
+        List<RunnableToolTask> runnableTasks = new ArrayList<>();
 
-        for (MergedToolCall tc : result.toolCalls()) {
+        // Phase 1: 串行预检、分配 ordinal 与分类（熔断 / 校验失败 / 子智能体委派 / 审批 / 可并行执行）
+        for (int i = 0; i < totalCalls; i++) {
+            MergedToolCall tc = result.toolCalls().get(i);
             if (isRunOrParentCancelled(run)) {
                 subagentRunCoordinator.cancelPendingDispatches(pendingSubagentDispatches);
                 return ToolRoundOutcome.CANCELLED;
@@ -535,7 +576,8 @@ public class RunExecutor {
                 ToolExecutionResult circuitFailure =
                         new ToolExecutionResult(
                                 false, llmMsg, "tool_retry_circuit_open", outcome, false);
-                recordImmediateFailedToolCall(run, trippedEntity, circuitFailure, true, messages);
+                recordImmediateFailedToolCall(run, trippedEntity, circuitFailure, true, null);
+                slotMessages[i] = ChatMessage.ofToolResult(tc.id(), llmMsg);
                 continue;
             }
             ToolExecutionContext toolCtx =
@@ -565,26 +607,34 @@ public class RunExecutor {
             }
 
             if (isDispatchSubagentsCall(tc.name(), inspection.toolId())) {
+                List<ChatMessage> subagentImmediateMessages = new ArrayList<>(1);
                 stageSubagentDispatch(
                         run,
                         entity,
                         tc.arguments(),
                         inspection,
                         true,
-                        messages,
-                        pendingSubagentDispatches, options);
+                        subagentImmediateMessages,
+                        pendingSubagentDispatches,
+                        options);
+                if (!subagentImmediateMessages.isEmpty()) {
+                    slotMessages[i] = subagentImmediateMessages.get(0);
+                }
                 continue;
             }
 
             if (!inspection.isValid()) {
                 // 参数/权限预检失败时直接标记 failed 并回传错误给模型重试，避免触发无效审批或无意义执行
                 circuitBreaker.recordFailure(tc.name(), tc.arguments());
+                ToolExecutionResult failedRes = formatFailedResultForLlm(inspection.validationError());
                 recordImmediateFailedToolCall(
                         run,
                         entity,
-                        formatFailedResultForLlm(inspection.validationError()),
+                        failedRes,
                         true,
-                        messages);
+                        null);
+                slotMessages[i] = ChatMessage.ofToolResult(
+                        tc.id(), failedRes.outputText() != null ? failedRes.outputText() : "");
                 continue;
             }
 
@@ -597,20 +647,43 @@ public class RunExecutor {
                 continue;
             }
 
-            ToolExecutionResult toolRes = executeAndRecordToolCall(run, entity, tc.arguments(), true, options);
-            if (toolRes.success()) {
-                circuitBreaker.recordSuccess(tc.name(), tc.arguments());
-            } else {
-                circuitBreaker.recordFailure(tc.name(), tc.arguments());
-            }
-            messages.add(
-                    ChatMessage.ofToolResult(
-                            tc.id(), toolRes.outputText() != null ? toolRes.outputText() : ""));
+            runnableTasks.add(new RunnableToolTask(i, entity, tc.name(), tc.arguments(), true));
+        }
+
+        // Phase 2: 并发执行所有可运行工具
+        BatchExecutionResult batchResult = executeToolBatch(run, runnableTasks, options);
+        if (batchResult.outcome() == ToolRoundOutcome.CANCELLED) {
+            subagentRunCoordinator.cancelPendingDispatches(pendingSubagentDispatches);
+            return ToolRoundOutcome.CANCELLED;
+        }
+        if (batchResult.outcome() == ToolRoundOutcome.LEASE_LOST) {
+            return ToolRoundOutcome.LEASE_LOST;
         }
 
         if (isRunOrParentCancelled(run)) {
             subagentRunCoordinator.cancelPendingDispatches(pendingSubagentDispatches);
             return ToolRoundOutcome.CANCELLED;
+        }
+
+        // Phase 3: 按原始槽位顺序汇总消息并更新熔断器状态
+        for (RunnableToolTask task : runnableTasks) {
+            ToolExecutionResult toolRes = batchResult.resultsBySlot().get(task.slotIndex());
+            if (toolRes == null) {
+                continue;
+            }
+            if (toolRes.success()) {
+                circuitBreaker.recordSuccess(task.functionName(), task.argumentsJson());
+            } else {
+                circuitBreaker.recordFailure(task.functionName(), task.argumentsJson());
+            }
+            slotMessages[task.slotIndex()] = ChatMessage.ofToolResult(
+                    task.entity().getToolCallId(),
+                    toolRes.outputText() != null ? toolRes.outputText() : "");
+        }
+        for (ChatMessage msg : slotMessages) {
+            if (msg != null) {
+                messages.add(msg);
+            }
         }
 
         if (waitingApproval) {
@@ -661,7 +734,9 @@ public class RunExecutor {
             ToolOptions options) {
         long epoch = run.getExecutionEpoch() != null ? run.getExecutionEpoch() : 1L;
         List<PendingSubagentDispatch> pendingSubagentDispatches = new ArrayList<>();
-        for (RunToolCallEntity entity : approved) {
+        List<RunnableToolTask> runnableTasks = new ArrayList<>();
+        for (int i = 0; i < approved.size(); i++) {
+            RunToolCallEntity entity = approved.get(i);
             if (isRunOrParentCancelled(run)) {
                 subagentRunCoordinator.cancelPendingDispatches(pendingSubagentDispatches);
                 return ToolRoundOutcome.CANCELLED;
@@ -694,8 +769,18 @@ public class RunExecutor {
                 continue;
             }
 
-            executeAndRecordToolCall(run, entity, argumentsJson, false, options);
+            runnableTasks.add(new RunnableToolTask(i, entity, entity.getFunctionName(), argumentsJson, false));
         }
+
+        BatchExecutionResult batchResult = executeToolBatch(run, runnableTasks, options);
+        if (batchResult.outcome() == ToolRoundOutcome.CANCELLED) {
+            subagentRunCoordinator.cancelPendingDispatches(pendingSubagentDispatches);
+            return ToolRoundOutcome.CANCELLED;
+        }
+        if (batchResult.outcome() == ToolRoundOutcome.LEASE_LOST) {
+            return ToolRoundOutcome.LEASE_LOST;
+        }
+
         if (isRunOrParentCancelled(run)) {
             subagentRunCoordinator.cancelPendingDispatches(pendingSubagentDispatches);
             return ToolRoundOutcome.CANCELLED;
@@ -708,15 +793,170 @@ public class RunExecutor {
                 "run_lease_lost_before_waiting_subagents_after_approval");
     }
 
+    private BatchExecutionResult executeToolBatch(
+            RunEntity run, List<RunnableToolTask> tasks, ToolOptions options) {
+        if (tasks.isEmpty()) {
+            return new BatchExecutionResult(ToolRoundOutcome.CONTINUE, Map.of());
+        }
+        if (tasks.size() == 1) {
+            RunnableToolTask single = tasks.get(0);
+            ToolExecutionResult singleRes = executeAndRecordToolCall(
+                    run, single.entity(), single.argumentsJson(), single.insertBeforeExecute(), options, null);
+            if (Thread.currentThread().isInterrupted()) {
+                Thread.interrupted();
+                return new BatchExecutionResult(
+                        isRunOrParentCancelled(run) ? ToolRoundOutcome.CANCELLED : ToolRoundOutcome.LEASE_LOST,
+                        Map.of());
+            }
+            Map<Integer, ToolExecutionResult> map = new LinkedHashMap<>(1);
+            map.put(single.slotIndex(), singleRes);
+            return new BatchExecutionResult(ToolRoundOutcome.CONTINUE, map);
+        }
+
+        boolean suppressRealtime = RunEventPublisher.isRealtimeSuppressed();
+        Semaphore concurrencyLimiter = new Semaphore(toolConcurrency);
+        AtomicBoolean batchAborted = new AtomicBoolean(false);
+        CountDownLatch doneLatch = new CountDownLatch(tasks.size());
+        ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
+        List<Future<ToolExecutionResult>> futures = new ArrayList<>(tasks.size());
+        try {
+            for (RunnableToolTask task : tasks) {
+                futures.add(executor.submit(() -> {
+                    AutoCloseable realtimeGuard = suppressRealtime
+                            ? RunEventPublisher.suppressRealtimeForCurrentThread()
+                            : null;
+                    try {
+                        if (batchAborted.get() || Thread.currentThread().isInterrupted()) {
+                            return null;
+                        }
+                        concurrencyLimiter.acquire();
+                        try {
+                            if (batchAborted.get() || Thread.currentThread().isInterrupted()) {
+                                return null;
+                            }
+                            if (isRunOrParentCancelled(run)) {
+                                batchAborted.set(true);
+                                return null;
+                            }
+                            return executeAndRecordToolCall(
+                                    run,
+                                    task.entity(),
+                                    task.argumentsJson(),
+                                    task.insertBeforeExecute(),
+                                    options,
+                                    batchAborted);
+                        } catch (Exception ex) {
+                            if (batchAborted.get() || Thread.currentThread().isInterrupted()) {
+                                return null;
+                            }
+                            log.warn(
+                                    "tool_parallel_execution_unexpected_error run_id={} tool_call_id={} err={}",
+                                    run.getId(),
+                                    task.entity().getToolCallId(),
+                                    ex.getMessage());
+                            ToolExecutionResult fallbackFailure = formatFailedResultForLlm(
+                                    ToolExecutionResult.error(
+                                            "tool_execution_failed",
+                                            "工具执行异常: " + (ex.getMessage() != null ? ex.getMessage() : "unknown")));
+                            recordImmediateFailedToolCall(
+                                    run,
+                                    task.entity(),
+                                    fallbackFailure,
+                                    false,
+                                    null);
+                            return fallbackFailure;
+                        } finally {
+                            concurrencyLimiter.release();
+                        }
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        return null;
+                    } finally {
+                        if (realtimeGuard != null) {
+                            try {
+                                realtimeGuard.close();
+                            } catch (Exception ignored) {
+                            }
+                        }
+                        doneLatch.countDown();
+                    }
+                }));
+            }
+
+            long pollMs = Math.max(20L, cancelPollInterval.toMillis());
+            while (!doneLatch.await(pollMs, TimeUnit.MILLISECONDS)) {
+                if (isRunOrParentCancelled(run)) {
+                    abortBatch(batchAborted, futures, executor);
+                    return new BatchExecutionResult(ToolRoundOutcome.CANCELLED, Map.of());
+                }
+            }
+
+            Map<Integer, ToolExecutionResult> resultsBySlot = new LinkedHashMap<>(tasks.size());
+            for (int i = 0; i < tasks.size(); i++) {
+                RunnableToolTask task = tasks.get(i);
+                try {
+                    ToolExecutionResult res = futures.get(i).get();
+                    if (res != null) {
+                        resultsBySlot.put(task.slotIndex(), res);
+                    }
+                } catch (ExecutionException ee) {
+                    Throwable cause = ee.getCause();
+                    log.warn(
+                            "tool_parallel_future_failed run_id={} tool_call_id={} err={}",
+                            run.getId(),
+                            task.entity().getToolCallId(),
+                            cause != null ? cause.getMessage() : ee.getMessage());
+                    ToolExecutionResult fallbackFailure = formatFailedResultForLlm(
+                            ToolExecutionResult.error("tool_execution_failed", "工具并行执行失败。"));
+                    resultsBySlot.put(task.slotIndex(), fallbackFailure);
+                }
+            }
+            return new BatchExecutionResult(ToolRoundOutcome.CONTINUE, resultsBySlot);
+        } catch (InterruptedException ie) {
+            abortBatch(batchAborted, futures, executor);
+            Thread.interrupted();
+            return new BatchExecutionResult(
+                    isRunOrParentCancelled(run) ? ToolRoundOutcome.CANCELLED : ToolRoundOutcome.LEASE_LOST,
+                    Map.of());
+        } finally {
+            if (!batchAborted.get()) {
+                executor.shutdown();
+            }
+        }
+    }
+
+    private static void abortBatch(
+            AtomicBoolean batchAborted, List<Future<ToolExecutionResult>> futures, ExecutorService executor) {
+        batchAborted.set(true);
+        for (Future<ToolExecutionResult> f : futures) {
+            f.cancel(true);
+        }
+        executor.shutdownNow();
+    }
+
     private ToolExecutionResult executeAndRecordToolCall(
-            RunEntity run, RunToolCallEntity entity, String argumentsJson, boolean insertBeforeExecute,
-            ToolOptions options) {
+            RunEntity run,
+            RunToolCallEntity entity,
+            String argumentsJson,
+            boolean insertBeforeExecute,
+            ToolOptions options,
+            AtomicBoolean batchAborted) {
+        if ((batchAborted != null && batchAborted.get()) || Thread.currentThread().isInterrupted()) {
+            return null;
+        }
         entity.setStatus("executing");
         entity.setStartedAt(clock.instant());
         if (insertBeforeExecute) {
             runToolCallMapper.insert(entity);
         } else {
             runToolCallMapper.updateById(entity);
+        }
+        if (!isSubagentRun(run) && (batchAborted == null || !batchAborted.get())) {
+            eventPublisher.publish(
+                    run.getId(),
+                    run.getSessionId(),
+                    "tool_call_started",
+                    buildToolCallEventPayload(run.getId(), entity, null));
         }
 
         ToolExecutionContext context =
@@ -731,6 +971,9 @@ public class RunExecutor {
                         entity.getApprovedPayloadSha256(),
                         options);
         ToolExecutionResult rawRes = toolBridge.executeToolCall(context);
+        if ((batchAborted != null && batchAborted.get()) || Thread.currentThread().isInterrupted()) {
+            return null;
+        }
         ToolExecutionResult toolRes =
                 rawRes.success() ? rawRes : formatFailedResultForLlm(rawRes);
         Instant finishedAt = clock.instant();
@@ -742,14 +985,44 @@ public class RunExecutor {
                 toolRes.outputText(),
                 finishedAt);
 
+        String finalStatus = toolRes.success() ? "completed" : "failed";
         entity.setResultMessageId(resultMsgId);
         entity.setFinishedAt(finishedAt);
-        entity.setStatus(toolRes.success() ? "completed" : "failed");
+        entity.setStatus(finalStatus);
         entity.setSafeErrorCode(toolRes.errorCode());
         entity.setOutcome(toolRes.outcome());
         entity.setMocked(toolRes.mocked());
         runToolCallMapper.updateById(entity);
+        if (!isSubagentRun(run) && (batchAborted == null || !batchAborted.get())) {
+            eventPublisher.publish(
+                    run.getId(),
+                    run.getSessionId(),
+                    "tool_call_finished",
+                    buildToolCallEventPayload(run.getId(), entity, finalStatus));
+        }
         return toolRes;
+    }
+
+    private static Map<String, Object> buildToolCallEventPayload(
+            String runId, RunToolCallEntity entity, String status) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("run_id", runId);
+        if (entity.getToolCallId() != null) {
+            payload.put("tool_call_id", entity.getToolCallId());
+        }
+        if (entity.getId() != null) {
+            payload.put("record_id", entity.getId());
+        }
+        if (entity.getFunctionName() != null) {
+            payload.put("function_name", entity.getFunctionName());
+        }
+        if (entity.getOrdinal() != null) {
+            payload.put("ordinal", entity.getOrdinal());
+        }
+        if (status != null) {
+            payload.put("status", status);
+        }
+        return payload;
     }
 
     private static ToolExecutionResult formatFailedResultForLlm(ToolExecutionResult failure) {

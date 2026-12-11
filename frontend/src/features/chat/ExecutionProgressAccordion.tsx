@@ -840,9 +840,7 @@ export function ExecutionProgressAccordion({
   const stepNames = toolCalls.map((call) =>
     resolveToolDisplayName(call, approvalDisplayNames.get(call.id)),
   );
-  const activeCall = [...toolCalls]
-    .reverse()
-    .find((call) => !isTerminalToolStatus(call.status));
+  const activeCalls = toolCalls.filter((call) => !isTerminalToolStatus(call.status));
 
   let summaryText: string;
   if (!hasSteps && hasAnyReasoning) {
@@ -869,15 +867,34 @@ export function ExecutionProgressAccordion({
       summaryText = "等待补充信息…";
     } else if (status === "waiting_for_subagents" || subagentTasks.length > 0) {
       summaryText = `正在协调 ${Math.max(subagentTasks.length, 1)} 个协作任务…`;
-    } else if (activeCall) {
+    } else if (activeCalls.length === 1) {
+      const singleActive = activeCalls[0];
       const activeName = resolveToolDisplayName(
-        activeCall,
-        approvalDisplayNames.get(activeCall.id),
+        singleActive,
+        approvalDisplayNames.get(singleActive.id),
       );
       summaryText =
         activeName === "查阅企业知识库"
           ? "正在查阅企业知识库…"
           : `正在调用「${activeName}」…`;
+    } else if (activeCalls.length > 1) {
+      const uniqueNames: string[] = [];
+      for (const call of activeCalls) {
+        const displayName = resolveToolDisplayName(
+          call,
+          approvalDisplayNames.get(call.id),
+        );
+        if (!uniqueNames.includes(displayName)) {
+          uniqueNames.push(displayName);
+        }
+      }
+      if (uniqueNames.length === 1) {
+        summaryText = `正在并行调用 ${activeCalls.length} 个「${uniqueNames[0]}」…`;
+      } else if (activeCalls.length === 2) {
+        summaryText = `正在并行调用「${uniqueNames[0]}」「${uniqueNames[1]}」…`;
+      } else {
+        summaryText = `正在并行调用「${uniqueNames[0]}」「${uniqueNames[1]}」等 ${activeCalls.length} 个工具…`;
+      }
     } else if (status === "queued") {
       summaryText = "任务排队中，即将开始处理…";
     } else if (compressionProgress?.status === "compressing") {

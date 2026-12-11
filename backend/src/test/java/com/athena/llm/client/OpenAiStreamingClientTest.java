@@ -14,9 +14,12 @@ import com.athena.llm.client.OpenAiStreamingClient.LlmClientException;
 import com.athena.llm.client.OpenAiStreamingClient.StreamListener;
 import com.athena.llm.client.OpenAiStreamingClient.StreamResult;
 import com.athena.llm.model.LlmModels.RuntimeModelProfile;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -31,6 +34,7 @@ import org.junit.jupiter.api.Test;
 
 class OpenAiStreamingClientTest {
 
+    private static final ObjectMapper JSON_MAPPER = JacksonConfig.sharedJsonMapper();
     private MockWebServer server;
     private OkHttpClient okHttpClient;
     private OpenAiStreamingClient client;
@@ -700,6 +704,66 @@ class OpenAiStreamingClientTest {
         assertEquals(List.of("thought"), reasoningDeltas);
         assertEquals("thought", result.reasoningContent());
         assertEquals("answer", result.content());
+    }
+
+    @Test
+    void passesParallelToolCallsOnlyWhenEnabledAndToolsPresent() throws Exception {
+        String sseBody =
+                """
+                data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}
+
+                data: [DONE]
+                """;
+        List<Map<String, Object>> tools =
+                List.of(Map.of("type", "function", "function", Map.of("name", "ping", "parameters", Map.of("type", "object"))));
+
+        // 1. parallelToolCalls=true 且存在 tools 时下发 parallel_tool_calls: true
+        server.enqueue(
+                new MockResponse()
+                        .setResponseCode(200)
+                        .addHeader("Content-Type", "text/event-stream")
+                        .setBody(sseBody));
+        client.stream(
+                runtimeProfile(),
+                new ChatCompletionRequest(
+                        List.of(ChatMessage.ofText("user", "hi")),
+                        tools,
+                        "auto",
+                        128,
+                        0.0,
+                        10,
+                        30,
+                        null,
+                        null,
+                        Boolean.TRUE),
+                null);
+        RecordedRequest enabledReq = server.takeRequest();
+        JsonNode enabledBody = JSON_MAPPER.readTree(enabledReq.getBody().readUtf8());
+        assertTrue(enabledBody.path("parallel_tool_calls").asBoolean());
+
+        // 2. parallelToolCalls=null/false 时不下发 parallel_tool_calls
+        server.enqueue(
+                new MockResponse()
+                        .setResponseCode(200)
+                        .addHeader("Content-Type", "text/event-stream")
+                        .setBody(sseBody));
+        client.stream(
+                runtimeProfile(),
+                new ChatCompletionRequest(
+                        List.of(ChatMessage.ofText("user", "hi")),
+                        tools,
+                        "auto",
+                        128,
+                        0.0,
+                        10,
+                        30,
+                        null,
+                        null,
+                        Boolean.FALSE),
+                null);
+        RecordedRequest disabledReq = server.takeRequest();
+        JsonNode disabledBody = JSON_MAPPER.readTree(disabledReq.getBody().readUtf8());
+        assertFalse(disabledBody.has("parallel_tool_calls"));
     }
 
     private static MockWebServer replaceWithCleanQueue(MockWebServer oldServer) {

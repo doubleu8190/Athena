@@ -213,7 +213,6 @@ public class EvalTrialRunner {
         this.interrupts = interrupts != null ? interrupts.orElse(null) : null;
     }
 
-    @SuppressWarnings("null")
     public void executeTrial(EvalTrialEntity trial) {
         executeTrialPhase(trial);
         if (trial != null && "awaiting_grading".equals(trial.getStatus())) {

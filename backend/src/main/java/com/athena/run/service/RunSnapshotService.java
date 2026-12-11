@@ -42,23 +42,22 @@ public class RunSnapshotService {
         return run;
     }
 
+    @SuppressWarnings("null")
     public List<RunEntity> hydrateAll(List<RunEntity> runs) {
         if (runSnapshotMapper == null || runs == null || runs.isEmpty()) {
             return runs;
         }
-        List<String> runIds =
-                runs.stream()
-                        .filter(Objects::nonNull)
-                        .map(RunEntity::getId)
-                        .filter(Objects::nonNull)
-                        .distinct()
-                        .toList();
+        List<String> runIds = runs.stream()
+                .filter(Objects::nonNull)
+                .map(RunEntity::getId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
         if (runIds.isEmpty()) {
             return runs;
         }
-        List<RunSnapshotEntity> snapshots =
-                runSnapshotMapper.selectList(
-                        new QueryWrapper<RunSnapshotEntity>().in("run_id", runIds));
+        List<RunSnapshotEntity> snapshots = runSnapshotMapper.selectList(
+                new QueryWrapper<RunSnapshotEntity>().in("run_id", runIds));
         if (snapshots == null || snapshots.isEmpty()) {
             return runs;
         }

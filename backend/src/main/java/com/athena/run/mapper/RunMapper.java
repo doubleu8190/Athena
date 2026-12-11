@@ -15,470 +15,444 @@ import com.athena.run.model.RunSnapshotModels.RunUsage;
 @Mapper
 public interface RunMapper extends BaseMapper<RunEntity> {
 
-    /**
-     * 锁定指定用户的 Run 记录。
-     */
-    @Select(
-            "SELECT * FROM runs "
-                    + "WHERE id = #{runId} AND session_id = #{sessionId} AND owner_id = #{ownerId} "
-                    + "FOR UPDATE")
-    @ResultMap("mybatis-plus_RunEntity")
-    RunEntity selectByIdSessionOwnerForUpdate(
-            @Param("runId") String runId,
-            @Param("sessionId") String sessionId,
-            @Param("ownerId") String ownerId);
+        /**
+         * 锁定指定用户的 Run 记录。
+         */
+        @Select("SELECT * FROM runs "
+                        + "WHERE id = #{runId} AND session_id = #{sessionId} AND owner_id = #{ownerId} "
+                        + "FOR UPDATE")
+        @ResultMap("mybatis-plus_RunEntity")
+        RunEntity selectByIdSessionOwnerForUpdate(
+                        @Param("runId") String runId,
+                        @Param("sessionId") String sessionId,
+                        @Param("ownerId") String ownerId);
 
-    /**
-     * 无锁查询指定用户的 Run 记录。
-     */
-    @Select(
-            "SELECT r.*, EXISTS (SELECT 1 FROM run_reasoning_rounds rr WHERE rr.run_id = r.id) AS has_reasoning "
-                    + "FROM runs r WHERE id = #{runId} AND session_id = #{sessionId} AND owner_id = #{ownerId}")
-    @ResultMap("mybatis-plus_RunEntity")
-    RunEntity selectByIdSessionOwner(
-            @Param("runId") String runId,
-            @Param("sessionId") String sessionId,
-            @Param("ownerId") String ownerId);
+        /**
+         * 无锁查询指定用户的 Run 记录。
+         */
+        @Select("SELECT r.*, EXISTS (SELECT 1 FROM run_reasoning_rounds rr WHERE rr.run_id = r.id) AS has_reasoning "
+                        + "FROM runs r WHERE id = #{runId} AND session_id = #{sessionId} AND owner_id = #{ownerId}")
+        @ResultMap("mybatis-plus_RunEntity")
+        RunEntity selectByIdSessionOwner(
+                        @Param("runId") String runId,
+                        @Param("sessionId") String sessionId,
+                        @Param("ownerId") String ownerId);
 
-    /**
-     * 游标分页查询主 Run（depth = 0）列表。
-     */
-    @Select(
-            "<script>"
-                    + "SELECT r.*, EXISTS (SELECT 1 FROM run_reasoning_rounds rr WHERE rr.run_id = r.id) AS has_reasoning "
-                    + "FROM runs r "
-                    + "WHERE session_id = #{sessionId} AND owner_id = #{ownerId} AND depth = 0 "
-                    + "<if test='cursorCreatedAt != null and cursorId != null'>"
-                    + "AND (created_at &lt; #{cursorCreatedAt} "
-                    + "     OR (created_at = #{cursorCreatedAt} AND id &lt; #{cursorId})) "
-                    + "</if>"
-                    + "ORDER BY created_at DESC, id DESC "
-                    + "LIMIT #{limitPlusOne}"
-                    + "</script>")
-    @ResultMap("mybatis-plus_RunEntity")
-    List<RunEntity> listRunsCursor(
-            @Param("sessionId") String sessionId,
-            @Param("ownerId") String ownerId,
-            @Param("cursorCreatedAt") Instant cursorCreatedAt,
-            @Param("cursorId") String cursorId,
-            @Param("limitPlusOne") int limitPlusOne);
+        /**
+         * 游标分页查询主 Run（depth = 0）列表。
+         */
+        @Select("<script>"
+                        + "SELECT r.*, EXISTS (SELECT 1 FROM run_reasoning_rounds rr WHERE rr.run_id = r.id) AS has_reasoning "
+                        + "FROM runs r "
+                        + "WHERE session_id = #{sessionId} AND owner_id = #{ownerId} AND depth = 0 "
+                        + "<if test='cursorCreatedAt != null and cursorId != null'>"
+                        + "AND (created_at &lt; #{cursorCreatedAt} "
+                        + "     OR (created_at = #{cursorCreatedAt} AND id &lt; #{cursorId})) "
+                        + "</if>"
+                        + "ORDER BY created_at DESC, id DESC "
+                        + "LIMIT #{limitPlusOne}"
+                        + "</script>")
+        @ResultMap("mybatis-plus_RunEntity")
+        List<RunEntity> listRunsCursor(
+                        @Param("sessionId") String sessionId,
+                        @Param("ownerId") String ownerId,
+                        @Param("cursorCreatedAt") Instant cursorCreatedAt,
+                        @Param("cursorId") String cursorId,
+                        @Param("limitPlusOne") int limitPlusOne);
 
-    /**
-     * 查询会话最新一条主 Run（用于重试前置校验）。
-     */
-    @Select(
-            "SELECT * FROM runs "
-                    + "WHERE session_id = #{sessionId} AND owner_id = #{ownerId} AND depth = 0 "
-                    + "ORDER BY created_at DESC, id DESC LIMIT 1")
-    @ResultMap("mybatis-plus_RunEntity")
-    RunEntity selectLatestMainRun(
-            @Param("sessionId") String sessionId, @Param("ownerId") String ownerId);
+        /**
+         * 查询会话最新一条主 Run（用于重试前置校验）。
+         */
+        @Select("SELECT * FROM runs "
+                        + "WHERE session_id = #{sessionId} AND owner_id = #{ownerId} AND depth = 0 "
+                        + "ORDER BY created_at DESC, id DESC LIMIT 1")
+        @ResultMap("mybatis-plus_RunEntity")
+        RunEntity selectLatestMainRun(
+                        @Param("sessionId") String sessionId, @Param("ownerId") String ownerId);
 
-    /**
-     * PostgreSQL FOR UPDATE SKIP LOCKED 队列抢占下一条 queued Run。
-     */
-    @Select(
-            "UPDATE runs SET "
-                    + "status = 'running', "
-                    + "execution_epoch = execution_epoch + 1, "
-                    + "worker_id = #{workerId}, "
-                    + "lease_expires_at = #{leaseExpiresAt}, "
-                    + "execution_started_at = #{now}, "
-                    + "execution_deadline_at = CASE "
-                    + "    WHEN timeout_seconds IS NOT NULL AND timeout_seconds > 0 "
-                    + "    THEN CAST(#{now} AS timestamptz) + make_interval(secs => timeout_seconds) "
-                    + "    ELSE CAST(#{executionDeadlineAt} AS timestamptz) "
-                    + "END, "
-                    + "first_started_at = COALESCE(first_started_at, #{now}), "
-                    + "updated_at = #{now} "
-                    + "WHERE id = ("
-                    + "    SELECT id FROM runs "
-                    + "    WHERE status = 'queued' AND origin = 'user' "
-                    + "    ORDER BY queued_at ASC, id ASC "
-                    + "    FOR UPDATE SKIP LOCKED "
-                    + "    LIMIT 1"
-                    + ") "
-                    + "RETURNING *")
-    @ResultMap("mybatis-plus_RunEntity")
-    RunEntity claimNextQueuedRun(
-            @Param("workerId") String workerId,
-            @Param("now") Instant now,
-            @Param("leaseExpiresAt") Instant leaseExpiresAt,
-            @Param("executionDeadlineAt") Instant executionDeadlineAt);
+        /**
+         * PostgreSQL FOR UPDATE SKIP LOCKED 队列抢占下一条 queued Run。
+         */
+        @Select("UPDATE runs SET "
+                        + "status = 'running', "
+                        + "execution_epoch = execution_epoch + 1, "
+                        + "worker_id = #{workerId}, "
+                        + "lease_expires_at = #{leaseExpiresAt}, "
+                        + "execution_started_at = #{now}, "
+                        + "execution_deadline_at = CASE "
+                        + "    WHEN timeout_seconds IS NOT NULL AND timeout_seconds > 0 "
+                        + "    THEN CAST(#{now} AS timestamptz) + make_interval(secs => timeout_seconds) "
+                        + "    ELSE CAST(#{executionDeadlineAt} AS timestamptz) "
+                        + "END, "
+                        + "first_started_at = COALESCE(first_started_at, #{now}), "
+                        + "updated_at = #{now} "
+                        + "WHERE id = ("
+                        + "    SELECT id FROM runs "
+                        + "    WHERE status = 'queued' AND origin = 'user' "
+                        + "    ORDER BY queued_at ASC, id ASC "
+                        + "    FOR UPDATE SKIP LOCKED "
+                        + "    LIMIT 1"
+                        + ") "
+                        + "RETURNING *")
+        @ResultMap("mybatis-plus_RunEntity")
+        RunEntity claimNextQueuedRun(
+                        @Param("workerId") String workerId,
+                        @Param("now") Instant now,
+                        @Param("leaseExpiresAt") Instant leaseExpiresAt,
+                        @Param("executionDeadlineAt") Instant executionDeadlineAt);
 
-    /**
-     * 抢占指定的评测 Run（origin = 'eval'），供 EvalTrialRunner 同步驱动执行。
-     */
-    @Select(
-            "UPDATE runs SET "
-                    + "status = 'running', "
-                    + "execution_epoch = execution_epoch + 1, "
-                    + "worker_id = #{workerId}, "
-                    + "lease_expires_at = #{leaseExpiresAt}, "
-                    + "execution_started_at = #{now}, "
-                    + "execution_deadline_at = CASE "
-                    + "    WHEN timeout_seconds IS NOT NULL AND timeout_seconds > 0 "
-                    + "    THEN LEAST(CAST(#{executionDeadlineAt} AS timestamptz), "
-                    + "               CAST(#{now} AS timestamptz) + make_interval(secs => timeout_seconds)) "
-                    + "    ELSE CAST(#{executionDeadlineAt} AS timestamptz) "
-                    + "END, "
-                    + "first_started_at = COALESCE(first_started_at, #{now}), "
-                    + "updated_at = #{now} "
-                    + "WHERE id = #{runId} AND status = 'queued' AND origin = 'eval' "
-                    + "RETURNING *")
-    @ResultMap("mybatis-plus_RunEntity")
-    RunEntity claimEvalRunById(
-            @Param("runId") String runId,
-            @Param("workerId") String workerId,
-            @Param("now") Instant now,
-            @Param("leaseExpiresAt") Instant leaseExpiresAt,
-            @Param("executionDeadlineAt") Instant executionDeadlineAt);
+        /**
+         * 抢占指定的评测 Run（origin = 'eval'），供 EvalTrialRunner 同步驱动执行。
+         */
+        @Select("UPDATE runs SET "
+                        + "status = 'running', "
+                        + "execution_epoch = execution_epoch + 1, "
+                        + "worker_id = #{workerId}, "
+                        + "lease_expires_at = #{leaseExpiresAt}, "
+                        + "execution_started_at = #{now}, "
+                        + "execution_deadline_at = CASE "
+                        + "    WHEN timeout_seconds IS NOT NULL AND timeout_seconds > 0 "
+                        + "    THEN LEAST(CAST(#{executionDeadlineAt} AS timestamptz), "
+                        + "               CAST(#{now} AS timestamptz) + make_interval(secs => timeout_seconds)) "
+                        + "    ELSE CAST(#{executionDeadlineAt} AS timestamptz) "
+                        + "END, "
+                        + "first_started_at = COALESCE(first_started_at, #{now}), "
+                        + "updated_at = #{now} "
+                        + "WHERE id = #{runId} AND status = 'queued' AND origin = 'eval' "
+                        + "RETURNING *")
+        @ResultMap("mybatis-plus_RunEntity")
+        RunEntity claimEvalRunById(
+                        @Param("runId") String runId,
+                        @Param("workerId") String workerId,
+                        @Param("now") Instant now,
+                        @Param("leaseExpiresAt") Instant leaseExpiresAt,
+                        @Param("executionDeadlineAt") Instant executionDeadlineAt);
 
-    /**
-     * 终结指定评测 Trial 下尚未进入终态的所有父/子 Run（防止超时或异常退出后遗留不可调度的孤儿 Run）。
-     */
-    @Update(
-            "UPDATE runs SET "
-                    + "status = 'failed', "
-                    + "safe_error_code = #{errorCode}, "
-                    + "finished_at = COALESCE(finished_at, #{now}), "
-                    + "updated_at = #{now} "
-                    + "WHERE eval_trial_id = #{evalTrialId} AND origin = 'eval' "
-                    + "AND status IN ('queued', 'running', 'waiting_for_input', "
-                    + "'waiting_for_approval', 'waiting_for_subagents', 'cancelling')")
-    int failUnfinishedEvalRuns(
-            @Param("evalTrialId") String evalTrialId,
-            @Param("errorCode") String errorCode,
-            @Param("now") Instant now);
+        /**
+         * 终结指定评测 Trial 下尚未进入终态的所有父/子 Run（防止超时或异常退出后遗留不可调度的孤儿 Run）。
+         */
+        @Update("UPDATE runs SET "
+                        + "status = 'failed', "
+                        + "safe_error_code = #{errorCode}, "
+                        + "finished_at = COALESCE(finished_at, #{now}), "
+                        + "updated_at = #{now} "
+                        + "WHERE eval_trial_id = #{evalTrialId} AND origin = 'eval' "
+                        + "AND status IN ('queued', 'running', 'waiting_for_input', "
+                        + "'waiting_for_approval', 'waiting_for_subagents', 'cancelling')")
+        int failUnfinishedEvalRuns(
+                        @Param("evalTrialId") String evalTrialId,
+                        @Param("errorCode") String errorCode,
+                        @Param("now") Instant now);
 
-    /**
-     * 终结指定评测 Trial 下仍处于执行中或待审批的工具调用记录。
-     */
-    @Update(
-            "UPDATE run_tool_calls tc SET "
-                    + "status = 'failed', "
-                    + "safe_error_code = #{errorCode}, "
-                    + "finished_at = COALESCE(tc.finished_at, #{now}) "
-                    + "FROM runs r "
-                    + "WHERE tc.run_id = r.id "
-                    + "AND r.eval_trial_id = #{evalTrialId} "
-                    + "AND r.origin = 'eval' "
-                    + "AND tc.status IN ('pending_approval', 'approved', 'executing')")
-    int failUnfinishedEvalToolCalls(
-            @Param("evalTrialId") String evalTrialId,
-            @Param("errorCode") String errorCode,
-            @Param("now") Instant now);
+        /**
+         * 终结指定评测 Trial 下仍处于执行中或待审批的工具调用记录。
+         */
+        @Update("UPDATE run_tool_calls tc SET "
+                        + "status = 'failed', "
+                        + "safe_error_code = #{errorCode}, "
+                        + "finished_at = COALESCE(tc.finished_at, #{now}) "
+                        + "FROM runs r "
+                        + "WHERE tc.run_id = r.id "
+                        + "AND r.eval_trial_id = #{evalTrialId} "
+                        + "AND r.origin = 'eval' "
+                        + "AND tc.status IN ('pending_approval', 'approved', 'executing')")
+        int failUnfinishedEvalToolCalls(
+                        @Param("evalTrialId") String evalTrialId,
+                        @Param("errorCode") String errorCode,
+                        @Param("now") Instant now);
 
-    /**
-     * 关闭指定评测 Trial 下仍处于 pending 状态的待用户输入请求。
-     */
-    @Update(
-            "UPDATE run_input_requests ir SET "
-                    + "status = 'closed', "
-                    + "closed_at = COALESCE(ir.closed_at, #{now}) "
-                    + "FROM runs r "
-                    + "WHERE ir.run_id = r.id "
-                    + "AND r.eval_trial_id = #{evalTrialId} "
-                    + "AND r.origin = 'eval' "
-                    + "AND ir.status = 'pending'")
-    int closePendingEvalInputRequests(
-            @Param("evalTrialId") String evalTrialId, @Param("now") Instant now);
+        /**
+         * 关闭指定评测 Trial 下仍处于 pending 状态的待用户输入请求。
+         */
+        @Update("UPDATE run_input_requests ir SET "
+                        + "status = 'closed', "
+                        + "closed_at = COALESCE(ir.closed_at, #{now}) "
+                        + "FROM runs r "
+                        + "WHERE ir.run_id = r.id "
+                        + "AND r.eval_trial_id = #{evalTrialId} "
+                        + "AND r.origin = 'eval' "
+                        + "AND ir.status = 'pending'")
+        int closePendingEvalInputRequests(
+                        @Param("evalTrialId") String evalTrialId, @Param("now") Instant now);
 
-    /**
-     * 后台补偿回收：终结关联 Trial 已进入终态但因临时异常遗留的未结束评测 Run。
-     */
-    @Update(
-            "UPDATE runs r SET "
-                    + "status = 'failed', "
-                    + "safe_error_code = #{errorCode}, "
-                    + "finished_at = COALESCE(r.finished_at, #{now}), "
-                    + "updated_at = #{now} "
-                    + "FROM eval_trials t "
-                    + "WHERE r.eval_trial_id = t.id "
-                    + "AND r.origin = 'eval' "
-                    + "AND t.status IN ('completed', 'failed', 'timeout', 'cancelled') "
-                    + "AND r.status IN ('queued', 'running', 'waiting_for_input', "
-                    + "'waiting_for_approval', 'waiting_for_subagents', 'cancelling')")
-    int reclaimOrphanedEvalRuns(
-            @Param("errorCode") String errorCode, @Param("now") Instant now);
+        /**
+         * 后台补偿回收：终结关联 Trial 已进入终态但因临时异常遗留的未结束评测 Run。
+         */
+        @Update("UPDATE runs r SET "
+                        + "status = 'failed', "
+                        + "safe_error_code = #{errorCode}, "
+                        + "finished_at = COALESCE(r.finished_at, #{now}), "
+                        + "updated_at = #{now} "
+                        + "FROM eval_trials t "
+                        + "WHERE r.eval_trial_id = t.id "
+                        + "AND r.origin = 'eval' "
+                        + "AND t.status IN ('completed', 'failed', 'timeout', 'cancelled') "
+                        + "AND r.status IN ('queued', 'running', 'waiting_for_input', "
+                        + "'waiting_for_approval', 'waiting_for_subagents', 'cancelling')")
+        int reclaimOrphanedEvalRuns(
+                        @Param("errorCode") String errorCode, @Param("now") Instant now);
 
-    /**
-     * 后台补偿回收：终结关联 Trial 已进入终态但仍未结束的评测工具调用。
-     */
-    @Update(
-            "UPDATE run_tool_calls tc SET "
-                    + "status = 'failed', "
-                    + "safe_error_code = #{errorCode}, "
-                    + "finished_at = COALESCE(tc.finished_at, #{now}) "
-                    + "FROM runs r "
-                    + "JOIN eval_trials t ON t.id = r.eval_trial_id "
-                    + "WHERE tc.run_id = r.id "
-                    + "AND r.origin = 'eval' "
-                    + "AND t.status IN ('completed', 'failed', 'timeout', 'cancelled') "
-                    + "AND tc.status IN ('pending_approval', 'approved', 'executing')")
-    int reclaimOrphanedEvalToolCalls(
-            @Param("errorCode") String errorCode, @Param("now") Instant now);
+        /**
+         * 后台补偿回收：终结关联 Trial 已进入终态但仍未结束的评测工具调用。
+         */
+        @Update("UPDATE run_tool_calls tc SET "
+                        + "status = 'failed', "
+                        + "safe_error_code = #{errorCode}, "
+                        + "finished_at = COALESCE(tc.finished_at, #{now}) "
+                        + "FROM runs r "
+                        + "JOIN eval_trials t ON t.id = r.eval_trial_id "
+                        + "WHERE tc.run_id = r.id "
+                        + "AND r.origin = 'eval' "
+                        + "AND t.status IN ('completed', 'failed', 'timeout', 'cancelled') "
+                        + "AND tc.status IN ('pending_approval', 'approved', 'executing')")
+        int reclaimOrphanedEvalToolCalls(
+                        @Param("errorCode") String errorCode, @Param("now") Instant now);
 
-    /**
-     * 后台补偿回收：关闭关联 Trial 已进入终态但仍处于 pending 的用户输入请求。
-     */
-    @Update(
-            "UPDATE run_input_requests ir SET "
-                    + "status = 'closed', "
-                    + "closed_at = COALESCE(ir.closed_at, #{now}) "
-                    + "FROM runs r "
-                    + "JOIN eval_trials t ON t.id = r.eval_trial_id "
-                    + "WHERE ir.run_id = r.id "
-                    + "AND r.origin = 'eval' "
-                    + "AND t.status IN ('completed', 'failed', 'timeout', 'cancelled') "
-                    + "AND ir.status = 'pending'")
-    int reclaimOrphanedEvalInputRequests(@Param("now") Instant now);
+        /**
+         * 后台补偿回收：关闭关联 Trial 已进入终态但仍处于 pending 的用户输入请求。
+         */
+        @Update("UPDATE run_input_requests ir SET "
+                        + "status = 'closed', "
+                        + "closed_at = COALESCE(ir.closed_at, #{now}) "
+                        + "FROM runs r "
+                        + "JOIN eval_trials t ON t.id = r.eval_trial_id "
+                        + "WHERE ir.run_id = r.id "
+                        + "AND r.origin = 'eval' "
+                        + "AND t.status IN ('completed', 'failed', 'timeout', 'cancelled') "
+                        + "AND ir.status = 'pending'")
+        int reclaimOrphanedEvalInputRequests(@Param("now") Instant now);
 
-    /**
-     * 租约心跳续期（仅当仍归属当前 worker 且代次未变化时生效）。
-     */
-    @Update(
-            "UPDATE runs SET lease_expires_at = #{leaseExpiresAt}, updated_at = #{now} "
-                    + "WHERE id = #{runId} AND worker_id = #{workerId} "
-                    + "AND execution_epoch = #{executionEpoch} "
-                    + "AND status IN ('running', 'cancelling')")
-    int renewLease(
-            @Param("runId") String runId,
-            @Param("workerId") String workerId,
-            @Param("executionEpoch") long executionEpoch,
-            @Param("now") Instant now,
-            @Param("leaseExpiresAt") Instant leaseExpiresAt);
+        /**
+         * 租约心跳续期（仅当仍归属当前 worker 且代次未变化时生效）。
+         */
+        @Update("UPDATE runs SET lease_expires_at = #{leaseExpiresAt}, updated_at = #{now} "
+                        + "WHERE id = #{runId} AND worker_id = #{workerId} "
+                        + "AND execution_epoch = #{executionEpoch} "
+                        + "AND status IN ('running', 'cancelling')")
+        int renewLease(
+                        @Param("runId") String runId,
+                        @Param("workerId") String workerId,
+                        @Param("executionEpoch") long executionEpoch,
+                        @Param("now") Instant now,
+                        @Param("leaseExpiresAt") Instant leaseExpiresAt);
 
-    /**
-     * 回收已过期租约的 cancelling Run 为 cancelled 终态并返回受影响行。
-     */
-    @Select(
-            "UPDATE runs SET "
-                    + "status = 'cancelled', "
-                    + "worker_id = NULL, "
-                    + "lease_expires_at = NULL, "
-                    + "finished_at = #{now}, "
-                    + "updated_at = #{now} "
-                    + "WHERE status = 'cancelling' AND origin = 'user' AND lease_expires_at IS NOT NULL AND lease_expires_at < #{now} "
-                    + "RETURNING *")
-    @ResultMap("mybatis-plus_RunEntity")
-    List<RunEntity> reclaimExpiredCancellingRuns(@Param("now") Instant now);
+        /**
+         * 回收已过期租约的 cancelling Run 为 cancelled 终态并返回受影响行。
+         */
+        @Select("UPDATE runs SET "
+                        + "status = 'cancelled', "
+                        + "worker_id = NULL, "
+                        + "lease_expires_at = NULL, "
+                        + "finished_at = #{now}, "
+                        + "updated_at = #{now} "
+                        + "WHERE status = 'cancelling' AND origin = 'user' AND lease_expires_at IS NOT NULL AND lease_expires_at < #{now} "
+                        + "RETURNING *")
+        @ResultMap("mybatis-plus_RunEntity")
+        List<RunEntity> reclaimExpiredCancellingRuns(@Param("now") Instant now);
 
-    /**
-     * 回收超过总执行截止时间的 running Run 为 failed 终态并返回受影响行。
-     */
-    @Select(
-            "UPDATE runs SET "
-                    + "status = 'failed', "
-                    + "safe_error_code = 'run_execution_timeout', "
-                    + "worker_id = NULL, "
-                    + "lease_expires_at = NULL, "
-                    + "finished_at = #{now}, "
-                    + "updated_at = #{now} "
-                    + "WHERE status = 'running' AND origin = 'user' AND lease_expires_at IS NOT NULL AND lease_expires_at < #{now} "
-                    + "AND execution_deadline_at IS NOT NULL AND execution_deadline_at <= #{now} "
-                    + "RETURNING *")
-    @ResultMap("mybatis-plus_RunEntity")
-    List<RunEntity> failDeadlineExceededRuns(@Param("now") Instant now);
+        /**
+         * 回收超过总执行截止时间的 running Run 为 failed 终态并返回受影响行。
+         */
+        @Select("UPDATE runs SET "
+                        + "status = 'failed', "
+                        + "safe_error_code = 'run_execution_timeout', "
+                        + "worker_id = NULL, "
+                        + "lease_expires_at = NULL, "
+                        + "finished_at = #{now}, "
+                        + "updated_at = #{now} "
+                        + "WHERE status = 'running' AND origin = 'user' AND lease_expires_at IS NOT NULL AND lease_expires_at < #{now} "
+                        + "AND execution_deadline_at IS NOT NULL AND execution_deadline_at <= #{now} "
+                        + "RETURNING *")
+        @ResultMap("mybatis-plus_RunEntity")
+        List<RunEntity> failDeadlineExceededRuns(@Param("now") Instant now);
 
-    /**
-     * 回收租约过期但未超总执行截止时间的 running Run 重新入队。
-     */
-    @Update(
-            "UPDATE runs SET "
-                    + "status = 'queued', "
-                    + "worker_id = NULL, "
-                    + "lease_expires_at = NULL, "
-                    + "queued_at = #{now}, "
-                    + "updated_at = #{now} "
-                    + "WHERE status = 'running' AND origin = 'user' AND lease_expires_at IS NOT NULL AND lease_expires_at < #{now} "
-                    + "AND (execution_deadline_at IS NULL OR execution_deadline_at > #{now})")
-    int requeueExpiredRunningRuns(@Param("now") Instant now);
+        /**
+         * 回收租约过期但未超总执行截止时间的 running Run 重新入队。
+         */
+        @Update("UPDATE runs SET "
+                        + "status = 'queued', "
+                        + "worker_id = NULL, "
+                        + "lease_expires_at = NULL, "
+                        + "queued_at = #{now}, "
+                        + "updated_at = #{now} "
+                        + "WHERE status = 'running' AND origin = 'user' AND lease_expires_at IS NOT NULL AND lease_expires_at < #{now} "
+                        + "AND (execution_deadline_at IS NULL OR execution_deadline_at > #{now})")
+        int requeueExpiredRunningRuns(@Param("now") Instant now);
 
-    /**
-     * 原子递增事件序号并返回递增后的新序号。
-     */
-    @Select(
-            "UPDATE runs SET event_sequence = event_sequence + 1, updated_at = #{now} "
-                    + "WHERE id = #{runId} RETURNING event_sequence")
-    Long incrementAndGetEventSequence(@Param("runId") String runId, @Param("now") Instant now);
+        /**
+         * 原子递增事件序号并返回递增后的新序号。
+         */
+        @Select("UPDATE runs SET event_sequence = event_sequence + 1, updated_at = #{now} "
+                        + "WHERE id = #{runId} RETURNING event_sequence")
+        Long incrementAndGetEventSequence(@Param("runId") String runId, @Param("now") Instant now);
 
-    /**
-     * 查询 Run 是否处于取消请求中或已终止。
-     */
-    @Select("SELECT status FROM runs WHERE id = #{runId}")
-    String selectStatusById(@Param("runId") String runId);
+        /**
+         * 查询 Run 是否处于取消请求中或已终止。
+         */
+        @Select("SELECT status FROM runs WHERE id = #{runId}")
+        String selectStatusById(@Param("runId") String runId);
 
-    /**
-     * 仅在仍持有当前租约（worker_id + execution_epoch）、处于 running 状态且未达单 Run 最大 LLM 请求次数上限时递增 LLM 请求计数。
-     */
-    @Update(
-            "UPDATE runs SET llm_request_count = llm_request_count + 1, updated_at = #{now} "
-                    + "WHERE id = #{runId} AND worker_id = #{workerId} "
-                    + "AND execution_epoch = #{executionEpoch} AND status = 'running' "
-                    + "AND llm_request_count < LEAST(COALESCE(CASE WHEN max_llm_requests > 0 THEN max_llm_requests END, "
-                    + RunModels.MAX_LLM_REQUESTS_PER_RUN
-                    + "), "
-                    + RunModels.MAX_LLM_REQUESTS_PER_RUN
-                    + ")")
-    int incrementLlmRequestCountIfOwner(
-            @Param("runId") String runId,
-            @Param("workerId") String workerId,
-            @Param("executionEpoch") long executionEpoch,
-            @Param("now") Instant now);
+        /**
+         * 仅在仍持有当前租约（worker_id + execution_epoch）、处于 running 状态且未达单 Run 最大 LLM 请求次数上限时递增
+         * LLM 请求计数。
+         */
+        @Update("UPDATE runs SET llm_request_count = llm_request_count + 1, updated_at = #{now} "
+                        + "WHERE id = #{runId} AND worker_id = #{workerId} "
+                        + "AND execution_epoch = #{executionEpoch} AND status = 'running' "
+                        + "AND llm_request_count < LEAST(COALESCE(CASE WHEN max_llm_requests > 0 THEN max_llm_requests END, "
+                        + RunModels.MAX_LLM_REQUESTS_PER_RUN
+                        + "), "
+                        + RunModels.MAX_LLM_REQUESTS_PER_RUN
+                        + ")")
+        int incrementLlmRequestCountIfOwner(
+                        @Param("runId") String runId,
+                        @Param("workerId") String workerId,
+                        @Param("executionEpoch") long executionEpoch,
+                        @Param("now") Instant now);
 
-    /**
-     * 仅在仍持有当前租约（worker_id + execution_epoch）且处于执行/取消中状态时持久化累计 Token 用量。
-     */
-    @Update(
-            "UPDATE runs SET "
-                    + "usage = #{usage, typeHandler=com.athena.run.typehandler.RunUsageTypeHandler}, "
-                    + "updated_at = #{now} "
-                    + "WHERE id = #{runId} AND worker_id = #{workerId} "
-                    + "AND execution_epoch = #{executionEpoch} "
-                    + "AND status IN ('running', 'cancelling')")
-    int updateUsageIfOwner(
-            @Param("runId") String runId,
-            @Param("workerId") String workerId,
-            @Param("executionEpoch") long executionEpoch,
-            @Param("usage") RunUsage usage,
-            @Param("now") Instant now);
+        /**
+         * 仅在仍持有当前租约（worker_id + execution_epoch）且处于执行/取消中状态时持久化累计 Token 用量。
+         */
+        @Update("UPDATE runs SET "
+                        + "usage = #{usage, typeHandler=com.athena.run.typehandler.RunUsageTypeHandler}, "
+                        + "updated_at = #{now} "
+                        + "WHERE id = #{runId} AND worker_id = #{workerId} "
+                        + "AND execution_epoch = #{executionEpoch} "
+                        + "AND status IN ('running', 'cancelling')")
+        int updateUsageIfOwner(
+                        @Param("runId") String runId,
+                        @Param("workerId") String workerId,
+                        @Param("executionEpoch") long executionEpoch,
+                        @Param("usage") RunUsage usage,
+                        @Param("now") Instant now);
 
-    /**
-     * 仅在仍持有当前租约时将 Run 置为 waiting_for_approval 并释放租约。
-     */
-    @Update(
-            "UPDATE runs SET status = 'waiting_for_approval', worker_id = NULL, "
-                    + "lease_expires_at = NULL, updated_at = #{now} "
-                    + "WHERE id = #{runId} AND worker_id = #{workerId} "
-                    + "AND execution_epoch = #{executionEpoch} AND status = 'running'")
-    int markWaitingForApprovalIfOwner(
-            @Param("runId") String runId,
-            @Param("workerId") String workerId,
-            @Param("executionEpoch") long executionEpoch,
-            @Param("now") Instant now);
+        /**
+         * 仅在仍持有当前租约时将 Run 置为 waiting_for_approval 并释放租约。
+         */
+        @Update("UPDATE runs SET status = 'waiting_for_approval', worker_id = NULL, "
+                        + "lease_expires_at = NULL, updated_at = #{now} "
+                        + "WHERE id = #{runId} AND worker_id = #{workerId} "
+                        + "AND execution_epoch = #{executionEpoch} AND status = 'running'")
+        int markWaitingForApprovalIfOwner(
+                        @Param("runId") String runId,
+                        @Param("workerId") String workerId,
+                        @Param("executionEpoch") long executionEpoch,
+                        @Param("now") Instant now);
 
-    /**
-     * 仅在仍持有当前租约且处于 running 状态时将 Run 置为 completed 终态。
-     */
-    @Update(
-            "UPDATE runs SET status = 'completed', report_message_id = #{reportMessageId}, "
-                    + "usage = #{usage, typeHandler=com.athena.run.typehandler.RunUsageTypeHandler}, "
-                    + "worker_id = NULL, lease_expires_at = NULL, "
-                    + "finished_at = #{now}, updated_at = #{now} "
-                    + "WHERE id = #{runId} AND worker_id = #{workerId} "
-                    + "AND execution_epoch = #{executionEpoch} AND status = 'running'")
-    int markCompletedIfOwner(
-            @Param("runId") String runId,
-            @Param("workerId") String workerId,
-            @Param("executionEpoch") long executionEpoch,
-            @Param("reportMessageId") String reportMessageId,
-            @Param("usage") RunUsage usage,
-            @Param("now") Instant now);
+        /**
+         * 仅在仍持有当前租约且处于 running 状态时将 Run 置为 completed 终态。
+         */
+        @Update("UPDATE runs SET status = 'completed', report_message_id = #{reportMessageId}, "
+                        + "usage = #{usage, typeHandler=com.athena.run.typehandler.RunUsageTypeHandler}, "
+                        + "worker_id = NULL, lease_expires_at = NULL, "
+                        + "finished_at = #{now}, updated_at = #{now} "
+                        + "WHERE id = #{runId} AND worker_id = #{workerId} "
+                        + "AND execution_epoch = #{executionEpoch} AND status = 'running'")
+        int markCompletedIfOwner(
+                        @Param("runId") String runId,
+                        @Param("workerId") String workerId,
+                        @Param("executionEpoch") long executionEpoch,
+                        @Param("reportMessageId") String reportMessageId,
+                        @Param("usage") RunUsage usage,
+                        @Param("now") Instant now);
 
-    /**
-     * 仅在仍持有当前租约时将 Run 置为 cancelled 终态。
-     */
-    @Update(
-            "UPDATE runs SET status = 'cancelled', worker_id = NULL, lease_expires_at = NULL, "
-                    + "finished_at = #{now}, updated_at = #{now} "
-                    + "WHERE id = #{runId} AND worker_id = #{workerId} "
-                    + "AND execution_epoch = #{executionEpoch} "
-                    + "AND status IN ('running', 'cancelling')")
-    int markCancelledIfOwner(
-            @Param("runId") String runId,
-            @Param("workerId") String workerId,
-            @Param("executionEpoch") long executionEpoch,
-            @Param("now") Instant now);
+        /**
+         * 仅在仍持有当前租约时将 Run 置为 cancelled 终态。
+         */
+        @Update("UPDATE runs SET status = 'cancelled', worker_id = NULL, lease_expires_at = NULL, "
+                        + "finished_at = #{now}, updated_at = #{now} "
+                        + "WHERE id = #{runId} AND worker_id = #{workerId} "
+                        + "AND execution_epoch = #{executionEpoch} "
+                        + "AND status IN ('running', 'cancelling')")
+        int markCancelledIfOwner(
+                        @Param("runId") String runId,
+                        @Param("workerId") String workerId,
+                        @Param("executionEpoch") long executionEpoch,
+                        @Param("now") Instant now);
 
-    /**
-     * 仅在仍持有当前租约时将 Run 置为 failed 终态。
-     */
-    @Update(
-            "UPDATE runs SET status = 'failed', safe_error_code = #{safeErrorCode}, "
-                    + "worker_id = NULL, lease_expires_at = NULL, "
-                    + "finished_at = #{now}, updated_at = #{now} "
-                    + "WHERE id = #{runId} AND worker_id = #{workerId} "
-                    + "AND execution_epoch = #{executionEpoch} "
-                    + "AND status IN ('running', 'cancelling')")
-    int markFailedIfOwner(
-            @Param("runId") String runId,
-            @Param("workerId") String workerId,
-            @Param("executionEpoch") long executionEpoch,
-            @Param("safeErrorCode") String safeErrorCode,
-            @Param("now") Instant now);
+        /**
+         * 仅在仍持有当前租约时将 Run 置为 failed 终态。
+         */
+        @Update("UPDATE runs SET status = 'failed', safe_error_code = #{safeErrorCode}, "
+                        + "worker_id = NULL, lease_expires_at = NULL, "
+                        + "finished_at = #{now}, updated_at = #{now} "
+                        + "WHERE id = #{runId} AND worker_id = #{workerId} "
+                        + "AND execution_epoch = #{executionEpoch} "
+                        + "AND status IN ('running', 'cancelling')")
+        int markFailedIfOwner(
+                        @Param("runId") String runId,
+                        @Param("workerId") String workerId,
+                        @Param("executionEpoch") long executionEpoch,
+                        @Param("safeErrorCode") String safeErrorCode,
+                        @Param("now") Instant now);
 
-    /**
-     * 按 ID 行级锁定 Run 记录。
-     */
-    @Select("SELECT * FROM runs WHERE id = #{runId} FOR UPDATE")
-    @ResultMap("mybatis-plus_RunEntity")
-    RunEntity selectByIdForUpdate(@Param("runId") String runId);
+        /**
+         * 按 ID 行级锁定 Run 记录。
+         */
+        @Select("SELECT * FROM runs WHERE id = #{runId} FOR UPDATE")
+        @ResultMap("mybatis-plus_RunEntity")
+        RunEntity selectByIdForUpdate(@Param("runId") String runId);
 
-    /**
-     * 按创建顺序查询父 Run 下的全部子 Run。
-     */
-    @Select("SELECT * FROM runs WHERE parent_run_id = #{parentRunId} ORDER BY created_at ASC, id ASC")
-    @ResultMap("mybatis-plus_RunEntity")
-    List<RunEntity> listByParentRunId(@Param("parentRunId") String parentRunId);
+        /**
+         * 按创建顺序查询父 Run 下的全部子 Run。
+         */
+        @Select("SELECT * FROM runs WHERE parent_run_id = #{parentRunId} ORDER BY created_at ASC, id ASC")
+        @ResultMap("mybatis-plus_RunEntity")
+        List<RunEntity> listByParentRunId(@Param("parentRunId") String parentRunId);
 
-    /**
-     * 按固定 ID 顺序锁定父 Run 下的全部子 Run，防止并发死锁。
-     */
-    @Select("SELECT * FROM runs WHERE parent_run_id = #{parentRunId} ORDER BY id ASC FOR UPDATE")
-    @ResultMap("mybatis-plus_RunEntity")
-    List<RunEntity> listByParentRunIdForUpdate(@Param("parentRunId") String parentRunId);
+        /**
+         * 按固定 ID 顺序锁定父 Run 下的全部子 Run，防止并发死锁。
+         */
+        @Select("SELECT * FROM runs WHERE parent_run_id = #{parentRunId} ORDER BY id ASC FOR UPDATE")
+        @ResultMap("mybatis-plus_RunEntity")
+        List<RunEntity> listByParentRunIdForUpdate(@Param("parentRunId") String parentRunId);
 
-    /**
-     * 统计父 Run 下的子 Run 总数。
-     */
-    @Select("SELECT COUNT(*) FROM runs WHERE parent_run_id = #{parentRunId}")
-    long countByParentRunId(@Param("parentRunId") String parentRunId);
+        /**
+         * 统计父 Run 下的子 Run 总数。
+         */
+        @Select("SELECT COUNT(*) FROM runs WHERE parent_run_id = #{parentRunId}")
+        long countByParentRunId(@Param("parentRunId") String parentRunId);
 
-    /**
-     * 统计父 Run 下尚未进入终态的子 Run 数量。
-     */
-    @Select(
-            "SELECT COUNT(*) FROM runs "
-                    + "WHERE parent_run_id = #{parentRunId} "
-                    + "AND status NOT IN ('completed', 'failed', 'cancelled')")
-    long countActiveChildrenByParentRunId(@Param("parentRunId") String parentRunId);
+        /**
+         * 统计父 Run 下尚未进入终态的子 Run 数量。
+         */
+        @Select("SELECT COUNT(*) FROM runs "
+                        + "WHERE parent_run_id = #{parentRunId} "
+                        + "AND status NOT IN ('completed', 'failed', 'cancelled')")
+        long countActiveChildrenByParentRunId(@Param("parentRunId") String parentRunId);
 
-    /**
-     * 仅在仍持有当前租约时将 Run 置为 waiting_for_subagents 并释放租约。
-     */
-    @Update(
-            "UPDATE runs SET status = 'waiting_for_subagents', worker_id = NULL, "
-                    + "lease_expires_at = NULL, updated_at = #{now} "
-                    + "WHERE id = #{runId} AND worker_id = #{workerId} "
-                    + "AND execution_epoch = #{executionEpoch} AND status = 'running'")
-    int markWaitingForSubagentsIfOwner(
-            @Param("runId") String runId,
-            @Param("workerId") String workerId,
-            @Param("executionEpoch") long executionEpoch,
-            @Param("now") Instant now);
+        /**
+         * 仅在仍持有当前租约时将 Run 置为 waiting_for_subagents 并释放租约。
+         */
+        @Update("UPDATE runs SET status = 'waiting_for_subagents', worker_id = NULL, "
+                        + "lease_expires_at = NULL, updated_at = #{now} "
+                        + "WHERE id = #{runId} AND worker_id = #{workerId} "
+                        + "AND execution_epoch = #{executionEpoch} AND status = 'running'")
+        int markWaitingForSubagentsIfOwner(
+                        @Param("runId") String runId,
+                        @Param("workerId") String workerId,
+                        @Param("executionEpoch") long executionEpoch,
+                        @Param("now") Instant now);
 
-    /**
-     * 将处于 waiting_for_subagents 的父 Run 重新入队恢复执行。
-     */
-    @Update(
-            "UPDATE runs SET status = 'queued', queued_at = #{now}, updated_at = #{now} "
-                    + "WHERE id = #{runId} AND status = 'waiting_for_subagents'")
-    int resumeFromWaitingForSubagents(@Param("runId") String runId, @Param("now") Instant now);
+        /**
+         * 将处于 waiting_for_subagents 的父 Run 重新入队恢复执行。
+         */
+        @Update("UPDATE runs SET status = 'queued', queued_at = #{now}, updated_at = #{now} "
+                        + "WHERE id = #{runId} AND status = 'waiting_for_subagents'")
+        int resumeFromWaitingForSubagents(@Param("runId") String runId, @Param("now") Instant now);
 
-    /**
-     * 兜底扫描：查找所有子 Run 均已进入终态但自身仍滞留在 waiting_for_subagents 的父 Run ID。
-     */
-    @Select(
-            "SELECT p.id FROM runs p "
-                    + "WHERE p.status = 'waiting_for_subagents' "
-                    + "AND p.origin = 'user' "
-                    + "AND NOT EXISTS ("
-                    + "    SELECT 1 FROM runs c "
-                    + "    WHERE c.parent_run_id = p.id "
-                    + "    AND c.status NOT IN ('completed', 'failed', 'cancelled')"
-                    + ") "
-                    + "ORDER BY p.updated_at ASC "
-                    + "LIMIT 50")
-    List<String> listReadyWaitingParentRunIds();
+        /**
+         * 兜底扫描：查找所有子 Run 均已进入终态但自身仍滞留在 waiting_for_subagents 的父 Run ID。
+         */
+        @Select("SELECT p.id FROM runs p "
+                        + "WHERE p.status = 'waiting_for_subagents' "
+                        + "AND p.origin = 'user' "
+                        + "AND NOT EXISTS ("
+                        + "    SELECT 1 FROM runs c "
+                        + "    WHERE c.parent_run_id = p.id "
+                        + "    AND c.status NOT IN ('completed', 'failed', 'cancelled')"
+                        + ") "
+                        + "ORDER BY p.updated_at ASC "
+                        + "LIMIT 50")
+        List<String> listReadyWaitingParentRunIds();
 }

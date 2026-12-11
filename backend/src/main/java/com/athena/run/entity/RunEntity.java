@@ -3,14 +3,10 @@ package com.athena.run.entity;
 import java.time.Instant;
 import java.util.List;
 
-import com.athena.config.typehandler.StringListJsonbTypeHandler;
 import com.athena.llm.model.LlmModels.ModelSnapshot;
 import com.athena.run.model.RunSnapshotModels.RunSkillSnapshot;
 import com.athena.run.model.RunSnapshotModels.RunToolSnapshot;
 import com.athena.run.model.RunSnapshotModels.RunUsage;
-import com.athena.run.typehandler.ModelSnapshotTypeHandler;
-import com.athena.run.typehandler.RunSkillSnapshotTypeHandler;
-import com.athena.run.typehandler.RunToolSnapshotTypeHandler;
 import com.athena.run.typehandler.RunUsageTypeHandler;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;

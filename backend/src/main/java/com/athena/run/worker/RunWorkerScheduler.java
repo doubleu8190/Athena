@@ -29,11 +29,7 @@ import org.springframework.beans.factory.ObjectProvider;
  * 异步 Run 调度器：使用 Java 21 虚拟线程与信号量控制并发度，定时执行 SKIP LOCKED 抢占、租约续期与超时回收。
  */
 @Component
-@ConditionalOnProperty(
-        prefix = "athena.workers.run",
-        name = "enabled",
-        havingValue = "true",
-        matchIfMissing = true)
+@ConditionalOnProperty(prefix = "athena.workers.run", name = "enabled", havingValue = "true", matchIfMissing = true)
 public class RunWorkerScheduler {
 
     private static final Logger log = LoggerFactory.getLogger(RunWorkerScheduler.class);
@@ -77,7 +73,8 @@ public class RunWorkerScheduler {
             AthenaProperties properties,
             SubagentRunCoordinator subagentRunCoordinator,
             RunStreamEpochRegistry streamEpochRegistry) {
-        this(runMapper, runExecutor, properties, subagentRunCoordinator, streamEpochRegistry, (RunEventPublisher) null, null);
+        this(runMapper, runExecutor, properties, subagentRunCoordinator, streamEpochRegistry, (RunEventPublisher) null,
+                null);
     }
 
     RunWorkerScheduler(
@@ -100,10 +97,9 @@ public class RunWorkerScheduler {
             RunSnapshotService runSnapshotService) {
         this.runMapper = runMapper;
         this.runExecutor = runExecutor;
-        this.props =
-                properties != null && properties.getWorkers() != null
-                        ? properties.getWorkers().getRun()
-                        : new RunWorkerProperties();
+        this.props = properties != null && properties.getWorkers() != null
+                ? properties.getWorkers().getRun()
+                : new RunWorkerProperties();
         this.subagentRunCoordinator = subagentRunCoordinator;
         this.streamEpochRegistry = streamEpochRegistry;
         this.eventPublisher = eventPublisher;
@@ -120,7 +116,7 @@ public class RunWorkerScheduler {
         }
         scheduler = Executors.newScheduledThreadPool(2);
         long pollMs = Math.max(100L, (long) (props.getQueuePollSeconds() * 1000L));
-        long reclaimMs = Math.max(500L, (long) (props.getReclaimSeconds() * 1000L));
+        long reclaimMs = Math.max(1000L, (long) (props.getReclaimSeconds() * 1000L));
 
         scheduler.scheduleWithFixedDelay(this::pollAndDispatch, pollMs, pollMs, TimeUnit.MILLISECONDS);
         scheduler.scheduleWithFixedDelay(
@@ -238,49 +234,46 @@ public class RunWorkerScheduler {
         long epoch = run.getExecutionEpoch() != null ? run.getExecutionEpoch() : 1L;
         long heartbeatMs = Math.max(1000L, props.getHeartbeatSeconds() * 1000L);
 
-        Thread heartbeatThread =
-                Thread.ofVirtual()
-                        .name("athena-run-hb-", 0)
-                        .start(
-                                () -> {
-                                    while (active.get() && running.get()) {
-                                        try {
-                                            Thread.sleep(heartbeatMs);
-                                            if (!active.get()) {
-                                                break;
-                                            }
-                                            Instant now = Instant.now();
-                                            Instant nextLease =
-                                                    now.plusSeconds(
-                                                            Math.max(5, props.getLeaseSeconds()));
-                                            int renewed =
-                                                    runMapper.renewLease(
-                                                            run.getId(),
-                                                            workerId,
-                                                            epoch,
-                                                            now,
-                                                            nextLease);
-                                            if (renewed == 0 && active.get()) {
-                                                // 租约续期失败（已被回收或代次变更）：立即中断工作虚拟线程，中止在途流阻塞
-                                                log.warn(
-                                                        "run_lease_lost_interrupting_worker run_id={} worker_id={} epoch={}",
-                                                        run.getId(),
-                                                        workerId,
-                                                        epoch);
-                                                execThread.interrupt();
-                                                break;
-                                            }
-                                        } catch (InterruptedException e) {
-                                            Thread.currentThread().interrupt();
-                                            break;
-                                        } catch (Exception e) {
-                                            log.debug(
-                                                    "run_heartbeat_error run_id={} err={}",
-                                                    run.getId(),
-                                                    e.getMessage());
-                                        }
+        Thread heartbeatThread = Thread.ofVirtual()
+                .name("athena-run-hb-", 0)
+                .start(
+                        () -> {
+                            while (active.get() && running.get()) {
+                                try {
+                                    Thread.sleep(heartbeatMs);
+                                    if (!active.get()) {
+                                        break;
                                     }
-                                });
+                                    Instant now = Instant.now();
+                                    Instant nextLease = now.plusSeconds(
+                                            Math.max(5, props.getLeaseSeconds()));
+                                    int renewed = runMapper.renewLease(
+                                            run.getId(),
+                                            workerId,
+                                            epoch,
+                                            now,
+                                            nextLease);
+                                    if (renewed == 0 && active.get()) {
+                                        // 租约续期失败（已被回收或代次变更）：立即中断工作虚拟线程，中止在途流阻塞
+                                        log.warn(
+                                                "run_lease_lost_interrupting_worker run_id={} worker_id={} epoch={}",
+                                                run.getId(),
+                                                workerId,
+                                                epoch);
+                                        execThread.interrupt();
+                                        break;
+                                    }
+                                } catch (InterruptedException e) {
+                                    Thread.currentThread().interrupt();
+                                    break;
+                                } catch (Exception e) {
+                                    log.debug(
+                                            "run_heartbeat_error run_id={} err={}",
+                                            run.getId(),
+                                            e.getMessage());
+                                }
+                            }
+                        });
 
         try {
             // 在执行虚拟线程内注册当前代次的流式推流资格，避免阻塞主抢占循环，并跳过无需直推的子 Run

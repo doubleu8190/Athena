@@ -667,6 +667,13 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
     private final AthenaProperties athenaProperties;
     private final McpIdentityArgumentBinder identityArgumentBinder;
     private final RunSnapshotService runSnapshotService;
+    private volatile ToolRetryPolicy retryPolicy;
+    private volatile Sleeper sleeper = Thread::sleep;
+
+    @FunctionalInterface
+    interface Sleeper {
+        void sleep(long millis) throws InterruptedException;
+    }
 
     public AthenaToolExecutionBridge(
             BuiltinToolExecutor builtinToolExecutor,
@@ -856,6 +863,15 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
                 identityArgumentBinder != null ? identityArgumentBinder.orElse(null) : null;
         this.runSnapshotService =
                 runSnapshotService != null ? runSnapshotService.orElse(null) : null;
+        this.retryPolicy = ToolRetryPolicy.from(this.athenaProperties);
+    }
+
+    void setRetryPolicyForTest(ToolRetryPolicy retryPolicy) {
+        this.retryPolicy = retryPolicy != null ? retryPolicy : ToolRetryPolicy.defaults();
+    }
+
+    void setSleeperForTest(Sleeper sleeper) {
+        this.sleeper = sleeper != null ? sleeper : Thread::sleep;
     }
 
     /**
@@ -1078,8 +1094,7 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
                                 run != null ? run.getKnowledgeBaseIds() : null,
                                 run != null ? run.getEvalTrialId() : null,
                                 context.options().retrieval());
-                BuiltinToolOutcome outcome = builtinToolExecutor.execute(name, execCtx, args);
-                return convertBuiltinOutcome(outcome);
+                return executeBuiltinCoreWithRetry(name, execCtx, args);
             }
             return switch (builtinSpec.modelName()) {
                 case "skill_load" -> executeSkillLoad(context.ownerId(), args);
@@ -1923,6 +1938,54 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
         return sb.toString();
     }
 
+    private ToolExecutionResult executeBuiltinCoreWithRetry(
+            String name, BuiltinExecutionContext execCtx, Map<String, Object> args) {
+        ToolRetryPolicy policy = this.retryPolicy != null ? this.retryPolicy : ToolRetryPolicy.defaults();
+        boolean allowRetry = policy.isRetryableReadOnlyBuiltin(name);
+        int maxAttempts = allowRetry ? 1 + policy.maxRetries() : 1;
+        long deadlineNanos = System.nanoTime() + policy.totalTimeoutMs() * 1_000_000L;
+
+        for (int attempt = 0; attempt < maxAttempts; attempt++) {
+            try {
+                BuiltinToolOutcome outcome = builtinToolExecutor.execute(name, execCtx, args);
+                ToolExecutionResult converted = convertBuiltinOutcome(outcome);
+                if (converted.success()) {
+                    return withRetryMetadata(converted, attempt + 1, false);
+                }
+                boolean transientErr = policy.isTransientErrorCode(converted.errorCode());
+                long remainingMs = (deadlineNanos - System.nanoTime()) / 1_000_000L;
+                if (allowRetry && transientErr && attempt < maxAttempts - 1 && remainingMs > 0L) {
+                    long backoffMs = policy.computeBackoffMs(attempt, remainingMs);
+                    if (!sleepBackoff(backoffMs)) {
+                        return withRetryMetadata(converted, attempt + 1, true);
+                    }
+                    continue;
+                }
+                return withRetryMetadata(converted, attempt + 1, transientErr);
+            } catch (RuntimeException ex) {
+                boolean transientEx = policy.isTransientException(ex);
+                long remainingMs = (deadlineNanos - System.nanoTime()) / 1_000_000L;
+                if (allowRetry && transientEx && attempt < maxAttempts - 1 && remainingMs > 0L) {
+                    long backoffMs = policy.computeBackoffMs(attempt, remainingMs);
+                    if (sleepBackoff(backoffMs)) {
+                        continue;
+                    }
+                }
+                if (transientEx) {
+                    return withRetryMetadata(
+                            ToolExecutionResult.error("tool_transient_error", "只读检索工具临时不可用，请稍后重试。"),
+                            attempt + 1,
+                            true);
+                }
+                throw ex;
+            }
+        }
+        return withRetryMetadata(
+                ToolExecutionResult.error("tool_transient_error", "只读检索工具临时不可用，请稍后重试。"),
+                maxAttempts,
+                true);
+    }
+
     private ToolExecutionResult executeMcpTool(McpToolEntity tool, Map<String, Object> args) {
         if (tool == null) {
             return ToolExecutionResult.error("tool_unavailable", "MCP 工具不可用或无权访问。");
@@ -1932,47 +1995,135 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
             return ToolExecutionResult.error("tool_unavailable", "MCP 服务已停用。");
         }
 
+        McpServerConfig config;
+        Map<String, String> secrets;
         try {
-            McpServerConfig config = server.requireConfig();
-            Map<String, String> secrets = mcpService.decryptServerSecrets(server);
-            JsonNode resultNode =
-                    mcpTransportClient.callTool(
-                            config,
-                            secrets,
-                            tool.getRemoteName(),
-                            args,
-                            DEFAULT_MCP_TIMEOUT);
-
-            String textOutput = extractMcpTextOutput(resultNode);
-            if (resultNode != null && resultNode.path("isError").asBoolean(false)) {
-                String errMsg = textOutput.isBlank() ? "MCP 工具返回业务错误。" : textOutput;
-                return ToolExecutionResult.error("mcp_tool_error", errMsg);
-            }
-            Map<String, Object> outcomeData = new LinkedHashMap<>();
-            outcomeData.put("status", "ok");
-            outcomeData.put("text", textOutput);
-            if (resultNode != null && resultNode.has("structuredContent")
-                    && resultNode.get("structuredContent").isObject()) {
-                outcomeData.put(
-                        "structured",
-                        JSON_MAPPER.convertValue(
-                                resultNode.get("structuredContent"), new TypeReference<>() {}));
-            }
-            Map<String, String> resultLabels =
-                    tool.getResultLabelsJson() != null ? tool.getResultLabelsJson() : Map.of();
-            List<FormattedToolArgument> formattedResults =
-                    approvalFormatter.projectWhitelistedResults(outcomeData, resultLabels);
-            outcomeData.put("formatted_results", formattedResults);
-            outcomeData.put(
-                    "summary",
-                    textOutput.length() > 300 ? textOutput.substring(0, 300) : textOutput);
-            outcomeData.put("truncated", false);
-            return ToolExecutionResult.ok(textOutput, outcomeData);
+            config = server.requireConfig();
+            secrets = mcpService.decryptServerSecrets(server);
         } catch (DomainException e) {
-            return ToolExecutionResult.error(e.getCode(), "MCP 工具调用失败。");
+            return withRetryMetadata(
+                    ToolExecutionResult.error(e.getCode(), "MCP 工具调用失败。"), 1, false);
         } catch (Exception e) {
-            return ToolExecutionResult.error("mcp_call_failed", "MCP 工具调用失败。");
+            return withRetryMetadata(
+                    ToolExecutionResult.error("mcp_call_failed", "MCP 工具调用失败。"), 1, false);
         }
+
+        ToolRetryPolicy policy = this.retryPolicy != null ? this.retryPolicy : ToolRetryPolicy.defaults();
+        boolean allowRetry = policy.isRetryableMcpTool(tool);
+        int maxAttempts = allowRetry ? 1 + policy.maxRetries() : 1;
+        long deadlineNanos = System.nanoTime() + policy.totalTimeoutMs() * 1_000_000L;
+
+        for (int attempt = 0; attempt < maxAttempts; attempt++) {
+            long remainingMs = (deadlineNanos - System.nanoTime()) / 1_000_000L;
+            Duration callTimeout =
+                    allowRetry
+                            ? Duration.ofMillis(
+                                    Math.min(DEFAULT_MCP_TIMEOUT.toMillis(), Math.max(100L, remainingMs)))
+                            : DEFAULT_MCP_TIMEOUT;
+            try {
+                JsonNode resultNode =
+                        mcpTransportClient.callTool(
+                                config,
+                                secrets,
+                                tool.getRemoteName(),
+                                args,
+                                callTimeout);
+
+                String textOutput = extractMcpTextOutput(resultNode);
+                if (resultNode != null && resultNode.path("isError").asBoolean(false)) {
+                    String errMsg = textOutput.isBlank() ? "MCP 工具返回业务错误。" : textOutput;
+                    return withRetryMetadata(
+                            ToolExecutionResult.error("mcp_tool_error", errMsg),
+                            attempt + 1,
+                            false);
+                }
+                Map<String, Object> outcomeData = new LinkedHashMap<>();
+                outcomeData.put("status", "ok");
+                outcomeData.put("text", textOutput);
+                if (resultNode != null && resultNode.has("structuredContent")
+                        && resultNode.get("structuredContent").isObject()) {
+                    outcomeData.put(
+                            "structured",
+                            JSON_MAPPER.convertValue(
+                                    resultNode.get("structuredContent"), new TypeReference<>() {}));
+                }
+                Map<String, String> resultLabels =
+                        tool.getResultLabelsJson() != null ? tool.getResultLabelsJson() : Map.of();
+                List<FormattedToolArgument> formattedResults =
+                        approvalFormatter.projectWhitelistedResults(outcomeData, resultLabels);
+                outcomeData.put("formatted_results", formattedResults);
+                outcomeData.put(
+                        "summary",
+                        textOutput.length() > 300 ? textOutput.substring(0, 300) : textOutput);
+                outcomeData.put("truncated", false);
+                return withRetryMetadata(ToolExecutionResult.ok(textOutput, outcomeData), attempt + 1, false);
+            } catch (DomainException e) {
+                boolean transientErr =
+                        policy.isTransientException(e) || policy.isTransientErrorCode(e.getCode());
+                long afterMs = (deadlineNanos - System.nanoTime()) / 1_000_000L;
+                if (allowRetry && transientErr && attempt < maxAttempts - 1 && afterMs > 0L) {
+                    long backoffMs = policy.computeBackoffMs(attempt, afterMs);
+                    if (!sleepBackoff(backoffMs)) {
+                        return withRetryMetadata(
+                                ToolExecutionResult.error(e.getCode(), "MCP 工具调用失败。"),
+                                attempt + 1,
+                                true);
+                    }
+                    continue;
+                }
+                return withRetryMetadata(
+                        ToolExecutionResult.error(e.getCode(), "MCP 工具调用失败。"),
+                        attempt + 1,
+                        transientErr);
+            } catch (Exception e) {
+                boolean transientErr = policy.isTransientException(e);
+                long afterMs = (deadlineNanos - System.nanoTime()) / 1_000_000L;
+                if (allowRetry && transientErr && attempt < maxAttempts - 1 && afterMs > 0L) {
+                    long backoffMs = policy.computeBackoffMs(attempt, afterMs);
+                    if (!sleepBackoff(backoffMs)) {
+                        return withRetryMetadata(
+                                ToolExecutionResult.error("mcp_tool_transient_failed", "MCP 工具调用失败。"),
+                                attempt + 1,
+                                true);
+                    }
+                    continue;
+                }
+                return withRetryMetadata(
+                        ToolExecutionResult.error(
+                                transientErr ? "mcp_tool_transient_failed" : "mcp_call_failed",
+                                "MCP 工具调用失败。"),
+                        attempt + 1,
+                        transientErr);
+            }
+        }
+        return withRetryMetadata(
+                ToolExecutionResult.error("mcp_tool_transient_failed", "MCP 工具调用失败。"),
+                maxAttempts,
+                true);
+    }
+
+    private boolean sleepBackoff(long millis) {
+        if (millis <= 0L) {
+            return true;
+        }
+        try {
+            sleeper.sleep(millis);
+            return true;
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+    }
+
+    private static ToolExecutionResult withRetryMetadata(
+            ToolExecutionResult result, int attempts, boolean retryable) {
+        return new ToolExecutionResult(
+                result.success(),
+                result.outputText(),
+                result.errorCode(),
+                ToolRetryPolicy.enrichOutcomeWithRetryMetadata(
+                        result.outcome(), attempts, retryable, false),
+                result.mocked());
     }
 
     // =========================================================================

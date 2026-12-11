@@ -24,6 +24,7 @@ import com.athena.run.worker.ToolExecutionBridge.ToolCallInspection;
 import com.athena.run.worker.ToolExecutionBridge.ToolExecutionContext;
 import com.athena.run.worker.ToolExecutionBridge.ToolExecutionResult;
 import com.athena.run.worker.ToolExecutionBridge.ToolInterceptor;
+import com.athena.tool.runtime.ToolRetryPolicy;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -81,6 +82,7 @@ public class RunExecutor {
     private final SubagentRunCoordinator subagentRunCoordinator;
     private final RunContextAssembler contextAssembler;
     private final RunReasoningService reasoningService;
+    private final ToolRetryPolicy toolRetryPolicy;
 
     @Autowired
     public RunExecutor(
@@ -114,6 +116,7 @@ public class RunExecutor {
         this.subagentRunCoordinator = subagentRunCoordinator;
         this.contextAssembler = contextAssembler;
         this.reasoningService = reasoningService;
+        this.toolRetryPolicy = ToolRetryPolicy.from(properties);
     }
 
     private static Duration resolveCancelPollInterval(AthenaProperties properties) {
@@ -207,6 +210,7 @@ public class RunExecutor {
 
             List<Map<String, Object>> tools = toolOptions == ToolOptions.DEFAULT
                     ? toolBridge.listToolsForRun(run) : toolBridge.listToolsForRun(run, toolOptions);
+            ToolFailureCircuitBreaker circuitBreaker = ToolFailureCircuitBreaker.from(toolRetryPolicy);
 
             String finalAnswerText = "";
             boolean completedWithAnswer = false;
@@ -334,7 +338,7 @@ public class RunExecutor {
 
                 // 处理工具调用轮次
                 ToolRoundOutcome roundOutcome =
-                        handleToolCallRound(run, result, messages, round, toolOptions);
+                        handleToolCallRound(run, result, messages, round, toolOptions, circuitBreaker);
                 if (roundOutcome == ToolRoundOutcome.WAITING_FOR_APPROVAL
                         || roundOutcome == ToolRoundOutcome.WAITING_FOR_SUBAGENTS
                         || roundOutcome == ToolRoundOutcome.LEASE_LOST) {
@@ -424,7 +428,12 @@ public class RunExecutor {
     }
 
     private ToolRoundOutcome handleToolCallRound(
-            RunEntity run, StreamResult result, List<ChatMessage> messages, int round, ToolOptions options) {
+            RunEntity run,
+            StreamResult result,
+            List<ChatMessage> messages,
+            int round,
+            ToolOptions options,
+            ToolFailureCircuitBreaker circuitBreaker) {
         String runId = run.getId();
         String sessionId = run.getSessionId();
         Instant now = clock.instant();
@@ -464,6 +473,40 @@ public class RunExecutor {
             if (isRunOrParentCancelled(run)) {
                 subagentRunCoordinator.cancelPendingDispatches(pendingSubagentDispatches);
                 return ToolRoundOutcome.CANCELLED;
+            }
+            var tripped = circuitBreaker.checkTripped(tc.name(), tc.arguments());
+            if (tripped.isPresent()) {
+                var trip = tripped.get();
+                RunToolCallEntity trippedEntity = new RunToolCallEntity();
+                trippedEntity.setId(Ids.newId("rtcall"));
+                trippedEntity.setRunId(runId);
+                trippedEntity.setSessionId(sessionId);
+                trippedEntity.setToolCallId(tc.id());
+                trippedEntity.setOrdinal(nextOrdinal++);
+                trippedEntity.setToolKind("builtin");
+                trippedEntity.setModelName(tc.name());
+                trippedEntity.setExecutionEpoch(epoch);
+                trippedEntity.setCallMessageId(callMsgId);
+                trippedEntity.setRequiresApproval(false);
+                trippedEntity.setRound((long) round);
+                String llmMsg =
+                        ToolRetryPolicy.formatStructuredErrorForLlm(
+                                "tool_retry_circuit_open",
+                                trip.message(),
+                                1,
+                                false,
+                                true);
+                Map<String, Object> outcome =
+                        ToolRetryPolicy.enrichOutcomeWithRetryMetadata(
+                                Map.of("status", "error", "summary", trip.message(), "truncated", false),
+                                1,
+                                false,
+                                true);
+                ToolExecutionResult circuitFailure =
+                        new ToolExecutionResult(
+                                false, llmMsg, "tool_retry_circuit_open", outcome, false);
+                recordImmediateFailedToolCall(run, trippedEntity, circuitFailure, true, messages);
+                continue;
             }
             ToolExecutionContext toolCtx =
                     new ToolExecutionContext(
@@ -506,8 +549,13 @@ public class RunExecutor {
 
             if (!inspection.isValid()) {
                 // 参数/权限预检失败时直接标记 failed 并回传错误给模型重试，避免触发无效审批或无意义执行
+                circuitBreaker.recordFailure(tc.name(), tc.arguments());
                 recordImmediateFailedToolCall(
-                        run, entity, inspection.validationError(), true, messages);
+                        run,
+                        entity,
+                        formatFailedResultForLlm(inspection.validationError()),
+                        true,
+                        messages);
                 continue;
             }
 
@@ -521,6 +569,11 @@ public class RunExecutor {
             }
 
             ToolExecutionResult toolRes = executeAndRecordToolCall(run, entity, tc.arguments(), true, options);
+            if (toolRes.success()) {
+                circuitBreaker.recordSuccess(tc.name(), tc.arguments());
+            } else {
+                circuitBreaker.recordFailure(tc.name(), tc.arguments());
+            }
             messages.add(
                     ChatMessage.ofToolResult(
                             tc.id(), toolRes.outputText() != null ? toolRes.outputText() : ""));
@@ -647,7 +700,9 @@ public class RunExecutor {
                         entity.getId(),
                         entity.getApprovedPayloadSha256(),
                         options);
-        ToolExecutionResult toolRes = toolBridge.executeToolCall(context);
+        ToolExecutionResult rawRes = toolBridge.executeToolCall(context);
+        ToolExecutionResult toolRes =
+                rawRes.success() ? rawRes : formatFailedResultForLlm(rawRes);
         Instant finishedAt = clock.instant();
         String resultMsgId =
                 executionMessageWriter.writeToolResult(
@@ -666,6 +721,35 @@ public class RunExecutor {
         entity.setMocked(toolRes.mocked());
         runToolCallMapper.updateById(entity);
         return toolRes;
+    }
+
+    private static ToolExecutionResult formatFailedResultForLlm(ToolExecutionResult failure) {
+        if (failure == null) {
+            return ToolExecutionResult.error("tool_error", "工具调用失败。");
+        }
+        Map<String, Object> outcome = failure.outcome();
+        int attempts =
+                outcome != null && outcome.get("attempts") instanceof Number n
+                        ? Math.max(1, n.intValue())
+                        : 1;
+        boolean retryable =
+                outcome != null && Boolean.TRUE.equals(outcome.get("retryable"));
+        boolean circuitBroken =
+                outcome != null && Boolean.TRUE.equals(outcome.get("circuit_broken"));
+        Map<String, Object> enrichedOutcome =
+                outcome != null && outcome.containsKey("attempts")
+                        ? outcome
+                        : ToolRetryPolicy.enrichOutcomeWithRetryMetadata(
+                                outcome, attempts, retryable, circuitBroken);
+        String formattedText =
+                ToolRetryPolicy.formatStructuredErrorForLlm(
+                        failure.errorCode(),
+                        failure.outputText(),
+                        attempts,
+                        retryable,
+                        circuitBroken);
+        return new ToolExecutionResult(
+                false, formattedText, failure.errorCode(), enrichedOutcome, failure.mocked());
     }
 
     private void stageSubagentDispatch(

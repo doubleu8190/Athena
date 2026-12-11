@@ -148,6 +148,14 @@ athena:
     poll-interval-ms: ${ATHENA_EVAL_POLL_INTERVAL_MS:1500}
     default-trial-timeout-seconds: ${ATHENA_EVAL_DEFAULT_TRIAL_TIMEOUT_SECONDS:120}
     default-tool-execution-mode: ${ATHENA_EVAL_DEFAULT_TOOL_EXECUTION_MODE:MOCK_EXTERNAL}
+  tool:
+    retry:
+      max-retries: ${ATHENA_TOOL_RETRY_MAX_RETRIES:2}
+      initial-backoff-ms: ${ATHENA_TOOL_RETRY_INITIAL_BACKOFF_MS:300}
+      max-backoff-ms: ${ATHENA_TOOL_RETRY_MAX_BACKOFF_MS:2000}
+      total-timeout-ms: ${ATHENA_TOOL_RETRY_TOTAL_TIMEOUT_MS:30000}
+      same-args-circuit-limit: ${ATHENA_TOOL_RETRY_SAME_ARGS_CIRCUIT_LIMIT:2}
+      same-tool-circuit-limit: ${ATHENA_TOOL_RETRY_SAME_TOOL_CIRCUIT_LIMIT:3}
   guardrails:
     enabled: ${ATHENA_GUARDRAILS_ENABLED:true}
   http-client:

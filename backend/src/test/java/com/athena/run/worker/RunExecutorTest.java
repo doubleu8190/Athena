@@ -2097,4 +2097,86 @@ class RunExecutorTest {
                                                 && "模拟子助手结果：Q4 收入增长 20%".equals(m.content())));
         verify(eventPublisher).publish(eq("run_1"), eq("ses_1"), eq("run_completed"), any());
     }
+
+    @Test
+    void tripsSameArgsAndSameToolCircuitBreakersAndAllowsGracefulDegradation() {
+        RunEntity run = sampleRun();
+        when(runMapper.selectStatusById("run_1")).thenReturn(RunModels.STATUS_RUNNING);
+        when(runToolCallMapper.selectApprovedCalls("run_1")).thenReturn(List.of());
+        when(conversationMessageMapper.selectList(any())).thenReturn(List.of());
+        when(executionMessageMapper.selectList(any())).thenReturn(List.of());
+        when(runMapper.incrementLlmRequestCountIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any()))
+                .thenReturn(1);
+        when(runMapper.markCompletedIfOwner(
+                        eq("run_1"), eq("wrk_1"), eq(2L), any(), any(), any()))
+                .thenReturn(1);
+
+        when(toolBridge.inspectToolCall(eq(run), any()))
+                .thenReturn(ToolCallInspection.ok("tool_kb", "builtin", false));
+        when(toolBridge.executeToolCall(any()))
+                .thenReturn(ToolExecutionResult.error("knowledge_search_unavailable", "检索服务超时"));
+
+        when(llmClient.stream(any(), any(), any(), any(), any()))
+                .thenReturn(
+                        new StreamResult(
+                                "",
+                                "",
+                                List.of(new OpenAiStreamingClient.MergedToolCall("c1", "knowledge_search", "{\"query\":\"x\"}")),
+                                "tool_calls",
+                                new UsageInfo(10, 5, 15)))
+                .thenReturn(
+                        new StreamResult(
+                                "",
+                                "",
+                                List.of(new OpenAiStreamingClient.MergedToolCall("c2", "knowledge_search", "{\"query\":\"x\"}")),
+                                "tool_calls",
+                                new UsageInfo(10, 5, 15)))
+                .thenReturn(
+                        new StreamResult(
+                                "",
+                                "",
+                                List.of(new OpenAiStreamingClient.MergedToolCall("c3", "knowledge_search", "{\"query\":\"x\"}")),
+                                "tool_calls",
+                                new UsageInfo(10, 5, 15)))
+                .thenReturn(
+                        new StreamResult(
+                                "",
+                                "",
+                                List.of(new OpenAiStreamingClient.MergedToolCall("c4", "knowledge_search", "{\"query\":\"y\"}")),
+                                "tool_calls",
+                                new UsageInfo(10, 5, 15)))
+                .thenReturn(
+                        new StreamResult(
+                                "",
+                                "",
+                                List.of(new OpenAiStreamingClient.MergedToolCall("c5", "knowledge_search", "{\"query\":\"z\"}")),
+                                "tool_calls",
+                                new UsageInfo(10, 5, 15)))
+                .thenReturn(
+                        new StreamResult(
+                                "检索服务暂不可用，请稍后重试。",
+                                "",
+                                List.of(),
+                                "stop",
+                                new UsageInfo(10, 5, 15)));
+
+        executor.execute(run, false);
+
+        // c1, c2 执行失败；c3 触发同参数软熔断不执行；c4 换参数仍执行并失败（达到工具总连续失败3次）；c5 触发整工具禁用熔断不执行
+        verify(toolBridge, org.mockito.Mockito.times(3)).executeToolCall(any());
+
+        ArgumentCaptor<RunToolCallEntity> callCaptor =
+                ArgumentCaptor.forClass(RunToolCallEntity.class);
+        verify(runToolCallMapper, org.mockito.Mockito.times(5)).insert(callCaptor.capture());
+        List<RunToolCallEntity> inserted = callCaptor.getAllValues();
+        assertEquals("knowledge_search_unavailable", inserted.get(0).getSafeErrorCode());
+        assertEquals("knowledge_search_unavailable", inserted.get(1).getSafeErrorCode());
+        assertEquals("tool_retry_circuit_open", inserted.get(2).getSafeErrorCode());
+        assertEquals(Boolean.TRUE, inserted.get(2).getOutcome().get("circuit_broken"));
+        assertEquals("knowledge_search_unavailable", inserted.get(3).getSafeErrorCode());
+        assertEquals("tool_retry_circuit_open", inserted.get(4).getSafeErrorCode());
+        assertEquals(Boolean.TRUE, inserted.get(4).getOutcome().get("circuit_broken"));
+
+        verify(eventPublisher).publish(eq("run_1"), eq("ses_1"), eq("run_completed"), any());
+    }
 }

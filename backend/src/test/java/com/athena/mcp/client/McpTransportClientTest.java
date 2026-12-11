@@ -491,4 +491,31 @@ class McpTransportClientTest {
                         new io.modelcontextprotocol.spec.McpSchema.ToolAnnotations(
                                 null, null, null, null, null, null)));
     }
+
+    @Test
+    void classifiesTransientNetworkAnd5xxErrorsSeparatelyFromAccessDenied() {
+        McpTransportClient client =
+                new McpTransportClient(
+                        Set.of(),
+                        Map.of(),
+                        new OkHttpClient(),
+                        Duration.ofSeconds(5),
+                        1024 * 1024);
+
+        DomainException connRefused =
+                client.mapTransportException(new java.net.ConnectException("Connection refused"), false);
+        assertEquals("mcp_tool_transient_failed", connRefused.getCode());
+
+        DomainException http503 =
+                client.mapTransportException(new RuntimeException("HTTP 503 Service Unavailable"), false);
+        assertEquals("mcp_tool_transient_failed", http503.getCode());
+
+        DomainException http429 =
+                client.mapTransportException(new RuntimeException("429 Too Many Requests"), false);
+        assertEquals("mcp_tool_transient_failed", http429.getCode());
+
+        DomainException auth403 =
+                client.mapTransportException(new RuntimeException("HTTP 403 Forbidden"), false);
+        assertEquals("mcp_access_denied", auth403.getCode());
+    }
 }

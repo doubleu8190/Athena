@@ -20,8 +20,14 @@ import io.modelcontextprotocol.client.transport.StdioClientTransport;
 import io.modelcontextprotocol.json.jackson2.JacksonMcpJsonMapper;
 import io.modelcontextprotocol.spec.McpClientTransport;
 import io.modelcontextprotocol.spec.McpSchema;
+import java.io.EOFException;
 import java.io.File;
+import java.io.FileNotFoundException;
+import java.io.IOException;
+import java.net.ConnectException;
+import java.net.SocketTimeoutException;
 import java.net.http.HttpClient;
+import java.nio.channels.ClosedChannelException;
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -276,7 +282,7 @@ public class McpTransportClient {
                 .build();
     }
 
-    private static DomainException mapTransportException(Throwable ex, boolean discovery) {
+    static DomainException mapTransportException(Throwable ex, boolean discovery) {
         for (Throwable cur = ex; cur != null; cur = cur.getCause()) {
             if (cur instanceof DomainException de) {
                 return de;
@@ -293,7 +299,7 @@ public class McpTransportClient {
                     return new DomainException(HttpStatus.BAD_GATEWAY, "mcp_access_denied");
                 }
             }
-            if (cur instanceof TimeoutException) {
+            if (cur instanceof SocketTimeoutException || cur instanceof TimeoutException) {
                 return new DomainException(
                         HttpStatus.GATEWAY_TIMEOUT,
                         discovery ? "mcp_discovery_timeout" : "mcp_tool_timeout");
@@ -325,6 +331,26 @@ public class McpTransportClient {
                             HttpStatus.GATEWAY_TIMEOUT,
                             discovery ? "mcp_discovery_timeout" : "mcp_tool_timeout");
                 }
+                if (lower.contains("429")
+                        || lower.contains("502")
+                        || lower.contains("503")
+                        || lower.contains("504")
+                        || lower.contains("connection reset")
+                        || lower.contains("broken pipe")
+                        || lower.contains("connection refused")
+                        || lower.contains("temporarily unavailable")) {
+                    return new DomainException(
+                            HttpStatus.BAD_GATEWAY,
+                            discovery ? "mcp_discovery_transient_failed" : "mcp_tool_transient_failed");
+                }
+            }
+            if (cur instanceof ConnectException
+                    || cur instanceof EOFException
+                    || cur instanceof ClosedChannelException
+                    || (cur instanceof IOException && !(cur instanceof FileNotFoundException))) {
+                return new DomainException(
+                        HttpStatus.BAD_GATEWAY,
+                        discovery ? "mcp_discovery_transient_failed" : "mcp_tool_transient_failed");
             }
         }
         return new DomainException(

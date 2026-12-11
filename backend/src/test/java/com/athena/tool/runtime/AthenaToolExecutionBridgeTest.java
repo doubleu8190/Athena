@@ -40,6 +40,8 @@ import com.athena.run.worker.ToolExecutionBridge.ToolExecutionContext;
 import com.athena.run.worker.ToolExecutionBridge.ToolExecutionResult;
 import com.athena.run.worker.ToolExecutionBridge.ToolInterceptTarget;
 import com.athena.run.worker.ToolExecutionBridge.ToolInterceptor;
+import com.athena.web.DomainException;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.athena.sandbox.SandboxToolExecutor;
 import com.athena.skill.entity.SkillEntity;
 import com.athena.skill.runtime.SkillScriptExecutor;
@@ -1415,5 +1417,106 @@ class AthenaToolExecutionBridgeTest {
                 .callTool(any(), any(), eq("hr_terminate"), argsCaptor.capture(), any());
         assertEquals("XC1001", argsCaptor.getValue().get("employee_no"));
         assertEquals("MOCK006", argsCaptor.getValue().get("operator_no"));
+    }
+
+    @Test
+    void retriesReadOnlyMcpAndBuiltinSearchOnTransientErrorsButNeverRetriesWriteOrUnknown()
+            throws Exception {
+        bridge.setSleeperForTest(ms -> {});
+        bridge.setRetryPolicyForTest(new ToolRetryPolicy(2, 10L, 50L, 10_000L, 2, 3));
+
+        McpServerEntity srv = new McpServerEntity();
+        srv.setId("srv_ro");
+        srv.setTransport("streamable_http");
+        srv.setVisibilityScope("company");
+        srv.setEnabled(true);
+        srv.setConfig(new StreamableHttpConfig("https://mcp.corp.internal/rpc"));
+        when(mcpService.decryptServerSecrets(srv)).thenReturn(Map.of());
+
+        McpToolEntity readOnlyTool = new McpToolEntity();
+        readOnlyTool.setId("tool_ro");
+        readOnlyTool.setServerId("srv_ro");
+        readOnlyTool.setRemoteName("ro_query");
+        readOnlyTool.setModelName("ro__query");
+        readOnlyTool.setSideEffectLevel("READ_ONLY");
+        allowMcpLookup(srv, readOnlyTool);
+
+        JsonNode okNode =
+                new ObjectMapper()
+                        .readTree("{\"content\":[{\"type\":\"text\",\"text\":\"ok_after_retry\"}]}");
+        when(mcpTransportClient.callTool(any(), any(), eq("ro_query"), any(), any()))
+                .thenThrow(new DomainException(org.springframework.http.HttpStatus.GATEWAY_TIMEOUT, "mcp_tool_timeout"))
+                .thenThrow(new DomainException(org.springframework.http.HttpStatus.BAD_GATEWAY, "mcp_tool_transient_failed"))
+                .thenReturn(okNode);
+
+        ToolExecutionResult roRes =
+                bridge.executeToolCall(
+                        new ToolExecutionContext("r1", "s1", "usr_1", "c1", "ro__query", "{}"));
+        assertTrue(roRes.success());
+        assertEquals("ok_after_retry", roRes.outputText());
+        assertEquals(3, roRes.outcome().get("attempts"));
+        assertEquals(true, roRes.outcome().get("retried"));
+        assertEquals(false, roRes.outcome().get("circuit_broken"));
+        verify(mcpTransportClient, org.mockito.Mockito.times(3))
+                .callTool(any(), any(), eq("ro_query"), any(), any());
+
+        // WRITE / UNKNOWN MCP 工具遇瞬态超时绝不自动重试
+        McpToolEntity writeTool = new McpToolEntity();
+        writeTool.setId("tool_wr");
+        writeTool.setServerId("srv_ro");
+        writeTool.setRemoteName("wr_create");
+        writeTool.setModelName("wr__create");
+        writeTool.setSideEffectLevel("WRITE");
+        allowMcpLookup(srv, writeTool);
+        when(mcpTransportClient.callTool(any(), any(), eq("wr_create"), any(), any()))
+                .thenThrow(new DomainException(org.springframework.http.HttpStatus.GATEWAY_TIMEOUT, "mcp_tool_timeout"));
+
+        ToolExecutionResult wrRes =
+                bridge.executeToolCall(
+                        new ToolExecutionContext("r1", "s1", "usr_1", "c2", "wr__create", "{}"));
+        assertFalse(wrRes.success());
+        assertEquals("mcp_tool_timeout", wrRes.errorCode());
+        assertEquals(1, wrRes.outcome().get("attempts"));
+        assertEquals(false, wrRes.outcome().get("retried"));
+        verify(mcpTransportClient, org.mockito.Mockito.times(1))
+                .callTool(any(), any(), eq("wr_create"), any(), any());
+
+        // READ_ONLY MCP 遇业务错误 (isError=true) 或权限错误不重试
+        JsonNode bizErrNode =
+                new ObjectMapper()
+                        .readTree("{\"isError\":true,\"content\":[{\"type\":\"text\",\"text\":\"订单不存在\"}]}");
+        when(mcpTransportClient.callTool(any(), any(), eq("ro_query"), any(), any()))
+                .thenReturn(bizErrNode);
+        ToolExecutionResult bizRes =
+                bridge.executeToolCall(
+                        new ToolExecutionContext("r1", "s1", "usr_1", "c3", "ro__query", "{}"));
+        assertFalse(bizRes.success());
+        assertEquals("mcp_tool_error", bizRes.errorCode());
+        assertEquals(1, bizRes.outcome().get("attempts"));
+        assertEquals(false, bizRes.outcome().get("retried"));
+
+        // 内置只读检索工具 knowledge_search 瞬态异常自动重试成功
+        when(builtinToolExecutor.execute(eq("knowledge_search"), any(), any()))
+                .thenReturn(BuiltinToolExecutor.BuiltinToolOutcome.error("knowledge_search_unavailable", "暂时不可用"))
+                .thenReturn(BuiltinToolExecutor.BuiltinToolOutcome.ok("ok", "命中结果", Map.of("summary", "命中结果")));
+        ToolExecutionResult kbRes =
+                bridge.executeToolCall(
+                        new ToolExecutionContext(
+                                "r1", "s1", "usr_1", "c4", "knowledge_search", "{\"query\":\"年假\"}"));
+        assertTrue(kbRes.success());
+        assertEquals(2, kbRes.outcome().get("attempts"));
+        assertEquals(true, kbRes.outcome().get("retried"));
+
+        // 写记忆工具 memory_save 不自动重试
+        when(builtinToolExecutor.execute(eq("memory_save"), any(), any()))
+                .thenReturn(BuiltinToolExecutor.BuiltinToolOutcome.error("memory_service_unavailable", "不可用"));
+        ToolExecutionResult memRes =
+                bridge.executeToolCall(
+                        new ToolExecutionContext(
+                                "r1", "s1", "usr_1", "c5", "memory_save", "{\"content\":\"偏好\"}"));
+        assertFalse(memRes.success());
+        assertEquals(1, memRes.outcome().get("attempts"));
+        verify(builtinToolExecutor, org.mockito.Mockito.times(1))
+                .execute(eq("memory_save"), any(), any());
     }
 }

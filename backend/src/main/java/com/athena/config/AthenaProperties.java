@@ -652,6 +652,7 @@ public class AthenaProperties {
     public static class WorkersProperties {
         private RunWorkerProperties run = new RunWorkerProperties();
         private KnowledgeWorkerProperties knowledge = new KnowledgeWorkerProperties();
+        private MaintenanceWorkerProperties maintenance = new MaintenanceWorkerProperties();
 
         public RunWorkerProperties getRun() {
             return run;
@@ -667,6 +668,110 @@ public class AthenaProperties {
 
         public void setKnowledge(KnowledgeWorkerProperties knowledge) {
             this.knowledge = knowledge;
+        }
+
+        public MaintenanceWorkerProperties getMaintenance() {
+            return maintenance;
+        }
+
+        public void setMaintenance(MaintenanceWorkerProperties maintenance) {
+            this.maintenance = maintenance != null ? maintenance : new MaintenanceWorkerProperties();
+        }
+    }
+
+    /**
+     * 周期性数据库清理与跨存储对账 Worker 配置。
+     */
+    public static class MaintenanceWorkerProperties {
+        private boolean enabled = true;
+        private long intervalSeconds = 3600;
+        private int batchSize = 50;
+        private int authSessionRetentionDays = 30;
+        private int idempotencyRetentionDays = 7;
+        private int softDeletedSessionRetentionDays = 30;
+        private int orphanEvalSessionRetentionHours = 24;
+        private boolean memoryReconcileEnabled = true;
+        private int memoryReconcilePageSize = 200;
+        private int memoryReconcileMaxPages = 50;
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public long getIntervalSeconds() {
+            return intervalSeconds;
+        }
+
+        public void setIntervalSeconds(long intervalSeconds) {
+            this.intervalSeconds = Math.max(30L, intervalSeconds);
+        }
+
+        public int getBatchSize() {
+            return batchSize;
+        }
+
+        public void setBatchSize(int batchSize) {
+            this.batchSize = Math.max(1, batchSize);
+        }
+
+        public int getAuthSessionRetentionDays() {
+            return authSessionRetentionDays;
+        }
+
+        public void setAuthSessionRetentionDays(int authSessionRetentionDays) {
+            this.authSessionRetentionDays = Math.max(1, authSessionRetentionDays);
+        }
+
+        public int getIdempotencyRetentionDays() {
+            return idempotencyRetentionDays;
+        }
+
+        public void setIdempotencyRetentionDays(int idempotencyRetentionDays) {
+            this.idempotencyRetentionDays = Math.max(1, idempotencyRetentionDays);
+        }
+
+        public int getSoftDeletedSessionRetentionDays() {
+            return softDeletedSessionRetentionDays;
+        }
+
+        public void setSoftDeletedSessionRetentionDays(int softDeletedSessionRetentionDays) {
+            this.softDeletedSessionRetentionDays = Math.max(1, softDeletedSessionRetentionDays);
+        }
+
+        public int getOrphanEvalSessionRetentionHours() {
+            return orphanEvalSessionRetentionHours;
+        }
+
+        public void setOrphanEvalSessionRetentionHours(int orphanEvalSessionRetentionHours) {
+            this.orphanEvalSessionRetentionHours = Math.max(1, orphanEvalSessionRetentionHours);
+        }
+
+        public boolean isMemoryReconcileEnabled() {
+            return memoryReconcileEnabled;
+        }
+
+        public void setMemoryReconcileEnabled(boolean memoryReconcileEnabled) {
+            this.memoryReconcileEnabled = memoryReconcileEnabled;
+        }
+
+        public int getMemoryReconcilePageSize() {
+            return memoryReconcilePageSize;
+        }
+
+        public void setMemoryReconcilePageSize(int memoryReconcilePageSize) {
+            this.memoryReconcilePageSize = Math.max(10, memoryReconcilePageSize);
+        }
+
+        public int getMemoryReconcileMaxPages() {
+            return memoryReconcileMaxPages;
+        }
+
+        public void setMemoryReconcileMaxPages(int memoryReconcileMaxPages) {
+            this.memoryReconcileMaxPages = Math.max(1, memoryReconcileMaxPages);
         }
     }
 

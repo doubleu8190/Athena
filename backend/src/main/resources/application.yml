@@ -131,6 +131,17 @@ athena:
       ocr-cache-root: ${ATHENA_KNOWLEDGE_OCR_CACHE_ROOT:}
       owner-concurrency: ${ATHENA_KNOWLEDGE_OWNER_CONCURRENCY:2}
       worker-concurrency: ${ATHENA_KNOWLEDGE_WORKER_CONCURRENCY:2}
+    maintenance:
+      enabled: ${ATHENA_MAINTENANCE_WORKER_ENABLED:true}
+      interval-seconds: ${ATHENA_MAINTENANCE_INTERVAL_SECONDS:3600}
+      batch-size: ${ATHENA_MAINTENANCE_BATCH_SIZE:50}
+      auth-session-retention-days: ${ATHENA_MAINTENANCE_AUTH_SESSION_RETENTION_DAYS:30}
+      idempotency-retention-days: ${ATHENA_MAINTENANCE_IDEMPOTENCY_RETENTION_DAYS:7}
+      soft-deleted-session-retention-days: ${ATHENA_MAINTENANCE_SOFT_DELETED_SESSION_RETENTION_DAYS:30}
+      orphan-eval-session-retention-hours: ${ATHENA_MAINTENANCE_ORPHAN_EVAL_SESSION_RETENTION_HOURS:24}
+      memory-reconcile-enabled: ${ATHENA_MAINTENANCE_MEMORY_RECONCILE_ENABLED:true}
+      memory-reconcile-page-size: ${ATHENA_MAINTENANCE_MEMORY_RECONCILE_PAGE_SIZE:200}
+      memory-reconcile-max-pages: ${ATHENA_MAINTENANCE_MEMORY_RECONCILE_MAX_PAGES:50}
   eval:
     enabled: ${ATHENA_EVAL_ENABLED:true}
     max-concurrency: ${ATHENA_EVAL_MAX_CONCURRENCY:4}

@@ -30,6 +30,7 @@ public class AthenaApplication {
             List<String> argList = new ArrayList<>(Arrays.asList(args));
             argList.add("--athena.workers.run.enabled=false");
             argList.add("--athena.workers.knowledge.enabled=false");
+            argList.add("--athena.workers.maintenance.enabled=false");
             effectiveArgs = argList.toArray(String[]::new);
         }
 

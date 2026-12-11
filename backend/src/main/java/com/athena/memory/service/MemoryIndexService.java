@@ -5,10 +5,17 @@ import com.athena.knowledge.pipeline.ChineseTokenizer;
 import com.athena.memory.client.MemoryQdrantClient;
 import com.athena.memory.client.MemoryQdrantClient.MemoryPoint;
 import com.athena.memory.client.MemoryQdrantClient.RankedMemoryPoint;
+import com.athena.memory.client.MemoryQdrantClient.ScrollPage;
+import com.athena.memory.client.MemoryQdrantClient.ScrolledMemoryPoint;
 import com.athena.preference.entity.UserMemoryEntity;
+import com.athena.preference.mapper.UserMemoryMapper;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import jakarta.annotation.PreDestroy;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
@@ -30,6 +37,8 @@ public class MemoryIndexService {
     private static final Logger log = LoggerFactory.getLogger(MemoryIndexService.class);
 
     public record SearchCandidatesResult(List<String> memoryIds, boolean degraded) {}
+
+    public record ReconcileResult(int scanned, int deletedOrphans) {}
 
     private final MemoryQdrantClient qdrantClient;
     private final RemoteEmbeddingClient embeddingClient;
@@ -101,13 +110,10 @@ public class MemoryIndexService {
         }
         memoryEpochs.computeIfAbsent(memoryId, ignored -> new AtomicLong()).incrementAndGet();
         writeExecutor.execute(
-                () -> {
-                    try {
-                        qdrantClient.deleteByMemoryId(memoryId);
-                    } catch (Exception e) {
-                        log.warn("异步删除 Qdrant 记忆点失败: memoryId={}, err={}", memoryId, e.getMessage());
-                    }
-                });
+                () ->
+                        runDeleteWithRetry(
+                                "memoryId=" + memoryId,
+                                () -> qdrantClient.deleteByMemoryId(memoryId)));
     }
 
     public void deleteProjectMemoriesAsync(String userId, String projectId) {
@@ -120,17 +126,105 @@ public class MemoryIndexService {
         }
         projectEpoch.incrementAndGet();
         writeExecutor.execute(
-                () -> {
-                    try {
-                        qdrantClient.deleteByProject(userId, projectId);
-                    } catch (Exception e) {
-                        log.warn(
-                                "异步清理项目 Qdrant 记忆点失败: userId={}, projectId={}, err={}",
-                                userId,
-                                projectId,
-                                e.getMessage());
+                () ->
+                        runDeleteWithRetry(
+                                "userId=" + userId + ", projectId=" + projectId,
+                                () -> qdrantClient.deleteByProject(userId, projectId)));
+    }
+
+    /**
+     * 分页扫描 Qdrant 记忆点并与 PostgreSQL 主存对账，清理孤儿向量点。
+     */
+    public ReconcileResult reconcileOrphanVectors(
+            UserMemoryMapper memoryMapper, int pageSize, int maxPages) {
+        if (qdrantClient == null || memoryMapper == null || pageSize <= 0 || maxPages <= 0) {
+            return new ReconcileResult(0, 0);
+        }
+        int scanned = 0;
+        int deletedOrphans = 0;
+        String offset = null;
+        for (int page = 0; page < maxPages; page++) {
+            ScrollPage scrollPage = qdrantClient.scrollPoints(offset, pageSize);
+            List<ScrolledMemoryPoint> points = scrollPage.points();
+            if (points == null || points.isEmpty()) {
+                break;
+            }
+            scanned += points.size();
+
+            List<String> memoryIds =
+                    points.stream()
+                            .map(ScrolledMemoryPoint::memoryId)
+                            .filter(id -> id != null && !id.isBlank())
+                            .distinct()
+                            .toList();
+
+            Set<String> existingIds = new HashSet<>();
+            if (!memoryIds.isEmpty()) {
+                List<UserMemoryEntity> existing =
+                        memoryMapper.selectList(
+                                new QueryWrapper<UserMemoryEntity>()
+                                        .select("id")
+                                        .in("id", memoryIds)
+                                        .isNull("eval_trial_id"));
+                if (existing != null) {
+                    for (UserMemoryEntity row : existing) {
+                        if (row != null && row.getId() != null) {
+                            existingIds.add(row.getId());
+                        }
                     }
-                });
+                }
+            }
+
+            List<String> orphanPointIds = new ArrayList<>();
+            for (ScrolledMemoryPoint point : points) {
+                if (point.memoryId() == null
+                        || point.memoryId().isBlank()
+                        || !existingIds.contains(point.memoryId())) {
+                    orphanPointIds.add(point.pointId());
+                }
+            }
+
+            if (!orphanPointIds.isEmpty()) {
+                qdrantClient.deleteByPointIds(orphanPointIds);
+                deletedOrphans += orphanPointIds.size();
+            }
+
+            offset = scrollPage.nextOffset();
+            if (offset == null || offset.isBlank()) {
+                break;
+            }
+        }
+        if (deletedOrphans > 0) {
+            log.info(
+                    "memory_qdrant_reconciled scanned={} deleted_orphans={}",
+                    scanned,
+                    deletedOrphans);
+        }
+        return new ReconcileResult(scanned, deletedOrphans);
+    }
+
+    private void runDeleteWithRetry(String targetDesc, Runnable action) {
+        int maxAttempts = 3;
+        for (int attempt = 1; attempt <= maxAttempts; attempt++) {
+            try {
+                action.run();
+                return;
+            } catch (Exception e) {
+                if (attempt == maxAttempts) {
+                    log.warn(
+                            "异步删除 Qdrant 记忆点失败（已达最大重试次数）: {}, err={}",
+                            targetDesc,
+                            e.getMessage());
+                    return;
+                }
+                try {
+                    Thread.sleep(attempt == 1 ? 200L : 500L);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+            }
+        }
     }
 
     void awaitPendingWritesForTest() throws Exception {

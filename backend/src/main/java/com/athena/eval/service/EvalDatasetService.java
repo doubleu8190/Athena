@@ -5,11 +5,20 @@ import com.athena.config.JacksonConfig;
 import com.athena.eval.entity.EvalCaseDraftEntity;
 import com.athena.eval.entity.EvalDatasetEntity;
 import com.athena.eval.entity.EvalDatasetVersionEntity;
+import com.athena.eval.entity.EvalRunEntity;
+import com.athena.eval.entity.EvalTrialEntity;
 import com.athena.eval.entity.EvalVersionCaseEntity;
 import com.athena.eval.mapper.EvalCaseDraftMapper;
 import com.athena.eval.mapper.EvalDatasetMapper;
 import com.athena.eval.mapper.EvalDatasetVersionMapper;
+import com.athena.eval.mapper.EvalRunMapper;
+import com.athena.eval.mapper.EvalTrialMapper;
 import com.athena.eval.mapper.EvalVersionCaseMapper;
+import com.athena.maintenance.service.SessionPurgeService;
+import com.athena.preference.entity.UserMemoryEntity;
+import com.athena.preference.mapper.UserMemoryMapper;
+import com.athena.session.entity.SessionEntity;
+import com.athena.session.mapper.SessionMapper;
 import com.athena.eval.model.EvalModels.CaseCreateRequest;
 import com.athena.eval.model.EvalModels.CaseListResponse;
 import com.athena.eval.model.EvalModels.CaseResponse;
@@ -34,8 +43,11 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Pattern;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -62,7 +74,31 @@ public class EvalDatasetService {
     private final EvalCaseDraftMapper caseDraftMapper;
     private final EvalDatasetVersionMapper versionMapper;
     private final EvalVersionCaseMapper versionCaseMapper;
+    private final EvalRunMapper evalRunMapper;
+    private final EvalTrialMapper evalTrialMapper;
+    private final UserMemoryMapper userMemoryMapper;
+    private final SessionMapper sessionMapper;
+    private final SessionPurgeService sessionPurgeService;
     private final Clock clock;
+
+    public EvalDatasetService(
+            EvalDatasetMapper datasetMapper,
+            EvalCaseDraftMapper caseDraftMapper,
+            EvalDatasetVersionMapper versionMapper,
+            EvalVersionCaseMapper versionCaseMapper,
+            Clock clock) {
+        this(
+                datasetMapper,
+                caseDraftMapper,
+                versionMapper,
+                versionCaseMapper,
+                Optional.empty(),
+                Optional.empty(),
+                Optional.empty(),
+                Optional.empty(),
+                Optional.empty(),
+                clock);
+    }
 
     @Autowired
     public EvalDatasetService(
@@ -70,11 +106,22 @@ public class EvalDatasetService {
             EvalCaseDraftMapper caseDraftMapper,
             EvalDatasetVersionMapper versionMapper,
             EvalVersionCaseMapper versionCaseMapper,
+            Optional<EvalRunMapper> evalRunMapper,
+            Optional<EvalTrialMapper> evalTrialMapper,
+            Optional<UserMemoryMapper> userMemoryMapper,
+            Optional<SessionMapper> sessionMapper,
+            Optional<SessionPurgeService> sessionPurgeService,
             Clock clock) {
         this.datasetMapper = datasetMapper;
         this.caseDraftMapper = caseDraftMapper;
         this.versionMapper = versionMapper;
         this.versionCaseMapper = versionCaseMapper;
+        this.evalRunMapper = evalRunMapper != null ? evalRunMapper.orElse(null) : null;
+        this.evalTrialMapper = evalTrialMapper != null ? evalTrialMapper.orElse(null) : null;
+        this.userMemoryMapper = userMemoryMapper != null ? userMemoryMapper.orElse(null) : null;
+        this.sessionMapper = sessionMapper != null ? sessionMapper.orElse(null) : null;
+        this.sessionPurgeService =
+                sessionPurgeService != null ? sessionPurgeService.orElse(null) : null;
         this.clock = clock != null ? clock : Clock.systemUTC();
     }
 
@@ -187,7 +234,71 @@ public class EvalDatasetService {
     public void deleteDataset(AuthContext actor, String datasetId) {
         EvalAuthHelper.requireSuperAdmin(actor);
         requireDataset(datasetId);
+        cleanupEvalArtifactsForDataset(datasetId);
         datasetMapper.deleteById(datasetId);
+    }
+
+    private void cleanupEvalArtifactsForDataset(String datasetId) {
+        if (evalRunMapper == null || evalTrialMapper == null) {
+            return;
+        }
+        List<EvalRunEntity> evalRuns =
+                evalRunMapper.selectList(
+                        new LambdaQueryWrapper<EvalRunEntity>()
+                                .select(EvalRunEntity::getId)
+                                .eq(EvalRunEntity::getDatasetId, datasetId));
+        if (evalRuns == null || evalRuns.isEmpty()) {
+            return;
+        }
+        List<String> evalRunIds =
+                evalRuns.stream().map(EvalRunEntity::getId).filter(Objects::nonNull).toList();
+        if (evalRunIds.isEmpty()) {
+            return;
+        }
+
+        List<EvalTrialEntity> trials =
+                evalTrialMapper.selectList(
+                        new LambdaQueryWrapper<EvalTrialEntity>()
+                                .select(EvalTrialEntity::getId, EvalTrialEntity::getSessionId)
+                                .in(EvalTrialEntity::getEvalRunId, evalRunIds));
+        if (trials == null || trials.isEmpty()) {
+            return;
+        }
+
+        List<String> trialIds =
+                trials.stream().map(EvalTrialEntity::getId).filter(Objects::nonNull).toList();
+        if (userMemoryMapper != null && !trialIds.isEmpty()) {
+            userMemoryMapper.delete(
+                    new LambdaQueryWrapper<UserMemoryEntity>()
+                            .in(UserMemoryEntity::getEvalTrialId, trialIds));
+        }
+
+        if (sessionPurgeService != null) {
+            Set<String> sessionIds = new LinkedHashSet<>();
+            for (EvalTrialEntity trial : trials) {
+                if (trial.getSessionId() != null && !trial.getSessionId().isBlank()) {
+                    sessionIds.add(trial.getSessionId());
+                }
+            }
+            if (sessionMapper != null && !trialIds.isEmpty()) {
+                List<SessionEntity> linkedSessions =
+                        sessionMapper.selectList(
+                                new LambdaQueryWrapper<SessionEntity>()
+                                        .select(SessionEntity::getId)
+                                        .eq(SessionEntity::getOrigin, "eval")
+                                        .in(SessionEntity::getEvalTrialId, trialIds));
+                if (linkedSessions != null) {
+                    for (SessionEntity s : linkedSessions) {
+                        if (s.getId() != null) {
+                            sessionIds.add(s.getId());
+                        }
+                    }
+                }
+            }
+            if (!sessionIds.isEmpty()) {
+                sessionPurgeService.purgeSessionsByIds(List.copyOf(sessionIds));
+            }
+        }
     }
 
     public CaseListResponse listCases(AuthContext actor, String datasetId) {

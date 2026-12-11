@@ -1,6 +1,6 @@
-# Athena 数据库表结构字典（基于 Flyway V1–V10 有效态）
+# Athena 数据库表结构字典（基于 Flyway V1–V11 有效态）
 
-> 本文档基于 `backend/src/main/resources/db/migration/V1`–`V10`、`infra/docker/postgres/init/10-create-databases.sh` 以及 `backend/src/main/java/com/athena/**/entity|mapper` 整理，反映 **V10 迁移完成后 PostgreSQL 的有效表结构**（共 **48 张业务表**，不含 Flyway 元数据表 `flyway_schema_history`）。
+> 本文档基于 `backend/src/main/resources/db/migration/V1`–`V11`、`infra/docker/postgres/init/10-create-databases.sh` 以及 `backend/src/main/java/com/athena/**/entity|mapper` 整理，反映 **V11 迁移完成后 PostgreSQL 的有效表结构**（共 **48 张业务表**，不含 Flyway 元数据表 `flyway_schema_history`）。
 >
 > 配套结构诊断与重构建议请见 [database-schema-audit.md](./database-schema-audit.md)。
 
@@ -29,6 +29,7 @@
 | V8 | `V8__refactor_memory_system.sql` | 重构 `user_memories`：新增 `scope`/`project_id`/`category`/`pinned`/`source_session_id`，扩展 `source` 枚举，升级存量个人记忆为常驻偏好 | 41 |
 | V9 | `V9__add_eval_system.sql` | 为 `sessions`/`runs`/`run_tool_calls`/`user_memories` 增加评测隔离/Mock 列；新增 7 张 `eval_*` 评测系统表 | 48 |
 | V10 | `V10__schema_quick_wins.sql` | 补齐 `knowledge_jobs` 与 `runs` 缺失索引、修复 `session_context_summaries` 索引顺序、补全 `CHECK` 约束、设置 `runs`/`run_tool_calls` `fillfactor=80` | 48 |
+| V11 | `V11__maintenance_indexes_and_cleanup.sql` | 删除 `runs` 冗余索引 `ix_runs_claim`，并补齐周期性清理与评测会话回收索引 | 48 |
 
 ### 1.3 跨存储分工矩阵
 
@@ -564,7 +565,7 @@ erDiagram
 | `created_at` | `TIMESTAMPTZ` | NO | - | 创建时间 |
 
 - **约束**：`PRIMARY KEY (id)`；`uq_auth_sessions_token_hash UNIQUE (token_hash)`
-- **索引**：`ix_auth_sessions_user_state (user_id, revoked_time, expires_at)`
+- **索引**：`ix_auth_sessions_user_state (user_id, revoked_time, expires_at)`；`[V11] ix_auth_sessions_expires_at (expires_at)`
 
 #### 1.4 `dept_admin_scopes`
 - **业务职责**：部门管理员的管理范围授权表。
@@ -1060,7 +1061,7 @@ erDiagram
 | `origin` | `VARCHAR(16)` | NO | `'user'` | `[V9]` 来源：`user` / `eval` |
 | `eval_trial_id` | `VARCHAR(64)` | YES | - | `[V9]` 关联评测 Trial ID（无外键） |
 
-- **约束 & 索引**：`uq_sessions_id_owner (id, owner_id)`；`ix_sessions_owner_active_updated (owner_id, updated_at DESC, id DESC) WHERE deleted_time IS NULL`；`ix_sessions_owner_project_active_updated (owner_id, project_id, updated_at DESC, id DESC) WHERE deleted_time IS NULL`；`[V9] ix_sessions_origin_owner_updated (origin, owner_id, updated_at DESC, id DESC) WHERE deleted_time IS NULL`
+- **约束 & 索引**：`uq_sessions_id_owner (id, owner_id)`；`ix_sessions_owner_active_updated (owner_id, updated_at DESC, id DESC) WHERE deleted_time IS NULL`；`ix_sessions_owner_project_active_updated (owner_id, project_id, updated_at DESC, id DESC) WHERE deleted_time IS NULL`；`[V9] ix_sessions_origin_owner_updated (origin, owner_id, updated_at DESC, id DESC) WHERE deleted_time IS NULL`；`[V11] ix_sessions_deleted_time (deleted_time) WHERE deleted_time IS NOT NULL`；`[V11] ix_sessions_eval_trial (eval_trial_id) WHERE eval_trial_id IS NOT NULL`
 
 #### 6.2 `conversation_messages`
 - **业务职责**：面向前端展示的正式对话消息表（仅记录用户提问与主 Run 最终回答/状态，隔离内部子代理和工具轨迹）。
@@ -1119,7 +1120,7 @@ erDiagram
 | `result` | `JSONB` | NO | - | 缓存响应体 |
 | `created_at` | `TIMESTAMPTZ` | NO | - | 创建时间 |
 
-- **约束 & 索引**：`uq_run_requests_scope_key (owner_id, session_id, operation, request_id)`；`ix_run_requests_session_created (session_id, created_at)`
+- **约束 & 索引**：`uq_run_requests_scope_key (owner_id, session_id, operation, request_id)`；`ix_run_requests_session_created (session_id, created_at)`；`[V11] ix_run_requests_created_at (created_at)`
 
 #### 6.5 `runs`
 - **业务职责**：Agent 执行任务核心状态机、配置快照、Worker 租约队列及 Subagent 父子树表（共 45 列，V9 新增 `origin` 与 `eval_trial_id`）。
@@ -1173,7 +1174,7 @@ erDiagram
 | `origin` | `VARCHAR(16)` | NO | `'user'` | `[V9]` 来源：`user` / `eval` |
 | `eval_trial_id` | `VARCHAR(64)` | YES | - | `[V9]` 关联评测 Trial ID（无外键） |
 
-- **约束 & 索引**：`uq_runs_id_session_pair (id, session_id)`；`uq_runs_active_session (session_id) WHERE depth = 0 AND status IN (...)`；`ix_runs_claim (status, queued_at, id)`；`ix_runs_lease (status, lease_expires_at)`；`ix_runs_session_created (session_id, created_at DESC, id DESC)`；`ix_runs_session_status (session_id, status)`；`ix_runs_parent_run_id`；`ix_runs_root_run_id`；`[V9] ix_runs_origin_status_queued (origin, status, queued_at ASC, id ASC)`；`[V10] ix_runs_eval_trial (eval_trial_id) WHERE eval_trial_id IS NOT NULL`（表存储参数 `[V10] fillfactor=80`）
+- **约束 & 索引**：`uq_runs_id_session_pair (id, session_id)`；`uq_runs_active_session (session_id) WHERE depth = 0 AND status IN (...)`；`ix_runs_lease (status, lease_expires_at)`；`ix_runs_session_created (session_id, created_at DESC, id DESC)`；`ix_runs_session_status (session_id, status)`；`ix_runs_parent_run_id`；`ix_runs_root_run_id`；`[V9] ix_runs_origin_status_queued (origin, status, queued_at ASC, id ASC)`；`[V10] ix_runs_eval_trial (eval_trial_id) WHERE eval_trial_id IS NOT NULL`（`[V11]` 已移除冗余索引 `ix_runs_claim`；表存储参数 `[V10] fillfactor=80`）
 
 #### 6.6 `run_events`
 - **业务职责**：Run 持久化业务事件流表（用于 SSE 断线重放与审计）。

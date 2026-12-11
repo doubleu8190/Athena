@@ -261,6 +261,68 @@ public class MemoryQdrantClient {
         }
     }
 
+    public record ScrolledMemoryPoint(String pointId, String memoryId) {}
+
+    public record ScrollPage(List<ScrolledMemoryPoint> points, String nextOffset) {}
+
+    /**
+     * 分页遍历记忆 Collection 中的点 ID 与 memory_id（用于离线/周期性孤儿向量对账）。
+     */
+    public ScrollPage scrollPoints(String offset, int limit) {
+        int safeLimit = Math.max(1, Math.min(limit, 1000));
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("limit", safeLimit);
+        body.put("with_payload", List.of("memory_id"));
+        body.put("with_vector", false);
+        if (offset != null && !offset.isBlank()) {
+            body.put("offset", offset);
+        }
+        JsonNode result = request("POST", "/points/scroll", body, true, 0);
+        if (result == null) {
+            return new ScrollPage(List.of(), null);
+        }
+        JsonNode data = result.path("result");
+        List<ScrolledMemoryPoint> items = new ArrayList<>();
+        JsonNode pointsNode = data.path("points");
+        if (pointsNode.isArray()) {
+            for (JsonNode item : pointsNode) {
+                JsonNode idNode = item.path("id");
+                String pointId = idNode.isMissingNode() || idNode.isNull() ? null : idNode.asText();
+                if (pointId == null || pointId.isBlank()) {
+                    continue;
+                }
+                String memoryId = item.path("payload").path("memory_id").asText(null);
+                items.add(new ScrolledMemoryPoint(pointId, memoryId));
+            }
+        }
+        JsonNode nextNode = data.path("next_page_offset");
+        String nextOffset =
+                nextNode.isMissingNode() || nextNode.isNull() ? null : nextNode.asText(null);
+        if (nextOffset != null && nextOffset.isBlank()) {
+            nextOffset = null;
+        }
+        return new ScrollPage(List.copyOf(items), nextOffset);
+    }
+
+    /**
+     * 按 Qdrant Point ID 批量删除孤儿记忆点。
+     */
+    public void deleteByPointIds(List<String> pointIds) {
+        if (pointIds == null || pointIds.isEmpty()) {
+            return;
+        }
+        JsonNode result =
+                request(
+                        "POST",
+                        "/points/delete?wait=true",
+                        Map.of("points", pointIds),
+                        true,
+                        0);
+        if (result != null) {
+            completed(result);
+        }
+    }
+
     /**
      * 在强制 user_id + scope/project_id 隔离条件下执行向量 + BM25 RRF 混合检索。
      */

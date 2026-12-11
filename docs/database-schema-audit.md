@@ -227,10 +227,10 @@ flowchart LR
 
 | 编号 | 关联发现 | 改造内容 | 预估成本 | 建议 |
 | --- | --- | --- | --- | --- |
-| **MG-1** | `F-01` | 新增后台定期清理 Worker：清理过期 `auth_sessions`、超期幂等表（`run_requests` / `knowledge_requests`）及软删除超过保留期的 `sessions`（触发级联 + MinIO 清理） | 中 | **强烈建议** |
-| **MG-2** | `F-16` | 为 `user_memories` ↔ Qdrant 同步补齐失败重试/定期对账机制，消除孤儿向量 | 中 | **建议** |
-| **MG-3** | `F-06` | 在 `EvalDatasetService.delete` / `EvalRunService` 补齐级联清理 `origin='eval'` 会话与隔离记忆 | 低-中 | **建议** |
-| **MG-4** | `F-14` | 评估并清理 `runs` 冗余索引（`ix_runs_claim` vs `ix_runs_origin_status_queued`） | 低 | **可选** |
+| **MG-1** | `F-01` | 新增后台定期清理 Worker：清理过期 `auth_sessions`、超期幂等表（`run_requests` / `knowledge_requests`）及软删除超过保留期的 `sessions`（触发级联 + MinIO 清理） | 中 | **已完成（`DatabaseMaintenanceScheduler` + `SessionPurgeService` + `V11`）** |
+| **MG-2** | `F-16` | 为 `user_memories` ↔ Qdrant 同步补齐失败重试/定期对账机制，消除孤儿向量 | 中 | **已完成（`MemoryIndexService` 重试与 `reconcileOrphanVectors`）** |
+| **MG-3** | `F-06` | 在 `EvalDatasetService.delete` / `EvalRunService` 补齐级联清理 `origin='eval'` 会话与隔离记忆 | 低-中 | **已完成（`EvalDatasetService.deleteDataset` 级联清理）** |
+| **MG-4** | `F-14` | 评估并清理 `runs` 冗余索引（`ix_runs_claim` vs `ix_runs_origin_status_queued`） | 低 | **已完成（`V11` 移除 `ix_runs_claim`）** |
 
 ### 第三梯队：基线重建（仅当决定重置开发/测试库并合并 Flyway 时考虑）
 

@@ -111,15 +111,15 @@ public class ModelProfileService {
     /**
      * 管理员：列出全部未软删除模型配置与当前默认模型标识。
      */
+    @SuppressWarnings("null")
     public ModelProfileListResponse listWithDefault(AuthContext actor) {
         requireSuperAdmin(actor);
-        List<LlmModelProfileVersionEntity> rows =
-                profileMapper.selectList(
-                        new LambdaQueryWrapper<LlmModelProfileVersionEntity>()
-                                .isNull(LlmModelProfileVersionEntity::getDeletedAt)
-                                .orderByAsc(
-                                        LlmModelProfileVersionEntity::getCreatedAt,
-                                        LlmModelProfileVersionEntity::getId));
+        List<LlmModelProfileVersionEntity> rows = profileMapper.selectList(
+                new LambdaQueryWrapper<LlmModelProfileVersionEntity>()
+                        .isNull(LlmModelProfileVersionEntity::getDeletedAt)
+                        .orderByAsc(
+                                LlmModelProfileVersionEntity::getCreatedAt,
+                                LlmModelProfileVersionEntity::getId));
         String defaultId = defaultMapper.selectActiveDefaultProfileId();
         List<ModelProfileResponse> items = rows.stream().map(ModelProfileResponse::fromEntity).toList();
         return new ModelProfileListResponse(items, defaultId);
@@ -128,38 +128,35 @@ public class ModelProfileService {
     /**
      * 普通用户：返回可见、启用且未软删除的场景化模型目录（严格脱敏）。
      */
+    @SuppressWarnings("null")
     public UserModelCatalogResponse listUserCatalog() {
-        List<LlmModelProfileVersionEntity> rows =
-                profileMapper.selectList(
-                        new LambdaQueryWrapper<LlmModelProfileVersionEntity>()
-                                .isNull(LlmModelProfileVersionEntity::getDeletedAt)
-                                .eq(LlmModelProfileVersionEntity::getEnabled, true)
-                                .eq(LlmModelProfileVersionEntity::getVisibleToUsers, true)
-                                .orderByAsc(
-                                        LlmModelProfileVersionEntity::getCreatedAt,
-                                        LlmModelProfileVersionEntity::getId));
+        List<LlmModelProfileVersionEntity> rows = profileMapper.selectList(
+                new LambdaQueryWrapper<LlmModelProfileVersionEntity>()
+                        .isNull(LlmModelProfileVersionEntity::getDeletedAt)
+                        .eq(LlmModelProfileVersionEntity::getEnabled, true)
+                        .eq(LlmModelProfileVersionEntity::getVisibleToUsers, true)
+                        .orderByAsc(
+                                LlmModelProfileVersionEntity::getCreatedAt,
+                                LlmModelProfileVersionEntity::getId));
         String rawDefaultId = defaultMapper.selectActiveDefaultProfileId();
         String visibleDefaultId = null;
         if (rawDefaultId != null) {
-            boolean defaultVisible =
-                    rows.stream().anyMatch(r -> rawDefaultId.equals(r.getId()));
+            boolean defaultVisible = rows.stream().anyMatch(r -> rawDefaultId.equals(r.getId()));
             if (defaultVisible) {
                 visibleDefaultId = rawDefaultId;
             }
         }
         final String effectiveDefault = visibleDefaultId;
-        List<UserModelCatalogItemResponse> items =
-                rows.stream()
-                        .map(
-                                r ->
-                                        new UserModelCatalogItemResponse(
-                                                r.getId(),
-                                                r.getName(),
-                                                r.getScenarioLabel(),
-                                                r.getScenarioDescription(),
-                                                r.getId().equals(effectiveDefault),
-                                                Boolean.TRUE.equals(r.getSupportsVision())))
-                        .toList();
+        List<UserModelCatalogItemResponse> items = rows.stream()
+                .map(
+                        r -> new UserModelCatalogItemResponse(
+                                r.getId(),
+                                r.getName(),
+                                r.getScenarioLabel(),
+                                r.getScenarioDescription(),
+                                r.getId().equals(effectiveDefault),
+                                Boolean.TRUE.equals(r.getSupportsVision())))
+                .toList();
         return new UserModelCatalogResponse(items, visibleDefaultId);
     }
 
@@ -173,27 +170,26 @@ public class ModelProfileService {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "llm_model_profile_invalid");
         }
         ModelProfileCreateRequest req = rawRequest.withDefaults();
-        ValidatedProfileFields validated =
-                LlmModels.validateProfileFields(
-                        req.name(),
-                        req.baseUrl(),
-                        req.model(),
-                        req.contextWindowTokens(),
-                        req.tokenizerEncoding(),
-                        req.supportsStream(),
-                        req.supportsTools(),
-                        req.supportsParallelToolCalls(),
-                        req.maxOutputTokens(),
-                        req.requestTimeoutSeconds(),
-                        req.executionTimeoutSeconds(),
-                        req.maxConcurrency(),
-                        req.temperature(),
-                        true,
-                        req.visibleToUsers(),
-                        req.scenarioLabel(),
-                        req.scenarioDescription(),
-                        req.supportsVision(),
-                        false);
+        ValidatedProfileFields validated = LlmModels.validateProfileFields(
+                req.name(),
+                req.baseUrl(),
+                req.model(),
+                req.contextWindowTokens(),
+                req.tokenizerEncoding(),
+                req.supportsStream(),
+                req.supportsTools(),
+                req.supportsParallelToolCalls(),
+                req.maxOutputTokens(),
+                req.requestTimeoutSeconds(),
+                req.executionTimeoutSeconds(),
+                req.maxConcurrency(),
+                req.temperature(),
+                true,
+                req.visibleToUsers(),
+                req.scenarioLabel(),
+                req.scenarioDescription(),
+                req.supportsVision(),
+                false);
         LlmModels.validateApiKey(req.apiKey());
         if (secretCipher == null) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "llm_secret_key_missing");
@@ -202,9 +198,8 @@ public class ModelProfileService {
         String profileId = Ids.newId("llmprof");
         SecretCipher.SealedSecrets sealed;
         try {
-            sealed =
-                    secretCipher.seal(
-                            profileId, SecretPurpose.LLM_API_KEY, Map.of("api_key", req.apiKey()));
+            sealed = secretCipher.seal(
+                    profileId, SecretPurpose.LLM_API_KEY, Map.of("api_key", req.apiKey()));
         } catch (SecretCipherException e) {
             throw new DomainException(
                     HttpStatus.UNPROCESSABLE_ENTITY, "llm_model_credential_invalid");
@@ -289,47 +284,46 @@ public class ModelProfileService {
             throw new DomainException(HttpStatus.CONFLICT, "model_profile_version_conflict");
         }
 
-        ValidatedProfileFields merged =
-                LlmModels.validateProfileFields(
-                        patch.hasName() ? patch.name() : row.getName(),
-                        patch.hasBaseUrl() ? patch.baseUrl() : row.getBaseUrl(),
-                        patch.hasModel() ? patch.model() : row.getModel(),
-                        patch.hasContextWindowTokens()
-                                ? patch.contextWindowTokens()
-                                : row.getContextWindowTokens(),
-                        patch.hasTokenizerEncoding()
-                                ? patch.tokenizerEncoding()
-                                : row.getTokenizerEncoding(),
-                        patch.hasSupportsStream() ? patch.supportsStream() : row.getSupportsStream(),
-                        patch.hasSupportsTools() ? patch.supportsTools() : row.getSupportsTools(),
-                        patch.hasSupportsParallelToolCalls()
-                                ? patch.supportsParallelToolCalls()
-                                : row.getSupportsParallelToolCalls(),
-                        patch.hasMaxOutputTokens()
-                                ? patch.maxOutputTokens()
-                                : row.getMaxOutputTokens(),
-                        patch.hasRequestTimeoutSeconds()
-                                ? patch.requestTimeoutSeconds()
-                                : row.getRequestTimeoutSeconds(),
-                        patch.hasExecutionTimeoutSeconds()
-                                ? patch.executionTimeoutSeconds()
-                                : row.getExecutionTimeoutSeconds(),
-                        patch.hasMaxConcurrency()
-                                ? patch.maxConcurrency()
-                                : row.getMaxConcurrency(),
-                        patch.hasTemperature() ? patch.temperature() : row.getTemperature(),
-                        patch.hasEnabled() ? patch.enabled() : row.getEnabled(),
-                        patch.hasVisibleToUsers()
-                                ? patch.visibleToUsers()
-                                : row.getVisibleToUsers(),
-                        patch.hasScenarioLabel() ? patch.scenarioLabel() : row.getScenarioLabel(),
-                        patch.hasScenarioDescription()
-                                ? patch.scenarioDescription()
-                                : row.getScenarioDescription(),
-                        patch.hasSupportsVision()
-                                ? patch.supportsVision()
-                                : row.getSupportsVision(),
-                        true);
+        ValidatedProfileFields merged = LlmModels.validateProfileFields(
+                patch.hasName() ? patch.name() : row.getName(),
+                patch.hasBaseUrl() ? patch.baseUrl() : row.getBaseUrl(),
+                patch.hasModel() ? patch.model() : row.getModel(),
+                patch.hasContextWindowTokens()
+                        ? patch.contextWindowTokens()
+                        : row.getContextWindowTokens(),
+                patch.hasTokenizerEncoding()
+                        ? patch.tokenizerEncoding()
+                        : row.getTokenizerEncoding(),
+                patch.hasSupportsStream() ? patch.supportsStream() : row.getSupportsStream(),
+                patch.hasSupportsTools() ? patch.supportsTools() : row.getSupportsTools(),
+                patch.hasSupportsParallelToolCalls()
+                        ? patch.supportsParallelToolCalls()
+                        : row.getSupportsParallelToolCalls(),
+                patch.hasMaxOutputTokens()
+                        ? patch.maxOutputTokens()
+                        : row.getMaxOutputTokens(),
+                patch.hasRequestTimeoutSeconds()
+                        ? patch.requestTimeoutSeconds()
+                        : row.getRequestTimeoutSeconds(),
+                patch.hasExecutionTimeoutSeconds()
+                        ? patch.executionTimeoutSeconds()
+                        : row.getExecutionTimeoutSeconds(),
+                patch.hasMaxConcurrency()
+                        ? patch.maxConcurrency()
+                        : row.getMaxConcurrency(),
+                patch.hasTemperature() ? patch.temperature() : row.getTemperature(),
+                patch.hasEnabled() ? patch.enabled() : row.getEnabled(),
+                patch.hasVisibleToUsers()
+                        ? patch.visibleToUsers()
+                        : row.getVisibleToUsers(),
+                patch.hasScenarioLabel() ? patch.scenarioLabel() : row.getScenarioLabel(),
+                patch.hasScenarioDescription()
+                        ? patch.scenarioDescription()
+                        : row.getScenarioDescription(),
+                patch.hasSupportsVision()
+                        ? patch.supportsVision()
+                        : row.getSupportsVision(),
+                true);
 
         // 活跃引用保护：禁止把默认模型降级为禁用或不支持流式/工具调用；禁止禁用压缩模型
         if (!merged.enabled() || !merged.supportsStream() || !merged.supportsTools()) {
@@ -341,8 +335,8 @@ public class ModelProfileService {
         if (!merged.enabled()) {
             LlmCurrentCompressionPolicyEntity currentPolicy = currentPolicyMapper.selectForUpdate();
             if (currentPolicy != null) {
-                LlmCompressionPolicyVersionEntity pv =
-                        policyVersionMapper.selectById(currentPolicy.getPolicyVersionId());
+                LlmCompressionPolicyVersionEntity pv = policyVersionMapper
+                        .selectById(currentPolicy.getPolicyVersionId());
                 if (pv != null && profileId.equals(pv.getCompressionModelProfileId())) {
                     throw new DomainException(
                             HttpStatus.CONFLICT, "model_profile_in_use_by_compression_policy");
@@ -358,11 +352,10 @@ public class ModelProfileService {
                         HttpStatus.UNPROCESSABLE_ENTITY, "llm_secret_key_missing");
             }
             try {
-                SecretCipher.SealedSecrets sealed =
-                        secretCipher.seal(
-                                row.getId(),
-                                SecretPurpose.LLM_API_KEY,
-                                Map.of("api_key", patch.apiKey()));
+                SecretCipher.SealedSecrets sealed = secretCipher.seal(
+                        row.getId(),
+                        SecretPurpose.LLM_API_KEY,
+                        Map.of("api_key", patch.apiKey()));
                 row.setApiKeyCiphertext(sealed.ciphertext());
                 row.setApiKeyNonce(sealed.nonce());
                 row.setApiKeyKeyVersion(sealed.keyVersion());
@@ -476,8 +469,7 @@ public class ModelProfileService {
         CompressionPolicyRequest req = rawRequest.withDefaults();
         LlmModels.validateCompressionPolicy(req);
 
-        LlmModelProfileVersionEntity profile =
-                profileMapper.selectEnabledByIdForShare(req.compressionModelProfileId());
+        LlmModelProfileVersionEntity profile = profileMapper.selectEnabledByIdForShare(req.compressionModelProfileId());
         if (profile == null || unwrapRuntime(profile) == null) {
             throw new DomainException(HttpStatus.NOT_FOUND, "llm_model_profile_not_found");
         }
@@ -550,13 +542,12 @@ public class ModelProfileService {
             return null;
         }
         try {
-            Map<String, String> secrets =
-                    secretCipher.open(
-                            row.getId(),
-                            SecretPurpose.LLM_API_KEY,
-                            row.getApiKeyCiphertext(),
-                            row.getApiKeyNonce(),
-                            row.getApiKeyKeyVersion() != null ? row.getApiKeyKeyVersion() : 1);
+            Map<String, String> secrets = secretCipher.open(
+                    row.getId(),
+                    SecretPurpose.LLM_API_KEY,
+                    row.getApiKeyCiphertext(),
+                    row.getApiKeyNonce(),
+                    row.getApiKeyKeyVersion() != null ? row.getApiKeyKeyVersion() : 1);
             String apiKey = secrets.get("api_key");
             if (apiKey == null || apiKey.isBlank()) {
                 return null;
@@ -591,8 +582,7 @@ public class ModelProfileService {
         }
         LlmCurrentCompressionPolicyEntity currentPolicy = currentPolicyMapper.selectForUpdate();
         if (currentPolicy != null) {
-            LlmCompressionPolicyVersionEntity pv =
-                    policyVersionMapper.selectById(currentPolicy.getPolicyVersionId());
+            LlmCompressionPolicyVersionEntity pv = policyVersionMapper.selectById(currentPolicy.getPolicyVersionId());
             if (pv != null && profileId.equals(pv.getCompressionModelProfileId())) {
                 throw new DomainException(
                         HttpStatus.CONFLICT, "model_profile_in_use_by_compression_policy");
@@ -611,22 +601,20 @@ public class ModelProfileService {
             throw new DomainException(HttpStatus.FORBIDDEN, "llm_model_profile_forbidden");
         }
         Instant now = clock.instant();
-        AuthSessionEntity session =
-                authSessionMapper.selectOne(
-                        new LambdaQueryWrapper<AuthSessionEntity>()
-                                .eq(AuthSessionEntity::getId, actor.sessionId())
-                                .eq(AuthSessionEntity::getUserId, actor.user().id())
-                                .isNull(AuthSessionEntity::getRevokedTime)
-                                .gt(AuthSessionEntity::getExpiresAt, now));
+        AuthSessionEntity session = authSessionMapper.selectOne(
+                new LambdaQueryWrapper<AuthSessionEntity>()
+                        .eq(AuthSessionEntity::getId, actor.sessionId())
+                        .eq(AuthSessionEntity::getUserId, actor.user().id())
+                        .isNull(AuthSessionEntity::getRevokedTime)
+                        .gt(AuthSessionEntity::getExpiresAt, now));
         if (session == null) {
             throw new DomainException(HttpStatus.FORBIDDEN, "llm_model_profile_forbidden");
         }
-        UserEntity user =
-                userMapper.selectOne(
-                        new LambdaQueryWrapper<UserEntity>()
-                                .eq(UserEntity::getId, actor.user().id())
-                                .eq(UserEntity::getStatus, "active")
-                                .isNull(UserEntity::getDeletedAt));
+        UserEntity user = userMapper.selectOne(
+                new LambdaQueryWrapper<UserEntity>()
+                        .eq(UserEntity::getId, actor.user().id())
+                        .eq(UserEntity::getStatus, "active")
+                        .isNull(UserEntity::getDeletedAt));
         if (user == null || !UserRole.SUPER_ADMIN.value().equals(user.getRole())) {
             throw new DomainException(HttpStatus.FORBIDDEN, "llm_model_profile_forbidden");
         }

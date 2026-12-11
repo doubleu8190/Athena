@@ -293,8 +293,8 @@ public class RunExecutor {
                 // 拆分单块空闲超时（requestTimeoutSeconds）与总超时（受 executionTimeoutSeconds 与任务剩余截止时间封顶）
                 int readTimeoutSec = Math.max(1, modelProfile.requestTimeoutSeconds());
                 int totalTimeoutSec = resolveStreamTotalTimeoutSeconds(run, modelProfile);
-                Boolean parallelToolCalls =
-                        tools != null && !tools.isEmpty() && modelProfile.supportsParallelToolCalls()
+                Boolean parallelToolCalls = tools != null && !tools.isEmpty()
+                        && modelProfile.supportsParallelToolCalls()
                                 ? Boolean.TRUE
                                 : null;
                 ChatCompletionRequest req = new ChatCompletionRequest(
@@ -393,8 +393,8 @@ public class RunExecutor {
                 }
 
                 // 处理工具调用轮次
-                ToolRoundOutcome roundOutcome =
-                        handleToolCallRound(run, result, messages, round, toolOptions, circuitBreaker);
+                ToolRoundOutcome roundOutcome = handleToolCallRound(run, result, messages, round, toolOptions,
+                        circuitBreaker);
                 if (roundOutcome == ToolRoundOutcome.WAITING_FOR_APPROVAL
                         || roundOutcome == ToolRoundOutcome.WAITING_FOR_SUBAGENTS
                         || roundOutcome == ToolRoundOutcome.LEASE_LOST) {
@@ -488,11 +488,13 @@ public class RunExecutor {
             RunToolCallEntity entity,
             String functionName,
             String argumentsJson,
-            boolean insertBeforeExecute) {}
+            boolean insertBeforeExecute) {
+    }
 
     private record BatchExecutionResult(
             ToolRoundOutcome outcome,
-            Map<Integer, ToolExecutionResult> resultsBySlot) {}
+            Map<Integer, ToolExecutionResult> resultsBySlot) {
+    }
 
     private ToolRoundOutcome handleToolCallRound(
             RunEntity run,
@@ -560,29 +562,25 @@ public class RunExecutor {
                 trippedEntity.setCallMessageId(callMsgId);
                 trippedEntity.setRequiresApproval(false);
                 trippedEntity.setRound((long) round);
-                String llmMsg =
-                        ToolRetryPolicy.formatStructuredErrorForLlm(
-                                "tool_retry_circuit_open",
-                                trip.message(),
-                                1,
-                                false,
-                                true);
-                Map<String, Object> outcome =
-                        ToolRetryPolicy.enrichOutcomeWithRetryMetadata(
-                                Map.of("status", "error", "summary", trip.message(), "truncated", false),
-                                1,
-                                false,
-                                true);
-                ToolExecutionResult circuitFailure =
-                        new ToolExecutionResult(
-                                false, llmMsg, "tool_retry_circuit_open", outcome, false);
+                String llmMsg = ToolRetryPolicy.formatStructuredErrorForLlm(
+                        "tool_retry_circuit_open",
+                        trip.message(),
+                        1,
+                        false,
+                        true);
+                Map<String, Object> outcome = ToolRetryPolicy.enrichOutcomeWithRetryMetadata(
+                        Map.of("status", "error", "summary", trip.message(), "truncated", false),
+                        1,
+                        false,
+                        true);
+                ToolExecutionResult circuitFailure = new ToolExecutionResult(
+                        false, llmMsg, "tool_retry_circuit_open", outcome, false);
                 recordImmediateFailedToolCall(run, trippedEntity, circuitFailure, true, null);
                 slotMessages[i] = ChatMessage.ofToolResult(tc.id(), llmMsg);
                 continue;
             }
-            ToolExecutionContext toolCtx =
-                    new ToolExecutionContext(
-                            runId, sessionId, run.getOwnerId(), tc.id(), tc.name(), tc.arguments(), null, null, options);
+            ToolExecutionContext toolCtx = new ToolExecutionContext(
+                    runId, sessionId, run.getOwnerId(), tc.id(), tc.name(), tc.arguments(), null, null, options);
             ToolCallInspection rawInspection = toolBridge.inspectToolCall(run, toolCtx);
             ToolCallInspection inspection = rawInspection != null
                     ? rawInspection
@@ -959,23 +957,21 @@ public class RunExecutor {
                     buildToolCallEventPayload(run.getId(), entity, null));
         }
 
-        ToolExecutionContext context =
-                new ToolExecutionContext(
-                        run.getId(),
-                        run.getSessionId(),
-                        run.getOwnerId(),
-                        entity.getToolCallId(),
-                        entity.getFunctionName(),
-                        argumentsJson,
-                        entity.getId(),
-                        entity.getApprovedPayloadSha256(),
-                        options);
+        ToolExecutionContext context = new ToolExecutionContext(
+                run.getId(),
+                run.getSessionId(),
+                run.getOwnerId(),
+                entity.getToolCallId(),
+                entity.getFunctionName(),
+                argumentsJson,
+                entity.getId(),
+                entity.getApprovedPayloadSha256(),
+                options);
         ToolExecutionResult rawRes = toolBridge.executeToolCall(context);
         if ((batchAborted != null && batchAborted.get()) || Thread.currentThread().isInterrupted()) {
             return null;
         }
-        ToolExecutionResult toolRes =
-                rawRes.success() ? rawRes : formatFailedResultForLlm(rawRes);
+        ToolExecutionResult toolRes = rawRes.success() ? rawRes : formatFailedResultForLlm(rawRes);
         Instant finishedAt = clock.instant();
         String resultMsgId = executionMessageWriter.writeToolResult(
                 null,
@@ -1030,26 +1026,21 @@ public class RunExecutor {
             return ToolExecutionResult.error("tool_error", "工具调用失败。");
         }
         Map<String, Object> outcome = failure.outcome();
-        int attempts =
-                outcome != null && outcome.get("attempts") instanceof Number n
-                        ? Math.max(1, n.intValue())
-                        : 1;
-        boolean retryable =
-                outcome != null && Boolean.TRUE.equals(outcome.get("retryable"));
-        boolean circuitBroken =
-                outcome != null && Boolean.TRUE.equals(outcome.get("circuit_broken"));
-        Map<String, Object> enrichedOutcome =
-                outcome != null && outcome.containsKey("attempts")
-                        ? outcome
-                        : ToolRetryPolicy.enrichOutcomeWithRetryMetadata(
-                                outcome, attempts, retryable, circuitBroken);
-        String formattedText =
-                ToolRetryPolicy.formatStructuredErrorForLlm(
-                        failure.errorCode(),
-                        failure.outputText(),
-                        attempts,
-                        retryable,
-                        circuitBroken);
+        int attempts = outcome != null && outcome.get("attempts") instanceof Number n
+                ? Math.max(1, n.intValue())
+                : 1;
+        boolean retryable = outcome != null && Boolean.TRUE.equals(outcome.get("retryable"));
+        boolean circuitBroken = outcome != null && Boolean.TRUE.equals(outcome.get("circuit_broken"));
+        Map<String, Object> enrichedOutcome = outcome != null && outcome.containsKey("attempts")
+                ? outcome
+                : ToolRetryPolicy.enrichOutcomeWithRetryMetadata(
+                        outcome, attempts, retryable, circuitBroken);
+        String formattedText = ToolRetryPolicy.formatStructuredErrorForLlm(
+                failure.errorCode(),
+                failure.outputText(),
+                attempts,
+                retryable,
+                circuitBroken);
         return new ToolExecutionResult(
                 false, formattedText, failure.errorCode(), enrichedOutcome, failure.mocked());
     }

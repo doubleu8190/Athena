@@ -53,89 +53,86 @@ public class RunEventPublisher {
 
     /**
      * KEYS: [1]=epochKey, [2]=metaKey, [3]=streamKey
-     * ARGV: [1]=epoch, [2]=deltaSeq, [3]=roundNo, [4]=kind, [5]=text, [6]=payloadBytes, [7]=maxPayloadBytes, [8]=runId
+     * ARGV: [1]=epoch, [2]=deltaSeq, [3]=roundNo, [4]=kind, [5]=text,
+     * [6]=payloadBytes, [7]=maxPayloadBytes, [8]=runId
      */
-    private static final DefaultRedisScript<String> APPEND_DELTA_SCRIPT =
-            new DefaultRedisScript<>(
-                    "local current = redis.call('GET', KEYS[1]) "
-                            + "if not current or current ~= ARGV[1] then return 'REJECTED' end "
-                            + "if redis.call('EXISTS', KEYS[2]) == 0 then return 'INCOMPLETE' end "
-                            + "local completeness = redis.call('HGET', KEYS[2], 'completeness') "
-                            + "if completeness ~= 'complete' then return 'INCOMPLETE' end "
-                            + "local lastSeqStr = redis.call('HGET', KEYS[2], 'last_delta_seq') or '0' "
-                            + "local lastSeq = tonumber(lastSeqStr) or 0 "
-                            + "local deltaSeq = tonumber(ARGV[2]) "
-                            + "if not deltaSeq then return 'GAP' end "
-                            + "if deltaSeq == lastSeq then "
-                            + "  local prevId = redis.call('HGET', KEYS[2], 'last_delta_stream_id') or '' "
-                            + "  return 'DUP|' .. prevId "
-                            + "end "
-                            + "if deltaSeq ~= lastSeq + 1 then "
-                            + "  redis.call('HSET', KEYS[2], 'completeness', 'incomplete', 'incomplete_reason', 'sequence_gap') "
-                            + "  return 'GAP' "
-                            + "end "
-                            + "local curBytes = tonumber(redis.call('HGET', KEYS[2], 'payload_bytes') or '0') or 0 "
-                            + "local addBytes = tonumber(ARGV[6]) or 0 "
-                            + "local maxBytes = tonumber(ARGV[7]) or 16777216 "
-                            + "if curBytes + addBytes > maxBytes then "
-                            + "  redis.call('HSET', KEYS[2], 'completeness', 'incomplete', 'incomplete_reason', 'capacity_exceeded') "
-                            + "  return 'CAPACITY' "
-                            + "end "
-                            + "local streamId = redis.call('XADD', KEYS[3], '*', "
-                            + "  'kind', ARGV[4], "
-                            + "  'run_id', ARGV[8], "
-                            + "  'execution_epoch', ARGV[1], "
-                            + "  'round_no', ARGV[3], "
-                            + "  'delta_sequence', ARGV[2], "
-                            + "  'text', ARGV[5]) "
-                            + "redis.call('HSET', KEYS[2], "
-                            + "  'payload_bytes', tostring(curBytes + addBytes), "
-                            + "  'last_delta_seq', ARGV[2], "
-                            + "  'last_delta_stream_id', streamId) "
-                            + "return 'OK|' .. streamId",
-                    String.class);
+    private static final DefaultRedisScript<String> APPEND_DELTA_SCRIPT = new DefaultRedisScript<>(
+            "local current = redis.call('GET', KEYS[1]) "
+                    + "if not current or current ~= ARGV[1] then return 'REJECTED' end "
+                    + "if redis.call('EXISTS', KEYS[2]) == 0 then return 'INCOMPLETE' end "
+                    + "local completeness = redis.call('HGET', KEYS[2], 'completeness') "
+                    + "if completeness ~= 'complete' then return 'INCOMPLETE' end "
+                    + "local lastSeqStr = redis.call('HGET', KEYS[2], 'last_delta_seq') or '0' "
+                    + "local lastSeq = tonumber(lastSeqStr) or 0 "
+                    + "local deltaSeq = tonumber(ARGV[2]) "
+                    + "if not deltaSeq then return 'GAP' end "
+                    + "if deltaSeq == lastSeq then "
+                    + "  local prevId = redis.call('HGET', KEYS[2], 'last_delta_stream_id') or '' "
+                    + "  return 'DUP|' .. prevId "
+                    + "end "
+                    + "if deltaSeq ~= lastSeq + 1 then "
+                    + "  redis.call('HSET', KEYS[2], 'completeness', 'incomplete', 'incomplete_reason', 'sequence_gap') "
+                    + "  return 'GAP' "
+                    + "end "
+                    + "local curBytes = tonumber(redis.call('HGET', KEYS[2], 'payload_bytes') or '0') or 0 "
+                    + "local addBytes = tonumber(ARGV[6]) or 0 "
+                    + "local maxBytes = tonumber(ARGV[7]) or 16777216 "
+                    + "if curBytes + addBytes > maxBytes then "
+                    + "  redis.call('HSET', KEYS[2], 'completeness', 'incomplete', 'incomplete_reason', 'capacity_exceeded') "
+                    + "  return 'CAPACITY' "
+                    + "end "
+                    + "local streamId = redis.call('XADD', KEYS[3], '*', "
+                    + "  'kind', ARGV[4], "
+                    + "  'run_id', ARGV[8], "
+                    + "  'execution_epoch', ARGV[1], "
+                    + "  'round_no', ARGV[3], "
+                    + "  'delta_sequence', ARGV[2], "
+                    + "  'text', ARGV[5]) "
+                    + "redis.call('HSET', KEYS[2], "
+                    + "  'payload_bytes', tostring(curBytes + addBytes), "
+                    + "  'last_delta_seq', ARGV[2], "
+                    + "  'last_delta_stream_id', streamId) "
+                    + "return 'OK|' .. streamId",
+            String.class);
 
     /**
      * KEYS: [1]=streamKey
      * ARGV: [1]=runId, [2]=sequence
      */
-    private static final DefaultRedisScript<Long> APPEND_RUN_EVENT_SCRIPT =
-            new DefaultRedisScript<>(
-                    "redis.call('XADD', KEYS[1], '*', "
-                            + "  'kind', 'run_event', "
-                            + "  'run_id', ARGV[1], "
-                            + "  'sequence', ARGV[2]) "
-                            + "return 1",
-                    Long.class);
+    private static final DefaultRedisScript<Long> APPEND_RUN_EVENT_SCRIPT = new DefaultRedisScript<>(
+            "redis.call('XADD', KEYS[1], '*', "
+                    + "  'kind', 'run_event', "
+                    + "  'run_id', ARGV[1], "
+                    + "  'sequence', ARGV[2]) "
+                    + "return 1",
+            Long.class);
 
     /**
      * KEYS: [1]=metaKey, [2]=streamKey
      * ARGV: [1]=ttlSeconds
      */
-    private static final DefaultRedisScript<Long> APPLY_TTL_SCRIPT =
-            new DefaultRedisScript<>(
-                    "local ttl = tonumber(ARGV[1]) or 86400 "
-                            + "for i = 1, 2 do "
-                            + "  if redis.call('EXISTS', KEYS[i]) == 1 and redis.call('TTL', KEYS[i]) == -1 then "
-                            + "    redis.call('EXPIRE', KEYS[i], ttl) "
-                            + "  end "
-                            + "end "
-                            + "return 1",
-                    Long.class);
+    private static final DefaultRedisScript<Long> APPLY_TTL_SCRIPT = new DefaultRedisScript<>(
+            "local ttl = tonumber(ARGV[1]) or 86400 "
+                    + "for i = 1, 2 do "
+                    + "  if redis.call('EXISTS', KEYS[i]) == 1 and redis.call('TTL', KEYS[i]) == -1 then "
+                    + "    redis.call('EXPIRE', KEYS[i], ttl) "
+                    + "  end "
+                    + "end "
+                    + "return 1",
+            Long.class);
 
     /**
      * KEYS: [1]=epochKey, [2]=metaKey
      * ARGV: [1]=executionEpoch, [2]=reason
      */
-    private static final DefaultRedisScript<Long> MARK_INCOMPLETE_SCRIPT =
-            new DefaultRedisScript<>(
-                    "local current = redis.call('GET', KEYS[1]) "
-                            + "if current and current == ARGV[1] and redis.call('EXISTS', KEYS[2]) == 1 then "
-                            + "  redis.call('HSET', KEYS[2], 'completeness', 'incomplete', 'incomplete_reason', ARGV[2]) "
-                            + "  return 1 "
-                            + "end "
-                            + "return 0",
-                    Long.class);
+    private static final DefaultRedisScript<Long> MARK_INCOMPLETE_SCRIPT = new DefaultRedisScript<>(
+            "local current = redis.call('GET', KEYS[1]) "
+                    + "if current and current == ARGV[1] and redis.call('EXISTS', KEYS[2]) == 1 then "
+                    + "  redis.call('HSET', KEYS[2], 'completeness', 'incomplete', 'incomplete_reason', ARGV[2]) "
+                    + "  return 1 "
+                    + "end "
+                    + "return 0",
+            Long.class);
 
     private final RunMapper runMapper;
     private final RunEventMapper runEventMapper;
@@ -183,13 +180,11 @@ public class RunEventPublisher {
         this.redisTemplate = redisTemplate;
         this.objectMapper = objectMapper;
         this.clock = clock;
-        RunStreamProperties streamProps =
-                properties != null && properties.getRunStream() != null
-                        ? properties.getRunStream()
-                        : new RunStreamProperties();
+        RunStreamProperties streamProps = properties != null && properties.getRunStream() != null
+                ? properties.getRunStream()
+                : new RunStreamProperties();
         this.maxPayloadBytes = Math.max(1024L, streamProps.getMaxPayloadBytesPerRun());
-        this.terminalRetentionSeconds =
-                Math.max(60L, (long) streamProps.getTerminalRetentionHours() * 3600L);
+        this.terminalRetentionSeconds = Math.max(60L, (long) streamProps.getTerminalRetentionHours() * 3600L);
     }
 
     /**
@@ -263,13 +258,11 @@ public class RunEventPublisher {
                 || text.isEmpty()) {
             return false;
         }
-        long payloadBytes =
-                text.getBytes(StandardCharsets.UTF_8).length + DELTA_FRAME_OVERHEAD_BYTES;
-        List<String> keys =
-                List.of(
-                        RunStreamProtocol.epochKey(runId),
-                        RunStreamProtocol.metaKey(runId),
-                        RunStreamProtocol.streamKey(runId));
+        long payloadBytes = text.getBytes(StandardCharsets.UTF_8).length + DELTA_FRAME_OVERHEAD_BYTES;
+        List<String> keys = List.of(
+                RunStreamProtocol.epochKey(runId),
+                RunStreamProtocol.metaKey(runId),
+                RunStreamProtocol.streamKey(runId));
         String epochArg = Long.toString(executionEpoch);
         String seqArg = Long.toString(deltaSequence);
         String roundArg = Integer.toString(Math.max(1, roundNo));
@@ -278,18 +271,17 @@ public class RunEventPublisher {
 
         for (int attempt = 0; attempt < 2; attempt++) {
             try {
-                String result =
-                        redisTemplate.execute(
-                                APPEND_DELTA_SCRIPT,
-                                keys,
-                                epochArg,
-                                seqArg,
-                                roundArg,
-                                type,
-                                text,
-                                bytesArg,
-                                maxBytesArg,
-                                runId);
+                String result = redisTemplate.execute(
+                        APPEND_DELTA_SCRIPT,
+                        keys,
+                        epochArg,
+                        seqArg,
+                        roundArg,
+                        type,
+                        text,
+                        bytesArg,
+                        maxBytesArg,
+                        runId);
                 return result != null && (result.startsWith("OK|") || result.startsWith("DUP|"));
             } catch (Exception e) {
                 if (attempt == 0) {

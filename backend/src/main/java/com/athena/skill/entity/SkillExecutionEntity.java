@@ -1,14 +1,15 @@
 package com.athena.skill.entity;
 
-import com.athena.config.typehandler.JsonbListTypeHandler;
-import com.athena.config.typehandler.JsonbMapTypeHandler;
 import com.athena.config.typehandler.StringListJsonbTypeHandler;
+import com.athena.sandbox.SandboxModels.SavedArtifactInfo;
+import com.athena.skill.model.SkillModels.SkillDependencyCheckResponse;
+import com.athena.skill.typehandler.SavedArtifactListTypeHandler;
+import com.athena.skill.typehandler.SkillDependencyCheckTypeHandler;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import java.time.Instant;
 import java.util.List;
-import java.util.Map;
 
 /**
  * 技能脚本执行记录实体（对应 skill_executions 表）。
@@ -32,8 +33,8 @@ public class SkillExecutionEntity {
     private String parametersSha256;
     private String pythonVersion;
 
-    @TableField(typeHandler = JsonbMapTypeHandler.class)
-    private Map<String, Object> dependencyCheck;
+    @TableField(typeHandler = SkillDependencyCheckTypeHandler.class)
+    private SkillDependencyCheckResponse dependencyCheck;
 
     private String status;
     private String logObjectKey;
@@ -42,8 +43,8 @@ public class SkillExecutionEntity {
     private String errorCode;
     private String cleanupErrorCode;
 
-    @TableField(typeHandler = JsonbListTypeHandler.class)
-    private List<Map<String, Object>> resultArtifacts;
+    @TableField(typeHandler = SavedArtifactListTypeHandler.class)
+    private List<SavedArtifactInfo> resultArtifacts;
 
     private Instant createdAt;
     private Instant finishedAt;
@@ -128,11 +129,11 @@ public class SkillExecutionEntity {
         this.pythonVersion = pythonVersion;
     }
 
-    public Map<String, Object> getDependencyCheck() {
+    public SkillDependencyCheckResponse getDependencyCheck() {
         return dependencyCheck;
     }
 
-    public void setDependencyCheck(Map<String, Object> dependencyCheck) {
+    public void setDependencyCheck(SkillDependencyCheckResponse dependencyCheck) {
         this.dependencyCheck = dependencyCheck;
     }
 
@@ -184,11 +185,11 @@ public class SkillExecutionEntity {
         this.cleanupErrorCode = cleanupErrorCode;
     }
 
-    public List<Map<String, Object>> getResultArtifacts() {
+    public List<SavedArtifactInfo> getResultArtifacts() {
         return resultArtifacts;
     }
 
-    public void setResultArtifacts(List<Map<String, Object>> resultArtifacts) {
+    public void setResultArtifacts(List<SavedArtifactInfo> resultArtifacts) {
         this.resultArtifacts = resultArtifacts;
     }
 

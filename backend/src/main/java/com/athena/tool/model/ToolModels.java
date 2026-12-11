@@ -210,28 +210,15 @@ public final class ToolModels {
                 Boolean.TRUE.equals(row.getRequiresApproval()),
                 row.getDisplayName(),
                 row.getApprovalSummaryTemplate(),
-                toStringMap(row.getParameterLabelsJson()),
-                toStringMap(row.getResultLabelsJson()));
+                safeStringMap(row.getParameterLabelsJson()),
+                safeStringMap(row.getResultLabelsJson()));
     }
 
-    public static Map<String, String> toStringMap(Map<String, Object> raw) {
+    private static Map<String, String> safeStringMap(Map<String, String> raw) {
         if (raw == null || raw.isEmpty()) {
             return Map.of();
         }
-        Map<String, String> result = new LinkedHashMap<>(raw.size());
-        for (Map.Entry<String, Object> e : raw.entrySet()) {
-            if (e.getKey() != null && e.getValue() != null) {
-                result.put(e.getKey(), String.valueOf(e.getValue()));
-            }
-        }
-        return Collections.unmodifiableMap(result);
-    }
-
-    public static Map<String, Object> toObjectMap(Map<String, String> raw) {
-        if (raw == null || raw.isEmpty()) {
-            return Map.of();
-        }
-        return new LinkedHashMap<>(raw);
+        return Collections.unmodifiableMap(new LinkedHashMap<>(raw));
     }
 
     public static String validateDisplayName(String value) {

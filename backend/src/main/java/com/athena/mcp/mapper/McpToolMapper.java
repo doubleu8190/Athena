@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import java.util.List;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.ResultMap;
 import org.apache.ibatis.annotations.Select;
 import com.athena.mcp.entity.McpToolEntity;
 
@@ -27,6 +28,7 @@ public interface McpToolMapper extends BaseMapper<McpToolEntity> {
                     + "JOIN mcp_servers s ON s.id = t.server_id "
                     + "WHERE t.id = #{id} AND s.deleted_at IS NULL "
                     + "FOR UPDATE OF t")
+    @ResultMap("mybatis-plus_McpToolEntity")
     McpToolEntity selectActiveByIdForUpdate(@Param("id") String id);
 
     /**
@@ -43,5 +45,6 @@ public interface McpToolMapper extends BaseMapper<McpToolEntity> {
         " ORDER BY t.id FOR UPDATE OF t",
         "</script>"
     })
+    @ResultMap("mybatis-plus_McpToolEntity")
     List<McpToolEntity> selectActiveByIdsForUpdate(@Param("ids") List<String> ids);
 }

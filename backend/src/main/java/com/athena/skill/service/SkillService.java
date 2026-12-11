@@ -16,6 +16,7 @@ import com.athena.skill.model.SkillModels.AdminSkillMarkdownCreateRequest;
 import com.athena.skill.model.SkillModels.AdminSkillMarkdownVersionRequest;
 import com.athena.skill.model.SkillModels.SkillAdminDetailsResponse;
 import com.athena.skill.model.SkillModels.SkillConfigurationRequest;
+import com.athena.skill.model.SkillModels.SkillDependencyCheckResponse;
 import com.athena.skill.model.SkillModels.SkillDraft;
 import com.athena.skill.model.SkillModels.SkillExecutionResponse;
 import com.athena.skill.model.SkillModels.SkillListResponse;
@@ -818,7 +819,7 @@ public class SkillService {
         version.setObjectKey(null);
         version.setPackageSha256(sha256);
         version.setDependencyRequirements(List.of());
-        version.setDependencyCheck(defaultSatisfiedDependencyCheck(now));
+        version.setDependencyCheck(SkillDependencyCheckResponse.defaultSatisfied(now));
         version.setCreatedBy(createdBy);
         version.setRequestOperation(requestOperation);
         version.setIdempotencyKey(idempotencyKey);
@@ -852,7 +853,7 @@ public class SkillService {
         version.setObjectKey(objectKey);
         version.setPackageSha256(pkg.packageSha256());
         version.setDependencyRequirements(pkg.dependencies());
-        version.setDependencyCheck(defaultSatisfiedDependencyCheck(now));
+        version.setDependencyCheck(SkillDependencyCheckResponse.defaultSatisfied(now));
         version.setCreatedBy(createdBy);
         version.setRequestOperation(requestOperation);
         version.setIdempotencyKey(idempotencyKey);
@@ -903,16 +904,6 @@ public class SkillService {
             return null;
         }
         return dtos.stream().map(VisibilityGrantRequestDto::toDomain).toList();
-    }
-
-    private static Map<String, Object> defaultSatisfiedDependencyCheck(Instant now) {
-        Map<String, Object> check = new LinkedHashMap<>();
-        check.put("status", "satisfied");
-        check.put("python_version", "3.12");
-        check.put("python_implementation", "CPython");
-        check.put("checked_at", now.toString());
-        check.put("items", List.of());
-        return check;
     }
 
     static String computeFingerprint(Map<String, String> payload) {

@@ -20,6 +20,7 @@ import com.athena.run.mapper.RunMapper;
 import com.athena.run.worker.RunExecutionOptions.ToolOptions;
 import com.athena.run.worker.ToolExecutionBridge;
 import com.athena.sandbox.SandboxModels;
+import com.athena.sandbox.SandboxModels.SavedArtifactInfo;
 import com.athena.sandbox.SandboxToolExecutor;
 import com.athena.session.entity.SessionEntity;
 import com.athena.session.mapper.SessionMapper;
@@ -1809,7 +1810,7 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
                                 ? "技能脚本执行失败。"
                                 : execOutcome.outputText());
             }
-            List<Map<String, Object>> artifacts =
+            List<SavedArtifactInfo> artifacts =
                     execOutcome.artifacts() != null ? execOutcome.artifacts() : List.of();
             String outputText = appendSkillArtifactsSummary(execOutcome.outputText(), artifacts);
             Map<String, Object> outcome = new LinkedHashMap<>();
@@ -1817,7 +1818,7 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
             outcome.put("execution_id", execOutcome.executionId());
             outcome.put("skill_id", skill.getId());
             outcome.put("script_path", scriptPath);
-            outcome.put("artifacts", artifacts);
+            outcome.put("artifacts", artifacts.stream().map(SavedArtifactInfo::toMap).toList());
             outcome.put("summary", "技能脚本执行成功");
             outcome.put("truncated", false);
             return ToolExecutionResult.ok(outputText, outcome);
@@ -1836,7 +1837,7 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
     }
 
     private static String appendSkillArtifactsSummary(
-            String rawOutput, List<Map<String, Object>> artifacts) {
+            String rawOutput, List<SavedArtifactInfo> artifacts) {
         String safe = rawOutput != null ? rawOutput : "";
         if (artifacts == null || artifacts.isEmpty()) {
             return safe;
@@ -1846,13 +1847,13 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
             sb.append('\n');
         }
         sb.append("[技能脚本产出文件已保存至会话文件]\n");
-        for (Map<String, Object> art : artifacts) {
+        for (SavedArtifactInfo art : artifacts) {
             sb.append("- ")
-                    .append(art.get("filename"))
+                    .append(art.filename())
                     .append(" (file_id=")
-                    .append(art.get("file_id"))
+                    .append(art.fileId())
                     .append(", size_bytes=")
-                    .append(art.get("size_bytes"))
+                    .append(art.sizeBytes())
                     .append(")\n");
         }
         return sb.toString();
@@ -1893,7 +1894,8 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
                         JSON_MAPPER.convertValue(
                                 resultNode.get("structuredContent"), new TypeReference<>() {}));
             }
-            Map<String, String> resultLabels = ToolModels.toStringMap(tool.getResultLabelsJson());
+            Map<String, String> resultLabels =
+                    tool.getResultLabelsJson() != null ? tool.getResultLabelsJson() : Map.of();
             List<FormattedToolArgument> formattedResults =
                     approvalFormatter.projectWhitelistedResults(outcomeData, resultLabels);
             outcomeData.put("formatted_results", formattedResults);

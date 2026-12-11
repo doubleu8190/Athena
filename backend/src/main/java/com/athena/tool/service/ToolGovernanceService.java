@@ -250,12 +250,10 @@ public class ToolGovernanceService {
                         locked.setApprovalSummaryTemplate(normalizedTemplate);
                     }
                     if (patch.parameterLabelsSet()) {
-                        locked.setParameterLabelsJson(
-                                ToolModels.toObjectMap(normalizedParamLabels));
+                        locked.setParameterLabelsJson(normalizedParamLabels);
                     }
                     if (patch.resultLabelsSet()) {
-                        locked.setResultLabelsJson(
-                                ToolModels.toObjectMap(normalizedResultLabels));
+                        locked.setResultLabelsJson(normalizedResultLabels);
                     }
                     toolMapper.updateById(locked);
                     return ToolModels.toAdminResponse(locked);

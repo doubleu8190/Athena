@@ -2,6 +2,8 @@ package com.athena.skill.entity;
 
 import com.athena.config.typehandler.JsonbMapTypeHandler;
 import com.athena.config.typehandler.StringListJsonbTypeHandler;
+import com.athena.skill.model.SkillModels.SkillDependencyCheckResponse;
+import com.athena.skill.typehandler.SkillDependencyCheckTypeHandler;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
@@ -32,8 +34,8 @@ public class SkillVersionEntity {
     @TableField(typeHandler = StringListJsonbTypeHandler.class)
     private List<String> dependencyRequirements;
 
-    @TableField(typeHandler = JsonbMapTypeHandler.class)
-    private Map<String, Object> dependencyCheck;
+    @TableField(typeHandler = SkillDependencyCheckTypeHandler.class)
+    private SkillDependencyCheckResponse dependencyCheck;
 
     private String createdBy;
     private String requestOperation;
@@ -114,11 +116,11 @@ public class SkillVersionEntity {
         this.dependencyRequirements = dependencyRequirements;
     }
 
-    public Map<String, Object> getDependencyCheck() {
+    public SkillDependencyCheckResponse getDependencyCheck() {
         return dependencyCheck;
     }
 
-    public void setDependencyCheck(Map<String, Object> dependencyCheck) {
+    public void setDependencyCheck(SkillDependencyCheckResponse dependencyCheck) {
         this.dependencyCheck = dependencyCheck;
     }
 

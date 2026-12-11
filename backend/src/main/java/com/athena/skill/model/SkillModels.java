@@ -3,6 +3,13 @@ package com.athena.skill.model;
 import com.athena.access.model.AccessModels.VisibilityGrant;
 import com.athena.access.model.AccessModels.VisibilityGrantInput;
 import com.athena.access.model.GrantTargetType;
+import com.athena.sandbox.SandboxModels.SavedArtifactInfo;
+import com.athena.skill.entity.SkillEntity;
+import com.athena.skill.entity.SkillExecutionEntity;
+import com.athena.skill.entity.SkillVersionEntity;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.databind.PropertyNamingStrategies;
+import com.fasterxml.jackson.databind.annotation.JsonNaming;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -10,9 +17,6 @@ import jakarta.validation.constraints.Size;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
-import com.athena.skill.entity.SkillEntity;
-import com.athena.skill.entity.SkillExecutionEntity;
-import com.athena.skill.entity.SkillVersionEntity;
 
 /**
  * Skill 模块领域常量、内部模型与 HTTP 请求/响应 DTO 集合。
@@ -97,6 +101,8 @@ public final class SkillModels {
         }
     }
 
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     public record SkillDependencyItemResponse(
             String requirement,
             String packageName,
@@ -105,34 +111,29 @@ public final class SkillModels {
             String detailCode,
             boolean markerApplies) {}
 
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     public record SkillDependencyCheckResponse(
             String status,
             String pythonVersion,
             String pythonImplementation,
             Instant checkedAt,
-            List<Map<String, Object>> items) {
+            List<SkillDependencyItemResponse> items) {
 
-        @SuppressWarnings("unchecked")
-        public static SkillDependencyCheckResponse fromMap(Map<String, Object> map) {
-            if (map == null || map.isEmpty()) {
-                return null;
-            }
-            String status = map.get("status") instanceof String s ? s : "satisfied";
-            String pyVer = map.get("python_version") instanceof String s ? s : "unknown";
-            String pyImpl = map.get("python_implementation") instanceof String s ? s : "CPython";
-            Instant checkedAt = Instant.now();
-            if (map.get("checked_at") instanceof String ts) {
-                try {
-                    checkedAt = Instant.parse(ts);
-                } catch (Exception ignored) {
-                    checkedAt = Instant.now();
-                }
-            }
-            List<Map<String, Object>> items = List.of();
-            if (map.get("items") instanceof List<?> rawList) {
-                items = (List<Map<String, Object>>) rawList;
-            }
-            return new SkillDependencyCheckResponse(status, pyVer, pyImpl, checkedAt, items);
+        public SkillDependencyCheckResponse {
+            status = (status == null || status.isBlank()) ? "satisfied" : status;
+            pythonVersion = (pythonVersion == null || pythonVersion.isBlank()) ? "unknown" : pythonVersion;
+            pythonImplementation =
+                    (pythonImplementation == null || pythonImplementation.isBlank())
+                            ? "CPython"
+                            : pythonImplementation;
+            checkedAt = checkedAt != null ? checkedAt : Instant.now();
+            items = items != null ? List.copyOf(items) : List.of();
+        }
+
+        public static SkillDependencyCheckResponse defaultSatisfied(Instant now) {
+            return new SkillDependencyCheckResponse(
+                    "satisfied", "3.12", "CPython", now != null ? now : Instant.now(), List.of());
         }
     }
 
@@ -180,7 +181,7 @@ public final class SkillModels {
                     description,
                     entity.getGuide(),
                     dependencies,
-                    SkillDependencyCheckResponse.fromMap(entity.getDependencyCheck()),
+                    entity.getDependencyCheck(),
                     scripts,
                     files,
                     entity.getPackageSha256(),
@@ -231,9 +232,7 @@ public final class SkillModels {
                     Boolean.TRUE.equals(skill.getScriptRequiresApproval()),
                     skill.getRevision() != null ? skill.getRevision() : 1,
                     skill.getUpdatedAt(),
-                    currentVersion != null
-                            ? SkillDependencyCheckResponse.fromMap(currentVersion.getDependencyCheck())
-                            : null,
+                    currentVersion != null ? currentVersion.getDependencyCheck() : null,
                     skill.getOwnerDepartmentId(),
                     grants != null
                             ? grants.stream().map(VisibilityGrantDto::fromDomain).toList()
@@ -360,7 +359,7 @@ public final class SkillModels {
             String logErrorCode,
             String errorCode,
             String cleanupErrorCode,
-            List<Map<String, Object>> resultArtifacts,
+            List<SavedArtifactInfo> resultArtifacts,
             Instant createdAt,
             Instant finishedAt) {
 
@@ -375,7 +374,7 @@ public final class SkillModels {
                     e.getScriptPath(),
                     e.getInputFileIds() != null ? e.getInputFileIds() : List.of(),
                     e.getPythonVersion(),
-                    SkillDependencyCheckResponse.fromMap(e.getDependencyCheck()),
+                    e.getDependencyCheck(),
                     e.getStatus(),
                     e.getLogObjectKey() != null && !e.getLogObjectKey().isBlank(),
                     Boolean.TRUE.equals(e.getLogTruncated()),

@@ -20,6 +20,7 @@ import com.athena.skill.entity.SkillEntity;
 import com.athena.skill.entity.SkillExecutionEntity;
 import com.athena.skill.entity.SkillVersionEntity;
 import com.athena.skill.model.SkillModels.SkillAdminDetailsResponse;
+import com.athena.skill.model.SkillModels.SkillDependencyCheckResponse;
 import com.athena.skill.model.SkillModels.SkillExecutionResponse;
 import com.athena.skill.model.SkillModels.SkillListResponse;
 import com.athena.skill.model.SkillModels.SkillMarkdownParseResponse;
@@ -90,7 +91,7 @@ class SkillControllerExtendedTest {
         verEntity.setGuide("Guide");
         verEntity.setManifest(Map.of("name", "Name", "description", "Desc", "scripts", List.of(), "files", List.of()));
         verEntity.setDependencyRequirements(List.of());
-        verEntity.setDependencyCheck(Map.of("status", "satisfied"));
+        verEntity.setDependencyCheck(SkillDependencyCheckResponse.defaultSatisfied(NOW));
         verEntity.setCreatedBy("u1");
         verEntity.setCreatedAt(NOW);
 

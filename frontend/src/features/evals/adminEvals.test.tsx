@@ -127,13 +127,13 @@ describe("AdminEvalsPage", () => {
               latency_ms: 1200,
               input_tokens: 100,
               output_tokens: 50,
-              total_cost_usd: 0,
+              total_cost_usd: 0.0012,
               trajectory_summary: {},
-              auto_score: 1.0,
-              auto_passed: true,
+              auto_score: 0.5,
+              auto_passed: false,
               human_override_score: null,
               human_override_passed: null,
-              final_passed: true,
+              final_passed: false,
               error_message: null,
               created_at: "2026-12-10T00:00:00Z",
               finished_at: "2026-12-10T00:00:05Z",
@@ -142,6 +142,178 @@ describe("AdminEvalsPage", () => {
           total: 1,
           page: 1,
           page_size: 50,
+        });
+      }
+      if (url.pathname === "/api/v1/admin/evals/trials/etrial_1" && method === "GET") {
+        return jsonResponse({
+          trial: {
+            id: "etrial_1",
+            eval_run_id: "erun_1",
+            case_id: "ecase_1",
+            case_key: "kb_refund_01",
+            case_title: "退货政策查询",
+            version_case_id: "evc_1",
+            trial_index: 1,
+            session_id: "sess_eval_1",
+            run_ids: ["run_1"],
+            status: "COMPLETED",
+            latency_ms: 1200,
+            input_tokens: 100,
+            output_tokens: 50,
+            total_cost_usd: 0.0012,
+            trajectory_summary: {},
+            auto_score: 0.5,
+            auto_passed: false,
+            human_override_score: null,
+            human_override_passed: null,
+            final_passed: false,
+            error_message: null,
+            created_at: "2026-12-10T00:00:00Z",
+            finished_at: "2026-12-10T00:00:05Z",
+          },
+          messages: [
+            {
+              id: "msg_1",
+              role: "user",
+              content: "超过15天还能退货吗？",
+              sequence: 1,
+              created_at: "2026-12-10T00:00:00Z",
+            },
+          ],
+          tool_calls: [],
+          grader_results: [],
+        });
+      }
+      if (
+        url.pathname === "/api/v1/admin/evals/trials/etrial_1/human-review" &&
+        method === "POST"
+      ) {
+        return jsonResponse({
+          trial: {
+            id: "etrial_1",
+            eval_run_id: "erun_1",
+            case_id: "ecase_1",
+            case_key: "kb_refund_01",
+            case_title: "退货政策查询",
+            version_case_id: "evc_1",
+            trial_index: 1,
+            session_id: "sess_eval_1",
+            run_ids: ["run_1"],
+            status: "COMPLETED",
+            latency_ms: 1200,
+            input_tokens: 100,
+            output_tokens: 50,
+            total_cost_usd: 0.0012,
+            trajectory_summary: {},
+            auto_score: 0.5,
+            auto_passed: false,
+            human_override_score: 0.9,
+            human_override_passed: true,
+            final_passed: true,
+            error_message: null,
+            created_at: "2026-12-10T00:00:00Z",
+            finished_at: "2026-12-10T00:00:05Z",
+          },
+          messages: [],
+          tool_calls: [],
+          grader_results: [
+            {
+              id: "escore_h1",
+              trial_id: "etrial_1",
+              grader_name: "human_review",
+              grader_type: "human",
+              score: 0.9,
+              max_score: 1.0,
+              passed: true,
+              reasoning: "人工复核通过",
+              evidence: {},
+              judge_model_id: null,
+              reviewer_id: TEST_ADMIN.id,
+              created_at: "2026-12-10T00:01:00Z",
+            },
+          ],
+        });
+      }
+      if (url.pathname === "/api/v1/admin/evals/sessions/preview" && method === "POST") {
+        return jsonResponse({
+          session_id: "sess_prod_1",
+          suggested_case_key: "sess_prod_1",
+          suggested_title: "客户 [REDACTED_PHONE] 咨询",
+          context_setup: {},
+          turns: [{ role: "user", content: "我的手机号是 [REDACTED_PHONE]" }],
+          suggested_graders: [],
+          preview_messages: [],
+          observed_tools: ["knowledge_search"],
+          redactions: [
+            { type: "cn_phone", placeholder: "[REDACTED_PHONE]", count: 1 },
+          ],
+        });
+      }
+      if (
+        url.pathname === "/api/v1/admin/evals/datasets/eds_1/import-session" &&
+        method === "POST"
+      ) {
+        return jsonResponse(
+          {
+            eval_case: {
+              id: "ecase_2",
+              dataset_id: "eds_1",
+              case_key: "sess_prod_1",
+              title: "客户 [REDACTED_PHONE] 咨询",
+              category: "production_import",
+              severity: "normal",
+              enabled: true,
+              context_setup: {},
+              turns: [{ role: "user", content: "我的手机号是 [REDACTED_PHONE]" }],
+              tool_mocks: [],
+              approval_policy: {},
+              graders: [],
+              source_session_id: "sess_prod_1",
+              sort_order: 0,
+              created_at: "2026-12-10T00:00:00Z",
+              updated_at: "2026-12-10T00:00:00Z",
+            },
+            redactions: [
+              { type: "cn_phone", placeholder: "[REDACTED_PHONE]", count: 1 },
+            ],
+          },
+          201,
+        );
+      }
+      if (url.pathname === "/api/v1/admin/evals/reports/cost" && method === "GET") {
+        return jsonResponse({
+          days: 30,
+          dataset_id: null,
+          run_count: 2,
+          trial_count: 5,
+          total_input_tokens: 1000,
+          total_output_tokens: 500,
+          total_tokens: 1500,
+          total_cost_usd: 0.025,
+          avg_cost_per_run_usd: 0.0125,
+          avg_tokens_per_trial: 300,
+          daily: [
+            {
+              date: "2026-12-10",
+              run_count: 2,
+              trial_count: 5,
+              input_tokens: 1000,
+              output_tokens: 500,
+              total_cost_usd: 0.025,
+              pass_rate: 0.8,
+            },
+          ],
+          by_dataset: [
+            {
+              dataset_id: "eds_1",
+              dataset_name: "核心冒烟集",
+              run_count: 2,
+              trial_count: 5,
+              input_tokens: 1000,
+              output_tokens: 500,
+              total_cost_usd: 0.025,
+            },
+          ],
         });
       }
       return jsonResponse({}, 404);
@@ -157,11 +329,34 @@ describe("AdminEvalsPage", () => {
     expect(await screen.findByText("退货政策查询")).toBeInTheDocument();
 
     const user = userEvent.setup();
+
+    // 1. 测试从线上会话脱敏导入弹窗
+    await user.click(screen.getByRole("button", { name: "从会话导入" }));
+    await user.type(screen.getByPlaceholderText("例如: sess_01..."), "sess_prod_1");
+    await user.click(screen.getByRole("button", { name: "拉取并脱敏预览" }));
+    expect(await screen.findByText("cn_phone x1")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "导入为用例" }));
+
+    // 2. 切换到实验运行与报告，测试 Trial 详情人工复核
     await user.click(screen.getByRole("button", { name: "实验运行与报告" }));
 
     expect(await screen.findByText("Nightly Smoke")).toBeInTheDocument();
     await waitFor(() => {
       expect(screen.getByText("100.0%")).toBeInTheDocument();
     });
+
+    await user.click(await screen.findByText("退货政策查询"));
+    expect(await screen.findByText("人工复核与校准")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "判定通过" }));
+    await user.click(screen.getByRole("button", { name: "提交人工复核" }));
+    expect(
+      await screen.findByText("人工复核已保存，并已更新 Judge 一致率统计。"),
+    ).toBeInTheDocument();
+
+    // 3. 切换到成本与校准报表 Tab
+    await user.click(screen.getByRole("button", { name: "成本与校准报表" }));
+    expect(await screen.findByText("评测成本与消耗报表")).toBeInTheDocument();
+    expect(await screen.findByText("2026-12-10")).toBeInTheDocument();
+    expect(screen.getAllByText("1,500").length).toBeGreaterThan(0);
   });
 });

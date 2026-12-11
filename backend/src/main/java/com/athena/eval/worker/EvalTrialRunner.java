@@ -34,6 +34,7 @@ import com.athena.storage.ObjectStorageService;
 import com.athena.web.DomainException;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -232,6 +233,8 @@ public class EvalTrialRunner {
             trial.setLatencyMs(latencyMs);
             trial.setInputTokens(totalInputTokens);
             trial.setOutputTokens(totalOutputTokens);
+            trial.setTotalCostUsd(
+                    estimateCostUsd(evalRun, totalInputTokens, totalOutputTokens));
             trial.setTrajectorySummaryJson(trajectory);
 
             if (lastError != null) {
@@ -615,5 +618,78 @@ public class EvalTrialRunner {
 
     private static int intVal(Object v) {
         return v instanceof Number n ? n.intValue() : 0;
+    }
+
+    private BigDecimal estimateCostUsd(
+            EvalRunEntity evalRun, int inputTokens, int outputTokens) {
+        BigDecimal defaultIn =
+                properties != null
+                                && properties.getEval() != null
+                                && properties.getEval().getInputCostPer1mTokensUsd() != null
+                        ? properties.getEval().getInputCostPer1mTokensUsd()
+                        : BigDecimal.ZERO;
+        BigDecimal defaultOut =
+                properties != null
+                                && properties.getEval() != null
+                                && properties.getEval().getOutputCostPer1mTokensUsd() != null
+                        ? properties.getEval().getOutputCostPer1mTokensUsd()
+                        : BigDecimal.ZERO;
+
+        BigDecimal inputRate =
+                resolveRate(
+                        evalRun.getBudgetConfigJson(),
+                        evalRun.getTargetConfigJson(),
+                        "input_cost_per_1m_usd",
+                        defaultIn);
+        BigDecimal outputRate =
+                resolveRate(
+                        evalRun.getBudgetConfigJson(),
+                        evalRun.getTargetConfigJson(),
+                        "output_cost_per_1m_usd",
+                        defaultOut);
+
+        BigDecimal oneMillion = BigDecimal.valueOf(1_000_000L);
+        BigDecimal inputCost =
+                BigDecimal.valueOf(Math.max(0, inputTokens))
+                        .multiply(inputRate)
+                        .divide(oneMillion, 6, RoundingMode.HALF_UP);
+        BigDecimal outputCost =
+                BigDecimal.valueOf(Math.max(0, outputTokens))
+                        .multiply(outputRate)
+                        .divide(oneMillion, 6, RoundingMode.HALF_UP);
+        return inputCost.add(outputCost).setScale(6, RoundingMode.HALF_UP);
+    }
+
+    private static BigDecimal resolveRate(
+            Map<String, Object> budgetConfig,
+            Map<String, Object> targetConfig,
+            String key,
+            BigDecimal fallback) {
+        BigDecimal fromBudget = decimalVal(budgetConfig != null ? budgetConfig.get(key) : null);
+        if (fromBudget != null && fromBudget.compareTo(BigDecimal.ZERO) >= 0) {
+            return fromBudget;
+        }
+        BigDecimal fromTarget = decimalVal(targetConfig != null ? targetConfig.get(key) : null);
+        if (fromTarget != null && fromTarget.compareTo(BigDecimal.ZERO) >= 0) {
+            return fromTarget;
+        }
+        return fallback != null ? fallback : BigDecimal.ZERO;
+    }
+
+    private static BigDecimal decimalVal(Object v) {
+        if (v instanceof BigDecimal bd) {
+            return bd;
+        }
+        if (v instanceof Number n) {
+            return BigDecimal.valueOf(n.doubleValue());
+        }
+        if (v instanceof String s && !s.isBlank()) {
+            try {
+                return new BigDecimal(s.trim());
+            } catch (NumberFormatException ignored) {
+                return null;
+            }
+        }
+        return null;
     }
 }

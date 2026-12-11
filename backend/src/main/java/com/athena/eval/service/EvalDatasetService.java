@@ -587,6 +587,11 @@ public class EvalDatasetService {
         return entity;
     }
 
+    public void markDatasetDirtyById(String datasetId, Instant now) {
+        EvalDatasetEntity dataset = requireDataset(datasetId);
+        markDatasetDirty(dataset, now);
+    }
+
     private void markDatasetDirty(EvalDatasetEntity dataset, Instant now) {
         dataset.setDraftDirty(true);
         dataset.setUpdatedAt(now);

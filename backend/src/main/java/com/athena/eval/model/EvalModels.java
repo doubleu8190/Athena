@@ -311,4 +311,68 @@ public final class EvalModels {
             List<TrialMessageView> messages,
             List<TrialToolCallView> toolCalls,
             List<GraderResultResponse> graderResults) {}
+
+    public record HumanReviewRequest(BigDecimal score, Boolean passed, String reasoning) {}
+
+    public record RedactionHit(String type, String placeholder, int count) {}
+
+    public record SessionImportPreviewRequest(String sessionId) {}
+
+    public record SessionImportPreviewResponse(
+            String sessionId,
+            String suggestedCaseKey,
+            String suggestedTitle,
+            Map<String, Object> contextSetup,
+            List<Object> turns,
+            List<Object> suggestedGraders,
+            List<TrialMessageView> previewMessages,
+            List<String> observedTools,
+            List<RedactionHit> redactions) {}
+
+    public record SessionImportRequest(
+            String sessionId,
+            String caseKey,
+            String title,
+            String category,
+            String severity,
+            Map<String, Object> contextSetup,
+            List<Object> turns,
+            List<Object> toolMocks,
+            Map<String, Object> approvalPolicy,
+            List<Object> graders,
+            Boolean applyRedaction) {}
+
+    public record SessionImportResponse(CaseResponse evalCase, List<RedactionHit> redactions) {}
+
+    public record EvalCostDailyPoint(
+            String date,
+            int runCount,
+            int trialCount,
+            long inputTokens,
+            long outputTokens,
+            BigDecimal totalCostUsd,
+            double passRate) {}
+
+    public record EvalCostDatasetBreakdown(
+            String datasetId,
+            String datasetName,
+            int runCount,
+            int trialCount,
+            long inputTokens,
+            long outputTokens,
+            BigDecimal totalCostUsd) {}
+
+    public record EvalCostReportResponse(
+            int days,
+            String datasetId,
+            int runCount,
+            int trialCount,
+            long totalInputTokens,
+            long totalOutputTokens,
+            long totalTokens,
+            BigDecimal totalCostUsd,
+            BigDecimal avgCostPerRunUsd,
+            double avgTokensPerTrial,
+            List<EvalCostDailyPoint> daily,
+            List<EvalCostDatasetBreakdown> byDataset) {}
 }

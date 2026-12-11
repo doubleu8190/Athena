@@ -1,5 +1,6 @@
 package com.athena.config;
 
+import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -1162,6 +1163,8 @@ public class AthenaProperties {
         private int maxConcurrency = 4;
         private long pollIntervalMs = 1500;
         private int defaultTrialTimeoutSeconds = 120;
+        private BigDecimal inputCostPer1mTokensUsd = BigDecimal.ZERO;
+        private BigDecimal outputCostPer1mTokensUsd = BigDecimal.ZERO;
 
         public boolean isEnabled() {
             return enabled;
@@ -1193,6 +1196,22 @@ public class AthenaProperties {
 
         public void setDefaultTrialTimeoutSeconds(int defaultTrialTimeoutSeconds) {
             this.defaultTrialTimeoutSeconds = defaultTrialTimeoutSeconds;
+        }
+
+        public BigDecimal getInputCostPer1mTokensUsd() {
+            return inputCostPer1mTokensUsd;
+        }
+
+        public void setInputCostPer1mTokensUsd(BigDecimal inputCostPer1mTokensUsd) {
+            this.inputCostPer1mTokensUsd = inputCostPer1mTokensUsd;
+        }
+
+        public BigDecimal getOutputCostPer1mTokensUsd() {
+            return outputCostPer1mTokensUsd;
+        }
+
+        public void setOutputCostPer1mTokensUsd(BigDecimal outputCostPer1mTokensUsd) {
+            this.outputCostPer1mTokensUsd = outputCostPer1mTokensUsd;
         }
     }
 }

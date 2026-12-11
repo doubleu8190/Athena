@@ -96,15 +96,22 @@ export interface EvalRunSummaryMetrics {
   completed_trials?: number;
   passed_trials?: number;
   failed_trials?: number;
+  error_trials?: number;
   pass_rate?: number;
   case_count?: number;
   case_pass_at_k?: number;
   case_pass_pow_k?: number;
   mean_score?: number;
+  auto_mean_score?: number;
   p50_latency_ms?: number;
   p95_latency_ms?: number;
   total_input_tokens?: number;
   total_output_tokens?: number;
+  total_cost_usd?: number;
+  human_reviewed_count?: number;
+  judge_human_comparable_count?: number;
+  judge_human_agreed_count?: number;
+  judge_human_agreement_rate?: number | null;
 }
 
 export interface EvalRun {
@@ -244,4 +251,99 @@ export function formatPercent(value: number | undefined | null): string {
     return "—";
   }
   return `${(value * 100).toFixed(1)}%`;
+}
+
+export function formatUsd(value: number | string | undefined | null): string {
+  if (value === undefined || value === null) {
+    return "$0.0000";
+  }
+  const num = typeof value === "string" ? Number(value) : value;
+  if (Number.isNaN(num)) {
+    return "$0.0000";
+  }
+  return `$${num.toFixed(4)}`;
+}
+
+export type EvalTrialReviewFilter =
+  | "all"
+  | "auto_failed"
+  | "borderline"
+  | "unreviewed"
+  | "reviewed"
+  | "disagreed";
+
+export interface HumanReviewInput {
+  score?: number;
+  passed: boolean;
+  reasoning?: string;
+}
+
+export interface RedactionHit {
+  type: string;
+  placeholder: string;
+  count: number;
+}
+
+export interface SessionImportPreviewResponse {
+  session_id: string;
+  suggested_case_key: string;
+  suggested_title: string;
+  context_setup: Record<string, unknown>;
+  turns: EvalCaseTurn[];
+  suggested_graders: EvalCaseGraderDef[];
+  preview_messages: EvalTrialMessageView[];
+  observed_tools: string[];
+  redactions: RedactionHit[];
+}
+
+export interface SessionImportInput {
+  session_id: string;
+  case_key?: string;
+  title?: string;
+  category?: string;
+  severity?: EvalCaseSeverity;
+  context_setup?: Record<string, unknown>;
+  turns?: EvalCaseTurn[];
+  graders?: EvalCaseGraderDef[];
+  apply_redaction?: boolean;
+}
+
+export interface SessionImportResponse {
+  eval_case: EvalCase;
+  redactions: RedactionHit[];
+}
+
+export interface EvalCostDailyPoint {
+  date: string;
+  run_count: number;
+  trial_count: number;
+  input_tokens: number;
+  output_tokens: number;
+  total_cost_usd: number;
+  pass_rate: number;
+}
+
+export interface EvalCostDatasetBreakdown {
+  dataset_id: string;
+  dataset_name: string;
+  run_count: number;
+  trial_count: number;
+  input_tokens: number;
+  output_tokens: number;
+  total_cost_usd: number;
+}
+
+export interface EvalCostReportResponse {
+  days: number;
+  dataset_id: string | null;
+  run_count: number;
+  trial_count: number;
+  total_input_tokens: number;
+  total_output_tokens: number;
+  total_tokens: number;
+  total_cost_usd: number;
+  avg_cost_per_run_usd: number;
+  avg_tokens_per_trial: number;
+  daily: EvalCostDailyPoint[];
+  by_dataset: EvalCostDatasetBreakdown[];
 }

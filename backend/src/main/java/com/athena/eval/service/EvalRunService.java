@@ -18,6 +18,7 @@ import com.athena.eval.model.EvalModels.EvalTrialDetailResponse;
 import com.athena.eval.model.EvalModels.EvalTrialListResponse;
 import com.athena.eval.model.EvalModels.EvalTrialResponse;
 import com.athena.eval.model.EvalModels.GraderResultResponse;
+import com.athena.eval.model.EvalModels.HumanReviewRequest;
 import com.athena.eval.model.EvalModels.TrialMessageView;
 import com.athena.eval.model.EvalModels.TrialToolCallView;
 import com.athena.message.entity.ConversationMessageEntity;
@@ -228,6 +229,17 @@ public class EvalRunService {
 
     public EvalTrialListResponse listTrials(
             AuthContext actor, String runId, String status, int page, int pageSize) {
+        return listTrials(actor, runId, status, null, null, page, pageSize);
+    }
+
+    public EvalTrialListResponse listTrials(
+            AuthContext actor,
+            String runId,
+            String status,
+            String reviewStatus,
+            Boolean autoPassed,
+            int page,
+            int pageSize) {
         EvalAuthHelper.requireSuperAdmin(actor);
         requireRun(runId);
         if (page < 1 || pageSize < 1 || pageSize > MAX_PAGE_SIZE) {
@@ -237,6 +249,30 @@ public class EvalRunService {
                 new LambdaQueryWrapper<EvalTrialEntity>().eq(EvalTrialEntity::getEvalRunId, runId);
         if (status != null && !status.isBlank()) {
             wrapper.eq(EvalTrialEntity::getStatus, status.trim().toUpperCase());
+        }
+        if (autoPassed != null) {
+            wrapper.eq(EvalTrialEntity::getAutoPassed, autoPassed);
+        }
+        if (reviewStatus != null && !reviewStatus.isBlank()) {
+            String normalizedReview = reviewStatus.trim().toLowerCase();
+            switch (normalizedReview) {
+                case "all" -> {
+                    // no additional filter
+                }
+                case "reviewed" -> wrapper.isNotNull(EvalTrialEntity::getHumanOverridePassed);
+                case "unreviewed" -> wrapper.isNull(EvalTrialEntity::getHumanOverridePassed);
+                case "disagreed" ->
+                        wrapper.isNotNull(EvalTrialEntity::getHumanOverridePassed)
+                                .isNotNull(EvalTrialEntity::getAutoPassed)
+                                .apply("human_override_passed <> auto_passed");
+                case "borderline" ->
+                        wrapper.isNotNull(EvalTrialEntity::getAutoScore)
+                                .ge(EvalTrialEntity::getAutoScore, new BigDecimal("0.4"))
+                                .le(EvalTrialEntity::getAutoScore, new BigDecimal("0.7"));
+                default ->
+                        throw new DomainException(
+                                HttpStatus.UNPROCESSABLE_ENTITY, "eval_trial_filter_invalid");
+            }
         }
         wrapper.orderByAsc(EvalTrialEntity::getCreatedAt).orderByAsc(EvalTrialEntity::getId);
         Page<EvalTrialEntity> result =
@@ -325,6 +361,80 @@ public class EvalRunService {
         return new EvalTrialDetailResponse(trialResp, messages, toolCalls, graderResults);
     }
 
+    @Transactional(rollbackFor = Exception.class)
+    public EvalTrialDetailResponse submitHumanReview(
+            AuthContext actor, String trialId, HumanReviewRequest request) {
+        String actorId = EvalAuthHelper.requireSuperAdmin(actor);
+        if (trialId == null || trialId.isBlank()) {
+            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "eval_trial_id_invalid");
+        }
+        EvalTrialEntity trial = evalTrialMapper.selectById(trialId.trim());
+        if (trial == null) {
+            throw new DomainException(HttpStatus.NOT_FOUND, "eval_trial_not_found");
+        }
+        if (!TERMINAL_TRIAL_STATUSES.contains(trial.getStatus())) {
+            throw new DomainException(HttpStatus.CONFLICT, "eval_trial_not_terminal");
+        }
+        if (request == null || request.passed() == null) {
+            throw new DomainException(
+                    HttpStatus.UNPROCESSABLE_ENTITY, "eval_human_review_invalid");
+        }
+        BigDecimal score;
+        if (request.score() != null) {
+            if (request.score().compareTo(BigDecimal.ZERO) < 0
+                    || request.score().compareTo(BigDecimal.ONE) > 0) {
+                throw new DomainException(
+                        HttpStatus.UNPROCESSABLE_ENTITY, "eval_human_review_invalid");
+            }
+            score = request.score().setScale(4, RoundingMode.HALF_UP);
+        } else {
+            score = Boolean.TRUE.equals(request.passed()) ? BigDecimal.ONE : BigDecimal.ZERO;
+        }
+        String reasoning =
+                request.reasoning() != null && !request.reasoning().isBlank()
+                        ? request.reasoning().trim()
+                        : null;
+        if (reasoning != null && reasoning.length() > 4000) {
+            throw new DomainException(
+                    HttpStatus.UNPROCESSABLE_ENTITY, "eval_human_review_invalid");
+        }
+
+        Map<String, Object> evidence = new LinkedHashMap<>();
+        if (trial.getAutoScore() != null) {
+            evidence.put("previous_auto_score", trial.getAutoScore());
+        }
+        if (trial.getAutoPassed() != null) {
+            evidence.put("previous_auto_passed", trial.getAutoPassed());
+            evidence.put(
+                    "agreed_with_auto",
+                    Objects.equals(trial.getAutoPassed(), request.passed()));
+        }
+
+        Instant now = clock.instant();
+        EvalGraderResultEntity reviewResult = new EvalGraderResultEntity();
+        reviewResult.setId(Ids.newId("escore"));
+        reviewResult.setTrialId(trial.getId());
+        reviewResult.setGraderName("human_review");
+        reviewResult.setGraderType("human");
+        reviewResult.setScore(score);
+        reviewResult.setMaxScore(BigDecimal.ONE);
+        reviewResult.setPassed(request.passed());
+        reviewResult.setReasoning(reasoning);
+        reviewResult.setEvidenceJson(evidence);
+        reviewResult.setReviewerId(actorId);
+        reviewResult.setCreatedAt(now);
+        graderResultMapper.insert(reviewResult);
+
+        // 保留原始 auto_score / auto_passed，仅更新人工覆盖分与最终判定
+        trial.setHumanOverrideScore(score);
+        trial.setHumanOverridePassed(request.passed());
+        trial.setFinalPassed(request.passed());
+        evalTrialMapper.updateById(trial);
+
+        refreshRunSummary(trial.getEvalRunId());
+        return getTrialDetail(actor, trial.getId());
+    }
+
     /**
      * 重新汇总 EvalRun 的聚合指标并在全部 Trial 终态时流转 Run 状态。
      */
@@ -349,6 +459,10 @@ public class EvalRunService {
         BigDecimal totalCost = BigDecimal.ZERO;
         List<Long> latencies = new ArrayList<>();
         List<BigDecimal> scores = new ArrayList<>();
+        List<BigDecimal> autoScores = new ArrayList<>();
+        int humanReviewedCount = 0;
+        int judgeHumanComparableCount = 0;
+        int judgeHumanAgreedCount = 0;
         Map<String, List<EvalTrialEntity>> byCase = new LinkedHashMap<>();
 
         boolean allTerminal = !trials.isEmpty();
@@ -374,8 +488,24 @@ public class EvalRunService {
             if (t.getLatencyMs() != null) {
                 latencies.add(t.getLatencyMs());
             }
+            BigDecimal effectiveScore =
+                    t.getHumanOverrideScore() != null
+                            ? t.getHumanOverrideScore()
+                            : t.getAutoScore();
+            if (effectiveScore != null) {
+                scores.add(effectiveScore);
+            }
             if (t.getAutoScore() != null) {
-                scores.add(t.getAutoScore());
+                autoScores.add(t.getAutoScore());
+            }
+            if (t.getHumanOverridePassed() != null) {
+                humanReviewedCount++;
+                if (t.getAutoPassed() != null) {
+                    judgeHumanComparableCount++;
+                    if (Objects.equals(t.getAutoPassed(), t.getHumanOverridePassed())) {
+                        judgeHumanAgreedCount++;
+                    }
+                }
             }
             totalInputTokens += t.getInputTokens() != null ? t.getInputTokens() : 0;
             totalOutputTokens += t.getOutputTokens() != null ? t.getOutputTokens() : 0;
@@ -412,6 +542,17 @@ public class EvalRunService {
                                 .mapToDouble(BigDecimal::doubleValue)
                                 .average()
                                 .orElse(0.0);
+        double autoMeanScore =
+                autoScores.isEmpty()
+                        ? 0.0
+                        : autoScores.stream()
+                                .mapToDouble(BigDecimal::doubleValue)
+                                .average()
+                                .orElse(0.0);
+        Double judgeHumanAgreementRate =
+                judgeHumanComparableCount > 0
+                        ? round4((double) judgeHumanAgreedCount / judgeHumanComparableCount)
+                        : null;
 
         Collections.sort(latencies);
         long p50Latency = percentile(latencies, 0.50);
@@ -428,11 +569,16 @@ public class EvalRunService {
         summary.put("case_pass_at_k", round4(passAtKRate));
         summary.put("case_pass_pow_k", round4(passPowKRate));
         summary.put("mean_score", round4(meanScore));
+        summary.put("auto_mean_score", round4(autoMeanScore));
         summary.put("p50_latency_ms", p50Latency);
         summary.put("p95_latency_ms", p95Latency);
         summary.put("total_input_tokens", totalInputTokens);
         summary.put("total_output_tokens", totalOutputTokens);
         summary.put("total_cost_usd", totalCost);
+        summary.put("human_reviewed_count", humanReviewedCount);
+        summary.put("judge_human_comparable_count", judgeHumanComparableCount);
+        summary.put("judge_human_agreed_count", judgeHumanAgreedCount);
+        summary.put("judge_human_agreement_rate", judgeHumanAgreementRate);
 
         Instant now = clock.instant();
         run.setSummaryMetricsJson(summary);

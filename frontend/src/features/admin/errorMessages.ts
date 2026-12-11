@@ -71,6 +71,17 @@ const ADMIN_ERROR_COPY: Record<string, string> = {
   subagent_validation_error:
     "Subagent 配置参数不符合要求，请检查 Slug、长度及预算超时范围。",
   subagent_invalid: "Subagent 请求参数无效，请检查后重试。",
+  eval_trial_not_found: "目标评测 Trial 不存在或已被清理。",
+  eval_trial_not_terminal: "该 Trial 尚未执行完成，暂不可提交人工复核。",
+  eval_human_review_invalid: "人工复核参数无效，请检查通过状态、分值（0~1）与评语长度。",
+  eval_trial_filter_invalid: "Trial 筛选条件无效。",
+  session_not_found: "目标线上会话不存在或已被删除。",
+  eval_session_origin_invalid: "不能从评测隔离会话导入，请选择真实线上会话。",
+  eval_session_empty: "该会话不包含可用的用户输入消息，无法生成用例。",
+  eval_session_import_invalid: "会话导入参数无效，请检查会话 ID。",
+  eval_case_key_exists: "该 Case Key 在当前评测集中已存在，请更换后重试。",
+  eval_report_days_invalid: "报表统计天数必须在 1 到 365 之间。",
+  eval_report_format_invalid: "不支持的导出报告格式。",
   resource_not_found: "目标资源不存在或已被删除。",
   http_error: "服务器拒绝了本次管理请求，请稍后重试。",
 };

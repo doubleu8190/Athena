@@ -27,6 +27,7 @@ public final class LlmModels {
     public static final int MAX_SCENARIO_DESCRIPTION_LENGTH = 255;
 
     public static final long DEFAULT_TRIGGER_TOKENS = 48_000L;
+    public static final double DEFAULT_TRIGGER_RATIO = 0.75;
     public static final double DEFAULT_RECENT_RATIO = 0.25;
     public static final long DEFAULT_RECENT_TOKEN_CAP = 20_000L;
     public static final double DEFAULT_SUMMARY_RATIO = 0.08;
@@ -383,15 +384,34 @@ public final class LlmModels {
     public record CompressionPolicyRequest(
             String compressionModelProfileId,
             Long triggerTokens,
+            Double triggerRatio,
             Double recentRatio,
             Long recentTokenCap,
             Double summaryRatio,
             Long summaryTokenCap) {
 
+        public CompressionPolicyRequest(
+                String compressionModelProfileId,
+                Long triggerTokens,
+                Double recentRatio,
+                Long recentTokenCap,
+                Double summaryRatio,
+                Long summaryTokenCap) {
+            this(
+                    compressionModelProfileId,
+                    triggerTokens,
+                    null,
+                    recentRatio,
+                    recentTokenCap,
+                    summaryRatio,
+                    summaryTokenCap);
+        }
+
         public CompressionPolicyRequest withDefaults() {
             return new CompressionPolicyRequest(
                     compressionModelProfileId,
                     triggerTokens != null ? triggerTokens : DEFAULT_TRIGGER_TOKENS,
+                    triggerRatio != null ? triggerRatio : DEFAULT_TRIGGER_RATIO,
                     recentRatio != null ? recentRatio : DEFAULT_RECENT_RATIO,
                     recentTokenCap != null ? recentTokenCap : DEFAULT_RECENT_TOKEN_CAP,
                     summaryRatio != null ? summaryRatio : DEFAULT_SUMMARY_RATIO,
@@ -403,14 +423,37 @@ public final class LlmModels {
             String id,
             String compressionModelProfileId,
             Long triggerTokens,
+            Double triggerRatio,
             Double recentRatio,
             Long recentTokenCap,
             Double summaryRatio,
             Long summaryTokenCap,
             Instant createdAt) {
 
+        public CompressionPolicyResponse(
+                String id,
+                String compressionModelProfileId,
+                Long triggerTokens,
+                Double recentRatio,
+                Long recentTokenCap,
+                Double summaryRatio,
+                Long summaryTokenCap,
+                Instant createdAt) {
+            this(
+                    id,
+                    compressionModelProfileId,
+                    triggerTokens,
+                    DEFAULT_TRIGGER_RATIO,
+                    recentRatio,
+                    recentTokenCap,
+                    summaryRatio,
+                    summaryTokenCap,
+                    createdAt);
+        }
+
         public static CompressionPolicyResponse empty() {
-            return new CompressionPolicyResponse(null, null, null, null, null, null, null, null);
+            return new CompressionPolicyResponse(
+                    null, null, null, null, null, null, null, null, null);
         }
 
         public static CompressionPolicyResponse fromEntity(LlmCompressionPolicyVersionEntity row) {
@@ -421,6 +464,7 @@ public final class LlmModels {
                     row.getId(),
                     row.getCompressionModelProfileId(),
                     row.getTriggerTokens(),
+                    row.getTriggerRatio() != null ? row.getTriggerRatio() : DEFAULT_TRIGGER_RATIO,
                     row.getRecentRatio(),
                     row.getRecentTokenCap(),
                     row.getSummaryRatio(),
@@ -650,6 +694,10 @@ public final class LlmModels {
                 || req.triggerTokens() == null
                 || req.triggerTokens() < 1
                 || req.triggerTokens() > MAX_COMPRESSION_TOKEN_BUDGET
+                || req.triggerRatio() == null
+                || !Double.isFinite(req.triggerRatio())
+                || req.triggerRatio() <= 0.0
+                || req.triggerRatio() >= 1.0
                 || req.recentRatio() == null
                 || !Double.isFinite(req.recentRatio())
                 || req.recentRatio() <= 0.0

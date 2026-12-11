@@ -1109,6 +1109,7 @@ export function useSessionChatController({
     runDetailsIsError,
     setSelectedSubagentInputKey,
     status,
+    streamEvents: streamMatchesRun ? streamEvents : [],
     streamNotice,
     subagentTasks,
     terminalMessageFailure,

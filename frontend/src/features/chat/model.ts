@@ -373,3 +373,50 @@ export function mergeConversationMessages(
   );
 }
 
+export interface ContextCompressionProgress {
+  status: "compressing" | "completed";
+  scope: string | null;
+  tier: string | null;
+  tokensBefore: number | null;
+  tokensAfter: number | null;
+  durationMs: number | null;
+  fallbackUsed: boolean;
+}
+
+export function extractContextCompressionProgress(
+  events: readonly RunEvent[],
+): ContextCompressionProgress | null {
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const event = events[index];
+    if (event.type === "context_compression_started") {
+      const payload = event.payload ?? {};
+      return {
+        status: "compressing",
+        scope: typeof payload.scope === "string" ? payload.scope : null,
+        tier: typeof payload.tier === "string" ? payload.tier : null,
+        tokensBefore:
+          typeof payload.tokens_before === "number" ? payload.tokens_before : null,
+        tokensAfter: null,
+        durationMs: null,
+        fallbackUsed: false,
+      };
+    }
+    if (event.type === "context_compression_completed") {
+      const payload = event.payload ?? {};
+      return {
+        status: "completed",
+        scope: typeof payload.scope === "string" ? payload.scope : null,
+        tier: typeof payload.tier === "string" ? payload.tier : null,
+        tokensBefore:
+          typeof payload.tokens_before === "number" ? payload.tokens_before : null,
+        tokensAfter:
+          typeof payload.tokens_after === "number" ? payload.tokens_after : null,
+        durationMs:
+          typeof payload.duration_ms === "number" ? payload.duration_ms : null,
+        fallbackUsed: payload.fallback_used === true,
+      };
+    }
+  }
+  return null;
+}
+

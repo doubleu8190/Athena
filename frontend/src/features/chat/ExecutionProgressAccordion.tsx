@@ -37,6 +37,7 @@ import { runFailureReason } from "./FailedRunCard";
 import { useRunDetails, useRunToolCalls, useToolCallDetail } from "./hooks";
 import { InterleavedRunTimeline } from "./InterleavedRunTimeline";
 import {
+  extractContextCompressionProgress,
   isActiveRunStatus,
   isSkillTool,
   isTerminalRunStatus,
@@ -44,6 +45,7 @@ import {
   type FormattedToolArgument,
   type ReasoningRound,
   type Run,
+  type RunEvent,
   type RunStatus,
   type RunToolCallSummary,
   type SubagentTaskSummary,
@@ -674,12 +676,14 @@ export interface ExecutionProgressAccordionProps {
   liveReasoningRounds?: readonly ReasoningRound[];
   onPreviewFile?: (target: FilePreviewTarget) => void;
   run: Run | null;
+  runEvents?: readonly RunEvent[];
   sessionId: string;
   status: RunStatus | null;
   subagentTasks: SubagentTaskSummary[];
 }
 
 const EMPTY_REASONING_ROUNDS: readonly ReasoningRound[] = [];
+const EMPTY_RUN_EVENTS: readonly RunEvent[] = [];
 
 /**
  * 去工程化的消息内折叠进度与思考时间线（统一呈现思考轮次、工具步骤与协作任务）：
@@ -694,12 +698,17 @@ export function ExecutionProgressAccordion({
   liveReasoningRounds = EMPTY_REASONING_ROUNDS,
   onPreviewFile,
   run,
+  runEvents = EMPTY_RUN_EVENTS,
   sessionId,
   status,
   subagentTasks,
 }: ExecutionProgressAccordionProps) {
   const isActive = isActiveRunStatus(status);
   const isTerminal = isTerminalRunStatus(status);
+  const compressionProgress = useMemo(
+    () => extractContextCompressionProgress(runEvents),
+    [runEvents],
+  );
 
   const callsQuery = useRunToolCalls(sessionId, run?.id ?? null, Boolean(run?.id));
   const toolCalls = useMemo(() => {
@@ -871,6 +880,8 @@ export function ExecutionProgressAccordion({
           : `正在调用「${activeName}」…`;
     } else if (status === "queued") {
       summaryText = "任务排队中，即将开始处理…";
+    } else if (compressionProgress?.status === "compressing") {
+      summaryText = "正在整理上下文…";
     } else if (toolCalls.length > 0) {
       summaryText = `已执行 ${toolCalls.length} 个步骤，正在整理回复…`;
     } else {
@@ -888,19 +899,29 @@ export function ExecutionProgressAccordion({
       previewNames.push(`${subagentTasks.length} 个协作任务`);
     }
     const durationText = formatDurationMs(computeRunDurationMs(run, toolCalls));
+    const compressionSuffix =
+      compressionProgress?.status === "completed"
+        ? compressionProgress.fallbackUsed
+          ? " · 已自动裁剪上下文"
+          : compressionProgress.tokensBefore !== null &&
+              compressionProgress.tokensAfter !== null
+            ? ` · 已压缩上下文（${compressionProgress.tokensBefore.toLocaleString("en-US")} → ${compressionProgress.tokensAfter.toLocaleString("en-US")} tokens）`
+            : " · 已压缩上下文"
+        : "";
     const prefix =
       status === "completed"
         ? `已完成 ${totalSteps} 个步骤`
         : status === "failed"
           ? `已执行 ${totalSteps} 个步骤（中途失败）`
           : `已执行 ${totalSteps} 个步骤（已取消）`;
-    summaryText = [
-      prefix,
-      previewNames.length > 0 ? previewNames.join("、") : null,
-      durationText,
-    ]
-      .filter(Boolean)
-      .join(" · ");
+    summaryText =
+      [
+        prefix,
+        previewNames.length > 0 ? previewNames.join("、") : null,
+        durationText,
+      ]
+        .filter(Boolean)
+        .join(" · ") + compressionSuffix;
   }
 
   const canExpand = hasSteps || hasAnyReasoning || callsQuery.isError;

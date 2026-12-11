@@ -1092,6 +1092,26 @@ export function CompressionPolicyDialog({
           </label>
           <label
             className={FIELD_CLASS}
+            htmlFor={`${formId}-trigger-ratio`}
+          >
+            <span>触发比例</span>
+            <input
+              aria-invalid={Boolean(errors.trigger_ratio)}
+              className={FIELD_INPUT_CLASS}
+              disabled={mutation.isPending}
+              id={`${formId}-trigger-ratio`}
+              max={0.999}
+              min={0.001}
+              onChange={(event) =>
+                update("trigger_ratio", event.target.value)
+              }
+              step="0.01"
+              type="number"
+              value={values.trigger_ratio}
+            />
+          </label>
+          <label
+            className={FIELD_CLASS}
             htmlFor={`${formId}-recent-ratio`}
           >
             <span>近期原文比例</span>
@@ -1170,8 +1190,9 @@ export function CompressionPolicyDialog({
           </label>
         </div>
         <p className="text-xs leading-[1.65] text-text-tertiary">
-          触发 Token 与两个上限必须为正整数；两个比例都必须大于 0
-          且小于 1，并且比例之和必须小于 1。
+          触发 Token 与两个上限必须为正整数；三个比例都必须大于 0
+          且小于 1，且近期与摘要比例之和必须小于 1。有效触发阈值 =
+          min(触发 Token, 模型可用输入窗口 × 触发比例)。
         </p>
         <p className="text-xs leading-[1.65] text-text-tertiary">
           派生近期原文预算：{formatTokenCount(derivedBudgets.recent)}
@@ -1181,6 +1202,7 @@ export function CompressionPolicyDialog({
         <FieldError
           error={
             errors.trigger_tokens ??
+            errors.trigger_ratio ??
             errors.recent_ratio ??
             errors.recent_token_cap ??
             errors.summary_ratio ??

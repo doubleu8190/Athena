@@ -173,6 +173,7 @@ function SessionWorkbench({ session, sessionId }: SessionWorkbenchProps) {
     runDetailsIsError,
     selectedFileIds,
     selectedSkillIds,
+    streamEvents,
     sending,
     setHasBlockingUploads,
     setHandoffUploads,
@@ -262,6 +263,7 @@ function SessionWorkbench({ session, sessionId }: SessionWorkbenchProps) {
         liveReasoningRounds={liveReasoning}
         onPreviewFile={handlePreviewFile}
         run={run}
+        runEvents={streamEvents}
         sessionId={sessionId}
         status={status}
         subagentTasks={subagentTasks}
@@ -274,6 +276,7 @@ function SessionWorkbench({ session, sessionId }: SessionWorkbenchProps) {
     run,
     sessionId,
     status,
+    streamEvents,
     subagentTasks,
     transientText,
   ]);
@@ -374,6 +377,7 @@ function SessionWorkbench({ session, sessionId }: SessionWorkbenchProps) {
     retryTerminalReconcile,
     runDetailsIsError,
     status,
+    streamEvents,
     streamNotice,
     terminalMessageFailure,
     transientUnfinished,

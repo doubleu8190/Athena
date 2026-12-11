@@ -2191,6 +2191,11 @@ export interface components {
              * @default 262144
              */
             trigger_tokens?: number;
+            /**
+             * Trigger Ratio
+             * @default 0.75
+             */
+            trigger_ratio?: number;
         };
         /**
          * CompressionPolicyResponse
@@ -2213,6 +2218,8 @@ export interface components {
             summary_token_cap: number | null;
             /** Trigger Tokens */
             trigger_tokens: number | null;
+            /** Trigger Ratio */
+            trigger_ratio: number | null;
         };
         /**
          * ConversationMessageListResponse

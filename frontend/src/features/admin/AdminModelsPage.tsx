@@ -537,6 +537,10 @@ export function AdminModelsPage() {
                 <dd>{formatTokenCount(policy.data.trigger_tokens)}</dd>
               </div>
               <div>
+                <dt>触发比例</dt>
+                <dd>{formatRatio(policy.data.trigger_ratio ?? null)}</dd>
+              </div>
+              <div>
                 <dt>近期比例</dt>
                 <dd>{formatRatio(policy.data.recent_ratio)}</dd>
               </div>

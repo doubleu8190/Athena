@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { extractContextCompressionProgress } from "./model";
 import {
   isRecord,
   parseEventData,
@@ -232,5 +233,52 @@ describe("SSE 纯解析层（sseParsers）边界与容错", () => {
     expect(parsed?.incomplete_reason).toBe("capacity_exceeded");
     expect(parsed?.saved_reasoning_rounds).toEqual([1, 2]);
     expect(parsed?.stream_instance_id).toBe("strminst_99");
+  });
+
+  it("extractContextCompressionProgress 正确识别上下文压缩开始与完成事件", () => {
+    const started = parseRunEvent({
+      id: "evt_c1",
+      run_id: "run_1",
+      sequence: 1,
+      type: "context_compression_started",
+      payload: { scope: "cross_turn", tier: "llm_summary", tokens_before: 52000 },
+      created_at: "2026-12-11T10:00:00Z",
+    });
+    expect(started).not.toBeNull();
+    expect(extractContextCompressionProgress([started!])).toEqual({
+      status: "compressing",
+      scope: "cross_turn",
+      tier: "llm_summary",
+      tokensBefore: 52000,
+      tokensAfter: null,
+      durationMs: null,
+      fallbackUsed: false,
+    });
+
+    const completed = parseRunEvent({
+      id: "evt_c2",
+      run_id: "run_1",
+      sequence: 2,
+      type: "context_compression_completed",
+      payload: {
+        scope: "mid_run",
+        tier: "llm_summary",
+        tokens_before: 52000,
+        tokens_after: 14500,
+        duration_ms: 1820,
+        fallback_used: false,
+      },
+      created_at: "2026-12-11T10:00:02Z",
+    });
+    expect(completed).not.toBeNull();
+    expect(extractContextCompressionProgress([started!, completed!])).toEqual({
+      status: "completed",
+      scope: "mid_run",
+      tier: "llm_summary",
+      tokensBefore: 52000,
+      tokensAfter: 14500,
+      durationMs: 1820,
+      fallbackUsed: false,
+    });
   });
 });

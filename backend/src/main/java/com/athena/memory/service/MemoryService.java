@@ -570,6 +570,30 @@ public class MemoryService {
     }
 
     /**
+     * 拆分常驻记忆与本轮动态召回记忆，支持 KV Prompt Cache 前缀稳定化。
+     */
+    public record MemoryPromptSections(String pinnedSection, String recalledSection) {
+
+        public static MemoryPromptSections empty() {
+            return new MemoryPromptSections(null, null);
+        }
+
+        public String combined() {
+            if ((pinnedSection == null || pinnedSection.isBlank())
+                    && (recalledSection == null || recalledSection.isBlank())) {
+                return null;
+            }
+            if (pinnedSection == null || pinnedSection.isBlank()) {
+                return recalledSection;
+            }
+            if (recalledSection == null || recalledSection.isBlank()) {
+                return pinnedSection;
+            }
+            return pinnedSection + "\n\n" + recalledSection;
+        }
+    }
+
+    /**
      * 为主 Run 组装常驻记忆（<user_pinned_memories>）与按需自动召回记忆（<user_recalled_memories>）。
      */
     public String buildMemoryPromptContext(String userId, String projectId, String userQueryText) {
@@ -578,9 +602,14 @@ public class MemoryService {
 
     public String buildMemoryPromptContext(
             String userId, String projectId, String userQueryText, String evalTrialId) {
+        return buildMemoryPromptSections(userId, projectId, userQueryText, evalTrialId).combined();
+    }
+
+    public MemoryPromptSections buildMemoryPromptSections(
+            String userId, String projectId, String userQueryText, String evalTrialId) {
         String effectiveTrialId = trimToNull(evalTrialId);
         if (userId == null || userId.isBlank() || (effectiveTrialId == null && !isMemoryEnabled(userId))) {
-            return null;
+            return MemoryPromptSections.empty();
         }
         String activeProjectId = trimToNull(projectId);
 
@@ -643,24 +672,25 @@ public class MemoryService {
             }
         }
 
-        List<String> sections = new ArrayList<>();
+        String pinnedSection = null;
         if (!pinnedLines.isEmpty()) {
             String wrapped = PromptBoundarySanitizer.wrapTag(
                     PromptBoundarySanitizer.USER_PINNED_MEMORIES_TAG,
                     String.join("\n", pinnedLines));
             if (!wrapped.isEmpty()) {
-                sections.add(wrapped);
+                pinnedSection = wrapped;
             }
         }
+        String recalledSection = null;
         if (!recalledLines.isEmpty()) {
             String wrapped = PromptBoundarySanitizer.wrapTag(
                     PromptBoundarySanitizer.USER_RECALLED_MEMORIES_TAG,
                     String.join("\n", recalledLines));
             if (!wrapped.isEmpty()) {
-                sections.add(wrapped);
+                recalledSection = wrapped;
             }
         }
-        return sections.isEmpty() ? null : String.join("\n\n", sections);
+        return new MemoryPromptSections(pinnedSection, recalledSection);
     }
 
     private List<UserMemoryEntity> loadScopedRows(

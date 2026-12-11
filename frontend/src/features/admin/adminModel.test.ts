@@ -117,6 +117,7 @@ describe("管理表单纯校验", () => {
       recent_token_cap: "0",
       summary_ratio: "0.5",
       summary_token_cap: "8192.5",
+      trigger_ratio: "1.2",
       trigger_tokens: "262144",
     };
 
@@ -128,6 +129,7 @@ describe("管理表单纯校验", () => {
     expect(invalid.errors.compression_model_profile_id).toContain(
       "已启用",
     );
+    expect(invalid.errors.trigger_ratio).toContain("大于 0 且小于 1");
     expect(invalid.errors.summary_ratio).toContain("之和");
     expect(invalid.errors.recent_token_cap).toContain("正整数");
     expect(invalid.errors.summary_token_cap).toContain("正整数");
@@ -137,6 +139,7 @@ describe("管理表单纯校验", () => {
     values.recent_token_cap = "32768";
     values.summary_ratio = "0.1";
     values.summary_token_cap = "8192";
+    values.trigger_ratio = "0.75";
     values.trigger_tokens = "262144";
     expect(
       validateCompressionPolicyForm(values, [enabled, disabled])
@@ -147,6 +150,7 @@ describe("管理表单纯校验", () => {
       recent_token_cap: 32768,
       summary_ratio: 0.1,
       summary_token_cap: 8192,
+      trigger_ratio: 0.75,
       trigger_tokens: 262144,
     });
   });

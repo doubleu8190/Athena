@@ -13,6 +13,7 @@ import com.athena.llm.client.OpenAiStreamingClient.MergedToolCall;
 import com.athena.llm.client.OpenAiStreamingClient.StreamListener;
 import com.athena.llm.client.OpenAiStreamingClient.StreamResult;
 import com.athena.llm.client.OpenAiStreamingClient.UsageInfo;
+import com.athena.llm.entity.LlmCompressionPolicyVersionEntity;
 import com.athena.message.entity.ConversationMessageEntity;
 import com.athena.message.mapper.ConversationMessageMapper;
 import com.athena.message.model.MessageModels;
@@ -48,7 +49,9 @@ import com.athena.run.model.RunModels;
 import com.athena.run.model.RunSnapshotModels.RunUsage;
 import com.athena.run.service.AutoTitleService;
 import com.athena.run.service.RunEventPublisher;
+import com.athena.run.service.RunMidCompactionCheckpointStore;
 import com.athena.run.service.RunReasoningService;
+import com.athena.run.worker.RunContextAssembler.CompressionEventListener;
 import com.athena.run.worker.SubagentRunCoordinator.DispatchOutcome;
 import com.athena.run.worker.SubagentRunCoordinator.DispatchStatus;
 import com.athena.run.worker.SubagentRunCoordinator.PendingSubagentDispatch;
@@ -205,14 +208,27 @@ public class RunExecutor {
                 }
             }
 
-            // 构建历史上下文（主 Run 过滤 depth=0 并检查压缩，子 Run 仅使用自身系统提示与执行轨迹）
-            List<ChatMessage> messages = options.prompts() == RunExecutionOptions.PromptOptions.DEFAULT
-                    ? contextAssembler.buildInitialMessages(run, modelProfile, session)
-                    : contextAssembler.buildInitialMessages(run, modelProfile, session, options.prompts());
-
+            // 先解析本次 Run 的有效工具列表，以便将工具 Schema Token 纳入上下文预算统计
             List<Map<String, Object>> tools = toolOptions == ToolOptions.DEFAULT
                     ? toolBridge.listToolsForRun(run)
                     : toolBridge.listToolsForRun(run, toolOptions);
+            CompressionEventListener compressionListener = buildCompressionEventListener(run, subagentRun);
+
+            // 构建历史上下文（主 Run 过滤 depth=0 并检查压缩，子 Run 仅使用自身系统提示与执行轨迹）
+            List<ChatMessage> messages = contextAssembler.buildInitialMessages(
+                    run,
+                    modelProfile,
+                    session,
+                    options.prompts(),
+                    tools,
+                    compressionListener);
+            int executionPrefixEndIndex = resolveExecutionPrefixEndIndex(messages);
+            int toolsTokens = ContextBudgetCalculator.countToolsTokens(
+                    tools, contextAssembler.getTokenCounter(), modelProfile.tokenizerEncoding());
+            LlmCompressionPolicyVersionEntity compressionPolicy = contextAssembler.getModelProfileService() != null
+                    ? contextAssembler.getModelProfileService()
+                            .getCompressionPolicyEntity(run.getCompressionPolicyVersionId())
+                    : null;
             ToolFailureCircuitBreaker circuitBreaker = ToolFailureCircuitBreaker.from(toolRetryPolicy);
 
             String finalAnswerText = "";
@@ -224,6 +240,21 @@ public class RunExecutor {
                     markCancelled(run);
                     return;
                 }
+
+                // 高水位检查并按需执行 Run 内两级压缩（Tier 1 零成本折叠 -> Tier 2 执行态摘要 + Redis 检查点 -> 分层兜底）
+                MidRunContextCompactor.compactIfNeeded(
+                        run,
+                        modelProfile,
+                        compressionPolicy,
+                        messages,
+                        executionPrefixEndIndex,
+                        tools,
+                        toolsTokens,
+                        contextAssembler.getTokenCounter(),
+                        contextAssembler,
+                        contextAssembler.getCheckpointStore(),
+                        clock,
+                        compressionListener);
 
                 // 带 worker_id + execution_epoch 条件的局部 UPDATE，防止并发取消被覆盖或租约丢失后脑裂脏写
                 int updatedCount = runMapper.incrementLlmRequestCountIfOwner(
@@ -1112,6 +1143,7 @@ public class RunExecutor {
             return;
         }
         usage.markPersisted();
+        deleteMidCompactionCheckpointSafely(runId);
 
         Map<String, Object> completedPayload = assistantMsgId != null
                 ? Map.of(
@@ -1154,6 +1186,7 @@ public class RunExecutor {
                     epoch);
             return;
         }
+        deleteMidCompactionCheckpointSafely(run.getId());
         eventPublisher.publish(
                 run.getId(),
                 run.getSessionId(),
@@ -1181,6 +1214,7 @@ public class RunExecutor {
                     epoch);
             return;
         }
+        deleteMidCompactionCheckpointSafely(run.getId());
         eventPublisher.publish(
                 run.getId(),
                 run.getSessionId(),
@@ -1217,5 +1251,77 @@ public class RunExecutor {
         String status = runMapper.selectStatusById(runId);
         return RunModels.STATUS_CANCELLING.equals(status)
                 || RunModels.STATUS_CANCELLED.equals(status);
+    }
+
+    private CompressionEventListener buildCompressionEventListener(RunEntity run, boolean subagentRun) {
+        if (subagentRun || eventPublisher == null) {
+            return CompressionEventListener.NOOP;
+        }
+        String runId = run.getId();
+        String sessionId = run.getSessionId();
+        return new CompressionEventListener() {
+            @Override
+            public void onCompressionStarted(
+                    String scope, String tier, int tokensBefore, int effectiveTrigger) {
+                eventPublisher.publish(
+                        runId,
+                        sessionId,
+                        "context_compression_started",
+                        Map.of(
+                                "scope", scope,
+                                "tier", tier,
+                                "tokens_before", tokensBefore,
+                                "effective_trigger", effectiveTrigger));
+            }
+
+            @Override
+            public void onCompressionCompleted(
+                    String scope,
+                    String tier,
+                    int tokensBefore,
+                    int tokensAfter,
+                    long durationMs,
+                    boolean fallbackUsed) {
+                eventPublisher.publish(
+                        runId,
+                        sessionId,
+                        "context_compression_completed",
+                        Map.of(
+                                "scope", scope,
+                                "tier", tier,
+                                "tokens_before", tokensBefore,
+                                "tokens_after", tokensAfter,
+                                "duration_ms", durationMs,
+                                "fallback_used", fallbackUsed));
+            }
+        };
+    }
+
+    private static int resolveExecutionPrefixEndIndex(List<ChatMessage> messages) {
+        if (messages == null || messages.isEmpty()) {
+            return 0;
+        }
+        for (int i = 0; i < messages.size(); i++) {
+            ChatMessage msg = messages.get(i);
+            if (msg == null) {
+                continue;
+            }
+            if ("assistant".equals(msg.role()) && msg.toolCalls() != null && !msg.toolCalls().isEmpty()) {
+                return i;
+            }
+            if ("user".equals(msg.role())
+                    && msg.content() instanceof String text
+                    && text.contains("<run_execution_summary>")) {
+                return i;
+            }
+        }
+        return messages.size();
+    }
+
+    private void deleteMidCompactionCheckpointSafely(String runId) {
+        RunMidCompactionCheckpointStore store = contextAssembler.getCheckpointStore();
+        if (store != null) {
+            store.delete(runId);
+        }
     }
 }

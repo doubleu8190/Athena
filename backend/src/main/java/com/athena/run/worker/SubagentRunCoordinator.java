@@ -26,6 +26,7 @@ import com.athena.run.worker.ToolExecutionBridge.ToolExecutionResult;
 import com.athena.subagent.entity.SubagentEntity;
 import com.athena.subagent.mapper.SubagentMapper;
 import com.athena.subagent.model.SubagentModels;
+import com.athena.tool.runtime.BuiltinToolExecutor;
 import com.athena.web.DomainException;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
@@ -715,8 +716,19 @@ public class SubagentRunCoordinator {
                         ? subagent.getTimeoutSeconds()
                         : DEFAULT_TIMEOUT_SECONDS);
 
+        List<String> effectiveAllowedTools = new ArrayList<>();
+        if (prep.allowedToolIds() != null) {
+            for (String toolId : prep.allowedToolIds()) {
+                if (toolId != null && !toolId.isBlank() && !effectiveAllowedTools.contains(toolId)) {
+                    effectiveAllowedTools.add(toolId);
+                }
+            }
+        }
+        if (!effectiveAllowedTools.contains(BuiltinToolExecutor.TOOL_CALL_RESULT_GET_TOOL_ID)) {
+            effectiveAllowedTools.add(BuiltinToolExecutor.TOOL_CALL_RESULT_GET_TOOL_ID);
+        }
         subRun.setToolSnapshot(
-                new RunToolSnapshot(prep.allowedToolIds(), taskIndex, prep.taskSummary()));
+                new RunToolSnapshot(List.copyOf(effectiveAllowedTools), taskIndex, prep.taskSummary()));
         return subRun;
     }
 

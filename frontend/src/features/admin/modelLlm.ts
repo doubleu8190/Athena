@@ -60,6 +60,7 @@ export type ModelProfileField = keyof ModelProfileFormValues;
 export interface CompressionPolicyFormValues {
   compression_model_profile_id: string;
   trigger_tokens: string;
+  trigger_ratio: string;
   recent_ratio: string;
   recent_token_cap: string;
   summary_ratio: string;
@@ -71,6 +72,7 @@ export type CompressionPolicyField =
 
 interface CompressionBudgetInput {
   trigger_tokens: number | null;
+  trigger_ratio?: number | null;
   recent_ratio: number | null;
   recent_token_cap: number | null;
   summary_ratio: number | null;
@@ -302,6 +304,7 @@ export function validateCompressionPolicyForm(
 } {
   const errors: FieldErrors<CompressionPolicyField> = {};
   const triggerTokens = parseInteger(values.trigger_tokens);
+  const triggerRatio = parseRatio(values.trigger_ratio);
   const recent = parseRatio(values.recent_ratio);
   const recentTokenCap = parseInteger(values.recent_token_cap);
   const summary = parseRatio(values.summary_ratio);
@@ -318,6 +321,9 @@ export function validateCompressionPolicyForm(
   }
   if (triggerTokens === null || triggerTokens <= 0) {
     errors.trigger_tokens = "触发 Token 必须为正整数。";
+  }
+  if (triggerRatio === null || triggerRatio <= 0 || triggerRatio >= 1) {
+    errors.trigger_ratio = "触发比例必须大于 0 且小于 1。";
   }
   if (recent === null || recent <= 0 || recent >= 1) {
     errors.recent_ratio = "近期原文比例必须大于 0 且小于 1。";
@@ -347,6 +353,7 @@ export function validateCompressionPolicyForm(
     input: {
       compression_model_profile_id: selected.id,
       trigger_tokens: triggerTokens as number,
+      trigger_ratio: triggerRatio as number,
       recent_ratio: recent as number,
       recent_token_cap: recentTokenCap as number,
       summary_ratio: summary as number,
@@ -458,6 +465,10 @@ export function compressionPolicyForm(
       policy.trigger_tokens === null
         ? "262144"
         : String(policy.trigger_tokens),
+    trigger_ratio:
+      policy.trigger_ratio === null || policy.trigger_ratio === undefined
+        ? "0.75"
+        : String(policy.trigger_ratio),
     recent_ratio:
       policy.recent_ratio === null
         ? "0.2"

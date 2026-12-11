@@ -207,7 +207,9 @@ class SubagentRunCoordinatorTest {
         assertEquals(90, child1.getTimeoutSeconds());
         assertEquals(1, child1.getToolSnapshot().taskIndex());
         assertEquals("查财报 2024", child1.getToolSnapshot().taskSummary());
-        assertEquals(List.of("builtin_knowledge_search"), child1.getToolSnapshot().allowedToolIds());
+        assertEquals(
+                List.of("builtin_knowledge_search", "builtin_tool_call_result_get"),
+                child1.getToolSnapshot().allowedToolIds());
 
         RunEntity child2 = inserted.get(1);
         assertEquals("llmprof_sub", child2.getModelConfigVersionId());

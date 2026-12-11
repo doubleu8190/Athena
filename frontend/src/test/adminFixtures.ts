@@ -61,6 +61,7 @@ export function makeCompressionPolicy(
     recent_token_cap: 32_768,
     summary_ratio: 0.1,
     summary_token_cap: 8_192,
+    trigger_ratio: 0.75,
     trigger_tokens: 262_144,
     ...overrides,
   };

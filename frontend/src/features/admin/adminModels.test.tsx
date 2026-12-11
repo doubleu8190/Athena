@@ -849,6 +849,7 @@ describe("管理模型页", () => {
       recent_token_cap: 70000,
       summary_ratio: 0.1,
       summary_token_cap: 50000,
+      trigger_ratio: 0.75,
       trigger_tokens: 300000,
     });
     const policyStats = screen.getByLabelText(

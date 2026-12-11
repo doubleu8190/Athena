@@ -161,6 +161,7 @@ describe("AdminEvalsPage", () => {
               run_ids: ["run_1"],
               status: "completed",
               latency_ms: 1200,
+              grading_latency_ms: 340,
               input_tokens: 100,
               output_tokens: 50,
               total_cost_usd: 0,
@@ -174,8 +175,34 @@ describe("AdminEvalsPage", () => {
               created_at: "2026-12-10T00:00:00Z",
               finished_at: "2026-12-10T00:00:05Z",
             },
+            {
+              id: "etrial_2",
+              eval_run_id: "erun_1",
+              case_id: "ecase_1",
+              case_key: "kb_refund_01",
+              case_title: "退货政策查询",
+              version_case_id: "evc_1",
+              trial_index: 2,
+              session_id: "sess_eval_2",
+              run_ids: ["run_2"],
+              status: "awaiting_grading",
+              latency_ms: 850,
+              grading_latency_ms: null,
+              input_tokens: 80,
+              output_tokens: 30,
+              total_cost_usd: 0,
+              trajectory_summary: {},
+              auto_score: null,
+              auto_passed: null,
+              human_override_score: null,
+              human_override_passed: null,
+              final_passed: null,
+              error_message: null,
+              created_at: "2026-12-10T00:00:01Z",
+              finished_at: null,
+            },
           ],
-          total: 1,
+          total: 2,
           page: 1,
           page_size: 50,
         });
@@ -196,6 +223,8 @@ describe("AdminEvalsPage", () => {
     await user.click(screen.getByRole("button", { name: "实验运行与报告" }));
 
     expect(await screen.findByText("Nightly Smoke")).toBeInTheDocument();
+    expect(await screen.findByText("待评判")).toBeInTheDocument();
+    expect(screen.getByText(/评判耗时: 340 ms/)).toBeInTheDocument();
     await waitFor(() => {
       expect(screen.getByText("100.0%")).toBeInTheDocument();
     });

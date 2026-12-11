@@ -622,6 +622,7 @@ public class EvalRunService {
                 || (budget.outputCostPerMillionTokens() != null
                         && budget.outputCostPerMillionTokens().signum() < 0)
                 || (budget.trialTimeoutSeconds() != null && budget.trialTimeoutSeconds() <= 0)
+                || (budget.gradingTimeoutSeconds() != null && budget.gradingTimeoutSeconds() <= 0)
                 || (budget.maxTurns() != null && budget.maxTurns() <= 0)
                 || (budget.maxToolCalls() != null && budget.maxToolCalls() <= 0)) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "eval_budget_invalid");

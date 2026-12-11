@@ -176,7 +176,7 @@ class EvalTrialRunnerSubagentTest {
                 assertThat(trial.getInputTokens()).isEqualTo(130);
                 assertThat(trial.getOutputTokens()).isEqualTo(60);
                 verify(runMapper).failUnfinishedEvalRuns(eq("etrial_1"), eq("eval_trial_terminated"), any());
-                verify(evalRunService).refreshRunSummary("erun_1");
+                verify(evalRunService, org.mockito.Mockito.times(2)).refreshRunSummary("erun_1");
         }
 
         @Test

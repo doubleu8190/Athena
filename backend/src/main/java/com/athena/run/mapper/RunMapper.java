@@ -259,7 +259,7 @@ public interface RunMapper extends BaseMapper<RunEntity> {
                     + "lease_expires_at = NULL, "
                     + "finished_at = #{now}, "
                     + "updated_at = #{now} "
-                    + "WHERE status = 'cancelling' AND lease_expires_at IS NOT NULL AND lease_expires_at < #{now} "
+                    + "WHERE status = 'cancelling' AND origin = 'user' AND lease_expires_at IS NOT NULL AND lease_expires_at < #{now} "
                     + "RETURNING *")
     @ResultMap("mybatis-plus_RunEntity")
     List<RunEntity> reclaimExpiredCancellingRuns(@Param("now") Instant now);
@@ -275,7 +275,7 @@ public interface RunMapper extends BaseMapper<RunEntity> {
                     + "lease_expires_at = NULL, "
                     + "finished_at = #{now}, "
                     + "updated_at = #{now} "
-                    + "WHERE status = 'running' AND lease_expires_at IS NOT NULL AND lease_expires_at < #{now} "
+                    + "WHERE status = 'running' AND origin = 'user' AND lease_expires_at IS NOT NULL AND lease_expires_at < #{now} "
                     + "AND execution_deadline_at IS NOT NULL AND execution_deadline_at <= #{now} "
                     + "RETURNING *")
     @ResultMap("mybatis-plus_RunEntity")
@@ -291,7 +291,7 @@ public interface RunMapper extends BaseMapper<RunEntity> {
                     + "lease_expires_at = NULL, "
                     + "queued_at = #{now}, "
                     + "updated_at = #{now} "
-                    + "WHERE status = 'running' AND lease_expires_at IS NOT NULL AND lease_expires_at < #{now} "
+                    + "WHERE status = 'running' AND origin = 'user' AND lease_expires_at IS NOT NULL AND lease_expires_at < #{now} "
                     + "AND (execution_deadline_at IS NULL OR execution_deadline_at > #{now})")
     int requeueExpiredRunningRuns(@Param("now") Instant now);
 
@@ -472,6 +472,7 @@ public interface RunMapper extends BaseMapper<RunEntity> {
     @Select(
             "SELECT p.id FROM runs p "
                     + "WHERE p.status = 'waiting_for_subagents' "
+                    + "AND p.origin = 'user' "
                     + "AND NOT EXISTS ("
                     + "    SELECT 1 FROM runs c "
                     + "    WHERE c.parent_run_id = p.id "

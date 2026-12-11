@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -154,5 +155,23 @@ class RunEventPublisherTest {
         assertThat(publisher.publishEphemeral("run_1", 3L, 2, 1L, "text_delta", "hi")).isFalse();
         assertThat(publisher.publishEphemeral("run_1", 3L, 2, 1L, "text_delta", "hi")).isFalse();
         assertThat(publisher.publishEphemeral("run_1", 3L, 2, 1L, "text_delta", "hi")).isFalse();
+    }
+
+    @Test
+    void suppressRealtimeForCurrentThread_persistsToDbWithoutBroadcastingToRedis() throws Exception {
+        when(runMapper.incrementAndGetEventSequence("run_eval", NOW)).thenReturn(1L);
+
+        try (AutoCloseable ignored = RunEventPublisher.suppressRealtimeForCurrentThread()) {
+            assertThat(RunEventPublisher.isRealtimeSuppressed()).isTrue();
+            RunEventEntity evt =
+                    publisher.publish("run_eval", "sess_eval", "run_completed", Map.of("ok", true));
+            assertThat(evt.getSequence()).isEqualTo(1L);
+            verify(runEventMapper).insert(evt);
+            assertThat(publisher.publishEphemeral("run_eval", 1L, 1, 1L, "text_delta", "hi"))
+                    .isFalse();
+            publisher.applyTerminalRetention("run_eval");
+            verify(redisTemplate, never()).execute(any(RedisScript.class), anyList(), any(), any());
+        }
+        assertThat(RunEventPublisher.isRealtimeSuppressed()).isFalse();
     }
 }

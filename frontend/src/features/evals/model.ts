@@ -158,6 +158,7 @@ export interface EvalTrial {
   run_ids: string[];
   status: string;
   latency_ms: number | null;
+  grading_latency_ms?: number | null;
   input_tokens: number;
   output_tokens: number;
   total_cost_usd: number;
@@ -238,6 +239,46 @@ export function evalRunStatusBadge(status: string): {
       return { label: "已取消", variant: "warning" };
     default:
       return { label: status, variant: "neutral" };
+  }
+}
+
+export function evalTrialStatusBadge(
+  status: string,
+  finalPassed?: boolean | null,
+): {
+  label: string;
+  variant: NonNullable<BadgeProps["variant"]>;
+} {
+  const variant: NonNullable<BadgeProps["variant"]> =
+    finalPassed === true
+      ? "success"
+      : finalPassed === false
+        ? "danger"
+        : status === "running" || status === "grading"
+          ? "info"
+          : status === "cancelled"
+            ? "warning"
+            : "neutral";
+
+  switch (status) {
+    case "pending":
+      return { label: "待执行", variant };
+    case "running":
+      return { label: "执行中", variant };
+    case "awaiting_grading":
+      return { label: "待评判", variant };
+    case "grading":
+      return { label: "评判中", variant };
+    case "completed":
+      return { label: "已完成", variant };
+    case "failed":
+      return { label: "失败", variant };
+    case "timeout":
+      return { label: "超时", variant };
+    case "cancelled":
+      return { label: "已取消", variant };
+    default:
+      return { label: status, variant };
   }
 }
 

@@ -52,6 +52,7 @@ import com.athena.run.mapper.RunToolCallMapper;
 import com.athena.run.model.RunModels;
 import com.athena.run.model.RunModels.RunResponse;
 import com.athena.run.model.RunModels.RunSubmitRequest;
+import com.athena.run.service.RunEventPublisher;
 import com.athena.run.service.RunService;
 import com.athena.run.service.RunSnapshotService;
 import com.athena.run.worker.RunExecutionOptions;
@@ -229,11 +230,22 @@ public class EvalTrialRunner {
 
     @SuppressWarnings("null")
     public void executeTrial(EvalTrialEntity trial) {
+        executeTrialPhase(trial);
+        if (trial != null && "awaiting_grading".equals(trial.getStatus())) {
+            gradeTrialPhase(trial);
+        }
+    }
+
+    /**
+     * 阶段一：执行评测用例（多轮对话、工具调用与轨迹落库），成功后置为 awaiting_grading。
+     */
+    @SuppressWarnings("null")
+    public void executeTrialPhase(EvalTrialEntity trial) {
         String trialId = trial.getId();
         String evalRunId = trial.getEvalRunId();
         long startNs = System.nanoTime();
         Instant trialStarted = clock.instant();
-        try {
+        try (AutoCloseable ignored = RunEventPublisher.suppressRealtimeForCurrentThread()) {
             EvalRunEntity evalRun = evalRunMapper.selectById(evalRunId);
             if (evalRun == null
                     || "cancelled".equals(evalRun.getStatus())
@@ -365,7 +377,6 @@ public class EvalTrialRunner {
                             .eq(RunToolCallEntity::getSessionId, sessionId)
                             .orderByAsc(RunToolCallEntity::getOrdinal));
 
-            String finalReply = findLastAssistantReply(sessionId);
             List<String> toolNames = toolCalls.stream()
                     .map(tc -> tc.getModelName() != null ? tc.getModelName() : tc.getToolId())
                     .toList();
@@ -400,17 +411,76 @@ public class EvalTrialRunner {
                 return;
             }
 
+            trial.setStatus("awaiting_grading");
+            evalTrialMapper.updateById(trial);
+        } catch (Exception ex) {
+            log.warn("eval_trial_execution_failed trial_id={} err={}", trialId, ex.getMessage(), ex);
+            markTrialFailed(trial, ex.getClass().getSimpleName() + ": " + ex.getMessage(), startNs);
+        } finally {
+            terminateUnfinishedEvalRuns(trialId);
+            cleanupEvalMemories(trialId);
+            evalRunService.refreshRunSummary(evalRunId);
+        }
+    }
+
+    /**
+     * 阶段二：对已执行完成的 Trial 进行独立评判（规则断言 + LLM-as-a-Judge），使用独立超时与耗时统计。
+     */
+    @SuppressWarnings("null")
+    public void gradeTrialPhase(EvalTrialEntity trial) {
+        String trialId = trial.getId();
+        String evalRunId = trial.getEvalRunId();
+        long gradingStartNs = System.nanoTime();
+        Instant gradingStarted = clock.instant();
+        try {
+            EvalRunEntity evalRun = evalRunMapper.selectById(evalRunId);
+            if (evalRun == null
+                    || "cancelled".equals(evalRun.getStatus())
+                    || "budget_exceeded".equals(evalRun.getStatus())) {
+                markTrialCancelled(trial);
+                return;
+            }
+            EvalVersionCaseEntity versionCase = versionCaseMapper.selectById(trial.getVersionCaseId());
+            if (versionCase == null || versionCase.getPayload() == null) {
+                markGradingFailed(trial, "eval_version_case_missing", gradingStartNs);
+                return;
+            }
+            EvalCasePayload payload = versionCase.getPayload();
+            BudgetConfig budget = evalRun.getBudgetConfig();
+
+            int gradingTimeoutSeconds = properties != null && properties.getEval() != null
+                    ? properties.getEval().getDefaultGradingTimeoutSeconds()
+                    : 120;
+            if (budget != null && budget.gradingTimeoutSeconds() != null) {
+                gradingTimeoutSeconds = budget.gradingTimeoutSeconds();
+            }
+            Instant gradingDeadline = gradingStarted.plusSeconds(gradingTimeoutSeconds);
+
+            String sessionId = trial.getSessionId();
+            List<String> userTurns = extractUserTurns(payload.turns(), false);
+            String finalReply = sessionId != null ? findLastAssistantReply(sessionId) : "";
+            List<RunToolCallEntity> toolCalls = sessionId != null
+                    ? toolCallMapper.selectList(
+                            new LambdaQueryWrapper<RunToolCallEntity>()
+                                    .eq(RunToolCallEntity::getSessionId, sessionId)
+                                    .orderByAsc(RunToolCallEntity::getOrdinal))
+                    : List.of();
+
+            int totalInputTokens = trial.getInputTokens() != null ? trial.getInputTokens() : 0;
+            int totalOutputTokens = trial.getOutputTokens() != null ? trial.getOutputTokens() : 0;
+            long executionLatencyMs = trial.getLatencyMs() != null ? trial.getLatencyMs() : 0L;
+
             TrialEvidence evidence = new TrialEvidence(
                     trialId,
                     userTurns,
                     finalReply,
                     toolCalls,
-                    latencyMs,
+                    executionLatencyMs,
                     totalInputTokens,
                     totalOutputTokens,
                     payload,
                     evalRun.getJudgeConfig(),
-                    trialDeadline);
+                    gradingDeadline);
             GradingOutcome outcome = graderEngine.evaluateAndPersist(evidence);
             for (var grade : outcome.results()) {
                 if ("llm_judge".equals(grade.getGraderType()) && grade.getEvidence() != null) {
@@ -421,13 +491,18 @@ public class EvalTrialRunner {
             trial.setInputTokens(totalInputTokens);
             trial.setOutputTokens(totalOutputTokens);
             trial.setTotalCostUsd(estimateCost(budget, totalInputTokens, totalOutputTokens));
+            trial.setGradingLatencyMs((System.nanoTime() - gradingStartNs) / 1_000_000L);
 
-            if (!clock.instant().isBefore(trialDeadline)) {
+            boolean timedOut = !clock.instant().isBefore(gradingDeadline)
+                    || (outcome.hasGraderError()
+                            && outcome.graderErrorMessage() != null
+                            && outcome.graderErrorMessage().contains("eval_grading_timeout"));
+            if (timedOut) {
                 trial.setStatus("timeout");
                 trial.setAutoScore(BigDecimal.ZERO);
                 trial.setAutoPassed(false);
                 trial.setFinalPassed(false);
-                trial.setErrorMessage("eval_trial_timeout");
+                trial.setErrorMessage("eval_grading_timeout");
                 trial.setFinishedAt(clock.instant());
                 evalTrialMapper.updateById(trial);
                 return;
@@ -450,11 +525,9 @@ public class EvalTrialRunner {
             trial.setFinishedAt(clock.instant());
             evalTrialMapper.updateById(trial);
         } catch (Exception ex) {
-            log.warn("eval_trial_execution_failed trial_id={} err={}", trialId, ex.getMessage(), ex);
-            markTrialFailed(trial, ex.getClass().getSimpleName() + ": " + ex.getMessage(), startNs);
+            log.warn("eval_trial_grading_failed trial_id={} err={}", trialId, ex.getMessage(), ex);
+            markGradingFailed(trial, ex.getClass().getSimpleName() + ": " + ex.getMessage(), gradingStartNs);
         } finally {
-            terminateUnfinishedEvalRuns(trialId);
-            cleanupEvalMemories(trialId);
             evalRunService.refreshRunSummary(evalRunId);
         }
     }
@@ -712,6 +785,17 @@ public class EvalTrialRunner {
     private void markTrialFailed(EvalTrialEntity trial, String error, long startNs) {
         trial.setStatus("failed");
         trial.setLatencyMs((System.nanoTime() - startNs) / 1_000_000L);
+        trial.setAutoScore(BigDecimal.ZERO);
+        trial.setAutoPassed(false);
+        trial.setFinalPassed(false);
+        trial.setErrorMessage(error);
+        trial.setFinishedAt(clock.instant());
+        evalTrialMapper.updateById(trial);
+    }
+
+    private void markGradingFailed(EvalTrialEntity trial, String error, long gradingStartNs) {
+        trial.setStatus("failed");
+        trial.setGradingLatencyMs((System.nanoTime() - gradingStartNs) / 1_000_000L);
         trial.setAutoScore(BigDecimal.ZERO);
         trial.setAutoPassed(false);
         trial.setFinalPassed(false);

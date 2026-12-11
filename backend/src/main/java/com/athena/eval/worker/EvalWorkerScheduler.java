@@ -19,7 +19,8 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 /**
- * 评测独立并发调度器：使用虚拟线程与独立信号量抢占执行 PENDING Trial，不挤占线上 RunWorkerScheduler。
+ * 评测独立并发调度器：使用虚拟线程与双独立信号量分别抢占执行 PENDING（阶段一）与 AWAITING_GRADING（阶段二）Trial，
+ * 互不阻塞且不挤占线上 RunWorkerScheduler。
  */
 @Component
 @ConditionalOnProperty(prefix = "athena.eval", name = "enabled", havingValue = "true", matchIfMissing = true)
@@ -31,7 +32,8 @@ public class EvalWorkerScheduler {
     private final EvalTrialMapper evalTrialMapper;
     private final EvalTrialRunner evalTrialRunner;
     private final Clock clock;
-    private final Semaphore concurrencyLimiter;
+    private final Semaphore executionConcurrencyLimiter;
+    private final Semaphore gradingConcurrencyLimiter;
     private final long pollIntervalMs;
     private final AtomicBoolean running = new AtomicBoolean(false);
     private ScheduledExecutorService scheduler;
@@ -47,10 +49,14 @@ public class EvalWorkerScheduler {
         int maxConcurrency = properties != null && properties.getEval() != null
                 ? Math.max(1, properties.getEval().getMaxConcurrency())
                 : 4;
+        int gradingMaxConcurrency = properties != null && properties.getEval() != null
+                ? Math.max(1, properties.getEval().getGradingMaxConcurrency())
+                : 4;
         this.pollIntervalMs = properties != null && properties.getEval() != null
                 ? Math.max(300L, properties.getEval().getPollIntervalMs())
                 : 1500L;
-        this.concurrencyLimiter = new Semaphore(maxConcurrency);
+        this.executionConcurrencyLimiter = new Semaphore(maxConcurrency);
+        this.gradingConcurrencyLimiter = new Semaphore(gradingMaxConcurrency);
     }
 
     @PostConstruct
@@ -82,8 +88,13 @@ public class EvalWorkerScheduler {
             return;
         }
         reclaimOrphanedEvalArtifacts();
+        dispatchPendingExecutions();
+        dispatchAwaitingGradings();
+    }
+
+    private void dispatchPendingExecutions() {
         try {
-            while (running.get() && concurrencyLimiter.tryAcquire()) {
+            while (running.get() && executionConcurrencyLimiter.tryAcquire()) {
                 boolean dispatched = false;
                 try {
                     EvalTrialEntity claimed = evalTrialMapper.claimNextPendingTrial();
@@ -91,24 +102,55 @@ public class EvalWorkerScheduler {
                         break;
                     }
                     Thread.ofVirtual()
-                            .name("eval-trial-" + claimed.getId())
+                            .name("eval-trial-exec-" + claimed.getId())
                             .start(
                                     () -> {
                                         try {
-                                            evalTrialRunner.executeTrial(claimed);
+                                            evalTrialRunner.executeTrialPhase(claimed);
                                         } finally {
-                                            concurrencyLimiter.release();
+                                            executionConcurrencyLimiter.release();
                                         }
                                     });
                     dispatched = true;
                 } finally {
                     if (!dispatched) {
-                        concurrencyLimiter.release();
+                        executionConcurrencyLimiter.release();
                     }
                 }
             }
         } catch (Exception ex) {
-            log.warn("eval_poll_dispatch_failed err={}", ex.getMessage());
+            log.warn("eval_poll_exec_dispatch_failed err={}", ex.getMessage());
+        }
+    }
+
+    private void dispatchAwaitingGradings() {
+        try {
+            while (running.get() && gradingConcurrencyLimiter.tryAcquire()) {
+                boolean dispatched = false;
+                try {
+                    EvalTrialEntity claimed = evalTrialMapper.claimNextAwaitingGradingTrial();
+                    if (claimed == null) {
+                        break;
+                    }
+                    Thread.ofVirtual()
+                            .name("eval-trial-grade-" + claimed.getId())
+                            .start(
+                                    () -> {
+                                        try {
+                                            evalTrialRunner.gradeTrialPhase(claimed);
+                                        } finally {
+                                            gradingConcurrencyLimiter.release();
+                                        }
+                                    });
+                    dispatched = true;
+                } finally {
+                    if (!dispatched) {
+                        gradingConcurrencyLimiter.release();
+                    }
+                }
+            }
+        } catch (Exception ex) {
+            log.warn("eval_poll_grade_dispatch_failed err={}", ex.getMessage());
         }
     }
 

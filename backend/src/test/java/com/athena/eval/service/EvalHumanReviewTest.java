@@ -151,7 +151,7 @@ class EvalHumanReviewTest {
 
         org.junit.jupiter.api.Assertions.assertNotNull(run.getSummaryMetrics());
         assertEquals(2, run.getSummaryMetrics().totalTrials());
-        assertEquals(1, run.getSummaryMetrics().passedTrials());
+        assertEquals(2, run.getSummaryMetrics().passedTrials());
     }
 
     @Test

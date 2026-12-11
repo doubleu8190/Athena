@@ -61,6 +61,7 @@ import {
 } from "./hooks";
 import {
   evalRunStatusBadge,
+  evalTrialStatusBadge,
   formatPercent,
   type EvalCaseGraderDef,
   type EvalCaseSeverity,
@@ -454,21 +455,17 @@ export function AdminEvalsPage() {
                             </span>
                             <Badge variant="neutral">#{t.trial_index}</Badge>
                           </div>
-                          <Badge
-                            variant={
-                              t.final_passed === true
-                                ? "success"
-                                : t.final_passed === false
-                                  ? "danger"
-                                  : "neutral"
-                            }
-                          >
-                            {t.status}
-                          </Badge>
+                          {(() => {
+                            const badge = evalTrialStatusBadge(t.status, t.final_passed);
+                            return <Badge variant={badge.variant}>{badge.label}</Badge>;
+                          })()}
                         </div>
                         <p className="mt-1 text-xs text-text-muted">
-                          得分: {t.auto_score ?? "—"} · 耗时: {t.latency_ms ?? 0} ms ·
-                          Tokens: {t.input_tokens + t.output_tokens}
+                          得分: {t.auto_score ?? "—"} · 执行耗时: {t.latency_ms ?? 0} ms
+                          {t.grading_latency_ms != null
+                            ? ` · 评判耗时: ${t.grading_latency_ms} ms`
+                            : ""}{" "}
+                          · Tokens: {t.input_tokens + t.output_tokens}
                         </p>
                         {t.error_message ? (
                           <p className="mt-1 text-xs text-rose-600">{t.error_message}</p>
@@ -997,7 +994,7 @@ function CreateRunDialog({
                 <Textarea
                   rows={3}
                   value={budgetConfig}
-                  placeholder={'{"max_tokens": 20000, "trial_timeout_seconds": 120}'}
+                  placeholder={'{"max_tokens": 20000, "trial_timeout_seconds": 120, "grading_timeout_seconds": 120}'}
                   onChange={(event) => setBudgetConfig(event.target.value)}
                 />
               </label>

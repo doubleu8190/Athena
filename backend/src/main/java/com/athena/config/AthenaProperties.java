@@ -1162,8 +1162,10 @@ public class AthenaProperties {
     public static class EvalProperties {
         private boolean enabled = true;
         private int maxConcurrency = 4;
+        private int gradingMaxConcurrency = 4;
         private long pollIntervalMs = 1500;
         private int defaultTrialTimeoutSeconds = 120;
+        private int defaultGradingTimeoutSeconds = 120;
         private BigDecimal inputCostPer1mTokensUsd = BigDecimal.ZERO;
         private BigDecimal outputCostPer1mTokensUsd = BigDecimal.ZERO;
         private String defaultToolExecutionMode = "MOCK_EXTERNAL";
@@ -1184,6 +1186,14 @@ public class AthenaProperties {
             this.maxConcurrency = maxConcurrency;
         }
 
+        public int getGradingMaxConcurrency() {
+            return gradingMaxConcurrency;
+        }
+
+        public void setGradingMaxConcurrency(int gradingMaxConcurrency) {
+            this.gradingMaxConcurrency = gradingMaxConcurrency;
+        }
+
         public long getPollIntervalMs() {
             return pollIntervalMs;
         }
@@ -1198,6 +1208,14 @@ public class AthenaProperties {
 
         public void setDefaultTrialTimeoutSeconds(int defaultTrialTimeoutSeconds) {
             this.defaultTrialTimeoutSeconds = defaultTrialTimeoutSeconds;
+        }
+
+        public int getDefaultGradingTimeoutSeconds() {
+            return defaultGradingTimeoutSeconds;
+        }
+
+        public void setDefaultGradingTimeoutSeconds(int defaultGradingTimeoutSeconds) {
+            this.defaultGradingTimeoutSeconds = defaultGradingTimeoutSeconds;
         }
 
         public BigDecimal getInputCostPer1mTokensUsd() {

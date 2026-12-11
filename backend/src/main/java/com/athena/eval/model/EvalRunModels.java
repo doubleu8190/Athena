@@ -118,9 +118,30 @@ public final class EvalRunModels {
             @DecimalMin("0.0") BigDecimal inputCostPerMillionTokens,
             @DecimalMin("0.0") BigDecimal outputCostPerMillionTokens,
             @Min(1) Integer maxTurns,
-            @Min(1) Integer maxToolCalls) {
+            @Min(1) Integer maxToolCalls,
+            @Min(1) Integer gradingTimeoutSeconds) {
 
-        public static final BudgetConfig EMPTY = new BudgetConfig(null, null, null, null, null, null, null);
+        public static final BudgetConfig EMPTY =
+                new BudgetConfig(null, null, null, null, null, null, null, null);
+
+        public BudgetConfig(
+                Long maxTokens,
+                BigDecimal maxCostUsd,
+                Integer trialTimeoutSeconds,
+                BigDecimal inputCostPerMillionTokens,
+                BigDecimal outputCostPerMillionTokens,
+                Integer maxTurns,
+                Integer maxToolCalls) {
+            this(
+                    maxTokens,
+                    maxCostUsd,
+                    trialTimeoutSeconds,
+                    inputCostPerMillionTokens,
+                    outputCostPerMillionTokens,
+                    maxTurns,
+                    maxToolCalls,
+                    null);
+        }
     }
 
     /**

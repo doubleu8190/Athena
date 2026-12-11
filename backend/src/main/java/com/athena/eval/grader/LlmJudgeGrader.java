@@ -73,13 +73,13 @@ public class LlmJudgeGrader {
         Integer inputTokens = null;
         Integer outputTokens = null;
         try {
-            int timeoutSeconds = 60;
+            int timeoutSeconds = 120;
             if (evidence.deadline() != null) {
                 long remainingMs = Duration.between(now, evidence.deadline()).toMillis();
                 if (remainingMs <= 0) {
-                    throw new IllegalStateException("eval_trial_timeout");
+                    throw new IllegalStateException("eval_grading_timeout");
                 }
-                timeoutSeconds = (int) Math.min(60, Math.ceil(remainingMs / 1000.0));
+                timeoutSeconds = Math.max(1, (int) Math.ceil(remainingMs / 1000.0));
             }
             RuntimeModelProfile runtime = modelProfileService.resolveRuntimeCredentials(judgeModelId);
             if (runtime != null) {

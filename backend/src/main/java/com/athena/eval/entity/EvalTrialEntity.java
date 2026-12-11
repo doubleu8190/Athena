@@ -31,6 +31,7 @@ public class EvalTrialEntity {
 
     private String status;
     private Long latencyMs;
+    private Long gradingLatencyMs;
     private Integer inputTokens;
     private Integer outputTokens;
     private BigDecimal totalCostUsd;
@@ -117,6 +118,14 @@ public class EvalTrialEntity {
 
     public void setLatencyMs(Long latencyMs) {
         this.latencyMs = latencyMs;
+    }
+
+    public Long getGradingLatencyMs() {
+        return gradingLatencyMs;
+    }
+
+    public void setGradingLatencyMs(Long gradingLatencyMs) {
+        this.gradingLatencyMs = gradingLatencyMs;
     }
 
     public Integer getInputTokens() {

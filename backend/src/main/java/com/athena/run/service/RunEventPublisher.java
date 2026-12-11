@@ -31,6 +31,25 @@ public class RunEventPublisher {
 
     private static final Logger log = LoggerFactory.getLogger(RunEventPublisher.class);
     private static final long DELTA_FRAME_OVERHEAD_BYTES = 96L;
+    private static final ThreadLocal<Integer> REALTIME_SUPPRESSION_DEPTH = new ThreadLocal<>();
+
+    public static AutoCloseable suppressRealtimeForCurrentThread() {
+        Integer depth = REALTIME_SUPPRESSION_DEPTH.get();
+        REALTIME_SUPPRESSION_DEPTH.set(depth != null ? depth + 1 : 1);
+        return () -> {
+            Integer current = REALTIME_SUPPRESSION_DEPTH.get();
+            if (current == null || current <= 1) {
+                REALTIME_SUPPRESSION_DEPTH.remove();
+            } else {
+                REALTIME_SUPPRESSION_DEPTH.set(current - 1);
+            }
+        };
+    }
+
+    public static boolean isRealtimeSuppressed() {
+        Integer depth = REALTIME_SUPPRESSION_DEPTH.get();
+        return depth != null && depth > 0;
+    }
 
     /**
      * KEYS: [1]=epochKey, [2]=metaKey, [3]=streamKey
@@ -179,6 +198,19 @@ public class RunEventPublisher {
     @Transactional(rollbackFor = Exception.class)
     public RunEventEntity publish(
             String runId, String sessionId, String type, Map<String, Object> payload) {
+        return publish(runId, sessionId, type, payload, true);
+    }
+
+    /**
+     * 原子递增事件序号并持久化写入 run_events；仅当允许实时广播时才追加到 Redis Stream。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public RunEventEntity publish(
+            String runId,
+            String sessionId,
+            String type,
+            Map<String, Object> payload,
+            boolean realtimeBroadcast) {
         Instant now = clock.instant();
         Long seq = runMapper.incrementAndGetEventSequence(runId, now);
         long nextSeq = seq != null ? seq : 1L;
@@ -193,17 +225,20 @@ public class RunEventPublisher {
         event.setPayload(payload != null ? payload : Map.of());
         runEventMapper.insert(event);
 
-        // 若处于活跃事务中，延迟至事务提交后再追加 Redis Stream，防止订阅端在事务提交前查库读不到事件
-        if (TransactionSynchronizationManager.isActualTransactionActive()) {
-            TransactionSynchronizationManager.registerSynchronization(
-                    new TransactionSynchronization() {
-                        @Override
-                        public void afterCommit() {
-                            publishRealtimeNotification(event);
-                        }
-                    });
-        } else {
-            publishRealtimeNotification(event);
+        boolean shouldBroadcast = realtimeBroadcast && !isRealtimeSuppressed();
+        if (shouldBroadcast) {
+            // 若处于活跃事务中，延迟至事务提交后再追加 Redis Stream，防止订阅端在事务提交前查库读不到事件
+            if (TransactionSynchronizationManager.isActualTransactionActive()) {
+                TransactionSynchronizationManager.registerSynchronization(
+                        new TransactionSynchronization() {
+                            @Override
+                            public void afterCommit() {
+                                publishRealtimeNotification(event);
+                            }
+                        });
+            } else {
+                publishRealtimeNotification(event);
+            }
         }
         return event;
     }
@@ -219,7 +254,8 @@ public class RunEventPublisher {
             long deltaSequence,
             String type,
             String text) {
-        if (redisTemplate == null
+        if (isRealtimeSuppressed()
+                || redisTemplate == null
                 || runId == null
                 || executionEpoch <= 0L
                 || deltaSequence <= 0L
@@ -279,7 +315,7 @@ public class RunEventPublisher {
      * 在终态或人工等待态落库后，为 Stream 与 Metadata 设置 24 小时保留期（幂等，仅在无 TTL 时设置）。
      */
     public void applyTerminalRetention(String runId) {
-        if (redisTemplate == null || runId == null || runId.isBlank()) {
+        if (isRealtimeSuppressed() || redisTemplate == null || runId == null || runId.isBlank()) {
             return;
         }
         try {
@@ -293,7 +329,7 @@ public class RunEventPublisher {
     }
 
     public void markIncompleteIfActive(String runId, long executionEpoch, String reason) {
-        if (redisTemplate == null || runId == null || executionEpoch <= 0L) {
+        if (isRealtimeSuppressed() || redisTemplate == null || runId == null || executionEpoch <= 0L) {
             return;
         }
         try {

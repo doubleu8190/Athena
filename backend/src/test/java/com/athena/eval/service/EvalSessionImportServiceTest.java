@@ -18,6 +18,7 @@ import com.athena.eval.model.EvalModels.SessionImportRequest;
 import com.athena.eval.model.EvalModels.SessionImportResponse;
 import com.athena.message.entity.ConversationMessageEntity;
 import com.athena.message.mapper.ConversationMessageMapper;
+import com.athena.message.model.MessagePart.TextPart;
 import com.athena.run.entity.RunToolCallEntity;
 import com.athena.run.mapper.RunToolCallMapper;
 import com.athena.security.model.AuthContext;
@@ -93,14 +94,14 @@ class EvalSessionImportServiceTest {
         userMsg.setSessionId("sess_prod_1");
         userMsg.setRole("user");
         userMsg.setSequence(1L);
-        userMsg.setParts(List.of(Map.of("type", "text", "text", "联系邮箱 test@example.com，查订单")));
+        userMsg.setParts(List.of(new TextPart("联系邮箱 test@example.com，查订单")));
 
         ConversationMessageEntity assistantMsg = new ConversationMessageEntity();
         assistantMsg.setId("msg_2");
         assistantMsg.setSessionId("sess_prod_1");
         assistantMsg.setRole("assistant");
         assistantMsg.setSequence(2L);
-        assistantMsg.setParts(List.of(Map.of("type", "text", "text", "已为您查询订单状态。")));
+        assistantMsg.setParts(List.of(new TextPart("已为您查询订单状态。")));
 
         when(messageMapper.selectList(any())).thenReturn(List.of(userMsg, assistantMsg));
 
@@ -194,7 +195,7 @@ class EvalSessionImportServiceTest {
         ConversationMessageEntity userMsg = new ConversationMessageEntity();
         userMsg.setId("msg_1");
         userMsg.setRole("user");
-        userMsg.setParts(List.of(Map.of("type", "text", "text", "你好")));
+        userMsg.setParts(List.of(new TextPart("你好")));
         when(messageMapper.selectList(any())).thenReturn(List.of(userMsg));
         when(toolCallMapper.selectList(any())).thenReturn(List.of());
         when(caseDraftMapper.selectCount(any())).thenReturn(1L);

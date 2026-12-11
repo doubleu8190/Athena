@@ -16,6 +16,7 @@ import com.athena.skill.entity.SkillExecutionEntity;
 import com.athena.skill.entity.SkillVersionEntity;
 import com.athena.skill.mapper.SkillExecutionMapper;
 import com.athena.skill.model.SkillModels;
+import com.athena.skill.model.SkillModels.SkillDependencyCheckResponse;
 import com.athena.storage.ObjectStorageService;
 import com.athena.tool.runtime.ToolArgumentsValidator;
 import com.athena.tool.runtime.ToolArgumentsValidator.ValidationResult;
@@ -214,7 +215,7 @@ public class SkillScriptExecutor {
             String executionId,
             String outputText,
             String errorCode,
-            List<Map<String, Object>> artifacts) {
+            List<SavedArtifactInfo> artifacts) {
 
         public ScriptExecutionOutcome(
                 boolean success, String executionId, String outputText, String errorCode) {
@@ -301,9 +302,9 @@ public class SkillScriptExecutor {
                 MarkdownSkillParser.sha256Hex(paramsJson.getBytes(StandardCharsets.UTF_8));
         String pythonVersion =
                 version.getDependencyCheck() != null
-                                && version.getDependencyCheck().get("python_version")
-                                        instanceof String pv
-                        ? pv
+                                && version.getDependencyCheck().pythonVersion() != null
+                                && !version.getDependencyCheck().pythonVersion().isBlank()
+                        ? version.getDependencyCheck().pythonVersion()
                         : "3.12";
 
         String executionId = Ids.newId("skillexec");
@@ -320,7 +321,9 @@ public class SkillScriptExecutor {
         record.setParametersSha256(paramsSha256);
         record.setPythonVersion(pythonVersion);
         record.setDependencyCheck(
-                version.getDependencyCheck() != null ? version.getDependencyCheck() : Map.of());
+                version.getDependencyCheck() != null
+                        ? version.getDependencyCheck()
+                        : SkillDependencyCheckResponse.defaultSatisfied(now));
         record.setStatus("running");
         record.setLogTruncated(false);
         record.setResultArtifacts(List.of());
@@ -331,7 +334,7 @@ public class SkillScriptExecutor {
         String errorCode = null;
         String capturedOutput = "";
         boolean truncated = false;
-        List<Map<String, Object>> savedArtifacts = List.of();
+        List<SavedArtifactInfo> savedArtifacts = List.of();
 
         try {
             byte[] packageZipBytes = readPackageBytes(version.getObjectKey());
@@ -369,10 +372,9 @@ public class SkillScriptExecutor {
                     && !ownerId.isBlank()
                     && result.artifacts() != null
                     && !result.artifacts().isEmpty()) {
-                List<SavedArtifactInfo> saved =
+                savedArtifacts =
                         workspaceService.persistArtifacts(
                                 sessionId, ownerId, toolCallRecordId, result.artifacts());
-                savedArtifacts = saved.stream().map(SavedArtifactInfo::toMap).toList();
             }
         } catch (DomainException e) {
             errorCode =

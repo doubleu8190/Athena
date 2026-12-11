@@ -12,6 +12,7 @@ import com.athena.preference.model.PreferenceModels.UserMemoryResponse;
 import com.athena.preference.service.PreferenceService;
 import com.athena.preference.model.UserMemorySource;
 import com.athena.run.service.SessionHistoryRecallService;
+import com.athena.run.worker.RunExecutionOptions.RetrievalOptions;
 import com.athena.web.DomainException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -46,7 +47,13 @@ public class BuiltinToolExecutor {
             String chatSessionId,
             String projectId,
             List<String> knowledgeBaseIds,
-            String evalTrialId) {
+            String evalTrialId,
+            RetrievalOptions retrieval) {
+
+        public BuiltinExecutionContext(String ownerId, String chatSessionId, String projectId,
+                List<String> knowledgeBaseIds, String evalTrialId) {
+            this(ownerId, chatSessionId, projectId, knowledgeBaseIds, evalTrialId, RetrievalOptions.DEFAULT);
+        }
 
         public BuiltinExecutionContext(String ownerId, String chatSessionId) {
             this(ownerId, chatSessionId, null, List.of(), null);

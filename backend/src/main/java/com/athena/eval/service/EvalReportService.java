@@ -6,6 +6,7 @@ import com.athena.eval.entity.EvalGraderResultEntity;
 import com.athena.eval.entity.EvalRunEntity;
 import com.athena.eval.entity.EvalTrialEntity;
 import com.athena.eval.entity.EvalVersionCaseEntity;
+import com.athena.eval.model.EvalRunModels.RunSummaryMetrics;
 import com.athena.eval.mapper.EvalDatasetMapper;
 import com.athena.eval.mapper.EvalDatasetVersionMapper;
 import com.athena.eval.mapper.EvalGraderResultMapper;
@@ -118,14 +119,14 @@ public class EvalReportService {
         Map<String, DatasetAccumulator> datasetMap = new LinkedHashMap<>();
 
         for (EvalRunEntity run : runs) {
-            Map<String, Object> m =
-                    run.getSummaryMetricsJson() != null ? run.getSummaryMetricsJson() : Map.of();
-            int runTrials = intVal(m.get("total_trials"));
-            int completedTrials = intVal(m.get("completed_trials"));
-            int passedTrials = intVal(m.get("passed_trials"));
-            long inTok = longVal(m.get("total_input_tokens"));
-            long outTok = longVal(m.get("total_output_tokens"));
-            BigDecimal runCost = decimalVal(m.get("total_cost_usd"));
+            RunSummaryMetrics m =
+                    run.getSummaryMetrics() != null ? run.getSummaryMetrics() : RunSummaryMetrics.EMPTY;
+            int runTrials = m.totalTrials() != null ? m.totalTrials() : 0;
+            int completedTrials = m.completedTrials() != null ? m.completedTrials() : 0;
+            int passedTrials = m.passedTrials() != null ? m.passedTrials() : 0;
+            long inTok = m.totalInputTokens() != null ? m.totalInputTokens() : 0L;
+            long outTok = m.totalOutputTokens() != null ? m.totalOutputTokens() : 0L;
+            BigDecimal runCost = m.totalCostUsd() != null ? m.totalCostUsd() : BigDecimal.ZERO;
 
             totalTrials += runTrials;
             totalInputTokens += inTok;
@@ -343,20 +344,19 @@ public class EvalReportService {
         Map<String, EvalVersionCaseEntity> versionCaseMap = loadVersionCaseMap(trials);
         Map<String, List<EvalGraderResultEntity>> gradersByTrial = loadGradersByTrial(trials);
 
-        Map<String, Object> m =
-                run.getSummaryMetricsJson() != null ? run.getSummaryMetricsJson() : Map.of();
-        double passRate = doubleVal(m.get("pass_rate"));
-        double passAtK = doubleVal(m.get("case_pass_at_k"));
-        double passPowK = doubleVal(m.get("case_pass_pow_k"));
-        double meanScore = doubleVal(m.get("mean_score"));
-        long p50 = longVal(m.get("p50_latency_ms"));
-        long p95 = longVal(m.get("p95_latency_ms"));
-        long totalTokens = longVal(m.get("total_input_tokens")) + longVal(m.get("total_output_tokens"));
-        BigDecimal totalCost = decimalVal(m.get("total_cost_usd"));
-        int reviewedCount = intVal(m.get("human_reviewed_count"));
-        Object agreementObj = m.get("judge_human_agreement_rate");
-        String agreementText =
-                agreementObj instanceof Number n ? formatPct(n.doubleValue()) : "—";
+        RunSummaryMetrics m =
+                run.getSummaryMetrics() != null ? run.getSummaryMetrics() : RunSummaryMetrics.EMPTY;
+        double passRate = m.passRate() != null ? m.passRate() : 0.0;
+        double passAtK = m.casePassAtK() != null ? m.casePassAtK() : 0.0;
+        double passPowK = m.casePassPowK() != null ? m.casePassPowK() : 0.0;
+        double meanScore = m.meanScore() != null ? m.meanScore() : 0.0;
+        long p50 = m.p50LatencyMs() != null ? m.p50LatencyMs() : 0L;
+        long p95 = m.p95LatencyMs() != null ? m.p95LatencyMs() : 0L;
+        long totalTokens = (m.totalInputTokens() != null ? m.totalInputTokens() : 0L)
+                + (m.totalOutputTokens() != null ? m.totalOutputTokens() : 0L);
+        BigDecimal totalCost = m.totalCostUsd() != null ? m.totalCostUsd() : BigDecimal.ZERO;
+        int reviewedCount = 0;
+        String agreementText = "—";
 
         StringBuilder md = new StringBuilder();
         md.append("## Athena Eval Summary: ").append(run.getName()).append("\n\n");
@@ -372,7 +372,7 @@ public class EvalReportService {
         if (gatePassRate != null) {
             boolean gatePassed =
                     "completed".equals(run.getStatus())
-                            && intVal(m.get("error_trials")) == 0
+                            && (m.errorTrials() != null ? m.errorTrials() : 0) == 0
                             && passRate >= gatePassRate;
             md.append("- **CI Gate (threshold ")
                     .append(formatPct(gatePassRate))
@@ -386,9 +386,9 @@ public class EvalReportService {
         md.append("| Pass Rate | ")
                 .append(formatPct(passRate))
                 .append(" (")
-                .append(intVal(m.get("passed_trials")))
+                .append(m.passedTrials() != null ? m.passedTrials() : 0)
                 .append("/")
-                .append(intVal(m.get("total_trials")))
+                .append(m.totalTrials() != null ? m.totalTrials() : 0)
                 .append(") |\n");
         md.append("| pass@k / pass^k | ")
                 .append(formatPct(passAtK))

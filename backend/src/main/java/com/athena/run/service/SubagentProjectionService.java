@@ -224,17 +224,15 @@ public class SubagentProjectionService {
     }
 
     private static int resolveTaskIndex(RunEntity child, int fallbackIndex) {
-        if (child.getToolSnapshot() != null
-                && child.getToolSnapshot().get("task_index") instanceof Number n) {
-            return Math.max(1, n.intValue());
+        if (child.getToolSnapshot() != null && child.getToolSnapshot().taskIndex() != null) {
+            return Math.max(1, child.getToolSnapshot().taskIndex());
         }
         return fallbackIndex;
     }
 
     private static String resolveTaskSummary(RunEntity child) {
-        if (child.getToolSnapshot() != null
-                && child.getToolSnapshot().get("task_summary") instanceof String s) {
-            return s;
+        if (child.getToolSnapshot() != null && child.getToolSnapshot().taskSummary() != null) {
+            return child.getToolSnapshot().taskSummary();
         }
         return "";
     }

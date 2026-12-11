@@ -8,6 +8,8 @@ import com.athena.config.JacksonConfig;
 import com.athena.mcp.mapper.McpToolMapper;
 import com.athena.message.entity.ExecutionMessageEntity;
 import com.athena.message.mapper.ExecutionMessageMapper;
+import com.athena.message.model.MessagePart;
+import com.athena.message.model.MessagePart.OpenAiToolCall;
 import com.athena.run.entity.RunToolCallEntity;
 import com.athena.tool.model.ToolModels.ApprovalCardProjection;
 import com.athena.tool.service.ToolApprovalFormatter;
@@ -31,22 +33,12 @@ class ToolCallProjectionHelperTest {
         ExecutionMessageEntity msgWithPurpose = new ExecutionMessageEntity();
         msgWithPurpose.setParts(
                 List.of(
-                        Map.of(
-                                "type",
-                                "tool_calls",
-                                "tool_calls",
+                        MessagePart.toolCalls(
                                 List.of(
-                                        Map.of(
-                                                "id",
+                                        OpenAiToolCall.function(
                                                 "tc_1",
-                                                "type",
-                                                "function",
-                                                "function",
-                                                Map.of(
-                                                        "name",
-                                                        "sandbox_execute",
-                                                        "arguments",
-                                                        "{\"runtime\":\"python\",\"purpose\":\"计算部门绩效汇总\",\"script\":\"print(1)\"}"))))));
+                                                "sandbox_execute",
+                                                "{\"runtime\":\"python\",\"purpose\":\"计算部门绩效汇总\",\"script\":\"print(1)\"}")))));
         when(msgMapper.selectById("msg_1")).thenReturn(msgWithPurpose);
 
         RunToolCallEntity call1 = new RunToolCallEntity();
@@ -92,22 +84,12 @@ class ToolCallProjectionHelperTest {
         ExecutionMessageEntity msgLong = new ExecutionMessageEntity();
         msgLong.setParts(
                 List.of(
-                        Map.of(
-                                "type",
-                                "tool_calls",
-                                "tool_calls",
+                        MessagePart.toolCalls(
                                 List.of(
-                                        Map.of(
-                                                "id",
+                                        OpenAiToolCall.function(
                                                 "tc_long",
-                                                "type",
-                                                "function",
-                                                "function",
-                                                Map.of(
-                                                        "name",
-                                                        "sandbox_execute",
-                                                        "arguments",
-                                                        longArgsJson))))));
+                                                "sandbox_execute",
+                                                longArgsJson)))));
         when(msgMapper.selectById("msg_long")).thenReturn(msgLong);
         com.athena.run.entity.RunEntity runWithFiles = new com.athena.run.entity.RunEntity();
         runWithFiles.setId("run_long");
@@ -133,22 +115,12 @@ class ToolCallProjectionHelperTest {
         ExecutionMessageEntity msgWithoutPurpose = new ExecutionMessageEntity();
         msgWithoutPurpose.setParts(
                 List.of(
-                        Map.of(
-                                "type",
-                                "tool_calls",
-                                "tool_calls",
+                        MessagePart.toolCalls(
                                 List.of(
-                                        Map.of(
-                                                "id",
+                                        OpenAiToolCall.function(
                                                 "tc_2",
-                                                "type",
-                                                "function",
-                                                "function",
-                                                Map.of(
-                                                        "name",
-                                                        "sandbox_execute",
-                                                        "arguments",
-                                                        "{\"runtime\":\"bash\",\"script\":\"ls inputs\"}"))))));
+                                                "sandbox_execute",
+                                                "{\"runtime\":\"bash\",\"script\":\"ls inputs\"}")))));
         when(msgMapper.selectById("msg_2")).thenReturn(msgWithoutPurpose);
 
         RunToolCallEntity call2 = new RunToolCallEntity();

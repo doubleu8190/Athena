@@ -3,6 +3,9 @@ package com.athena.eval.grader;
 import com.athena.common.Ids;
 import com.athena.config.JacksonConfig;
 import com.athena.eval.entity.EvalGraderResultEntity;
+import com.athena.eval.model.EvalCaseModels.GraderSpec;
+import com.athena.eval.model.EvalRunModels.JudgeConfig;
+import com.athena.eval.model.GraderEvidence;
 import com.athena.llm.client.OpenAiStreamingClient;
 import com.athena.llm.client.OpenAiStreamingClient.ChatCompletionRequest;
 import com.athena.llm.client.OpenAiStreamingClient.ChatMessage;
@@ -10,14 +13,14 @@ import com.athena.llm.client.OpenAiStreamingClient.CompleteResult;
 import com.athena.llm.model.LlmModels.RuntimeModelProfile;
 import com.athena.llm.service.ModelProfileService;
 import com.athena.run.entity.RunToolCallEntity;
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.Duration;
 import java.time.Instant;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -45,20 +48,16 @@ public class LlmJudgeGrader {
     public EvalGraderResultEntity evaluate(
             String trialId,
             String graderName,
-            Map<String, Object> graderDef,
+            GraderSpec graderDef,
             TrialEvidence evidence,
             Instant now) {
         String judgeModelId = resolveJudgeModelId(graderDef, evidence.judgeConfig());
-        double passThreshold =
-                graderDef.get("pass_threshold") instanceof Number n ? n.doubleValue() : 0.7;
+        double passThreshold = graderDef != null ? graderDef.effectivePassThreshold() : 0.7;
         String rubric =
-                graderDef.get("rubric") != null
-                        ? graderDef.get("rubric").toString()
+                graderDef != null && graderDef.rubric() != null
+                        ? graderDef.rubric()
                         : "评估助手回复是否准确、完整、有依据地回答了用户问题。";
-        String referenceAnswer =
-                graderDef.get("reference_answer") != null
-                        ? graderDef.get("reference_answer").toString()
-                        : null;
+        String referenceAnswer = graderDef != null ? graderDef.referenceAnswer() : null;
 
         String prompt = buildJudgePrompt(evidence, rubric, referenceAnswer);
 
@@ -71,7 +70,17 @@ public class LlmJudgeGrader {
         result.setJudgeModelId(judgeModelId);
         result.setCreatedAt(now);
 
+        Integer inputTokens = null;
+        Integer outputTokens = null;
         try {
+            int timeoutSeconds = 60;
+            if (evidence.deadline() != null) {
+                long remainingMs = Duration.between(now, evidence.deadline()).toMillis();
+                if (remainingMs <= 0) {
+                    throw new IllegalStateException("eval_trial_timeout");
+                }
+                timeoutSeconds = (int) Math.min(60, Math.ceil(remainingMs / 1000.0));
+            }
             RuntimeModelProfile runtime = modelProfileService.resolveRuntimeCredentials(judgeModelId);
             if (runtime != null) {
                 result.setJudgeModelId(runtime.id());
@@ -89,8 +98,13 @@ public class LlmJudgeGrader {
                             null,
                             1024,
                             0.0,
-                            60);
+                            timeoutSeconds,
+                            timeoutSeconds);
             CompleteResult completion = llmClient.complete(runtime, req);
+            if (completion != null && completion.usage() != null) {
+                inputTokens = completion.usage().inputTokens();
+                outputTokens = completion.usage().outputTokens();
+            }
             String raw = completion != null ? completion.content() : "";
             JsonNode node = parseJsonLenient(raw);
             if (node == null
@@ -115,35 +129,33 @@ public class LlmJudgeGrader {
             String reasoning =
                     node.has("reasoning") ? node.get("reasoning").asText("") : raw;
 
-            Map<String, Object> ev = new LinkedHashMap<>();
-            ev.put("pass_threshold", passThreshold);
-            if (node.has("evidence")) {
-                ev.put("judge_evidence", JSON.convertValue(node.get("evidence"), List.class));
-            }
+            List<Object> judgeEvidence =
+                    node.has("evidence")
+                            ? JSON.convertValue(
+                                    node.get("evidence"), new TypeReference<List<Object>>() {})
+                            : null;
             result.setScore(BigDecimal.valueOf(score).setScale(4, RoundingMode.HALF_UP));
             result.setPassed(passed);
             result.setReasoning(reasoning);
-            result.setEvidenceJson(ev);
+            result.setEvidence(
+                    GraderEvidence.llmJudge(inputTokens, outputTokens, passThreshold, judgeEvidence));
         } catch (Exception ex) {
             log.warn("llm_judge_failed trial_id={} grader={} err={}", trialId, graderName, ex.getMessage());
             result.setScore(BigDecimal.ZERO);
             result.setPassed(false);
             result.setReasoning("LLM Judge 调用或解析失败: " + ex.getMessage());
-            result.setEvidenceJson(
-                    Map.of("grader_error", true, "error", ex.getClass().getSimpleName()));
+            result.setEvidence(
+                    GraderEvidence.llmJudgeError(inputTokens, outputTokens, ex.getClass().getSimpleName()));
         }
         return result;
     }
 
-    private static String resolveJudgeModelId(
-            Map<String, Object> graderDef, Map<String, Object> judgeConfig) {
-        if (graderDef.get("model_profile_id") instanceof String s && !s.isBlank()) {
-            return s.trim();
+    private static String resolveJudgeModelId(GraderSpec graderDef, JudgeConfig judgeConfig) {
+        if (graderDef != null && graderDef.modelProfileId() != null) {
+            return graderDef.modelProfileId();
         }
-        if (judgeConfig != null
-                && judgeConfig.get("model_profile_id") instanceof String s
-                && !s.isBlank()) {
-            return s.trim();
+        if (judgeConfig != null && judgeConfig.modelProfileId() != null) {
+            return judgeConfig.modelProfileId();
         }
         return null;
     }

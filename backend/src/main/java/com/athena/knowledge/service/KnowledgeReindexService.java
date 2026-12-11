@@ -150,9 +150,13 @@ public class KnowledgeReindexService {
     }
 
     private static ChunkLocator locator(String json) {
+        if (json == null || json.isBlank()) {
+            return new ChunkLocator("text");
+        }
         try {
-            return ChunkLocator.fromMap(JacksonConfig.sharedJsonMapper().readValue(
-                    json, new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {}));
+            ChunkLocator parsed =
+                    JacksonConfig.sharedJsonMapper().readValue(json, ChunkLocator.class);
+            return parsed != null ? parsed : new ChunkLocator("text");
         } catch (Exception e) {
             throw new IllegalArgumentException("knowledge_locator_invalid");
         }

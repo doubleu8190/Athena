@@ -3,6 +3,7 @@ package com.athena.message.service;
 import com.athena.common.Ids;
 import com.athena.message.entity.ExecutionMessageEntity;
 import com.athena.message.mapper.ExecutionMessageMapper;
+import com.athena.message.model.MessagePart;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -40,7 +41,7 @@ public class ExecutionMessageWriter {
             String sessionId,
             String runId,
             String role,
-            List<Object> parts,
+            List<MessagePart> parts,
             String toolCallId,
             String sourceMessageId,
             Instant now) {
@@ -67,7 +68,7 @@ public class ExecutionMessageWriter {
                 sessionId,
                 runId,
                 role,
-                List.of(Map.of("type", "text", "text", text != null ? text : "")),
+                MessagePart.textParts(text),
                 null,
                 null,
                 now);
@@ -85,7 +86,7 @@ public class ExecutionMessageWriter {
                 sessionId,
                 runId,
                 "tool",
-                List.of(Map.of("type", "text", "text", outputText != null ? outputText : "")),
+                MessagePart.textParts(outputText),
                 toolCallId,
                 null,
                 now);

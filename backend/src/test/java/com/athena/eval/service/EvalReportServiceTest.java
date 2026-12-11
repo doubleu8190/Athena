@@ -19,6 +19,7 @@ import com.athena.eval.mapper.EvalRunMapper;
 import com.athena.eval.mapper.EvalTrialMapper;
 import com.athena.eval.mapper.EvalVersionCaseMapper;
 import com.athena.eval.model.EvalModels.EvalCostReportResponse;
+import com.athena.eval.model.EvalRunModels.RunSummaryMetrics;
 import com.athena.security.model.AuthContext;
 import com.athena.security.model.AuthUser;
 import com.athena.security.model.UserRole;
@@ -94,20 +95,10 @@ class EvalReportServiceTest {
         run.setStatus("completed");
         run.setGitCommit("abc1234");
         run.setCreatedAt(NOW);
-        run.setSummaryMetricsJson(
-                Map.ofEntries(
-                        Map.entry("total_trials", 3),
-                        Map.entry("passed_trials", 1),
-                        Map.entry("error_trials", 1),
-                        Map.entry("pass_rate", 0.3333),
-                        Map.entry("case_pass_at_k", 0.3333),
-                        Map.entry("case_pass_pow_k", 0.3333),
-                        Map.entry("mean_score", 0.5),
-                        Map.entry("p50_latency_ms", 500),
-                        Map.entry("p95_latency_ms", 1200),
-                        Map.entry("total_input_tokens", 300),
-                        Map.entry("total_output_tokens", 150),
-                        Map.entry("total_cost_usd", new BigDecimal("0.0125"))));
+        run.setSummaryMetrics(
+                new RunSummaryMetrics(
+                        3, 2, 1, 1, 1, 0.3333, 3, 0.3333, 0.3333, 0.5, 500L, 1200L, 300L, 150L,
+                        new BigDecimal("0.0125")));
 
         EvalDatasetEntity ds = new EvalDatasetEntity();
         ds.setId("eds_1");
@@ -169,27 +160,19 @@ class EvalReportServiceTest {
         r1.setId("erun_1");
         r1.setDatasetId("eds_1");
         r1.setCreatedAt(Instant.parse("2026-12-10T10:00:00Z"));
-        r1.setSummaryMetricsJson(
-                Map.of(
-                        "total_trials", 4,
-                        "completed_trials", 4,
-                        "passed_trials", 3,
-                        "total_input_tokens", 1000,
-                        "total_output_tokens", 500,
-                        "total_cost_usd", new BigDecimal("0.050000")));
+        r1.setSummaryMetrics(
+                new RunSummaryMetrics(
+                        4, 4, 3, 1, 0, 0.75, 4, 0.75, 0.75, 0.75, 100L, 200L, 1000L, 500L,
+                        new BigDecimal("0.050000")));
 
         EvalRunEntity r2 = new EvalRunEntity();
         r2.setId("erun_2");
         r2.setDatasetId("eds_2");
         r2.setCreatedAt(Instant.parse("2026-12-11T02:00:00Z"));
-        r2.setSummaryMetricsJson(
-                Map.of(
-                        "total_trials", 2,
-                        "completed_trials", 2,
-                        "passed_trials", 2,
-                        "total_input_tokens", 400,
-                        "total_output_tokens", 100,
-                        "total_cost_usd", new BigDecimal("0.020000")));
+        r2.setSummaryMetrics(
+                new RunSummaryMetrics(
+                        2, 2, 2, 0, 0, 1.0, 2, 1.0, 1.0, 1.0, 100L, 200L, 400L, 100L,
+                        new BigDecimal("0.020000")));
 
         EvalDatasetEntity d1 = new EvalDatasetEntity();
         d1.setId("eds_1");

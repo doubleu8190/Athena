@@ -51,8 +51,8 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 @Service
 public class MemoryService {
 
-    private static final DateTimeFormatter PROMPT_DATE_FORMATTER =
-            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss").withZone(ZoneId.of("Asia/Shanghai"));
+    private static final DateTimeFormatter PROMPT_DATE_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
+            .withZone(ZoneId.of("Asia/Shanghai"));
 
     private final UserMemoryMapper memoryMapper;
     private final UserWorkProfileMapper profileMapper;
@@ -112,18 +112,16 @@ public class MemoryService {
             Integer pageSize) {
         String normalizedScope = normalizeOptionalScopeFilter(scope);
         String normalizedProjectId = trimToNull(projectId);
-        String normalizedCategory =
-                category != null && !category.isBlank() ? MemoryCategory.fromValue(category).value() : null;
+        String normalizedCategory = category != null && !category.isBlank() ? MemoryCategory.fromValue(category).value()
+                : null;
         String normalizedQuery = trimToNull(query);
         int safePage = page != null && page >= 1 ? page : 1;
-        int safePageSize =
-                pageSize != null
-                        ? Math.max(1, Math.min(MemoryModels.MAX_PAGE_SIZE, pageSize))
-                        : MemoryModels.DEFAULT_PAGE_SIZE;
+        int safePageSize = pageSize != null
+                ? Math.max(1, Math.min(MemoryModels.MAX_PAGE_SIZE, pageSize))
+                : MemoryModels.DEFAULT_PAGE_SIZE;
 
-        LambdaQueryWrapper<UserMemoryEntity> wrapper =
-                buildListWrapper(
-                        userId, normalizedScope, normalizedProjectId, normalizedCategory, pinned, normalizedQuery);
+        LambdaQueryWrapper<UserMemoryEntity> wrapper = buildListWrapper(
+                userId, normalizedScope, normalizedProjectId, normalizedCategory, pinned, normalizedQuery);
         wrapper.orderByDesc(UserMemoryEntity::getPinned)
                 .orderByDesc(UserMemoryEntity::getUpdatedAt)
                 .orderByDesc(UserMemoryEntity::getId);
@@ -141,17 +139,15 @@ public class MemoryService {
         }
 
         // 计算当前筛选作用域下的常驻数量
-        LambdaQueryWrapper<UserMemoryEntity> pinnedWrapper =
-                buildListWrapper(
-                        userId, normalizedScope, normalizedProjectId, normalizedCategory, true, normalizedQuery);
+        LambdaQueryWrapper<UserMemoryEntity> pinnedWrapper = buildListWrapper(
+                userId, normalizedScope, normalizedProjectId, normalizedCategory, true, normalizedQuery);
         Long pinnedCountRaw = memoryMapper.selectCount(pinnedWrapper);
         int pinnedCount = pinnedCountRaw != null ? pinnedCountRaw.intValue() : 0;
 
         Map<String, String> projectNames = resolveProjectNames(userId, rows);
-        List<UserMemoryResponse> items =
-                rows.stream()
-                        .map(row -> toMemoryResponse(row, lookupProjectName(projectNames, row.getProjectId())))
-                        .toList();
+        List<UserMemoryResponse> items = rows.stream()
+                .map(row -> toMemoryResponse(row, lookupProjectName(projectNames, row.getProjectId())))
+                .toList();
         return new UserMemoryListResponse(
                 items,
                 total,
@@ -182,6 +178,7 @@ public class MemoryService {
     /**
      * 新增一条记忆（支持按 evalTrialId 进行评测隔离；评测记忆不写入 Qdrant 索引）。
      */
+    @SuppressWarnings("null")
     @Transactional(rollbackFor = Exception.class)
     public SaveMemoryOutcome saveMemory(
             String userId,
@@ -229,11 +226,10 @@ public class MemoryService {
         }
 
         // 同作用域精确去重
-        LambdaQueryWrapper<UserMemoryEntity> dupWrapper =
-                new LambdaQueryWrapper<UserMemoryEntity>()
-                        .eq(UserMemoryEntity::getUserId, userId)
-                        .eq(UserMemoryEntity::getScope, effectiveScope.value())
-                        .eq(UserMemoryEntity::getContent, normalizedContent);
+        LambdaQueryWrapper<UserMemoryEntity> dupWrapper = new LambdaQueryWrapper<UserMemoryEntity>()
+                .eq(UserMemoryEntity::getUserId, userId)
+                .eq(UserMemoryEntity::getScope, effectiveScope.value())
+                .eq(UserMemoryEntity::getContent, normalizedContent);
         applyTrialScope(dupWrapper, effectiveTrialId);
         if (effectiveProjectId != null) {
             dupWrapper.eq(UserMemoryEntity::getProjectId, effectiveProjectId);
@@ -247,8 +243,8 @@ public class MemoryService {
                     SaveMemoryStatus.UNCHANGED, toMemoryResponse(duplicate, projectName));
         }
 
-        LambdaQueryWrapper<UserMemoryEntity> totalWrapper =
-                new LambdaQueryWrapper<UserMemoryEntity>().eq(UserMemoryEntity::getUserId, userId);
+        LambdaQueryWrapper<UserMemoryEntity> totalWrapper = new LambdaQueryWrapper<UserMemoryEntity>()
+                .eq(UserMemoryEntity::getUserId, userId);
         applyTrialScope(totalWrapper, effectiveTrialId);
         Long totalCount = memoryMapper.selectCount(totalWrapper);
         if (totalCount != null && totalCount >= MemoryModels.MAX_MEMORIES_PER_USER) {
@@ -340,15 +336,12 @@ public class MemoryService {
         if (content == null && category == null && pinned == null) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "memory_update_empty");
         }
-        String normalizedContent =
-                content != null ? PreferenceModels.validateUserMemoryContent(content) : null;
-        String normalizedCategory =
-                category != null ? MemoryCategory.fromValue(category).value() : null;
+        String normalizedContent = content != null ? PreferenceModels.validateUserMemoryContent(content) : null;
+        String normalizedCategory = category != null ? MemoryCategory.fromValue(category).value() : null;
 
-        LambdaQueryWrapper<UserMemoryEntity> rowWrapper =
-                new LambdaQueryWrapper<UserMemoryEntity>()
-                        .eq(UserMemoryEntity::getId, memoryId)
-                        .eq(UserMemoryEntity::getUserId, userId);
+        LambdaQueryWrapper<UserMemoryEntity> rowWrapper = new LambdaQueryWrapper<UserMemoryEntity>()
+                .eq(UserMemoryEntity::getId, memoryId)
+                .eq(UserMemoryEntity::getUserId, userId);
         applyTrialScope(rowWrapper, evalTrialId);
         rowWrapper.last("FOR UPDATE");
         UserMemoryEntity row = memoryMapper.selectOne(rowWrapper);
@@ -365,8 +358,7 @@ public class MemoryService {
             ensurePinnedQuota(userId, rowScope, row.getProjectId(), evalTrialId);
         }
 
-        boolean contentChanged =
-                normalizedContent != null && !normalizedContent.equals(row.getContent());
+        boolean contentChanged = normalizedContent != null && !normalizedContent.equals(row.getContent());
         if (contentChanged) {
             row.setContent(normalizedContent);
             row.setUpdatedAt(clock.instant());
@@ -416,10 +408,9 @@ public class MemoryService {
             boolean enforceProjectScope,
             String evalTrialId,
             String memoryId) {
-        LambdaQueryWrapper<UserMemoryEntity> rowWrapper =
-                new LambdaQueryWrapper<UserMemoryEntity>()
-                        .eq(UserMemoryEntity::getId, memoryId)
-                        .eq(UserMemoryEntity::getUserId, userId);
+        LambdaQueryWrapper<UserMemoryEntity> rowWrapper = new LambdaQueryWrapper<UserMemoryEntity>()
+                .eq(UserMemoryEntity::getId, memoryId)
+                .eq(UserMemoryEntity::getUserId, userId);
         applyTrialScope(rowWrapper, evalTrialId);
         rowWrapper.last("FOR UPDATE");
         UserMemoryEntity row = memoryMapper.selectOne(rowWrapper);
@@ -497,8 +488,8 @@ public class MemoryService {
         }
         String normalizedScope = normalizeOptionalScopeFilter(scopeFilter);
         String effectiveScope = normalizedScope != null ? normalizedScope : "all";
-        String normalizedCategory =
-                category != null && !category.isBlank() ? MemoryCategory.fromValue(category).value() : null;
+        String normalizedCategory = category != null && !category.isBlank() ? MemoryCategory.fromValue(category).value()
+                : null;
         String activeProjectId = trimToNull(projectId);
         if ("project".equals(effectiveScope) && activeProjectId == null) {
             return new SearchMemoriesOutcome(List.of(), false, null);
@@ -514,16 +505,15 @@ public class MemoryService {
         List<UserMemoryEntity> orderedRows = List.of();
 
         if (effectiveTrialId == null && memoryIndexService != null && memoryIndexService.isAvailable()) {
-            SearchCandidatesResult candidates =
-                    memoryIndexService.searchCandidates(
-                            userId,
-                            activeProjectId,
-                            effectiveScope,
-                            normalizedCategory,
-                            pinnedFilter,
-                            normalizedQuery,
-                            safeLimit,
-                            timeoutMs);
+            SearchCandidatesResult candidates = memoryIndexService.searchCandidates(
+                    userId,
+                    activeProjectId,
+                    effectiveScope,
+                    normalizedCategory,
+                    pinnedFilter,
+                    normalizedQuery,
+                    safeLimit,
+                    timeoutMs);
             degraded = candidates.degraded();
             if (degraded) {
                 fallbackReason = "qdrant_or_embedding_degraded";
@@ -537,16 +527,15 @@ public class MemoryService {
         }
 
         if (orderedRows.size() < safeLimit) {
-            List<UserMemoryEntity> pgRows =
-                    fallbackPostgresSearch(
-                            userId,
-                            activeProjectId,
-                            effectiveScope,
-                            normalizedCategory,
-                            pinnedFilter,
-                            normalizedQuery,
-                            safeLimit,
-                            effectiveTrialId);
+            List<UserMemoryEntity> pgRows = fallbackPostgresSearch(
+                    userId,
+                    activeProjectId,
+                    effectiveScope,
+                    normalizedCategory,
+                    pinnedFilter,
+                    normalizedQuery,
+                    safeLimit,
+                    effectiveTrialId);
             if (!pgRows.isEmpty()) {
                 Set<String> seenIds = new HashSet<>(orderedRows.size());
                 List<UserMemoryEntity> merged = new ArrayList<>(orderedRows);
@@ -573,11 +562,10 @@ public class MemoryService {
         }
 
         Map<String, String> projectNames = resolveProjectNames(userId, orderedRows);
-        List<UserMemoryResponse> responses =
-                orderedRows.stream()
-                        .limit(safeLimit)
-                        .map(row -> toMemoryResponse(row, lookupProjectName(projectNames, row.getProjectId())))
-                        .toList();
+        List<UserMemoryResponse> responses = orderedRows.stream()
+                .limit(safeLimit)
+                .map(row -> toMemoryResponse(row, lookupProjectName(projectNames, row.getProjectId())))
+                .toList();
         return new SearchMemoriesOutcome(responses, degraded, fallbackReason);
     }
 
@@ -597,8 +585,7 @@ public class MemoryService {
         String activeProjectId = trimToNull(projectId);
 
         // 1. 加载个人 + 当前项目的常驻记忆
-        List<UserMemoryEntity> pinnedRows =
-                loadScopedRows(userId, activeProjectId, true, effectiveTrialId);
+        List<UserMemoryEntity> pinnedRows = loadScopedRows(userId, activeProjectId, true, effectiveTrialId);
         Map<String, String> projectNames = resolveProjectNames(userId, pinnedRows);
 
         List<String> pinnedLines = new ArrayList<>();
@@ -622,18 +609,17 @@ public class MemoryService {
         // 2. 基于当前用户消息轻量自动召回普通记忆（1.5s 超时，失败静默降级）
         List<String> recalledLines = new ArrayList<>();
         if (userQueryText != null && !userQueryText.isBlank()) {
-            SearchMemoriesOutcome outcome =
-                    searchMemories(
-                            userId,
-                            activeProjectId,
-                            userQueryText,
-                            "all",
-                            null,
-                            false,
-                            MemoryModels.AUTO_RECALL_MAX_ITEMS + 4,
-                            MemoryModels.AUTO_RECALL_TIMEOUT_MS,
-                            false,
-                            effectiveTrialId);
+            SearchMemoriesOutcome outcome = searchMemories(
+                    userId,
+                    activeProjectId,
+                    userQueryText,
+                    "all",
+                    null,
+                    false,
+                    MemoryModels.AUTO_RECALL_MAX_ITEMS + 4,
+                    MemoryModels.AUTO_RECALL_TIMEOUT_MS,
+                    false,
+                    effectiveTrialId);
             int usedRecallTokens = 0;
             for (UserMemoryResponse item : outcome.items()) {
                 if (recalledLines.size() >= MemoryModels.AUTO_RECALL_MAX_ITEMS) {
@@ -659,19 +645,17 @@ public class MemoryService {
 
         List<String> sections = new ArrayList<>();
         if (!pinnedLines.isEmpty()) {
-            String wrapped =
-                    PromptBoundarySanitizer.wrapTag(
-                            PromptBoundarySanitizer.USER_PINNED_MEMORIES_TAG,
-                            String.join("\n", pinnedLines));
+            String wrapped = PromptBoundarySanitizer.wrapTag(
+                    PromptBoundarySanitizer.USER_PINNED_MEMORIES_TAG,
+                    String.join("\n", pinnedLines));
             if (!wrapped.isEmpty()) {
                 sections.add(wrapped);
             }
         }
         if (!recalledLines.isEmpty()) {
-            String wrapped =
-                    PromptBoundarySanitizer.wrapTag(
-                            PromptBoundarySanitizer.USER_RECALLED_MEMORIES_TAG,
-                            String.join("\n", recalledLines));
+            String wrapped = PromptBoundarySanitizer.wrapTag(
+                    PromptBoundarySanitizer.USER_RECALLED_MEMORIES_TAG,
+                    String.join("\n", recalledLines));
             if (!wrapped.isEmpty()) {
                 sections.add(wrapped);
             }
@@ -681,17 +665,15 @@ public class MemoryService {
 
     private List<UserMemoryEntity> loadScopedRows(
             String userId, String projectId, Boolean pinned, String evalTrialId) {
-        LambdaQueryWrapper<UserMemoryEntity> wrapper =
-                new LambdaQueryWrapper<UserMemoryEntity>().eq(UserMemoryEntity::getUserId, userId);
+        LambdaQueryWrapper<UserMemoryEntity> wrapper = new LambdaQueryWrapper<UserMemoryEntity>()
+                .eq(UserMemoryEntity::getUserId, userId);
         applyTrialScope(wrapper, evalTrialId);
         if (projectId != null) {
             wrapper.and(
-                    w ->
-                            w.eq(UserMemoryEntity::getScope, MemoryScope.PERSONAL.value())
-                                    .or(
-                                            p ->
-                                                    p.eq(UserMemoryEntity::getScope, MemoryScope.PROJECT.value())
-                                                            .eq(UserMemoryEntity::getProjectId, projectId)));
+                    w -> w.eq(UserMemoryEntity::getScope, MemoryScope.PERSONAL.value())
+                            .or(
+                                    p -> p.eq(UserMemoryEntity::getScope, MemoryScope.PROJECT.value())
+                                            .eq(UserMemoryEntity::getProjectId, projectId)));
         } else {
             wrapper.eq(UserMemoryEntity::getScope, MemoryScope.PERSONAL.value());
         }
@@ -704,10 +686,9 @@ public class MemoryService {
 
     private List<UserMemoryEntity> hydrateOrderedCandidates(
             String userId, String projectId, String effectiveScope, List<String> candidateIds) {
-        LambdaQueryWrapper<UserMemoryEntity> wrapper =
-                new LambdaQueryWrapper<UserMemoryEntity>()
-                        .eq(UserMemoryEntity::getUserId, userId)
-                        .in(UserMemoryEntity::getId, candidateIds);
+        LambdaQueryWrapper<UserMemoryEntity> wrapper = new LambdaQueryWrapper<UserMemoryEntity>()
+                .eq(UserMemoryEntity::getUserId, userId)
+                .in(UserMemoryEntity::getId, candidateIds);
         applyTrialScope(wrapper, null);
         applyScopeFilter(wrapper, projectId, effectiveScope);
         List<UserMemoryEntity> rows = memoryMapper.selectList(wrapper);
@@ -734,8 +715,8 @@ public class MemoryService {
             String query,
             int limit,
             String evalTrialId) {
-        LambdaQueryWrapper<UserMemoryEntity> wrapper =
-                new LambdaQueryWrapper<UserMemoryEntity>().eq(UserMemoryEntity::getUserId, userId);
+        LambdaQueryWrapper<UserMemoryEntity> wrapper = new LambdaQueryWrapper<UserMemoryEntity>()
+                .eq(UserMemoryEntity::getUserId, userId);
         applyTrialScope(wrapper, evalTrialId);
         applyScopeFilter(wrapper, projectId, effectiveScope);
         if (category != null) {
@@ -770,12 +751,10 @@ public class MemoryService {
                     .eq(UserMemoryEntity::getProjectId, projectId);
         } else {
             wrapper.and(
-                    w ->
-                            w.eq(UserMemoryEntity::getScope, MemoryScope.PERSONAL.value())
-                                    .or(
-                                            p ->
-                                                    p.eq(UserMemoryEntity::getScope, MemoryScope.PROJECT.value())
-                                                            .eq(UserMemoryEntity::getProjectId, projectId)));
+                    w -> w.eq(UserMemoryEntity::getScope, MemoryScope.PERSONAL.value())
+                            .or(
+                                    p -> p.eq(UserMemoryEntity::getScope, MemoryScope.PROJECT.value())
+                                            .eq(UserMemoryEntity::getProjectId, projectId)));
         }
     }
 
@@ -786,8 +765,8 @@ public class MemoryService {
             String category,
             Boolean pinned,
             String query) {
-        LambdaQueryWrapper<UserMemoryEntity> wrapper =
-                new LambdaQueryWrapper<UserMemoryEntity>().eq(UserMemoryEntity::getUserId, userId);
+        LambdaQueryWrapper<UserMemoryEntity> wrapper = new LambdaQueryWrapper<UserMemoryEntity>()
+                .eq(UserMemoryEntity::getUserId, userId);
         applyTrialScope(wrapper, null);
         if (scope != null) {
             wrapper.eq(UserMemoryEntity::getScope, scope);
@@ -809,11 +788,10 @@ public class MemoryService {
 
     private void ensurePinnedQuota(
             String userId, String scope, String projectId, String evalTrialId) {
-        LambdaQueryWrapper<UserMemoryEntity> wrapper =
-                new LambdaQueryWrapper<UserMemoryEntity>()
-                        .eq(UserMemoryEntity::getUserId, userId)
-                        .eq(UserMemoryEntity::getScope, scope)
-                        .eq(UserMemoryEntity::getPinned, true);
+        LambdaQueryWrapper<UserMemoryEntity> wrapper = new LambdaQueryWrapper<UserMemoryEntity>()
+                .eq(UserMemoryEntity::getUserId, userId)
+                .eq(UserMemoryEntity::getScope, scope)
+                .eq(UserMemoryEntity::getPinned, true);
         applyTrialScope(wrapper, evalTrialId);
         if (projectId != null) {
             wrapper.eq(UserMemoryEntity::getProjectId, projectId);
@@ -886,12 +864,11 @@ public class MemoryService {
         if (projectMapper == null || rows == null || rows.isEmpty()) {
             return new HashMap<>();
         }
-        Set<String> projectIds =
-                rows.stream()
-                        .map(UserMemoryEntity::getProjectId)
-                        .filter(Objects::nonNull)
-                        .filter(id -> !id.isBlank())
-                        .collect(java.util.stream.Collectors.toSet());
+        Set<String> projectIds = rows.stream()
+                .map(UserMemoryEntity::getProjectId)
+                .filter(Objects::nonNull)
+                .filter(id -> !id.isBlank())
+                .collect(java.util.stream.Collectors.toSet());
         if (projectIds.isEmpty()) {
             return new HashMap<>();
         }
@@ -912,10 +889,9 @@ public class MemoryService {
         if (row == null || row.getContent() == null || row.getContent().isBlank()) {
             return null;
         }
-        String scopeLabel =
-                MemoryScope.PROJECT.value().equals(row.getScope())
-                        ? (projectName != null && !projectName.isBlank() ? "项目:" + projectName : "项目")
-                        : "个人";
+        String scopeLabel = MemoryScope.PROJECT.value().equals(row.getScope())
+                ? (projectName != null && !projectName.isBlank() ? "项目:" + projectName : "项目")
+                : "个人";
         String catLabel = MemoryCategory.fromValue(row.getCategory()).label();
         String safeText = PromptBoundarySanitizer.sanitizeInlineField(row.getContent(), 500);
         if (safeText.isEmpty()) {
@@ -929,12 +905,11 @@ public class MemoryService {
         if (item == null || item.content() == null || item.content().isBlank()) {
             return null;
         }
-        String scopeLabel =
-                MemoryScope.PROJECT.value().equals(item.scope())
-                        ? (item.projectName() != null && !item.projectName().isBlank()
-                                ? "项目:" + item.projectName()
-                                : "项目")
-                        : "个人";
+        String scopeLabel = MemoryScope.PROJECT.value().equals(item.scope())
+                ? (item.projectName() != null && !item.projectName().isBlank()
+                        ? "项目:" + item.projectName()
+                        : "项目")
+                : "个人";
         String catLabel = MemoryCategory.fromValue(item.category()).label();
         String safeText = PromptBoundarySanitizer.sanitizeInlineField(item.content(), 500);
         if (safeText.isEmpty()) {
@@ -956,7 +931,7 @@ public class MemoryService {
             return 0;
         }
         double total = 0.0;
-        for (int i = 0; i < text.length(); ) {
+        for (int i = 0; i < text.length();) {
             int cp = text.codePointAt(i);
             if (Character.UnicodeScript.of(cp) == Character.UnicodeScript.HAN) {
                 total += 1.5;

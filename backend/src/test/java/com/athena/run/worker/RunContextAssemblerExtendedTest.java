@@ -19,6 +19,8 @@ import com.athena.message.entity.ConversationMessageEntity;
 import com.athena.message.entity.ExecutionMessageEntity;
 import com.athena.message.mapper.ConversationMessageMapper;
 import com.athena.message.mapper.ExecutionMessageMapper;
+import com.athena.message.model.MessagePart;
+import com.athena.message.model.MessagePart.OpenAiToolCall;
 import com.athena.project.entity.ProjectEntity;
 import com.athena.project.mapper.ProjectMapper;
 import com.athena.run.entity.RunEntity;
@@ -108,11 +110,11 @@ class RunContextAssemblerExtendedTest {
         when(modelProfileService.resolveRuntimeCredentials("llmprof_comp")).thenReturn(runtime);
 
         ConversationMessageEntity m1 = new ConversationMessageEntity();
-        m1.setRole("user"); m1.setSequence(1L); m1.setParts(List.of(Map.of("type", "text", "text", "q1")));
+        m1.setRole("user"); m1.setSequence(1L); m1.setParts(MessagePart.textParts("q1"));
         ConversationMessageEntity m2 = new ConversationMessageEntity();
-        m2.setRole("assistant"); m2.setSequence(2L); m2.setParts(List.of(Map.of("type", "text", "text", "a1")));
+        m2.setRole("assistant"); m2.setSequence(2L); m2.setParts(MessagePart.textParts("a1"));
         ConversationMessageEntity m3 = new ConversationMessageEntity();
-        m3.setRole("user"); m3.setSequence(3L); m3.setParts(List.of(Map.of("type", "text", "text", "q2")));
+        m3.setRole("user"); m3.setSequence(3L); m3.setParts(MessagePart.textParts("q2"));
         when(convMapper.selectList(any())).thenReturn(List.of(m1, m2, m3));
         when(tokenCounter.countTokens(any(), any())).thenReturn(50);
         when(tokenCounter.countMessageTokens(any(), any(), any())).thenReturn(50);
@@ -132,8 +134,8 @@ class RunContextAssemblerExtendedTest {
         tc.setCallMessageId("em_1");
         tc.setToolCallId("call_1");
         ExecutionMessageEntity em = new ExecutionMessageEntity();
-        em.setParts(List.of(Map.of("type", "tool_calls", "tool_calls", List.of(
-                Map.of("id", "call_1", "function", Map.of("name", "fn", "arguments", "{\"k\":1}"))))));
+        em.setParts(List.of(MessagePart.toolCalls(List.of(
+                OpenAiToolCall.function("call_1", "fn", "{\"k\":1}")))));
         when(execMapper.selectById("em_1")).thenReturn(em);
         assertThat(assembler.resolveCallArgumentsJson(tc)).isEqualTo("{\"k\":1}");
         assertThat(assembler.resolveCallArgumentsJson(null)).isEqualTo("{}");

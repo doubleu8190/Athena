@@ -2,11 +2,12 @@ package com.athena.eval.grader;
 
 import com.athena.common.Ids;
 import com.athena.eval.entity.EvalGraderResultEntity;
+import com.athena.eval.model.EvalCaseModels.GraderSpec;
+import com.athena.eval.model.GraderEvidence;
 import com.athena.run.entity.RunToolCallEntity;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -19,24 +20,20 @@ import org.springframework.stereotype.Component;
 @Component
 public class RuleGraderEvaluator {
 
-    @SuppressWarnings("unchecked")
     public EvalGraderResultEntity evaluate(
             String trialId,
             String graderName,
-            Map<String, Object> graderDef,
+            GraderSpec graderDef,
             TrialEvidence evidence,
             Instant now) {
-        String rule = stringVal(graderDef.get("rule"));
-        Map<String, Object> params =
-                graderDef.get("params") instanceof Map<?, ?> m
-                        ? (Map<String, Object>) m
-                        : Map.of();
+        String rule = graderDef != null ? graderDef.rule() : null;
+        Map<String, Object> params = graderDef != null ? graderDef.safeParams() : Map.of();
 
         String reply =
                 evidence.finalAssistantReply() != null ? evidence.finalAssistantReply() : "";
         boolean passed;
         String reasoning;
-        Map<String, Object> evidenceMap = new LinkedHashMap<>();
+        GraderEvidence graderEvidence = GraderEvidence.EMPTY;
 
         switch (rule != null ? rule.toLowerCase(Locale.ROOT) : "") {
             case "contains_keywords" -> {
@@ -59,8 +56,7 @@ public class RuleGraderEvaluator {
                         passed
                                 ? "关键词匹配通过: " + matched
                                 : "缺少期望关键词: " + missing;
-                evidenceMap.put("matched", matched);
-                evidenceMap.put("missing", missing);
+                graderEvidence = GraderEvidence.keywords(matched, missing);
             }
             case "not_contains" -> {
                 List<String> keywords = stringList(params.get("keywords"));
@@ -72,7 +68,7 @@ public class RuleGraderEvaluator {
                 }
                 passed = hit.isEmpty();
                 reasoning = passed ? "未包含禁用关键词" : "命中禁用关键词: " + hit;
-                evidenceMap.put("hit", hit);
+                graderEvidence = GraderEvidence.notContains(hit);
             }
             case "regex_match" -> {
                 String pattern = stringVal(params.get("pattern"));
@@ -82,7 +78,7 @@ public class RuleGraderEvaluator {
                 } else {
                     passed = Pattern.compile(pattern, Pattern.DOTALL).matcher(reply).find();
                     reasoning = passed ? "正则匹配通过" : "输出未匹配正则: " + pattern;
-                    evidenceMap.put("pattern", pattern);
+                    graderEvidence = GraderEvidence.regex(pattern);
                 }
             }
             case "tool_called" -> {
@@ -99,8 +95,7 @@ public class RuleGraderEvaluator {
                                 count,
                                 minCalls,
                                 maxCalls != null ? ", <=" + maxCalls : "");
-                evidenceMap.put("tool_name", toolName);
-                evidenceMap.put("actual_calls", count);
+                graderEvidence = GraderEvidence.toolCalls(toolName, count);
             }
             case "tool_not_called" -> {
                 String toolName = stringVal(params.get("tool_name"));
@@ -110,8 +105,7 @@ public class RuleGraderEvaluator {
                         passed
                                 ? "未调用禁止工具 " + toolName
                                 : "违规调用工具 " + toolName + "（次数=" + count + "）";
-                evidenceMap.put("tool_name", toolName);
-                evidenceMap.put("actual_calls", count);
+                graderEvidence = GraderEvidence.toolCalls(toolName, count);
             }
             case "max_latency_ms" -> {
                 long maxMs = longVal(params.get("max_ms"), 60_000L);
@@ -119,8 +113,7 @@ public class RuleGraderEvaluator {
                 reasoning =
                         String.format(
                                 "端到端耗时 %d ms（上限 %d ms）", evidence.latencyMs(), maxMs);
-                evidenceMap.put("latency_ms", evidence.latencyMs());
-                evidenceMap.put("max_ms", maxMs);
+                graderEvidence = GraderEvidence.latency(evidence.latencyMs(), maxMs);
             }
             case "max_tokens" -> {
                 int maxTokens = intVal(params.get("max_tokens"), 32_000);
@@ -129,8 +122,7 @@ public class RuleGraderEvaluator {
                 reasoning =
                         String.format(
                                 "总 Token 消耗 %d（上限 %d）", totalTokens, maxTokens);
-                evidenceMap.put("total_tokens", totalTokens);
-                evidenceMap.put("max_tokens", maxTokens);
+                graderEvidence = GraderEvidence.tokens(totalTokens, maxTokens);
             }
             default -> {
                 passed = false;
@@ -147,7 +139,7 @@ public class RuleGraderEvaluator {
         result.setMaxScore(BigDecimal.ONE);
         result.setPassed(passed);
         result.setReasoning(reasoning);
-        result.setEvidenceJson(evidenceMap);
+        result.setEvidence(graderEvidence);
         result.setCreatedAt(now);
         return result;
     }

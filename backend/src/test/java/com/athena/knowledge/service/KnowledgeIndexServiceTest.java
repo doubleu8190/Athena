@@ -6,10 +6,10 @@ import com.athena.knowledge.client.QdrantClient;
 import com.athena.knowledge.client.RemoteEmbeddingClient;
 import com.athena.knowledge.mapper.KnowledgeChunkMapper;
 import com.athena.knowledge.mapper.KnowledgeIndexStageMapper;
+import com.athena.knowledge.model.KnowledgeModels.ChunkLocator;
 import com.athena.knowledge.pipeline.ChineseTokenizer;
 import java.util.Collections;
 import java.util.List;
-import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
@@ -24,7 +24,7 @@ class KnowledgeIndexServiceTest {
         row.setId("c1");
         row.setDocumentId("d1");
         row.setContent("报销 报销 报销");
-        row.setLocator(Map.of("kind", "text"));
+        row.setLocator(new ChunkLocator("text"));
         when(chunks.versionChunks("v1")).thenReturn(List.of(row));
         when(stages.load("v1")).thenReturn(List.of(new KnowledgeIndexStageMapper.Stage("[1,0]", "Title")));
         new KnowledgeIndexService(chunks, stages, qdrant, embeddings, new ChineseTokenizer())

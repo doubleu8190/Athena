@@ -1,5 +1,6 @@
 package com.athena.eval.controller;
 
+import com.athena.eval.model.EvalModels.BaselineRequest;
 import com.athena.eval.model.EvalModels.CaseCreateRequest;
 import com.athena.eval.model.EvalModels.CaseListResponse;
 import com.athena.eval.model.EvalModels.CaseResponse;
@@ -10,29 +11,22 @@ import com.athena.eval.model.EvalModels.DatasetPublishRequest;
 import com.athena.eval.model.EvalModels.DatasetResponse;
 import com.athena.eval.model.EvalModels.DatasetUpdateRequest;
 import com.athena.eval.model.EvalModels.DatasetVersionResponse;
-import com.athena.eval.model.EvalModels.EvalCostReportResponse;
 import com.athena.eval.model.EvalModels.EvalRunCreateRequest;
 import com.athena.eval.model.EvalModels.EvalRunListResponse;
 import com.athena.eval.model.EvalModels.EvalRunResponse;
 import com.athena.eval.model.EvalModels.EvalTrialDetailResponse;
 import com.athena.eval.model.EvalModels.EvalTrialListResponse;
-import com.athena.eval.model.EvalModels.HumanReviewRequest;
-import com.athena.eval.model.EvalModels.SessionImportPreviewRequest;
-import com.athena.eval.model.EvalModels.SessionImportPreviewResponse;
-import com.athena.eval.model.EvalModels.SessionImportRequest;
-import com.athena.eval.model.EvalModels.SessionImportResponse;
+import com.athena.eval.model.EvalModels.RunComparison;
+import com.athena.eval.service.EvalDatasetExchangeService;
 import com.athena.eval.service.EvalDatasetService;
-import com.athena.eval.service.EvalReportService;
 import com.athena.eval.service.EvalRunService;
-import com.athena.eval.service.EvalSessionImportService;
 import com.athena.security.filter.AuthPrecheckFilter;
 import com.athena.security.model.AuthContext;
 import com.athena.web.DomainException;
 import jakarta.servlet.http.HttpServletRequest;
-import java.nio.charset.StandardCharsets;
+import jakarta.validation.Valid;
+import java.util.Locale;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.http.ContentDisposition;
-import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -55,19 +49,14 @@ public class EvalAdminController {
 
     private final EvalDatasetService datasetService;
     private final EvalRunService runService;
-    private final EvalSessionImportService sessionImportService;
-    private final EvalReportService reportService;
+    private final EvalDatasetExchangeService exchange;
 
     @Autowired
-    public EvalAdminController(
-            EvalDatasetService datasetService,
-            EvalRunService runService,
-            EvalSessionImportService sessionImportService,
-            EvalReportService reportService) {
+    public EvalAdminController(EvalDatasetService datasetService, EvalRunService runService,
+            EvalDatasetExchangeService exchange) {
         this.datasetService = datasetService;
         this.runService = runService;
-        this.sessionImportService = sessionImportService;
-        this.reportService = reportService;
+        this.exchange = exchange;
     }
 
     @GetMapping("/datasets")
@@ -84,6 +73,26 @@ public class EvalAdminController {
             HttpServletRequest request, @RequestBody DatasetCreateRequest body) {
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(datasetService.createDataset(requireAuth(request), body));
+    }
+
+    @PostMapping("/datasets/import")
+    public DatasetResponse importDataset(HttpServletRequest request, @RequestBody String document) {
+        String contentType = request.getContentType();
+        boolean isJson = contentType != null
+                && contentType.toLowerCase(Locale.ROOT).contains("application/json");
+        return exchange.importDataset(requireAuth(request), document, isJson);
+    }
+
+    @GetMapping("/datasets/{dataset_id}/export")
+    public ResponseEntity<String> exportDataset(HttpServletRequest request,
+            @PathVariable("dataset_id") String datasetId,
+            @RequestParam(name = "version_id", required = false) String versionId,
+            @RequestParam(defaultValue = "json") String format) {
+        String content = exchange.exportDataset(requireAuth(request), datasetId, versionId, format);
+        return ResponseEntity.ok()
+                .contentType(MediaType.parseMediaType(
+                        ("yaml".equals(format) ? "application/yaml" : "application/json") + ";charset=UTF-8"))
+                .body(content);
     }
 
     @GetMapping("/datasets/{dataset_id}")
@@ -126,7 +135,7 @@ public class EvalAdminController {
     public ResponseEntity<CaseResponse> createCase(
             HttpServletRequest request,
             @PathVariable("dataset_id") String datasetId,
-            @RequestBody CaseCreateRequest body) {
+            @Valid @RequestBody CaseCreateRequest body) {
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(datasetService.createCase(requireAuth(request), datasetId, body));
     }
@@ -135,7 +144,7 @@ public class EvalAdminController {
     public CaseResponse updateCase(
             HttpServletRequest request,
             @PathVariable("case_id") String caseId,
-            @RequestBody CaseUpdateRequest body) {
+            @Valid @RequestBody CaseUpdateRequest body) {
         return datasetService.updateCase(requireAuth(request), caseId, body);
     }
 
@@ -157,7 +166,7 @@ public class EvalAdminController {
 
     @PostMapping("/runs")
     public ResponseEntity<EvalRunResponse> createRun(
-            HttpServletRequest request, @RequestBody EvalRunCreateRequest body) {
+            HttpServletRequest request, @Valid @RequestBody EvalRunCreateRequest body) {
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(runService.createRun(requireAuth(request), body, "web"));
     }
@@ -174,92 +183,34 @@ public class EvalAdminController {
         return runService.cancelRun(requireAuth(request), runId);
     }
 
+    @PostMapping("/runs/{run_id}/baseline")
+    public EvalRunResponse setBaseline(
+            HttpServletRequest request, @PathVariable("run_id") String runId,
+            @RequestBody BaselineRequest body) {
+        return runService.setBaseline(requireAuth(request), runId, body.enabled());
+    }
+
+    @GetMapping("/runs/{run_id}/diff")
+    public RunComparison compareRuns(
+            HttpServletRequest request, @PathVariable("run_id") String runId,
+            @RequestParam(name = "baseline", required = false) String baselineId) {
+        return runService.compareRuns(requireAuth(request), runId, baselineId);
+    }
+
     @GetMapping("/runs/{run_id}/trials")
     public EvalTrialListResponse listTrials(
             HttpServletRequest request,
             @PathVariable("run_id") String runId,
             @RequestParam(name = "status", required = false) String status,
-            @RequestParam(name = "review_status", required = false) String reviewStatus,
-            @RequestParam(name = "auto_passed", required = false) Boolean autoPassed,
             @RequestParam(name = "page", defaultValue = "1") int page,
             @RequestParam(name = "page_size", defaultValue = "50") int pageSize) {
-        return runService.listTrials(
-                requireAuth(request), runId, status, reviewStatus, autoPassed, page, pageSize);
+        return runService.listTrials(requireAuth(request), runId, status, page, pageSize);
     }
 
     @GetMapping("/trials/{trial_id}")
     public EvalTrialDetailResponse getTrialDetail(
             HttpServletRequest request, @PathVariable("trial_id") String trialId) {
         return runService.getTrialDetail(requireAuth(request), trialId);
-    }
-
-    @PostMapping("/trials/{trial_id}/human-review")
-    public EvalTrialDetailResponse submitHumanReview(
-            HttpServletRequest request,
-            @PathVariable("trial_id") String trialId,
-            @RequestBody HumanReviewRequest body) {
-        return runService.submitHumanReview(requireAuth(request), trialId, body);
-    }
-
-    @PostMapping("/sessions/preview")
-    public SessionImportPreviewResponse previewSessionImport(
-            HttpServletRequest request, @RequestBody SessionImportPreviewRequest body) {
-        String sessionId = body != null ? body.sessionId() : null;
-        return sessionImportService.previewSessionImport(requireAuth(request), sessionId);
-    }
-
-    @PostMapping("/datasets/{dataset_id}/import-session")
-    public ResponseEntity<SessionImportResponse> importSessionAsCase(
-            HttpServletRequest request,
-            @PathVariable("dataset_id") String datasetId,
-            @RequestBody SessionImportRequest body) {
-        return ResponseEntity.status(HttpStatus.CREATED)
-                .body(
-                        sessionImportService.importSessionAsCase(
-                                requireAuth(request), datasetId, body));
-    }
-
-    @GetMapping("/reports/cost")
-    public EvalCostReportResponse getCostReport(
-            HttpServletRequest request,
-            @RequestParam(name = "dataset_id", required = false) String datasetId,
-            @RequestParam(name = "days", defaultValue = "30") int days) {
-        return reportService.getCostReport(requireAuth(request), datasetId, days);
-    }
-
-    @GetMapping("/runs/{run_id}/report")
-    public ResponseEntity<byte[]> exportRunReport(
-            HttpServletRequest request,
-            @PathVariable("run_id") String runId,
-            @RequestParam(name = "format", defaultValue = "markdown") String format,
-            @RequestParam(name = "gate_pass_rate", required = false) Double gatePassRate) {
-        AuthContext actor = requireAuth(request);
-        String normalized = format != null ? format.trim().toLowerCase() : "markdown";
-        String body;
-        MediaType mediaType;
-        String ext;
-        switch (normalized) {
-            case "junit", "xml" -> {
-                body = reportService.generateJUnitXml(actor, runId);
-                mediaType = new MediaType("application", "xml", StandardCharsets.UTF_8);
-                ext = "xml";
-            }
-            case "markdown", "md" -> {
-                body = reportService.generateMarkdownSummary(actor, runId, gatePassRate);
-                mediaType = new MediaType("text", "markdown", StandardCharsets.UTF_8);
-                ext = "md";
-            }
-            default ->
-                    throw new DomainException(
-                            HttpStatus.UNPROCESSABLE_ENTITY, "eval_report_format_invalid");
-        }
-        HttpHeaders headers = new HttpHeaders();
-        headers.setContentType(mediaType);
-        headers.setContentDisposition(
-                ContentDisposition.attachment()
-                        .filename("eval-report-" + runId + "." + ext)
-                        .build());
-        return ResponseEntity.ok().headers(headers).body(body.getBytes(StandardCharsets.UTF_8));
     }
 
     private static AuthContext requireAuth(HttpServletRequest request) {

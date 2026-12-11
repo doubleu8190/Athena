@@ -10,6 +10,7 @@ import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
 import com.athena.run.entity.RunEntity;
 import com.athena.run.model.RunModels;
+import com.athena.run.model.RunSnapshotModels.RunUsage;
 
 @Mapper
 public interface RunMapper extends BaseMapper<RunEntity> {
@@ -331,7 +332,7 @@ public interface RunMapper extends BaseMapper<RunEntity> {
      */
     @Update(
             "UPDATE runs SET "
-                    + "usage = #{usage, typeHandler=com.athena.config.typehandler.JsonbMapTypeHandler}, "
+                    + "usage = #{usage, typeHandler=com.athena.run.typehandler.RunUsageTypeHandler}, "
                     + "updated_at = #{now} "
                     + "WHERE id = #{runId} AND worker_id = #{workerId} "
                     + "AND execution_epoch = #{executionEpoch} "
@@ -340,7 +341,7 @@ public interface RunMapper extends BaseMapper<RunEntity> {
             @Param("runId") String runId,
             @Param("workerId") String workerId,
             @Param("executionEpoch") long executionEpoch,
-            @Param("usage") java.util.Map<String, Object> usage,
+            @Param("usage") RunUsage usage,
             @Param("now") Instant now);
 
     /**
@@ -362,7 +363,7 @@ public interface RunMapper extends BaseMapper<RunEntity> {
      */
     @Update(
             "UPDATE runs SET status = 'completed', report_message_id = #{reportMessageId}, "
-                    + "usage = #{usage, typeHandler=com.athena.config.typehandler.JsonbMapTypeHandler}, "
+                    + "usage = #{usage, typeHandler=com.athena.run.typehandler.RunUsageTypeHandler}, "
                     + "worker_id = NULL, lease_expires_at = NULL, "
                     + "finished_at = #{now}, updated_at = #{now} "
                     + "WHERE id = #{runId} AND worker_id = #{workerId} "
@@ -372,7 +373,7 @@ public interface RunMapper extends BaseMapper<RunEntity> {
             @Param("workerId") String workerId,
             @Param("executionEpoch") long executionEpoch,
             @Param("reportMessageId") String reportMessageId,
-            @Param("usage") java.util.Map<String, Object> usage,
+            @Param("usage") RunUsage usage,
             @Param("now") Instant now);
 
     /**

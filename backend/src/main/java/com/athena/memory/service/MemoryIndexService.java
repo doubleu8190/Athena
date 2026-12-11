@@ -36,7 +36,8 @@ public class MemoryIndexService {
 
     private static final Logger log = LoggerFactory.getLogger(MemoryIndexService.class);
 
-    public record SearchCandidatesResult(List<String> memoryIds, boolean degraded) {}
+    public record SearchCandidatesResult(List<String> memoryIds, boolean degraded) {
+    }
 
     public record ReconcileResult(int scanned, int deletedOrphans) {}
 
@@ -66,18 +67,16 @@ public class MemoryIndexService {
         this.qdrantClient = qdrantClient;
         this.embeddingClient = embeddingClient;
         this.tokenizer = tokenizer != null ? tokenizer : new ChineseTokenizer();
-        ThreadFactory searchFactory =
-                runnable -> {
-                    Thread t = new Thread(runnable, "memory-search-worker");
-                    t.setDaemon(true);
-                    return t;
-                };
-        ThreadFactory writeFactory =
-                runnable -> {
-                    Thread t = new Thread(runnable, "memory-index-writer");
-                    t.setDaemon(true);
-                    return t;
-                };
+        ThreadFactory searchFactory = runnable -> {
+            Thread t = new Thread(runnable, "memory-search-worker");
+            t.setDaemon(true);
+            return t;
+        };
+        ThreadFactory writeFactory = runnable -> {
+            Thread t = new Thread(runnable, "memory-index-writer");
+            t.setDaemon(true);
+            return t;
+        };
         this.searchExecutor = Executors.newFixedThreadPool(2, searchFactory);
         // 单线程串行写队列，确保同一记忆的更新与删除严格按提交顺序执行
         this.writeExecutor = Executors.newSingleThreadExecutor(writeFactory);
@@ -98,8 +97,8 @@ public class MemoryIndexService {
             return;
         }
         UserMemoryEntity snapshot = copySnapshot(entity);
-        long expectedEpoch =
-                memoryEpochs.computeIfAbsent(snapshot.getId(), ignored -> new AtomicLong()).incrementAndGet();
+        long expectedEpoch = memoryEpochs.computeIfAbsent(snapshot.getId(), ignored -> new AtomicLong())
+                .incrementAndGet();
         long expectedProjectEpoch = projectEpoch.get();
         writeExecutor.execute(() -> indexMemorySync(snapshot, expectedEpoch, expectedProjectEpoch));
     }
@@ -302,14 +301,13 @@ public class MemoryIndexService {
                 embeddingDegraded = true;
             } else {
                 try {
-                    queryVector =
-                            CompletableFuture.supplyAsync(
-                                            () -> {
-                                                List<float[]> vecs = embeddingClient.embed(List.of(query));
-                                                return vecs.isEmpty() ? null : vecs.get(0);
-                                            },
-                                            searchExecutor)
-                                    .get(remainingMs, TimeUnit.MILLISECONDS);
+                    queryVector = CompletableFuture.supplyAsync(
+                            () -> {
+                                List<float[]> vecs = embeddingClient.embed(List.of(query));
+                                return vecs.isEmpty() ? null : vecs.get(0);
+                            },
+                            searchExecutor)
+                            .get(remainingMs, TimeUnit.MILLISECONDS);
                 } catch (Exception e) {
                     embeddingDegraded = true;
                     log.debug("记忆检索 Embedding 降级: err={}", e.getMessage());
@@ -327,17 +325,16 @@ public class MemoryIndexService {
         }
 
         try {
-            List<RankedMemoryPoint> ranked =
-                    qdrantClient.hybridSearch(
-                            userId,
-                            projectId,
-                            scopeFilter,
-                            category,
-                            pinnedFilter,
-                            queryKeywords,
-                            queryVector,
-                            limit,
-                            remainingMs);
+            List<RankedMemoryPoint> ranked = qdrantClient.hybridSearch(
+                    userId,
+                    projectId,
+                    scopeFilter,
+                    category,
+                    pinnedFilter,
+                    queryKeywords,
+                    queryVector,
+                    limit,
+                    remainingMs);
             List<String> ids = ranked.stream().map(RankedMemoryPoint::memoryId).toList();
             return new SearchCandidatesResult(ids, embeddingDegraded);
         } catch (Exception e) {

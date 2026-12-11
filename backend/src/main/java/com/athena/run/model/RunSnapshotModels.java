@@ -1,0 +1,116 @@
+package com.athena.run.model;
+
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.databind.PropertyNamingStrategies;
+import com.fasterxml.jackson.databind.annotation.JsonNaming;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Run 持久化强类型 JSONB 快照与用量模型（映射 runs.skill_snapshot、tool_snapshot、usage）。
+ */
+public final class RunSnapshotModels {
+
+    private RunSnapshotModels() {}
+
+    /**
+     * Run 创建时固化的技能目录与已选技能快照（映射 runs.skill_snapshot）。
+     */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record RunSkillSnapshot(
+            Integer version, List<String> selectedSkillIds, List<SkillSnapshotItem> skills) {
+
+        public RunSkillSnapshot {
+            selectedSkillIds = copyNullableList(selectedSkillIds);
+            skills = copyNullableList(skills);
+        }
+    }
+
+    /**
+     * 技能快照中的单条技能摘要。
+     */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record SkillSnapshotItem(
+            String skillId,
+            String slug,
+            String name,
+            String description,
+            String scope,
+            String versionId,
+            String versionLabel,
+            Boolean requiresApproval) {}
+
+    /**
+     * 子智能体 Run 的工具权限与任务摘要快照（映射 runs.tool_snapshot）。
+     */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record RunToolSnapshot(
+            List<String> allowedToolIds, Integer taskIndex, String taskSummary) {
+
+        public RunToolSnapshot {
+            allowedToolIds = copyNullableList(allowedToolIds);
+        }
+    }
+
+    /**
+     * Run 累计 Token 用量记录（映射 runs.usage）。
+     */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record RunUsage(
+            Long inputTokens,
+            Long outputTokens,
+            Long totalTokens,
+            Boolean complete,
+            List<Map<String, Object>> attempts,
+            Long answerTokens,
+            Long compressionTokens) {
+
+        public static final RunUsage EMPTY =
+                new RunUsage(null, null, null, null, null, null, null);
+
+        public RunUsage {
+            attempts = copyNullableList(attempts);
+        }
+
+        public static RunUsage of(long inputTokens, long outputTokens, boolean complete) {
+            return new RunUsage(
+                    inputTokens,
+                    outputTokens,
+                    inputTokens + outputTokens,
+                    complete,
+                    List.of(),
+                    null,
+                    null);
+        }
+
+        @JsonIgnore
+        public boolean isEmpty() {
+            return inputTokens == null
+                    && outputTokens == null
+                    && totalTokens == null
+                    && complete == null
+                    && attempts == null
+                    && answerTokens == null
+                    && compressionTokens == null;
+        }
+    }
+
+    private static <T> List<T> copyNullableList(List<T> source) {
+        if (source == null) {
+            return null;
+        }
+        return Collections.unmodifiableList(new ArrayList<>(source));
+    }
+}

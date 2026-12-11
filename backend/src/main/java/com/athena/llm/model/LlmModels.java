@@ -4,12 +4,13 @@ import com.athena.security.crypto.SecretCipher;
 import com.athena.web.DomainException;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.PropertyNamingStrategies;
+import com.fasterxml.jackson.databind.annotation.JsonNaming;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Iterator;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 import org.springframework.http.HttpStatus;
 import com.athena.llm.entity.LlmCompressionPolicyVersionEntity;
@@ -431,6 +432,8 @@ public final class LlmModels {
     /**
      * Run 创建时固化的脱敏模型快照（存入 runs.model_snapshot_json，绝不含 api_key 或密文）。
      */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     public record ModelSnapshot(
             String id,
             String name,
@@ -720,24 +723,4 @@ public final class LlmModels {
         return false;
     }
 
-    public static Map<String, Object> snapshotToMap(ModelSnapshot snapshot) {
-        Map<String, Object> map = new java.util.LinkedHashMap<>();
-        map.put("id", snapshot.id());
-        map.put("name", snapshot.name());
-        map.put("model", snapshot.model());
-        map.put("scenario_label", snapshot.scenarioLabel());
-        map.put("supports_vision", snapshot.supportsVision());
-        map.put("version", snapshot.version());
-        map.put("context_window_tokens", snapshot.contextWindowTokens());
-        map.put("tokenizer_encoding", snapshot.tokenizerEncoding());
-        map.put("supports_stream", snapshot.supportsStream());
-        map.put("supports_tools", snapshot.supportsTools());
-        map.put("supports_parallel_tool_calls", snapshot.supportsParallelToolCalls());
-        map.put("max_output_tokens", snapshot.maxOutputTokens());
-        map.put("request_timeout_seconds", snapshot.requestTimeoutSeconds());
-        map.put("execution_timeout_seconds", snapshot.executionTimeoutSeconds());
-        map.put("max_concurrency", snapshot.maxConcurrency());
-        map.put("temperature", snapshot.temperature());
-        return map;
-    }
 }

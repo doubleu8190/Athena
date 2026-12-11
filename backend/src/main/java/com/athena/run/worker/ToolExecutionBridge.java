@@ -1,6 +1,7 @@
 package com.athena.run.worker;
 
 import com.athena.run.entity.RunEntity;
+import com.athena.run.worker.RunExecutionOptions.ToolOptions;
 import java.util.List;
 import java.util.Map;
 
@@ -20,7 +21,15 @@ public interface ToolExecutionBridge {
             String toolName,
             String argumentsJson,
             String toolCallRecordId,
-            String approvedPayloadSha256) {
+            String approvedPayloadSha256,
+            ToolOptions options) {
+
+        public ToolExecutionContext(String runId, String sessionId, String ownerId,
+                String protocolToolCallId, String toolName, String argumentsJson,
+                String toolCallRecordId, String approvedPayloadSha256) {
+            this(runId, sessionId, ownerId, protocolToolCallId, toolName, argumentsJson,
+                    toolCallRecordId, approvedPayloadSha256, ToolOptions.DEFAULT);
+        }
 
         public ToolExecutionContext(
                 String runId,
@@ -52,6 +61,12 @@ public interface ToolExecutionBridge {
         }
     }
 
+    @FunctionalInterface
+    interface ToolInterceptor {
+        /** Returns null when the validated call should execute normally. */
+        ToolExecutionResult intercept(String name, Map<String, Object> arguments);
+    }
+
     /**
      * 工具执行结果。
      */
@@ -59,7 +74,12 @@ public interface ToolExecutionBridge {
             boolean success,
             String outputText,
             String errorCode,
-            Map<String, Object> outcome) {
+            Map<String, Object> outcome,
+            boolean mocked) {
+
+        public ToolExecutionResult(boolean success, String outputText, String errorCode, Map<String, Object> outcome) {
+            this(success, outputText, errorCode, outcome, false);
+        }
 
         public static ToolExecutionResult ok(String outputText, Map<String, Object> outcome) {
             return new ToolExecutionResult(true, outputText, null, outcome);
@@ -124,6 +144,10 @@ public interface ToolExecutionBridge {
      * 为当前 Run 列举可用的 OpenAI tools 定义列表。
      */
     List<Map<String, Object>> listToolsForRun(RunEntity run);
+
+    default List<Map<String, Object>> listToolsForRun(RunEntity run, ToolOptions options) {
+        return listToolsForRun(run);
+    }
 
     /**
      * 单次完成工具元数据解析、审批判定与参数/权限校验。

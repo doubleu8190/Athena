@@ -31,6 +31,7 @@ import com.athena.skill.model.SkillModels.AdminSkillMarkdownCreateRequest;
 import com.athena.skill.model.SkillModels.AdminSkillMarkdownVersionRequest;
 import com.athena.skill.model.SkillModels.SkillAdminDetailsResponse;
 import com.athena.skill.model.SkillModels.SkillConfigurationRequest;
+import com.athena.skill.model.SkillModels.SkillDependencyCheckResponse;
 import com.athena.skill.model.SkillModels.SkillExecutionResponse;
 import com.athena.skill.model.SkillModels.SkillListResponse;
 import com.athena.skill.model.SkillModels.SkillPersonalCreateRequest;
@@ -124,7 +125,7 @@ class SkillServiceExtendedTest {
         v.setGuide("Guide text");
         v.setManifest(Map.of("name", "My Skill", "description", "Desc", "scripts", List.of(), "files", List.of()));
         v.setDependencyRequirements(List.of());
-        v.setDependencyCheck(Map.of("status", "satisfied"));
+        v.setDependencyCheck(SkillDependencyCheckResponse.defaultSatisfied(NOW));
         v.setCreatedBy("u_admin");
         v.setCreatedAt(NOW);
         return v;

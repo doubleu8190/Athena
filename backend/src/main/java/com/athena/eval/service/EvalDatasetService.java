@@ -1,5 +1,19 @@
 package com.athena.eval.service;
 
+import java.security.MessageDigest;
+import java.time.Clock;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Set;
+import java.util.regex.Pattern;
+
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
 import com.athena.common.Ids;
 import com.athena.config.JacksonConfig;
 import com.athena.eval.entity.EvalCaseDraftEntity;
@@ -14,6 +28,10 @@ import com.athena.eval.mapper.EvalDatasetVersionMapper;
 import com.athena.eval.mapper.EvalRunMapper;
 import com.athena.eval.mapper.EvalTrialMapper;
 import com.athena.eval.mapper.EvalVersionCaseMapper;
+import com.athena.eval.model.EvalCaseModels.ApprovalPolicy;
+import com.athena.eval.model.EvalCaseModels.ContextSetup;
+import com.athena.eval.model.EvalCaseModels.EvalCasePayload;
+import com.athena.eval.model.EvalCaseValidator;
 import com.athena.maintenance.service.SessionPurgeService;
 import com.athena.preference.entity.UserMemoryEntity;
 import com.athena.preference.mapper.UserMemoryMapper;
@@ -65,10 +83,9 @@ public class EvalDatasetService {
     private static final Pattern SLUG_PATTERN = Pattern.compile("^[a-z0-9][a-z0-9_-]{1,126}$");
     private static final Set<String> VALID_SEVERITIES = Set.of("critical", "normal", "smoke");
 
-    private static final ObjectMapper CANONICAL_MAPPER =
-            JacksonConfig.createJsonbMapper()
-                    .configure(MapperFeature.SORT_PROPERTIES_ALPHABETICALLY, true)
-                    .configure(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS, true);
+    private static final ObjectMapper CANONICAL_MAPPER = JacksonConfig.createJsonbMapper()
+            .configure(MapperFeature.SORT_PROPERTIES_ALPHABETICALLY, true)
+            .configure(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS, true);
 
     private final EvalDatasetMapper datasetMapper;
     private final EvalCaseDraftMapper caseDraftMapper;
@@ -125,6 +142,7 @@ public class EvalDatasetService {
         this.clock = clock != null ? clock : Clock.systemUTC();
     }
 
+    @SuppressWarnings("null")
     public DatasetListResponse listDatasets(
             AuthContext actor, int page, int pageSize, String q) {
         EvalAuthHelper.requireSuperAdmin(actor);
@@ -135,18 +153,15 @@ public class EvalDatasetService {
         if (q != null && !q.isBlank()) {
             String trimmed = q.trim();
             wrapper.and(
-                    w ->
-                            w.apply("name ILIKE {0}", "%" + trimmed + "%")
-                                    .or()
-                                    .apply("slug ILIKE {0}", "%" + trimmed + "%"));
+                    w -> w.apply("name ILIKE {0}", "%" + trimmed + "%")
+                            .or()
+                            .apply("slug ILIKE {0}", "%" + trimmed + "%"));
         }
         wrapper.orderByDesc(EvalDatasetEntity::getUpdatedAt)
                 .orderByDesc(EvalDatasetEntity::getId);
 
-        Page<EvalDatasetEntity> result =
-                datasetMapper.selectPage(new Page<>(page, pageSize), wrapper);
-        List<DatasetResponse> items =
-                result.getRecords().stream().map(DatasetResponse::fromEntity).toList();
+        Page<EvalDatasetEntity> result = datasetMapper.selectPage(new Page<>(page, pageSize), wrapper);
+        List<DatasetResponse> items = result.getRecords().stream().map(DatasetResponse::fromEntity).toList();
         return new DatasetListResponse(items, result.getTotal(), page, pageSize);
     }
 
@@ -155,20 +170,21 @@ public class EvalDatasetService {
         return DatasetResponse.fromEntity(requireDataset(datasetId));
     }
 
+    @SuppressWarnings("null")
     public EvalDatasetEntity requireDatasetBySlug(String slug) {
         if (slug == null || slug.isBlank()) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "eval_dataset_slug_invalid");
         }
-        EvalDatasetEntity entity =
-                datasetMapper.selectOne(
-                        new LambdaQueryWrapper<EvalDatasetEntity>()
-                                .eq(EvalDatasetEntity::getSlug, slug.trim()));
+        EvalDatasetEntity entity = datasetMapper.selectOne(
+                new LambdaQueryWrapper<EvalDatasetEntity>()
+                        .eq(EvalDatasetEntity::getSlug, slug.trim()));
         if (entity == null) {
             throw new DomainException(HttpStatus.NOT_FOUND, "eval_dataset_not_found");
         }
         return entity;
     }
 
+    @SuppressWarnings("null")
     @Transactional(rollbackFor = Exception.class)
     public DatasetResponse createDataset(AuthContext actor, DatasetCreateRequest request) {
         String actorId = EvalAuthHelper.requireSuperAdmin(actor);
@@ -180,10 +196,9 @@ public class EvalDatasetService {
         if (!SLUG_PATTERN.matcher(slug).matches() || name.isEmpty() || name.length() > 200) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "eval_dataset_invalid");
         }
-        Long existing =
-                datasetMapper.selectCount(
-                        new LambdaQueryWrapper<EvalDatasetEntity>()
-                                .eq(EvalDatasetEntity::getSlug, slug));
+        Long existing = datasetMapper.selectCount(
+                new LambdaQueryWrapper<EvalDatasetEntity>()
+                        .eq(EvalDatasetEntity::getSlug, slug));
         if (existing != null && existing > 0) {
             throw new DomainException(HttpStatus.CONFLICT, "eval_dataset_slug_exists");
         }
@@ -301,41 +316,43 @@ public class EvalDatasetService {
         }
     }
 
+    @SuppressWarnings("null")
     public CaseListResponse listCases(AuthContext actor, String datasetId) {
         EvalAuthHelper.requireSuperAdmin(actor);
         requireDataset(datasetId);
-        List<EvalCaseDraftEntity> rows =
-                caseDraftMapper.selectList(
-                        new LambdaQueryWrapper<EvalCaseDraftEntity>()
-                                .eq(EvalCaseDraftEntity::getDatasetId, datasetId)
-                                .orderByAsc(EvalCaseDraftEntity::getSortOrder)
-                                .orderByAsc(EvalCaseDraftEntity::getCreatedAt));
+        List<EvalCaseDraftEntity> rows = caseDraftMapper.selectList(
+                new LambdaQueryWrapper<EvalCaseDraftEntity>()
+                        .eq(EvalCaseDraftEntity::getDatasetId, datasetId)
+                        .orderByAsc(EvalCaseDraftEntity::getSortOrder)
+                        .orderByAsc(EvalCaseDraftEntity::getCreatedAt));
         List<CaseResponse> items = rows.stream().map(CaseResponse::fromEntity).toList();
         return new CaseListResponse(items, items.size());
     }
 
+    @SuppressWarnings("null")
     @Transactional(rollbackFor = Exception.class)
     public CaseResponse createCase(
             AuthContext actor, String datasetId, CaseCreateRequest request) {
         EvalAuthHelper.requireSuperAdmin(actor);
         EvalDatasetEntity dataset = requireDataset(datasetId);
-        if (request == null
-                || request.caseKey() == null
-                || request.caseKey().isBlank()
-                || request.title() == null
-                || request.title().isBlank()) {
+        if (request == null) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "eval_case_invalid");
         }
+        EvalCaseValidator.validateMetadata(request.caseKey(), request.title(), request.category(), null);
         String caseKey = request.caseKey().trim();
-        Long dup =
-                caseDraftMapper.selectCount(
-                        new LambdaQueryWrapper<EvalCaseDraftEntity>()
-                                .eq(EvalCaseDraftEntity::getDatasetId, datasetId)
-                                .eq(EvalCaseDraftEntity::getCaseKey, caseKey));
+        Long dup = caseDraftMapper.selectCount(
+                new LambdaQueryWrapper<EvalCaseDraftEntity>()
+                        .eq(EvalCaseDraftEntity::getDatasetId, datasetId)
+                        .eq(EvalCaseDraftEntity::getCaseKey, caseKey));
         if (dup != null && dup > 0) {
             throw new DomainException(HttpStatus.CONFLICT, "eval_case_key_exists");
         }
         String severity = normalizeSeverity(request.severity());
+        EvalCaseValidator.validateContextSetup(request.contextSetup());
+        EvalCaseValidator.validateTurns(request.turns());
+        EvalCaseValidator.validateToolMocks(request.toolMocks());
+        EvalCaseValidator.validateApprovalPolicy(request.approvalPolicy());
+        EvalCaseValidator.validateGraders(request.graders());
         Instant now = clock.instant();
 
         EvalCaseDraftEntity entity = new EvalCaseDraftEntity();
@@ -346,13 +363,15 @@ public class EvalDatasetService {
         entity.setCategory(request.category() != null ? request.category().trim() : null);
         entity.setSeverity(severity);
         entity.setEnabled(request.enabled() != null ? request.enabled() : Boolean.TRUE);
-        entity.setContextSetupJson(
-                request.contextSetup() != null ? request.contextSetup() : Map.of());
-        entity.setTurnsJson(request.turns() != null ? request.turns() : List.of());
-        entity.setToolMocksJson(request.toolMocks() != null ? request.toolMocks() : List.of());
-        entity.setApprovalPolicyJson(
-                request.approvalPolicy() != null ? request.approvalPolicy() : Map.of());
-        entity.setGradersJson(request.graders() != null ? request.graders() : List.of());
+        entity.setContextSetup(
+                request.contextSetup() != null ? request.contextSetup() : ContextSetup.EMPTY);
+        entity.setTurns(request.turns() != null ? List.copyOf(request.turns()) : List.of());
+        entity.setToolMocks(
+                request.toolMocks() != null ? List.copyOf(request.toolMocks()) : List.of());
+        entity.setApprovalPolicy(
+                request.approvalPolicy() != null ? request.approvalPolicy() : ApprovalPolicy.EMPTY);
+        entity.setGraders(
+                request.graders() != null ? List.copyOf(request.graders()) : List.of());
         entity.setSortOrder(request.sortOrder() != null ? request.sortOrder() : 0);
         entity.setCreatedAt(now);
         entity.setUpdatedAt(now);
@@ -362,6 +381,7 @@ public class EvalDatasetService {
         return CaseResponse.fromEntity(entity);
     }
 
+    @SuppressWarnings("null")
     @Transactional(rollbackFor = Exception.class)
     public CaseResponse updateCase(
             AuthContext actor, String caseId, CaseUpdateRequest request) {
@@ -374,13 +394,13 @@ public class EvalDatasetService {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "eval_case_invalid");
         }
         if (request.caseKey() != null && !request.caseKey().isBlank()) {
+            EvalCaseValidator.validateCaseKey(request.caseKey(), null);
             String newKey = request.caseKey().trim();
             if (!newKey.equals(entity.getCaseKey())) {
-                Long dup =
-                        caseDraftMapper.selectCount(
-                                new LambdaQueryWrapper<EvalCaseDraftEntity>()
-                                        .eq(EvalCaseDraftEntity::getDatasetId, entity.getDatasetId())
-                                        .eq(EvalCaseDraftEntity::getCaseKey, newKey));
+                Long dup = caseDraftMapper.selectCount(
+                        new LambdaQueryWrapper<EvalCaseDraftEntity>()
+                                .eq(EvalCaseDraftEntity::getDatasetId, entity.getDatasetId())
+                                .eq(EvalCaseDraftEntity::getCaseKey, newKey));
                 if (dup != null && dup > 0) {
                     throw new DomainException(HttpStatus.CONFLICT, "eval_case_key_exists");
                 }
@@ -388,9 +408,11 @@ public class EvalDatasetService {
             }
         }
         if (request.title() != null && !request.title().isBlank()) {
+            EvalCaseValidator.validateTitle(request.title(), null);
             entity.setTitle(request.title().trim());
         }
         if (request.category() != null) {
+            EvalCaseValidator.validateCategory(request.category(), null);
             entity.setCategory(request.category().trim());
         }
         if (request.severity() != null) {
@@ -400,19 +422,24 @@ public class EvalDatasetService {
             entity.setEnabled(request.enabled());
         }
         if (request.contextSetup() != null) {
-            entity.setContextSetupJson(request.contextSetup());
+            EvalCaseValidator.validateContextSetup(request.contextSetup());
+            entity.setContextSetup(request.contextSetup());
         }
         if (request.turns() != null) {
-            entity.setTurnsJson(request.turns());
+            EvalCaseValidator.validateTurns(request.turns());
+            entity.setTurns(List.copyOf(request.turns()));
         }
         if (request.toolMocks() != null) {
-            entity.setToolMocksJson(request.toolMocks());
+            EvalCaseValidator.validateToolMocks(request.toolMocks());
+            entity.setToolMocks(List.copyOf(request.toolMocks()));
         }
         if (request.approvalPolicy() != null) {
-            entity.setApprovalPolicyJson(request.approvalPolicy());
+            EvalCaseValidator.validateApprovalPolicy(request.approvalPolicy());
+            entity.setApprovalPolicy(request.approvalPolicy());
         }
         if (request.graders() != null) {
-            entity.setGradersJson(request.graders());
+            EvalCaseValidator.validateGraders(request.graders());
+            entity.setGraders(List.copyOf(request.graders()));
         }
         if (request.sortOrder() != null) {
             entity.setSortOrder(request.sortOrder());
@@ -451,6 +478,7 @@ public class EvalDatasetService {
      * 内部版本解析：若指定了 datasetVersionId 则直接校验返回；若传入版本号则按版本号查找；
      * 否则若草稿有未发布变更或尚未发布过版本，则自动发布一个新版本。
      */
+    @SuppressWarnings("null")
     @Transactional(rollbackFor = Exception.class)
     public EvalDatasetVersionEntity resolveVersionForRun(
             String actorId, String datasetId, String datasetVersionId, Integer versionNo) {
@@ -464,11 +492,10 @@ public class EvalDatasetService {
             return version;
         }
         if (versionNo != null) {
-            EvalDatasetVersionEntity version =
-                    versionMapper.selectOne(
-                            new LambdaQueryWrapper<EvalDatasetVersionEntity>()
-                                    .eq(EvalDatasetVersionEntity::getDatasetId, datasetId)
-                                    .eq(EvalDatasetVersionEntity::getVersionNo, versionNo));
+            EvalDatasetVersionEntity version = versionMapper.selectOne(
+                    new LambdaQueryWrapper<EvalDatasetVersionEntity>()
+                            .eq(EvalDatasetVersionEntity::getDatasetId, datasetId)
+                            .eq(EvalDatasetVersionEntity::getVersionNo, versionNo));
             if (version == null) {
                 throw new DomainException(
                         HttpStatus.NOT_FOUND, "eval_dataset_version_not_found");
@@ -480,63 +507,42 @@ public class EvalDatasetService {
                 || Boolean.TRUE.equals(dataset.getDraftDirty())) {
             return publishVersionInternal(actorId, datasetId, "自动发布评测运行快照");
         }
-        EvalDatasetVersionEntity latest =
-                versionMapper.selectOne(
-                        new LambdaQueryWrapper<EvalDatasetVersionEntity>()
-                                .eq(EvalDatasetVersionEntity::getDatasetId, datasetId)
-                                .eq(
-                                        EvalDatasetVersionEntity::getVersionNo,
-                                        dataset.getLatestVersionNo()));
+        EvalDatasetVersionEntity latest = versionMapper.selectOne(
+                new LambdaQueryWrapper<EvalDatasetVersionEntity>()
+                        .eq(EvalDatasetVersionEntity::getDatasetId, datasetId)
+                        .eq(
+                                EvalDatasetVersionEntity::getVersionNo,
+                                dataset.getLatestVersionNo()));
         if (latest == null) {
             return publishVersionInternal(actorId, datasetId, "自动发布评测运行快照");
         }
         return latest;
     }
 
+    @SuppressWarnings("null")
     @Transactional(rollbackFor = Exception.class)
     public EvalDatasetVersionEntity publishVersionInternal(
             String actorId, String datasetId, String changelog) {
         EvalDatasetEntity dataset = requireDataset(datasetId);
-        List<EvalCaseDraftEntity> enabledCases =
-                caseDraftMapper.selectList(
-                        new LambdaQueryWrapper<EvalCaseDraftEntity>()
-                                .eq(EvalCaseDraftEntity::getDatasetId, datasetId)
-                                .eq(EvalCaseDraftEntity::getEnabled, true)
-                                .orderByAsc(EvalCaseDraftEntity::getSortOrder)
-                                .orderByAsc(EvalCaseDraftEntity::getCreatedAt));
+        List<EvalCaseDraftEntity> enabledCases = caseDraftMapper.selectList(
+                new LambdaQueryWrapper<EvalCaseDraftEntity>()
+                        .eq(EvalCaseDraftEntity::getDatasetId, datasetId)
+                        .eq(EvalCaseDraftEntity::getEnabled, true)
+                        .orderByAsc(EvalCaseDraftEntity::getSortOrder)
+                        .orderByAsc(EvalCaseDraftEntity::getCreatedAt));
         if (enabledCases.isEmpty()) {
             throw new DomainException(
                     HttpStatus.UNPROCESSABLE_ENTITY, "eval_dataset_has_no_enabled_cases");
         }
 
-        int nextVersionNo =
-                (dataset.getLatestVersionNo() != null ? dataset.getLatestVersionNo() : 0) + 1;
+        int nextVersionNo = (dataset.getLatestVersionNo() != null ? dataset.getLatestVersionNo() : 0) + 1;
         Instant now = clock.instant();
         String versionId = Ids.newId("edv");
 
-        List<Map<String, Object>> payloadsForHash = new ArrayList<>(enabledCases.size());
+        List<EvalCasePayload> payloadsForHash = new ArrayList<>(enabledCases.size());
         List<EvalVersionCaseEntity> frozenCases = new ArrayList<>(enabledCases.size());
         for (EvalCaseDraftEntity draft : enabledCases) {
-            Map<String, Object> payload = new LinkedHashMap<>();
-            payload.put("case_id", draft.getId());
-            payload.put("case_key", draft.getCaseKey());
-            payload.put("title", draft.getTitle());
-            payload.put("category", draft.getCategory());
-            payload.put("severity", draft.getSeverity());
-            payload.put(
-                    "context_setup",
-                    draft.getContextSetupJson() != null ? draft.getContextSetupJson() : Map.of());
-            payload.put("turns", draft.getTurnsJson() != null ? draft.getTurnsJson() : List.of());
-            payload.put(
-                    "tool_mocks",
-                    draft.getToolMocksJson() != null ? draft.getToolMocksJson() : List.of());
-            payload.put(
-                    "approval_policy",
-                    draft.getApprovalPolicyJson() != null
-                            ? draft.getApprovalPolicyJson()
-                            : Map.of());
-            payload.put(
-                    "graders", draft.getGradersJson() != null ? draft.getGradersJson() : List.of());
+            EvalCasePayload payload = EvalCasePayload.fromDraft(draft);
             payloadsForHash.add(payload);
 
             EvalVersionCaseEntity vc = new EvalVersionCaseEntity();
@@ -548,7 +554,7 @@ public class EvalDatasetService {
             vc.setCategory(draft.getCategory());
             vc.setSeverity(draft.getSeverity());
             vc.setSortOrder(draft.getSortOrder() != null ? draft.getSortOrder() : 0);
-            vc.setPayloadJson(payload);
+            vc.setPayload(payload);
             frozenCases.add(vc);
         }
 

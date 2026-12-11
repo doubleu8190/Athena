@@ -13,6 +13,7 @@ import com.athena.llm.model.LlmModels.ModelSnapshot;
 import com.athena.llm.service.ModelProfileService;
 import com.athena.message.entity.ExecutionMessageEntity;
 import com.athena.message.mapper.ExecutionMessageMapper;
+import com.athena.message.model.MessagePart;
 import com.athena.message.service.ExecutionMessageWriter;
 import com.athena.run.entity.RunEntity;
 import com.athena.run.entity.RunToolCallEntity;
@@ -123,7 +124,7 @@ class SubagentRunCoordinatorExtendedTest {
             pCall.setId("tc_1"); pCall.setToolCallId("call_1"); pCall.setStatus("executing");
             when(tcMapper.selectByRunAndCallIdForUpdate("run_p", "ses_1", "call_1")).thenReturn(pCall);
             ExecutionMessageEntity lastAsst = new ExecutionMessageEntity();
-            lastAsst.setParts(List.of(Map.of("type", "text", "text", "Final answer")));
+            lastAsst.setParts(MessagePart.textParts("Final answer"));
             when(execMapper.selectOne(any())).thenReturn(lastAsst);
             coordinator.onSubRunTerminal(sub, scenario[0], null, scenario[1]);
         }

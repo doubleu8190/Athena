@@ -19,6 +19,7 @@ import com.athena.llm.model.LlmModels.ModelSnapshot;
 import com.athena.llm.service.ModelProfileService;
 import com.athena.message.entity.ExecutionMessageEntity;
 import com.athena.message.mapper.ExecutionMessageMapper;
+import com.athena.message.model.MessagePart;
 import com.athena.message.service.ExecutionMessageWriter;
 import com.athena.run.entity.RunEntity;
 import com.athena.run.entity.RunToolCallEntity;
@@ -204,13 +205,13 @@ class SubagentRunCoordinatorTest {
         assertEquals("researcher", child1.getSubagentSlug());
         assertEquals(6, child1.getMaxLlmRequests());
         assertEquals(90, child1.getTimeoutSeconds());
-        assertEquals(1, child1.getToolSnapshot().get("task_index"));
-        assertEquals("查财报 2024", child1.getToolSnapshot().get("task_summary"));
-        assertEquals(List.of("builtin_knowledge_search"), child1.getToolSnapshot().get("allowed_tool_ids"));
+        assertEquals(1, child1.getToolSnapshot().taskIndex());
+        assertEquals("查财报 2024", child1.getToolSnapshot().taskSummary());
+        assertEquals(List.of("builtin_knowledge_search"), child1.getToolSnapshot().allowedToolIds());
 
         RunEntity child2 = inserted.get(1);
         assertEquals("llmprof_sub", child2.getModelConfigVersionId());
-        assertEquals(2, child2.getToolSnapshot().get("task_index"));
+        assertEquals(2, child2.getToolSnapshot().taskIndex());
         assertEquals(SubagentRunCoordinator.DEFAULT_MAX_LLM_REQUESTS, child2.getMaxLlmRequests());
         assertEquals(SubagentRunCoordinator.DEFAULT_TIMEOUT_SECONDS, child2.getTimeoutSeconds());
 
@@ -434,7 +435,7 @@ class SubagentRunCoordinatorTest {
 
         ExecutionMessageEntity childAssistantMsg = new ExecutionMessageEntity();
         childAssistantMsg.setRole("assistant");
-        childAssistantMsg.setParts(List.of(Map.of("type", "text", "text", "汇总报告")));
+        childAssistantMsg.setParts(MessagePart.textParts("汇总报告"));
 
         when(runMapper.selectByIdForUpdate("run_parent")).thenReturn(parent);
         when(runMapper.countActiveChildrenByParentRunId("run_parent")).thenReturn(0L);
@@ -603,7 +604,7 @@ class SubagentRunCoordinatorTest {
         ArgumentCaptor<RunEntity> insertedChildCaptor = ArgumentCaptor.forClass(RunEntity.class);
         verify(runMapper, times(SubagentModels.MAX_SUBAGENTS_PER_ROUND + 1))
                 .insert(insertedChildCaptor.capture());
-        assertEquals(10, insertedChildCaptor.getValue().getToolSnapshot().get("task_index"));
+        assertEquals(10, insertedChildCaptor.getValue().getToolSnapshot().taskIndex());
 
         assertEquals("executing", tc1.getStatus());
         assertEquals("failed", tc2.getStatus());

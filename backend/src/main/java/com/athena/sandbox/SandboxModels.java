@@ -3,6 +3,9 @@ package com.athena.sandbox;
 import com.athena.common.Hashes;
 import com.athena.skill.runtime.SkillPackageService;
 import com.athena.web.DomainException;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.databind.PropertyNamingStrategies;
+import com.fasterxml.jackson.databind.annotation.JsonNaming;
 import java.time.Duration;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -248,6 +251,8 @@ public final class SandboxModels {
         }
     }
 
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     public record SavedArtifactInfo(
             String fileId, String filename, String mimeType, long sizeBytes, int outputIndex) {
 

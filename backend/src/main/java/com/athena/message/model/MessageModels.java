@@ -1,5 +1,14 @@
 package com.athena.message.model;
 
+import com.athena.message.entity.ConversationMessageEntity;
+import com.athena.message.model.MessagePart.ArtifactRef;
+import com.athena.message.model.MessagePart.FileRefPart;
+import com.athena.message.model.MessagePart.OpenAiToolCall;
+import com.athena.message.model.MessagePart.TextPart;
+import com.athena.message.model.MessagePart.ToolCallPart;
+import com.athena.message.model.MessagePart.ToolCallsPart;
+import com.athena.message.model.MessagePart.ToolResultPart;
+import com.athena.message.model.MessagePart.UnknownPart;
 import com.athena.web.DomainException;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -7,7 +16,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.springframework.http.HttpStatus;
-import com.athena.message.entity.ConversationMessageEntity;
 
 /**
  * 会话消息历史 HTTP DTO 与 parts 投影工具。
@@ -52,59 +60,47 @@ public final class MessageModels {
             List<ConversationMessageResponse> items, Long nextBeforeSequence) {}
 
     /**
-     * 按白名单投影多模态消息内容块，过滤未定义内部字段。
+     * 按白名单投影多模态消息内容块，过滤未定义内部字段，拒绝非法或内部专用类型（返回 422）。
      */
-    @SuppressWarnings("unchecked")
-    public static List<Map<String, Object>> projectParts(List<Object> rawParts) {
+    public static List<Map<String, Object>> projectParts(List<MessagePart> rawParts) {
         if (rawParts == null || rawParts.isEmpty()) {
             return List.of();
         }
         List<Map<String, Object>> projected = new ArrayList<>(rawParts.size());
-        for (Object item : rawParts) {
-            if (!(item instanceof Map<?, ?> rawMap)) {
-                throw new DomainException(
-                        HttpStatus.UNPROCESSABLE_ENTITY, "stored_message_invalid");
-            }
-            Object typeObj = rawMap.get("type");
-            if (!(typeObj instanceof String partType)) {
-                throw new DomainException(
-                        HttpStatus.UNPROCESSABLE_ENTITY, "stored_message_invalid");
-            }
+        for (MessagePart item : rawParts) {
             Map<String, Object> part = new LinkedHashMap<>();
-            switch (partType) {
-                case "text" -> {
+            switch (item) {
+                case null ->
+                        throw new DomainException(
+                                HttpStatus.UNPROCESSABLE_ENTITY, "stored_message_invalid");
+                case TextPart p -> {
                     part.put("type", "text");
-                    part.put("text", requireString(rawMap, "text"));
+                    part.put("text", requireNonNull(p.text()));
                 }
-                case "file_ref" -> {
+                case FileRefPart p -> {
                     part.put("type", "file_ref");
-                    part.put("file_id", requireString(rawMap, "file_id"));
-                    part.put("filename", requireString(rawMap, "filename"));
-                    part.put("mime_type", optionalString(rawMap, "mime_type"));
-                    Object sizeObj = rawMap.get("size_bytes");
-                    part.put(
-                            "size_bytes",
-                            sizeObj instanceof Number n ? n.longValue() : null);
+                    part.put("file_id", requireNonNull(p.fileId()));
+                    part.put("filename", requireNonNull(p.filename()));
+                    part.put("mime_type", p.mimeType());
+                    part.put("size_bytes", p.sizeBytes());
                 }
-                case "tool_call" -> {
+                case ToolCallPart p -> {
                     part.put("type", "tool_call");
-                    part.put("tool_call_id", requireString(rawMap, "tool_call_id"));
-                    part.put("name", requireString(rawMap, "name"));
-                    Object argsObj = rawMap.get("arguments");
-                    part.put(
-                            "arguments",
-                            argsObj instanceof Map<?, ?> m
-                                    ? (Map<String, Object>) m
-                                    : Map.of());
+                    part.put("tool_call_id", requireNonNull(p.toolCallId()));
+                    part.put("name", requireNonNull(p.name()));
+                    part.put("arguments", p.arguments() != null ? p.arguments() : Map.of());
                 }
-                case "tool_result" -> {
+                case ToolResultPart p -> {
                     part.put("type", "tool_result");
-                    part.put("tool_call_id", requireString(rawMap, "tool_call_id"));
-                    part.put("status", requireString(rawMap, "status"));
-                    part.put("output", optionalString(rawMap, "output"));
-                    part.put("artifacts", projectArtifacts(rawMap.get("artifacts")));
+                    part.put("tool_call_id", requireNonNull(p.toolCallId()));
+                    part.put("status", requireNonNull(p.status()));
+                    part.put("output", p.output());
+                    part.put("artifacts", projectArtifacts(p.artifacts()));
                 }
-                default ->
+                case ToolCallsPart ignored ->
+                        throw new DomainException(
+                                HttpStatus.UNPROCESSABLE_ENTITY, "stored_message_invalid");
+                case UnknownPart ignored ->
                         throw new DomainException(
                                 HttpStatus.UNPROCESSABLE_ENTITY, "stored_message_invalid");
             }
@@ -113,84 +109,66 @@ public final class MessageModels {
         return projected;
     }
 
-    private static List<ArtifactFileRefResponse> projectArtifacts(Object rawArtifacts) {
+    private static List<ArtifactFileRefResponse> projectArtifacts(List<ArtifactRef> rawArtifacts) {
         if (rawArtifacts == null) {
             return List.of();
         }
-        if (!(rawArtifacts instanceof List<?> list)) {
-            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "stored_message_invalid");
-        }
-        List<ArtifactFileRefResponse> artifacts = new ArrayList<>(list.size());
-        for (Object item : list) {
-            if (!(item instanceof Map<?, ?> map)) {
-                throw new DomainException(
-                        HttpStatus.UNPROCESSABLE_ENTITY, "stored_message_invalid");
-            }
-            Object sizeObj = map.get("size_bytes");
-            if (!(sizeObj instanceof Number n) || n.longValue() < 0) {
+        List<ArtifactFileRefResponse> artifacts = new ArrayList<>(rawArtifacts.size());
+        for (ArtifactRef ref : rawArtifacts) {
+            if (ref == null || ref.sizeBytes() == null || ref.sizeBytes() < 0) {
                 throw new DomainException(
                         HttpStatus.UNPROCESSABLE_ENTITY, "stored_message_invalid");
             }
             artifacts.add(
                     new ArtifactFileRefResponse(
-                            requireString(map, "file_id"),
-                            requireString(map, "filename"),
-                            optionalString(map, "label"),
-                            requireString(map, "mime_type"),
-                            n.longValue()));
+                            requireNonNull(ref.fileId()),
+                            requireNonNull(ref.filename()),
+                            ref.label(),
+                            requireNonNull(ref.mimeType()),
+                            ref.sizeBytes()));
         }
         return artifacts;
     }
 
-    private static String requireString(Map<?, ?> map, String key) {
-        Object val = map.get(key);
-        if (!(val instanceof String s)) {
+    private static String requireNonNull(String val) {
+        if (val == null) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "stored_message_invalid");
         }
-        return s;
-    }
-
-    private static String optionalString(Map<?, ?> map, String key) {
-        Object val = map.get(key);
-        return val instanceof String s ? s : null;
+        return val;
     }
 
     /**
      * 顺序提取消息 parts 中所有文本块内容并以换行拼接。
      */
-    public static String extractText(List<Object> parts) {
+    public static String extractText(List<MessagePart> parts) {
         if (parts == null || parts.isEmpty()) {
             return "";
         }
         StringBuilder sb = new StringBuilder();
-        for (Object rawPart : parts) {
-            if (rawPart instanceof Map<?, ?> part && part.get("text") instanceof String text) {
+        for (MessagePart part : parts) {
+            if (part instanceof TextPart tp && tp.text() != null) {
                 if (!sb.isEmpty()) {
                     sb.append('\n');
                 }
-                sb.append(text);
+                sb.append(tp.text());
             }
         }
         return sb.toString();
     }
 
     /**
-     * 顺序提取消息 parts 中所有 tool_calls 块携带的工具调用对象。
+     * 顺序提取消息 parts 中所有 tool_calls 块携带的工具调用对象（OpenAI 兼容 Map 结构）。
      */
-    @SuppressWarnings("unchecked")
-    public static List<Map<String, Object>> extractToolCalls(List<Object> parts) {
+    public static List<Map<String, Object>> extractToolCalls(List<MessagePart> parts) {
         if (parts == null || parts.isEmpty()) {
             return List.of();
         }
-        List<Map<String, Object>> result = new java.util.ArrayList<>();
-        for (Object part : parts) {
-            if (part instanceof Map<?, ?> map && "tool_calls".equals(map.get("type"))) {
-                Object tcList = map.get("tool_calls");
-                if (tcList instanceof List<?> list) {
-                    for (Object item : list) {
-                        if (item instanceof Map<?, ?> tcMap) {
-                            result.add((Map<String, Object>) tcMap);
-                        }
+        List<Map<String, Object>> result = new ArrayList<>();
+        for (MessagePart part : parts) {
+            if (part instanceof ToolCallsPart tcp && tcp.toolCalls() != null) {
+                for (OpenAiToolCall tc : tcp.toolCalls()) {
+                    if (tc != null) {
+                        result.add(tc.toMap());
                     }
                 }
             }
@@ -201,15 +179,20 @@ public final class MessageModels {
     /**
      * 在消息 parts 中按 toolCallId 查找对应的 arguments JSON 字符串。
      */
-    public static String findToolCallArgumentsJson(List<Object> parts, String toolCallId) {
+    public static String findToolCallArgumentsJson(List<MessagePart> parts, String toolCallId) {
         if (parts == null || toolCallId == null) {
             return null;
         }
-        for (Map<String, Object> tcMap : extractToolCalls(parts)) {
-            if (toolCallId.equals(tcMap.get("id"))
-                    && tcMap.get("function") instanceof Map<?, ?> fn
-                    && fn.get("arguments") instanceof String argsJson) {
-                return argsJson;
+        for (MessagePart part : parts) {
+            if (part instanceof ToolCallsPart tcp && tcp.toolCalls() != null) {
+                for (OpenAiToolCall tc : tcp.toolCalls()) {
+                    if (tc != null
+                            && toolCallId.equals(tc.id())
+                            && tc.function() != null
+                            && tc.function().arguments() != null) {
+                        return tc.function().arguments();
+                    }
+                }
             }
         }
         return null;

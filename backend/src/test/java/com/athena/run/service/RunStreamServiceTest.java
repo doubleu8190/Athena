@@ -26,6 +26,7 @@ import com.athena.run.mapper.RunMapper;
 import com.athena.run.mapper.RunReasoningMapper;
 import com.athena.run.mapper.RunToolCallMapper;
 import com.athena.run.model.RunModels;
+import com.athena.run.model.RunSnapshotModels.RunToolSnapshot;
 import com.athena.tool.service.ToolApprovalFormatter;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -181,7 +182,7 @@ class RunStreamServiceTest {
         child.setSubagentSlug("researcher");
         child.setSubagentName("调研助手");
         child.setStatus(RunModels.STATUS_WAITING_FOR_APPROVAL);
-        child.setToolSnapshot(Map.of("task_index", 1, "task_summary", "查询行业数据"));
+        child.setToolSnapshot(new RunToolSnapshot(null, 1, "查询行业数据"));
         child.setCreatedAt(now);
 
         RunToolCallEntity pendingCall = new RunToolCallEntity();

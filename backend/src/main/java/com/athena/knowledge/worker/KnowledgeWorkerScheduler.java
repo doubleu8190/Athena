@@ -2,8 +2,8 @@ package com.athena.knowledge.worker;
 
 import com.athena.common.Ids;
 import com.athena.config.AthenaProperties;
-import com.athena.config.JacksonConfig;
 import com.athena.config.AthenaProperties.KnowledgeWorkerProperties;
+import com.athena.knowledge.model.KnowledgeModels.ChunkLocator;
 import com.athena.knowledge.model.KnowledgeModels.DocumentState;
 import com.athena.knowledge.model.KnowledgeModels.ParsedDocument;
 import com.athena.knowledge.model.KnowledgeModels.TextBlock;
@@ -11,7 +11,6 @@ import com.athena.knowledge.client.RemoteEmbeddingClient.EmbeddingException;
 import com.athena.knowledge.pipeline.TextChunker.ChunkPiece;
 import com.athena.storage.ObjectStorageService;
 import com.athena.web.DomainException;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import java.time.Instant;
@@ -62,7 +61,6 @@ import com.athena.knowledge.pipeline.TextChunker;
 public class KnowledgeWorkerScheduler {
 
     private static final Logger log = LoggerFactory.getLogger(KnowledgeWorkerScheduler.class);
-    private static final ObjectMapper JSON_MAPPER = JacksonConfig.sharedJsonMapper();
     private static final int LEASE_SECONDS = 120;
     private static final int HEARTBEAT_SECONDS = 20;
     private static final int MAX_ATTEMPTS = 3;
@@ -527,12 +525,8 @@ public class KnowledgeWorkerScheduler {
                     if (!chunkMapper.versionChunks(job.versionId()).isEmpty()) return;
                     for (int i = 0; i < chunks.size(); i++) {
                         ChunkPiece piece = chunks.get(i);
-                        String locatorJson;
-                        try {
-                            locatorJson = JSON_MAPPER.writeValueAsString(piece.locator().toMap());
-                        } catch (Exception ex) {
-                            locatorJson = "{}";
-                        }
+                        ChunkLocator locator =
+                                piece.locator() != null ? piece.locator() : new ChunkLocator("text");
                         String chunkId = Ids.newId("kchk");
                         chunkMapper.insertChunk(
                                 chunkId,
@@ -540,7 +534,7 @@ public class KnowledgeWorkerScheduler {
                                 job.versionId(),
                                 i,
                                 piece.content(),
-                                locatorJson,
+                                locator,
                                 piece.tokenCount());
                         stages.save(chunkId, KnowledgeIndexService.json(vectors.get(i)), job.title());
                     }

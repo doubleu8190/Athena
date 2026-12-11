@@ -1,8 +1,14 @@
 package com.athena.eval.service;
 
 import com.athena.common.Ids;
+import com.athena.config.JacksonConfig;
 import com.athena.eval.entity.EvalCaseDraftEntity;
 import com.athena.eval.mapper.EvalCaseDraftMapper;
+import com.athena.eval.model.EvalCaseModels.ApprovalPolicy;
+import com.athena.eval.model.EvalCaseModels.ContextSetup;
+import com.athena.eval.model.EvalCaseModels.EvalTurn;
+import com.athena.eval.model.EvalCaseModels.GraderSpec;
+import com.athena.eval.model.EvalCaseModels.ToolMockRule;
 import com.athena.eval.model.EvalModels.CaseResponse;
 import com.athena.eval.model.EvalModels.RedactionHit;
 import com.athena.eval.model.EvalModels.SessionImportPreviewResponse;
@@ -12,6 +18,8 @@ import com.athena.eval.model.EvalModels.TrialMessageView;
 import com.athena.eval.service.EvalPiiRedactor.RedactionResult;
 import com.athena.message.entity.ConversationMessageEntity;
 import com.athena.message.mapper.ConversationMessageMapper;
+import com.athena.message.model.MessagePart;
+import com.athena.message.model.MessagePart.TextPart;
 import com.athena.run.entity.RunToolCallEntity;
 import com.athena.run.mapper.RunToolCallMapper;
 import com.athena.security.model.AuthContext;
@@ -19,6 +27,8 @@ import com.athena.session.entity.SessionEntity;
 import com.athena.session.mapper.SessionMapper;
 import com.athena.web.DomainException;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -139,14 +149,32 @@ public class EvalSessionImportService {
                         : "production_import");
         entity.setSeverity(severity);
         entity.setEnabled(true);
-        entity.setContextSetupJson(
-                request.contextSetup() != null ? request.contextSetup() : preview.contextSetup());
-        entity.setTurnsJson(turns);
-        entity.setToolMocksJson(request.toolMocks() != null ? request.toolMocks() : List.of());
-        entity.setApprovalPolicyJson(
-                request.approvalPolicy() != null ? request.approvalPolicy() : Map.of());
-        entity.setGradersJson(
-                request.graders() != null ? request.graders() : preview.suggestedGraders());
+        ObjectMapper mapper = JacksonConfig.sharedJsonMapper();
+        Map<String, Object> rawContextSetup =
+                request.contextSetup() != null ? request.contextSetup() : preview.contextSetup();
+        entity.setContextSetup(
+                rawContextSetup != null
+                        ? mapper.convertValue(rawContextSetup, ContextSetup.class)
+                        : ContextSetup.EMPTY);
+        entity.setTurns(
+                turns != null
+                        ? mapper.convertValue(turns, new TypeReference<List<EvalTurn>>() {})
+                        : List.of());
+        entity.setToolMocks(
+                request.toolMocks() != null
+                        ? mapper.convertValue(
+                                request.toolMocks(), new TypeReference<List<ToolMockRule>>() {})
+                        : List.of());
+        entity.setApprovalPolicy(
+                request.approvalPolicy() != null
+                        ? mapper.convertValue(request.approvalPolicy(), ApprovalPolicy.class)
+                        : ApprovalPolicy.EMPTY);
+        List<Object> rawGraders =
+                request.graders() != null ? request.graders() : preview.suggestedGraders();
+        entity.setGraders(
+                rawGraders != null
+                        ? mapper.convertValue(rawGraders, new TypeReference<List<GraderSpec>>() {})
+                        : List.of());
         entity.setSourceSessionId(preview.sessionId());
         entity.setSortOrder(0);
         entity.setCreatedAt(now);
@@ -343,19 +371,17 @@ public class EvalSessionImportService {
         return normalized;
     }
 
-    private static String extractTextFromParts(List<Object> parts) {
+    private static String extractTextFromParts(List<MessagePart> parts) {
         if (parts == null || parts.isEmpty()) {
             return "";
         }
         StringBuilder sb = new StringBuilder();
-        for (Object part : parts) {
-            if (part instanceof Map<?, ?> map
-                    && "text".equals(map.get("type"))
-                    && map.get("text") instanceof String text) {
+        for (MessagePart part : parts) {
+            if (part instanceof TextPart textPart && textPart.text() != null) {
                 if (!sb.isEmpty()) {
                     sb.append('\n');
                 }
-                sb.append(text);
+                sb.append(textPart.text());
             }
         }
         return sb.toString();

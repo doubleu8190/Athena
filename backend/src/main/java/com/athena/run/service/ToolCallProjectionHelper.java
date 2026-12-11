@@ -100,8 +100,8 @@ public class ToolCallProjectionHelper {
         String metaDisplayName = mcpTool != null ? mcpTool.getDisplayName() : null;
         String summaryTemplate = mcpTool != null ? mcpTool.getApprovalSummaryTemplate() : null;
         Map<String, String> parameterLabels =
-                mcpTool != null
-                        ? ToolModels.toStringMap(mcpTool.getParameterLabelsJson())
+                mcpTool != null && mcpTool.getParameterLabelsJson() != null
+                        ? mcpTool.getParameterLabelsJson()
                         : Map.of();
         Map<String, Object> formattedSourceArgs = arguments;
         if (mcpTool != null && run != null && identityArgumentBinder != null) {
@@ -214,7 +214,10 @@ public class ToolCallProjectionHelper {
         }
         List<FormattedToolArgument> resultItems =
                 toolApprovalFormatter.projectWhitelistedResults(
-                        outcome, ToolModels.toStringMap(mcpTool.getResultLabelsJson()));
+                        outcome,
+                        mcpTool.getResultLabelsJson() != null
+                                ? mcpTool.getResultLabelsJson()
+                                : Map.of());
         return ToolModels.toFormattedArgumentMaps(resultItems);
     }
 

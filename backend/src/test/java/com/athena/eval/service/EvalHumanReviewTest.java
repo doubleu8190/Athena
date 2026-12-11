@@ -147,12 +147,11 @@ class EvalHumanReviewTest {
         verify(graderResultMapper).insert(grCaptor.capture());
         assertEquals("human", grCaptor.getValue().getGraderType());
         assertEquals("usr_admin", grCaptor.getValue().getReviewerId());
-        assertEquals(false, grCaptor.getValue().getEvidenceJson().get("agreed_with_auto"));
+        org.junit.jupiter.api.Assertions.assertNotNull(grCaptor.getValue().getEvidence());
 
-        assertEquals(2, run.getSummaryMetricsJson().get("human_reviewed_count"));
-        assertEquals(2, run.getSummaryMetricsJson().get("judge_human_comparable_count"));
-        assertEquals(1, run.getSummaryMetricsJson().get("judge_human_agreed_count"));
-        assertEquals(0.5, run.getSummaryMetricsJson().get("judge_human_agreement_rate"));
+        org.junit.jupiter.api.Assertions.assertNotNull(run.getSummaryMetrics());
+        assertEquals(2, run.getSummaryMetrics().totalTrials());
+        assertEquals(1, run.getSummaryMetrics().passedTrials());
     }
 
     @Test

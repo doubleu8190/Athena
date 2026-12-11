@@ -7,8 +7,18 @@ import com.athena.access.model.VisibilityScope;
 import com.athena.common.SecretPurpose;
 import com.athena.security.crypto.SecretCipher;
 import com.athena.web.DomainException;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonValue;
+import com.fasterxml.jackson.core.JsonParser;
+import com.fasterxml.jackson.databind.DeserializationContext;
+import com.fasterxml.jackson.databind.JsonMappingException;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.PropertyNamingStrategies;
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
+import com.fasterxml.jackson.databind.annotation.JsonNaming;
+import com.fasterxml.jackson.databind.deser.std.StdDeserializer;
+import java.io.IOException;
 import java.net.Inet6Address;
 import java.net.InetAddress;
 import java.net.URI;
@@ -89,8 +99,9 @@ public final class McpModels {
     }
 
     /**
-     * 严格连接配置密封接口。
+     * 严格连接配置密封接口（按 JSONB 互斥键 url / command 无判别字段反序列化）。
      */
+    @JsonDeserialize(using = McpServerConfigDeserializer.class)
     public sealed interface McpServerConfig permits StreamableHttpConfig, StdioConfig {
         McpTransport transport();
 
@@ -100,6 +111,9 @@ public final class McpModels {
     /**
      * Streamable HTTP 连接配置（仅允许 HTTPS，拒绝凭据、查询串、片段、控制字符与云元数据 IP）。
      */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
+    @JsonInclude(JsonInclude.Include.NON_NULL)
     public record StreamableHttpConfig(String url) implements McpServerConfig {
         public StreamableHttpConfig {
             validateHttpUrl(url);
@@ -119,6 +133,9 @@ public final class McpModels {
     /**
      * Stdio 子进程连接配置（仅允许绝对路径 command、无 NUL 的 args 与可选绝对路径 cwd）。
      */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
+    @JsonInclude(JsonInclude.Include.NON_NULL)
     public record StdioConfig(String command, List<String> args, String cwd)
             implements McpServerConfig {
         public StdioConfig {
@@ -147,6 +164,77 @@ public final class McpModels {
         @Override
         public SecretPurpose secretPurpose() {
             return SecretPurpose.STDIO_ENVIRONMENT;
+        }
+    }
+
+    /**
+     * McpServerConfig 多态反序列化器：根据 config_json 互斥键 url / command 区分具体实现并忽略未知历史字段。
+     */
+    static final class McpServerConfigDeserializer extends StdDeserializer<McpServerConfig> {
+
+        McpServerConfigDeserializer() {
+            super(McpServerConfig.class);
+        }
+
+        @Override
+        public McpServerConfig deserialize(JsonParser p, DeserializationContext ctxt)
+                throws IOException {
+            JsonNode node = p.readValueAsTree();
+            if (node == null || node.isNull()) {
+                return null;
+            }
+            if (!node.isObject()) {
+                throw JsonMappingException.from(p, "mcp_config_invalid");
+            }
+            boolean hasUrl = node.hasNonNull("url");
+            boolean hasCommand = node.hasNonNull("command");
+            if (hasUrl && hasCommand) {
+                throw JsonMappingException.from(p, "mcp_config_invalid");
+            }
+            if (hasUrl) {
+                JsonNode urlNode = node.get("url");
+                if (!urlNode.isTextual()) {
+                    throw JsonMappingException.from(p, "mcp_config_invalid");
+                }
+                try {
+                    return new StreamableHttpConfig(urlNode.textValue());
+                } catch (DomainException e) {
+                    throw JsonMappingException.from(p, e.getCode(), e);
+                }
+            }
+            if (hasCommand) {
+                JsonNode cmdNode = node.get("command");
+                if (!cmdNode.isTextual()) {
+                    throw JsonMappingException.from(p, "mcp_config_invalid");
+                }
+                List<String> args = new ArrayList<>();
+                JsonNode argsNode = node.get("args");
+                if (argsNode != null && !argsNode.isNull()) {
+                    if (!argsNode.isArray()) {
+                        throw JsonMappingException.from(p, "mcp_config_invalid");
+                    }
+                    for (JsonNode item : argsNode) {
+                        if (!item.isTextual()) {
+                            throw JsonMappingException.from(p, "mcp_config_invalid");
+                        }
+                        args.add(item.textValue());
+                    }
+                }
+                JsonNode cwdNode = node.get("cwd");
+                String cwd = null;
+                if (cwdNode != null && !cwdNode.isNull()) {
+                    if (!cwdNode.isTextual()) {
+                        throw JsonMappingException.from(p, "mcp_config_invalid");
+                    }
+                    cwd = cwdNode.textValue();
+                }
+                try {
+                    return new StdioConfig(cmdNode.textValue(), args, cwd);
+                } catch (DomainException e) {
+                    throw JsonMappingException.from(p, e.getCode(), e);
+                }
+            }
+            throw JsonMappingException.from(p, "mcp_config_invalid");
         }
     }
 
@@ -388,47 +476,7 @@ public final class McpModels {
         return new StdioConfig(command, args != null ? args : List.of(), cwd);
     }
 
-    public static McpServerConfig parseStoredConfig(
-            String transportRaw, Map<String, Object> configJson) {
-        if (transportRaw == null || configJson == null) {
-            throw new DomainException(HttpStatus.INTERNAL_SERVER_ERROR, "mcp_config_invalid");
-        }
-        McpTransport transport = McpTransport.fromValue(transportRaw);
-        if (transport == McpTransport.STREAMABLE_HTTP) {
-            Object urlObj = configJson.get("url");
-            if (!(urlObj instanceof String url)) {
-                throw new DomainException(HttpStatus.INTERNAL_SERVER_ERROR, "mcp_config_invalid");
-            }
-            return new StreamableHttpConfig(url);
-        }
-        Object cmdObj = configJson.get("command");
-        if (!(cmdObj instanceof String cmd)) {
-            throw new DomainException(HttpStatus.INTERNAL_SERVER_ERROR, "mcp_config_invalid");
-        }
-        List<String> args = new ArrayList<>();
-        Object argsObj = configJson.get("args");
-        if (argsObj instanceof List<?> rawList) {
-            for (Object item : rawList) {
-                if (item instanceof String s) {
-                    args.add(s);
-                }
-            }
-        }
-        String cwd = configJson.get("cwd") instanceof String s ? s : null;
-        return new StdioConfig(cmd, args, cwd);
-    }
 
-    public static Map<String, Object> toConfigJson(McpServerConfig config) {
-        Map<String, Object> json = new LinkedHashMap<>();
-        if (config instanceof StreamableHttpConfig http) {
-            json.put("url", http.url());
-        } else if (config instanceof StdioConfig stdio) {
-            json.put("command", stdio.command());
-            json.put("args", stdio.args());
-            json.put("cwd", stdio.cwd());
-        }
-        return json;
-    }
 
     public static VisibilityScope parseVisibilityScope(String raw) {
         if (raw == null || raw.isBlank()) {

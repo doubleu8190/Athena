@@ -10,10 +10,21 @@ import com.athena.message.entity.ConversationMessageEntity;
 import com.athena.message.mapper.ConversationMessageMapper;
 import com.athena.message.model.MessageModels;
 import com.athena.message.model.MessageModels.ConversationMessageListResponse;
+import com.athena.message.model.MessagePart;
+import com.athena.message.model.MessagePart.ArtifactRef;
+import com.athena.message.model.MessagePart.FileRefPart;
+import com.athena.message.model.MessagePart.OpenAiFunctionCall;
+import com.athena.message.model.MessagePart.OpenAiToolCall;
+import com.athena.message.model.MessagePart.TextPart;
+import com.athena.message.model.MessagePart.ToolCallPart;
+import com.athena.message.model.MessagePart.ToolCallsPart;
+import com.athena.message.model.MessagePart.ToolResultPart;
+import com.athena.message.model.MessagePart.UnknownPart;
 import com.athena.session.entity.SessionEntity;
 import com.athena.session.mapper.SessionMapper;
 import com.athena.web.DomainException;
 import java.time.Instant;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
@@ -42,11 +53,14 @@ class MessageServiceTest {
         e.setStatus("completed");
         e.setHasReasoning(true);
         e.setParts(List.of(
-                Map.of("type", "text", "text", text),
-                Map.of("type", "file_ref", "file_id", "f1", "filename", "a.txt", "mime_type", "text/plain", "size_bytes", 12),
-                Map.of("type", "tool_call", "tool_call_id", "tc1", "name", "search", "arguments", Map.of("q", "abc")),
-                Map.of("type", "tool_result", "tool_call_id", "tc1", "status", "ok", "output", "done",
-                        "artifacts", List.of(Map.of("file_id", "f2", "filename", "out.csv", "label", "Report", "mime_type", "text/csv", "size_bytes", 100)))));
+                new TextPart(text),
+                new FileRefPart("f1", "a.txt", "text/plain", 12L),
+                new ToolCallPart("tc1", "search", Map.of("q", "abc")),
+                new ToolResultPart(
+                        "tc1",
+                        "ok",
+                        "done",
+                        List.of(new ArtifactRef("f2", "out.csv", "Report", "text/csv", 100L)))));
         e.setMetadata(Map.of("internal", "hidden"));
         e.setCreatedAt(Instant.parse("2026-12-05T10:00:00Z"));
         return e;
@@ -87,26 +101,29 @@ class MessageServiceTest {
     @Test
     void messageModels_helpersAndInvalidPartsValidation() {
         assertThat(MessageModels.projectParts(null)).isEmpty();
-        assertThatThrownBy(() -> MessageModels.projectParts(List.of("not_a_map")))
+        assertThatThrownBy(() -> MessageModels.projectParts(Collections.singletonList(null)))
                 .isInstanceOf(DomainException.class)
                 .hasMessage("stored_message_invalid");
-        assertThatThrownBy(() -> MessageModels.projectParts(List.of(Map.of("type", 123))))
-                .isInstanceOf(DomainException.class);
-        assertThatThrownBy(() -> MessageModels.projectParts(List.of(Map.of("type", "unknown"))))
-                .isInstanceOf(DomainException.class);
-        assertThatThrownBy(() -> MessageModels.projectParts(List.of(Map.of(
-                "type", "tool_result", "tool_call_id", "tc1", "status", "ok", "artifacts", "not_a_list"))))
-                .isInstanceOf(DomainException.class);
-        assertThatThrownBy(() -> MessageModels.projectParts(List.of(Map.of(
-                "type", "tool_result", "tool_call_id", "tc1", "status", "ok",
-                "artifacts", List.of(Map.of("file_id", "f1", "filename", "a", "mime_type", "t", "size_bytes", -1))))))
-                .isInstanceOf(DomainException.class);
+        assertThatThrownBy(() -> MessageModels.projectParts(List.of(new UnknownPart())))
+                .isInstanceOf(DomainException.class)
+                .hasMessage("stored_message_invalid");
+        assertThatThrownBy(() -> MessageModels.projectParts(List.of(new ToolCallsPart(List.of()))))
+                .isInstanceOf(DomainException.class)
+                .hasMessage("stored_message_invalid");
+        assertThatThrownBy(() -> MessageModels.projectParts(List.of(new TextPart(null))))
+                .isInstanceOf(DomainException.class)
+                .hasMessage("stored_message_invalid");
+        assertThatThrownBy(() -> MessageModels.projectParts(List.of(new ToolResultPart(
+                "tc1", "ok", null,
+                List.of(new ArtifactRef("f1", "a", null, "t", -1L))))))
+                .isInstanceOf(DomainException.class)
+                .hasMessage("stored_message_invalid");
 
-        List<Object> parts = List.of(
-                Map.of("type", "text", "text", "Line 1"),
-                Map.of("type", "text", "text", "Line 2"),
-                Map.of("type", "tool_calls", "tool_calls", List.of(
-                        Map.of("id", "call_1", "function", Map.of("arguments", "{\"k\":1}")))));
+        List<MessagePart> parts = List.of(
+                new TextPart("Line 1"),
+                new TextPart("Line 2"),
+                new ToolCallsPart(List.of(
+                        new OpenAiToolCall("call_1", "function", new OpenAiFunctionCall(null, "{\"k\":1}")))));
         assertThat(MessageModels.extractText(parts)).isEqualTo("Line 1\nLine 2");
         assertThat(MessageModels.extractText(null)).isEmpty();
         assertThat(MessageModels.extractToolCalls(parts)).hasSize(1);

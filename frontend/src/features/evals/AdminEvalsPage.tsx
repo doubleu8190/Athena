@@ -1,15 +1,14 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   CheckCircle2,
-  Download,
   FlaskConical,
-  Import,
   Play,
   Plus,
   Trash2,
   UploadCloud,
   XCircle,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 import { formatDateTime } from "../../shared/lib/format";
 import {
@@ -45,7 +44,7 @@ import {
   cn,
 } from "../../shared/ui";
 import { adminErrorMessage } from "../admin/errorMessages";
-import { downloadEvalRunReport } from "./api";
+import { compareEvalRuns, listEvalRuns, setEvalBaseline } from "./api";
 import {
   useCancelEvalRunMutation,
   useCreateEvalCaseMutation,
@@ -54,55 +53,31 @@ import {
   useDeleteEvalCaseMutation,
   useDeleteEvalDatasetMutation,
   useEvalCases,
-  useEvalCostReport,
   useEvalDatasets,
   useEvalRuns,
   useEvalTrialDetail,
   useEvalTrials,
-  useImportSessionCaseMutation,
-  usePreviewSessionImportMutation,
   usePublishEvalDatasetMutation,
-  useSubmitHumanReviewMutation,
 } from "./hooks";
 import {
   evalRunStatusBadge,
   formatPercent,
-  formatUsd,
   type EvalCaseGraderDef,
   type EvalCaseSeverity,
   type EvalDataset,
   type EvalRun,
-  type EvalTrialDetailResponse,
-  type EvalTrialReviewFilter,
-  type SessionImportPreviewResponse,
 } from "./model";
 
-type EvalsTab = "datasets" | "runs" | "reports";
-
-function triggerBrowserDownload(blob: Blob, filename: string) {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  URL.revokeObjectURL(url);
-}
+type EvalsTab = "datasets" | "runs";
 
 export function AdminEvalsPage() {
   const [activeTab, setActiveTab] = useState<EvalsTab>("datasets");
   const [selectedDatasetId, setSelectedDatasetId] = useState<string | null>(null);
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const [selectedTrialId, setSelectedTrialId] = useState<string | null>(null);
-  const [trialFilter, setTrialFilter] = useState<EvalTrialReviewFilter>("all");
-  const [reportDays, setReportDays] = useState<number>(30);
-  const [reportDatasetId, setReportDatasetId] = useState<string>("");
-  const [exportError, setExportError] = useState<string | null>(null);
 
   const [createDatasetOpen, setCreateDatasetOpen] = useState(false);
   const [createCaseOpen, setCreateCaseOpen] = useState(false);
-  const [importSessionOpen, setImportSessionOpen] = useState(false);
   const [createRunOpen, setCreateRunOpen] = useState(false);
 
   const datasetsQuery = useEvalDatasets(1);
@@ -115,26 +90,13 @@ export function AdminEvalsPage() {
   const runs = runsQuery.data?.items ?? [];
   const activeRun: EvalRun | null =
     runs.find((r) => r.id === selectedRunId) ?? runs[0] ?? null;
-  const trialsQuery = useEvalTrials(activeRun?.id ?? null, trialFilter);
+  const trialsQuery = useEvalTrials(activeRun?.id ?? null);
   const trialDetailQuery = useEvalTrialDetail(selectedTrialId);
 
   const deleteDatasetMutation = useDeleteEvalDatasetMutation();
   const publishDatasetMutation = usePublishEvalDatasetMutation();
   const deleteCaseMutation = useDeleteEvalCaseMutation();
   const cancelRunMutation = useCancelEvalRunMutation();
-
-  async function handleExportRunReport(
-    runId: string,
-    format: "markdown" | "junit",
-  ) {
-    setExportError(null);
-    try {
-      const file = await downloadEvalRunReport(runId, format);
-      triggerBrowserDownload(file.blob, file.filename);
-    } catch (err) {
-      setExportError(adminErrorMessage(err));
-    }
-  }
 
   return (
     <div className={PAGE_SHELL_CLASS}>
@@ -159,13 +121,6 @@ export function AdminEvalsPage() {
             onClick={() => setActiveTab("runs")}
           >
             实验运行与报告
-          </Button>
-          <Button
-            type="button"
-            variant={activeTab === "reports" ? "primary" : "secondary"}
-            onClick={() => setActiveTab("reports")}
-          >
-            成本与校准报表
           </Button>
           <Button
             type="button"
@@ -295,15 +250,6 @@ export function AdminEvalsPage() {
                     <Button
                       type="button"
                       size="sm"
-                      variant="secondary"
-                      onClick={() => setImportSessionOpen(true)}
-                    >
-                      <Import className="h-3.5 w-3.5" aria-hidden="true" />
-                      从会话导入
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
                       onClick={() => setCreateCaseOpen(true)}
                     >
                       <Plus className="h-3.5 w-3.5" aria-hidden="true" />
@@ -338,9 +284,6 @@ export function AdminEvalsPage() {
                             <Badge variant="neutral">{item.severity}</Badge>
                             {item.category ? (
                               <Badge variant="info">{item.category}</Badge>
-                            ) : null}
-                            {item.source_session_id ? (
-                              <Badge variant="neutral">来源会话</Badge>
                             ) : null}
                           </div>
                           <Button
@@ -381,7 +324,7 @@ export function AdminEvalsPage() {
             )}
           </section>
         </div>
-      ) : activeTab === "runs" ? (
+      ) : (
         <div className="space-y-6">
           {/* 实验 Run 列表 */}
           <section className={ADMIN_SECTION_CLASS}>
@@ -389,10 +332,6 @@ export function AdminEvalsPage() {
               <h2 className="text-sm font-semibold text-text-primary">实验运行记录</h2>
               <span className={ADMIN_DATA_COUNT_CLASS}>共 {runs.length} 次</span>
             </div>
-
-            {exportError ? (
-              <InlineAlert variant="danger">{exportError}</InlineAlert>
-            ) : null}
 
             {runsQuery.isLoading ? (
               <p className={PAGE_LOADING_CLASS}>加载实验记录中…</p>
@@ -427,32 +366,9 @@ export function AdminEvalsPage() {
                           <span className="font-medium text-text-primary">{run.name}</span>
                           <Badge variant={badge.variant}>{badge.label}</Badge>
                           <Badge variant="neutral">x{run.trials_per_case}</Badge>
+                          {run.is_baseline && <Badge variant="neutral">推荐基线</Badge>}
                         </div>
                         <div className={ADMIN_CARD_ACTIONS_CLASS}>
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="ghost"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              void handleExportRunReport(run.id, "markdown");
-                            }}
-                          >
-                            <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                            导出 Markdown
-                          </Button>
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="ghost"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              void handleExportRunReport(run.id, "junit");
-                            }}
-                          >
-                            <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                            导出 JUnit XML
-                          </Button>
                           {run.status === "queued" || run.status === "running" ? (
                             <Button
                               type="button"
@@ -488,17 +404,6 @@ export function AdminEvalsPage() {
                           <span>{m.p95_latency_ms ?? 0} ms</span>
                         </div>
                         <div>
-                          <span className={ADMIN_MUTED_CLASS}>估算成本: </span>
-                          <span>{formatUsd(m.total_cost_usd)}</span>
-                        </div>
-                        <div>
-                          <span className={ADMIN_MUTED_CLASS}>人工复核 / 一致率: </span>
-                          <span>
-                            {m.human_reviewed_count ?? 0} /{" "}
-                            {formatPercent(m.judge_human_agreement_rate)}
-                          </span>
-                        </div>
-                        <div>
                           <span className={ADMIN_MUTED_CLASS}>创建时间: </span>
                           <span>{formatDateTime(run.created_at)}</span>
                         </div>
@@ -510,6 +415,10 @@ export function AdminEvalsPage() {
             )}
           </section>
 
+          {activeRun?.status === "completed" && (
+            <RunComparisonPanel key={activeRun.id} run={activeRun} runs={runs} />
+          )}
+
           {/* Trial 列表与详情 */}
           {activeRun ? (
             <div className="grid gap-6 lg:grid-cols-[1fr_1fr]">
@@ -518,22 +427,6 @@ export function AdminEvalsPage() {
                   <h2 className="text-sm font-semibold text-text-primary">
                     Trial 明细（{activeRun.name}）
                   </h2>
-                  <select
-                    aria-label="筛选 Trial"
-                    className="h-8 rounded-lg border border-border-default bg-canvas px-2 text-xs"
-                    value={trialFilter}
-                    onChange={(e) => {
-                      setTrialFilter(e.target.value as EvalTrialReviewFilter);
-                      setSelectedTrialId(null);
-                    }}
-                  >
-                    <option value="all">全部 Trial</option>
-                    <option value="auto_failed">自动未通过</option>
-                    <option value="borderline">边界分 (0.4~0.7)</option>
-                    <option value="unreviewed">未人工复核</option>
-                    <option value="reviewed">已人工复核</option>
-                    <option value="disagreed">人工改判</option>
-                  </select>
                 </div>
                 {trialsQuery.isLoading ? (
                   <p className={PAGE_LOADING_CLASS}>加载 Trial 中…</p>
@@ -560,22 +453,6 @@ export function AdminEvalsPage() {
                               {t.case_title || t.case_key}
                             </span>
                             <Badge variant="neutral">#{t.trial_index}</Badge>
-                            {t.human_override_passed !== null &&
-                            t.human_override_passed !== undefined ? (
-                              <Badge
-                                variant={
-                                  t.auto_passed !== null &&
-                                  t.human_override_passed !== t.auto_passed
-                                    ? "warning"
-                                    : "info"
-                                }
-                              >
-                                {t.auto_passed !== null &&
-                                t.human_override_passed !== t.auto_passed
-                                  ? "人工改判"
-                                  : "已复核"}
-                              </Badge>
-                            ) : null}
                           </div>
                           <Badge
                             variant={
@@ -590,13 +467,8 @@ export function AdminEvalsPage() {
                           </Badge>
                         </div>
                         <p className="mt-1 text-xs text-text-muted">
-                          自动分: {t.auto_score ?? "—"}
-                          {t.human_override_score !== null &&
-                          t.human_override_score !== undefined
-                            ? ` · 人工分: ${t.human_override_score}`
-                            : ""}{" "}
-                          · 耗时: {t.latency_ms ?? 0} ms · Tokens:{" "}
-                          {t.input_tokens + t.output_tokens}
+                          得分: {t.auto_score ?? "—"} · 耗时: {t.latency_ms ?? 0} ms ·
+                          Tokens: {t.input_tokens + t.output_tokens}
                         </p>
                         {t.error_message ? (
                           <p className="mt-1 text-xs text-rose-600">{t.error_message}</p>
@@ -623,8 +495,6 @@ export function AdminEvalsPage() {
                   <p className={PAGE_LOADING_CLASS}>加载详情中…</p>
                 ) : trialDetailQuery.data ? (
                   <div className="space-y-4">
-                    <HumanReviewPanel detail={trialDetailQuery.data} />
-
                     <div className="space-y-2">
                       <h3 className="text-xs font-semibold uppercase tracking-wide text-text-muted">
                         评分器明细
@@ -692,14 +562,6 @@ export function AdminEvalsPage() {
             </div>
           ) : null}
         </div>
-      ) : (
-        <CostReportsView
-          datasets={datasets}
-          days={reportDays}
-          onDaysChange={setReportDays}
-          datasetId={reportDatasetId}
-          onDatasetIdChange={setReportDatasetId}
-        />
       )}
 
       <CreateDatasetDialog
@@ -709,18 +571,11 @@ export function AdminEvalsPage() {
       />
 
       {activeDataset ? (
-        <>
-          <CreateCaseDialog
-            datasetId={activeDataset.id}
-            open={createCaseOpen}
-            onOpenChange={setCreateCaseOpen}
-          />
-          <ImportSessionDialog
-            datasetId={activeDataset.id}
-            open={importSessionOpen}
-            onOpenChange={setImportSessionOpen}
-          />
-        </>
+        <CreateCaseDialog
+          datasetId={activeDataset.id}
+          open={createCaseOpen}
+          onOpenChange={setCreateCaseOpen}
+        />
       ) : null}
 
       <CreateRunDialog
@@ -1000,6 +855,9 @@ function CreateRunDialog({
   const [name, setName] = useState("");
   const [trialsPerCase, setTrialsPerCase] = useState(1);
   const [modelProfileId, setModelProfileId] = useState("");
+  const [targetConfig, setTargetConfig] = useState("");
+  const [budgetConfig, setBudgetConfig] = useState("");
+  const [configError, setConfigError] = useState("");
   const mutation = useCreateEvalRunMutation();
 
   const effectiveDatasetId = datasetId || defaultDatasetId || datasets[0]?.id || "";
@@ -1009,18 +867,33 @@ function CreateRunDialog({
     if (!effectiveDatasetId) {
       return;
     }
+    let target: Record<string, unknown>;
+    let budget: Record<string, unknown>;
+    try {
+      target = parseEvalConfig(targetConfig);
+      budget = parseEvalConfig(budgetConfig);
+      setConfigError("");
+    } catch {
+      setConfigError("配置覆写和预算必须是 JSON 对象。");
+      return;
+    }
     mutation.mutate(
       {
         dataset_id: effectiveDatasetId,
         name: name.trim() || undefined,
         trials_per_case: trialsPerCase,
         target_config: modelProfileId.trim()
-          ? { model_profile_id: modelProfileId.trim() }
-          : {},
+          ? { ...target, model_profile_id: modelProfileId.trim() }
+          : target,
+        budget_config: budget,
       },
       {
         onSuccess: (created) => {
           setName("");
+          setModelProfileId("");
+          setTargetConfig("");
+          setBudgetConfig("");
+          setConfigError("");
           onCreated(created);
           onOpenChange(false);
         },
@@ -1086,6 +959,28 @@ function CreateRunDialog({
                 />
               </div>
             </div>
+            <details className="space-y-2">
+              <summary className="cursor-pointer text-sm">配置覆写与预算</summary>
+              <label className="block text-xs font-medium">
+                目标配置（JSON）
+                <Textarea
+                  rows={3}
+                  value={targetConfig}
+                  placeholder={'{"temperature": 0, "top_k": 5}'}
+                  onChange={(event) => setTargetConfig(event.target.value)}
+                />
+              </label>
+              <label className="block text-xs font-medium">
+                预算（JSON）
+                <Textarea
+                  rows={3}
+                  value={budgetConfig}
+                  placeholder={'{"max_tokens": 20000, "trial_timeout_seconds": 120}'}
+                  onChange={(event) => setBudgetConfig(event.target.value)}
+                />
+              </label>
+            </details>
+            {configError && <InlineAlert variant="danger">{configError}</InlineAlert>}
           </DialogBody>
           <DialogFooter>
             <Button type="button" variant="secondary" onClick={() => onOpenChange(false)}>
@@ -1101,516 +996,154 @@ function CreateRunDialog({
   );
 }
 
-function HumanReviewPanel({ detail }: { detail: EvalTrialDetailResponse }) {
-  const trial = detail.trial;
-  const initialPassed = trial.human_override_passed ?? trial.auto_passed ?? true;
-  const initialScore =
-    trial.human_override_score ?? trial.auto_score ?? (initialPassed ? 1 : 0);
-
-  const [passed, setPassed] = useState<boolean>(initialPassed);
-  const [scoreText, setScoreText] = useState<string>(String(initialScore));
-  const [reasoning, setReasoning] = useState<string>("");
-  const [savedNotice, setSavedNotice] = useState(false);
-
-  const mutation = useSubmitHumanReviewMutation();
-
-  useEffect(() => {
-    const nextPassed = trial.human_override_passed ?? trial.auto_passed ?? true;
-    const nextScore =
-      trial.human_override_score ?? trial.auto_score ?? (nextPassed ? 1 : 0);
-    setPassed(nextPassed);
-    setScoreText(String(nextScore));
-    setReasoning("");
-    setSavedNotice(false);
-  }, [
-    trial.id,
-    trial.human_override_passed,
-    trial.human_override_score,
-    trial.auto_passed,
-    trial.auto_score,
-  ]);
-
-  function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    const parsedScore = Number(scoreText);
-    const validScore =
-      scoreText.trim() !== "" &&
-      !Number.isNaN(parsedScore) &&
-      parsedScore >= 0 &&
-      parsedScore <= 1
-        ? parsedScore
-        : undefined;
-    mutation.mutate(
-      {
-        trialId: trial.id,
-        input: {
-          passed,
-          score: validScore,
-          reasoning: reasoning.trim() || undefined,
-        },
-      },
-      {
-        onSuccess: () => {
-          setSavedNotice(true);
-        },
-      },
-    );
+function parseEvalConfig(text: string): Record<string, unknown> {
+  const value: unknown = text.trim() ? JSON.parse(text) : {};
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error("Invalid eval configuration");
   }
+  return value as Record<string, unknown>;
+}
 
+const comparisonLabels = {
+  ADDED: "新增用例",
+  REMOVED: "移除用例",
+  REGRESSED: "通过率下降",
+  IMPROVED: "通过率上升",
+  PASSING: "全部通过",
+  FAILING: "通过率未变",
+};
+
+function RunComparisonPanel({ run, runs }: { run: EvalRun; runs: EvalRun[] }) {
+  const [selectedBaseline, setSelectedBaseline] = useState<string>();
+  const [regressionsOnly, setRegressionsOnly] = useState(false);
+  const queryClient = useQueryClient();
+  const datasetRunsQuery = useQuery({
+    queryKey: ["admin", "evals", "runs", run.dataset_id, "candidates"],
+    queryFn: () => listEvalRuns(run.dataset_id, 1, 100),
+  });
+  const recommendedBaseline = datasetRunsQuery.data?.recommended_baseline ?? null;
+  const candidatePool = datasetRunsQuery.data?.items ?? runs;
+  const mergedPool =
+    recommendedBaseline && !candidatePool.some((item) => item.id === recommendedBaseline.id)
+      ? [recommendedBaseline, ...candidatePool]
+      : candidatePool;
+  const candidates = mergedPool.filter(
+    (candidate) =>
+      candidate.id !== run.id &&
+      candidate.dataset_id === run.dataset_id &&
+      candidate.status === "completed",
+  );
+  const defaultRecommendedId =
+    recommendedBaseline &&
+    recommendedBaseline.id !== run.id &&
+    recommendedBaseline.dataset_id === run.dataset_id &&
+    recommendedBaseline.status === "completed"
+      ? recommendedBaseline.id
+      : candidates.find((candidate) => candidate.is_baseline)?.id;
+  const baseline =
+    selectedBaseline ??
+    run.baseline_run_id ??
+    defaultRecommendedId ??
+    "";
+  const baselineMutation = useMutation({
+    mutationFn: () => setEvalBaseline(run.id, !run.is_baseline),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["admin", "evals", "runs"] }),
+  });
+  const comparison = useQuery({
+    queryKey: ["admin", "evals", "diff", run.id, baseline],
+    queryFn: () => compareEvalRuns(run.id, baseline),
+    enabled: Boolean(baseline),
+  });
+  const cases = comparison.data?.cases.filter(
+    (item) => !regressionsOnly || item.change === "REGRESSED",
+  );
   return (
-    <form
-      onSubmit={handleSubmit}
-      className={cn(ADMIN_CARD_CLASS, "space-y-3 border-brand/30 bg-brand/5")}
-    >
-      <div className={ADMIN_CARD_HEADING_CLASS}>
-        <span className="text-xs font-semibold uppercase tracking-wide text-text-primary">
-          人工复核与校准
-        </span>
-        <span className="text-xs text-text-muted">
-          自动分: {trial.auto_score ?? "—"} (
-          {trial.auto_passed === true
-            ? "通过"
-            : trial.auto_passed === false
-              ? "未通过"
-              : "未判定"}
-          )
-        </span>
-      </div>
-
-      {mutation.isError ? (
-        <InlineAlert variant="danger">{adminErrorMessage(mutation.error)}</InlineAlert>
-      ) : null}
-      {savedNotice ? (
-        <InlineAlert variant="success">人工复核已保存，并已更新 Judge 一致率统计。</InlineAlert>
-      ) : null}
-
-      <div className="flex flex-wrap items-center gap-3">
-        <div className="flex items-center gap-1.5">
-          <Button
-            type="button"
-            size="sm"
-            variant={passed ? "primary" : "secondary"}
-            onClick={() => {
-              setPassed(true);
-              if (scoreText === "0" || scoreText === "0.0") {
-                setScoreText("1");
-              }
-            }}
-          >
-            判定通过
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant={!passed ? "primary" : "secondary"}
-            onClick={() => {
-              setPassed(false);
-              if (scoreText === "1" || scoreText === "1.0") {
-                setScoreText("0");
-              }
-            }}
-          >
-            判定失败
-          </Button>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <label
-            htmlFor="human-review-score"
-            className="text-xs font-medium text-text-secondary"
-          >
-            复核分 (0-1)
-          </label>
-          <Input
-            id="human-review-score"
-            type="number"
-            min={0}
-            max={1}
-            step={0.05}
-            className="h-8 w-24 text-xs"
-            value={scoreText}
-            onChange={(e) => setScoreText(e.target.value)}
-          />
-        </div>
-      </div>
-
-      <div>
-        <Textarea
-          rows={2}
-          placeholder="填写人工复核评语或改判原因（可选，用于后续校准 Judge Rubric）"
-          value={reasoning}
-          onChange={(e) => setReasoning(e.target.value)}
-        />
-      </div>
-
-      <div className="flex justify-end">
-        <Button type="submit" size="sm" disabled={mutation.isPending}>
-          提交人工复核
+    <section className={ADMIN_SECTION_CLASS}>
+      <div className={ADMIN_SECTION_HEADING_CLASS}>
+        <h2 className="text-sm font-semibold text-text-primary">逐条回归对比</h2>
+        <Button
+          type="button"
+          size="sm"
+          variant="secondary"
+          disabled={baselineMutation.isPending}
+          onClick={() => baselineMutation.mutate()}
+        >
+          {run.is_baseline ? "取消推荐基线" : "设为推荐基线"}
         </Button>
       </div>
-    </form>
-  );
-}
-
-function ImportSessionDialog({
-  datasetId,
-  open,
-  onOpenChange,
-}: {
-  datasetId: string;
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-}) {
-  const [sessionId, setSessionId] = useState("");
-  const [preview, setPreview] = useState<SessionImportPreviewResponse | null>(null);
-  const [caseKey, setCaseKey] = useState("");
-  const [title, setTitle] = useState("");
-  const [severity, setSeverity] = useState<EvalCaseSeverity>("normal");
-  const [turnsText, setTurnsText] = useState("");
-
-  const previewMutation = usePreviewSessionImportMutation();
-  const importMutation = useImportSessionCaseMutation();
-
-  function handlePreview() {
-    if (!sessionId.trim()) {
-      return;
-    }
-    previewMutation.mutate(sessionId.trim(), {
-      onSuccess: (data) => {
-        setPreview(data);
-        setCaseKey(data.suggested_case_key);
-        setTitle(data.suggested_title);
-        setTurnsText(data.turns.map((t) => t.content).join("\n---\n"));
-      },
-    });
-  }
-
-  function handleImport(e: React.FormEvent) {
-    e.preventDefault();
-    if (!preview) {
-      return;
-    }
-    const turns = turnsText
-      .split("\n---\n")
-      .map((s) => s.trim())
-      .filter(Boolean)
-      .map((content) => ({ role: "user", content }));
-
-    importMutation.mutate(
-      {
-        datasetId,
-        input: {
-          session_id: preview.session_id,
-          case_key: caseKey.trim() || undefined,
-          title: title.trim() || undefined,
-          severity,
-          context_setup: preview.context_setup,
-          turns: turns.length > 0 ? turns : preview.turns,
-          graders: preview.suggested_graders,
-          apply_redaction: true,
-        },
-      },
-      {
-        onSuccess: () => {
-          setSessionId("");
-          setPreview(null);
-          setCaseKey("");
-          setTitle("");
-          setTurnsText("");
-          onOpenChange(false);
-        },
-      },
-    );
-  }
-
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent size="lg">
-        <DialogHeader>
-          <DialogTitle>从线上会话脱敏导入用例</DialogTitle>
-          <DialogDescription>
-            自动检测并脱敏手机号、邮箱、身份证号、API Key 等敏感字段，生成可编辑的评测用例草稿。
-          </DialogDescription>
-        </DialogHeader>
-        <form onSubmit={handleImport}>
-          <DialogBody className="space-y-3">
-            {previewMutation.isError ? (
-              <InlineAlert variant="danger">
-                {adminErrorMessage(previewMutation.error)}
-              </InlineAlert>
-            ) : null}
-            {importMutation.isError ? (
-              <InlineAlert variant="danger">
-                {adminErrorMessage(importMutation.error)}
-              </InlineAlert>
-            ) : null}
-
-            <div className="flex items-end gap-2">
-              <div className="flex-1">
-                <label className="mb-1 block text-xs font-medium">线上会话 ID</label>
-                <Input
-                  required
-                  placeholder="例如: sess_01..."
-                  value={sessionId}
-                  onChange={(e) => setSessionId(e.target.value)}
-                />
-              </div>
-              <Button
-                type="button"
-                variant="secondary"
-                onClick={handlePreview}
-                disabled={previewMutation.isPending || !sessionId.trim()}
-              >
-                拉取并脱敏预览
-              </Button>
-            </div>
-
-            {preview ? (
-              <div className="space-y-3 border-t border-border-default pt-3">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-xs font-medium text-text-muted">脱敏命中:</span>
-                  {preview.redactions.length === 0 ? (
-                    <Badge variant="neutral">未检测到敏感信息</Badge>
-                  ) : (
-                    preview.redactions.map((hit) => (
-                      <Badge key={`${hit.type}-${hit.placeholder}`} variant="warning">
-                        {hit.type} x{hit.count}
-                      </Badge>
-                    ))
-                  )}
-                  {preview.observed_tools.length > 0 ? (
-                    <span className="ml-2 text-xs text-text-muted">
-                      观测工具: {preview.observed_tools.join(", ")}
-                    </span>
-                  ) : null}
-                </div>
-
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <div>
-                    <label className="mb-1 block text-xs font-medium">Case Key</label>
-                    <Input
-                      required
-                      value={caseKey}
-                      onChange={(e) => setCaseKey(e.target.value)}
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-xs font-medium">严重度</label>
-                    <select
-                      className="h-9 w-full rounded-lg border border-border-default bg-canvas px-3 text-sm"
-                      value={severity}
-                      onChange={(e) => setSeverity(e.target.value as EvalCaseSeverity)}
-                    >
-                      <option value="normal">normal</option>
-                      <option value="critical">critical</option>
-                      <option value="smoke">smoke</option>
-                    </select>
-                  </div>
-                </div>
-
-                <div>
-                  <label className="mb-1 block text-xs font-medium">用例标题（已脱敏）</label>
-                  <Input
-                    required
-                    value={title}
-                    onChange={(e) => setTitle(e.target.value)}
-                  />
-                </div>
-
-                <div>
-                  <label className="mb-1 block text-xs font-medium">
-                    脱敏后用户输入轮次（多轮以 --- 分隔）
-                  </label>
-                  <Textarea
-                    required
-                    rows={5}
-                    value={turnsText}
-                    onChange={(e) => setTurnsText(e.target.value)}
-                  />
-                </div>
-              </div>
-            ) : null}
-          </DialogBody>
-          <DialogFooter>
-            <Button type="button" variant="secondary" onClick={() => onOpenChange(false)}>
-              取消
-            </Button>
-            <Button type="submit" disabled={!preview || importMutation.isPending}>
-              导入为用例
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-function CostReportsView({
-  datasets,
-  days,
-  onDaysChange,
-  datasetId,
-  onDatasetIdChange,
-}: {
-  datasets: EvalDataset[];
-  days: number;
-  onDaysChange: (days: number) => void;
-  datasetId: string;
-  onDatasetIdChange: (datasetId: string) => void;
-}) {
-  const reportQuery = useEvalCostReport(days, datasetId || undefined);
-  const report = reportQuery.data;
-
-  return (
-    <div className="space-y-6">
-      <section className={ADMIN_SECTION_CLASS}>
-        <div className={ADMIN_SECTION_HEADING_CLASS}>
-          <div>
-            <h2 className="text-sm font-semibold text-text-primary">
-              评测成本与消耗报表
-            </h2>
-            <p className={ADMIN_MUTED_CLASS}>
-              统计指定时间窗口内的 Token 消耗、估算成本（USD）及每日通过率趋势。
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <select
-              aria-label="统计天数"
-              className="h-9 rounded-lg border border-border-default bg-canvas px-3 text-sm"
-              value={days}
-              onChange={(e) => onDaysChange(Number(e.target.value))}
-            >
-              <option value={7}>最近 7 天</option>
-              <option value={30}>最近 30 天</option>
-              <option value={90}>最近 90 天</option>
-            </select>
-            <select
-              aria-label="按评测集筛选"
-              className="h-9 rounded-lg border border-border-default bg-canvas px-3 text-sm"
-              value={datasetId}
-              onChange={(e) => onDatasetIdChange(e.target.value)}
-            >
-              <option value="">全部评测集</option>
-              {datasets.map((ds) => (
-                <option key={ds.id} value={ds.id}>
-                  {ds.name}
-                </option>
+      {baselineMutation.isError ? (
+        <InlineAlert variant="danger">{adminErrorMessage(baselineMutation.error)}</InlineAlert>
+      ) : null}
+      <div className="flex flex-wrap items-center gap-4">
+        <label>
+          对比基线
+          <select
+            className="ml-2 rounded border bg-transparent p-1"
+            value={baseline}
+            onChange={(event) => setSelectedBaseline(event.target.value)}
+          >
+            <option value="">选择实验</option>
+            {baseline && !candidates.some((candidate) => candidate.id === baseline) && (
+              <option value={baseline}>{baseline}</option>
+            )}
+            {candidates.map((candidate) => (
+              <option key={candidate.id} value={candidate.id}>
+                {candidate.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          <input
+            type="checkbox"
+            checked={regressionsOnly}
+            onChange={(event) => setRegressionsOnly(event.target.checked)}
+          />{" "}
+          只看回归
+        </label>
+      </div>
+      {comparison.isFetching && <p>加载对比结果中…</p>}
+      {comparison.isError ? (
+        <InlineAlert variant="danger">{adminErrorMessage(comparison.error)}</InlineAlert>
+      ) : null}
+      {cases?.length === 0 && <p>没有符合筛选的用例</p>}
+      {cases && cases.length > 0 && (
+        <div className="overflow-auto">
+          <table className="w-full text-left text-sm">
+            <thead>
+              <tr>
+                <th>用例</th>
+                <th>变化</th>
+                <th>通过率</th>
+                <th>平均分</th>
+                <th>平均延迟（ms）</th>
+                <th>平均 Token</th>
+              </tr>
+            </thead>
+            <tbody>
+              {cases.map(({ case_id, change, baseline: before, current: after }) => (
+                <tr key={case_id}>
+                  <th scope="row">{(after ?? before)?.title}</th>
+                  <td>{comparisonLabels[change]}</td>
+                  <td>
+                    {before ? formatPercent(before.pass_rate) : "—"} →{" "}
+                    {after ? formatPercent(after.pass_rate) : "—"}
+                  </td>
+                  <td>
+                    {before?.mean_score ?? "—"} → {after?.mean_score ?? "—"}
+                  </td>
+                  <td>
+                    {before?.mean_latency_ms ?? "—"} → {after?.mean_latency_ms ?? "—"}
+                  </td>
+                  <td>
+                    {before?.mean_tokens ?? "—"} → {after?.mean_tokens ?? "—"}
+                  </td>
+                </tr>
               ))}
-            </select>
-          </div>
+            </tbody>
+          </table>
         </div>
-
-        {reportQuery.isLoading ? (
-          <p className={PAGE_LOADING_CLASS}>加载成本报表中…</p>
-        ) : reportQuery.isError ? (
-          <InlineAlert variant="danger">
-            {adminErrorMessage(reportQuery.error)}
-          </InlineAlert>
-        ) : report ? (
-          <div className="space-y-6">
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-              <div className={ADMIN_CARD_CLASS}>
-                <p className={ADMIN_MUTED_CLASS}>实验运行次数</p>
-                <p className="mt-1 text-xl font-semibold text-text-primary">
-                  {report.run_count}
-                </p>
-              </div>
-              <div className={ADMIN_CARD_CLASS}>
-                <p className={ADMIN_MUTED_CLASS}>Trial 总数</p>
-                <p className="mt-1 text-xl font-semibold text-text-primary">
-                  {report.trial_count}
-                </p>
-              </div>
-              <div className={ADMIN_CARD_CLASS}>
-                <p className={ADMIN_MUTED_CLASS}>累计 Tokens</p>
-                <p className="mt-1 text-xl font-semibold text-text-primary">
-                  {report.total_tokens.toLocaleString()}
-                </p>
-              </div>
-              <div className={ADMIN_CARD_CLASS}>
-                <p className={ADMIN_MUTED_CLASS}>累计估算成本</p>
-                <p className="mt-1 text-xl font-semibold text-text-primary">
-                  {formatUsd(report.total_cost_usd)}
-                </p>
-              </div>
-            </div>
-
-            <div>
-              <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-text-muted">
-                每日趋势
-              </h3>
-              {report.daily.length === 0 ? (
-                <p className={ADMIN_MUTED_CLASS}>当前时间窗口内暂无评测运行数据。</p>
-              ) : (
-                <div className="overflow-x-auto rounded-lg border border-border-default">
-                  <table className="w-full text-left text-xs">
-                    <thead className="bg-surface-muted text-text-muted">
-                      <tr>
-                        <th className="px-3 py-2">日期</th>
-                        <th className="px-3 py-2">实验数</th>
-                        <th className="px-3 py-2">Trial 数</th>
-                        <th className="px-3 py-2">Tokens</th>
-                        <th className="px-3 py-2">成本</th>
-                        <th className="px-3 py-2">通过率</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-border-default">
-                      {report.daily.map((d) => (
-                        <tr key={d.date}>
-                          <td className="px-3 py-2 font-mono">{d.date}</td>
-                          <td className="px-3 py-2">{d.run_count}</td>
-                          <td className="px-3 py-2">{d.trial_count}</td>
-                          <td className="px-3 py-2">
-                            {(d.input_tokens + d.output_tokens).toLocaleString()}
-                          </td>
-                          <td className="px-3 py-2">{formatUsd(d.total_cost_usd)}</td>
-                          <td className="px-3 py-2">{formatPercent(d.pass_rate)}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </div>
-
-            <div>
-              <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-text-muted">
-                按评测集分布
-              </h3>
-              {report.by_dataset.length === 0 ? (
-                <p className={ADMIN_MUTED_CLASS}>暂无按评测集统计数据。</p>
-              ) : (
-                <div className="overflow-x-auto rounded-lg border border-border-default">
-                  <table className="w-full text-left text-xs">
-                    <thead className="bg-surface-muted text-text-muted">
-                      <tr>
-                        <th className="px-3 py-2">评测集</th>
-                        <th className="px-3 py-2">实验数</th>
-                        <th className="px-3 py-2">Trial 数</th>
-                        <th className="px-3 py-2">Tokens</th>
-                        <th className="px-3 py-2">成本</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-border-default">
-                      {report.by_dataset.map((row) => (
-                        <tr key={row.dataset_id}>
-                          <td className="px-3 py-2 font-medium">{row.dataset_name}</td>
-                          <td className="px-3 py-2">{row.run_count}</td>
-                          <td className="px-3 py-2">{row.trial_count}</td>
-                          <td className="px-3 py-2">
-                            {(row.input_tokens + row.output_tokens).toLocaleString()}
-                          </td>
-                          <td className="px-3 py-2">{formatUsd(row.total_cost_usd)}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </div>
-          </div>
-        ) : null}
-      </section>
-    </div>
+      )}
+    </section>
   );
 }

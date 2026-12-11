@@ -12,6 +12,18 @@ function requestUrl(input: RequestInfo | URL): URL {
 
 describe("AdminEvalsPage", () => {
   it("renders datasets, cases, and runs report view", async () => {
+    let baselineEnabled = false;
+    const metrics = {
+      case_key: "kb_refund_01",
+      title: "退货政策查询",
+      samples: 2,
+      pass_rate: 1,
+      pass_at_k: true,
+      pass_pow_k: true,
+      mean_score: 1,
+      mean_latency_ms: 1200,
+      mean_tokens: 150,
+    };
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = requestUrl(input);
       const method = (init?.method ?? "GET").toUpperCase();
@@ -80,7 +92,7 @@ describe("AdminEvalsPage", () => {
               dataset_id: "eds_1",
               dataset_version_id: "edv_1",
               baseline_run_id: null,
-              is_baseline: false,
+              is_baseline: baselineEnabled,
               target_config: {},
               judge_config: {},
               trials_per_case: 1,
@@ -104,10 +116,34 @@ describe("AdminEvalsPage", () => {
               created_at: "2026-12-10T00:00:00Z",
               updated_at: "2026-12-10T00:00:05Z",
             },
+            {
+              id: "erun_2",
+              name: "上次实验",
+              dataset_id: "eds_1",
+              status: "completed",
+              trials_per_case: 2,
+              created_at: "2026-12-09T00:00:00Z",
+              summary_metrics: {},
+            },
           ],
-          total: 1,
+          total: 2,
           page: 1,
           page_size: 20,
+        });
+      }
+      if (url.pathname === "/api/v1/admin/evals/runs/erun_1/baseline" && method === "POST") {
+        baselineEnabled = JSON.parse(String(init?.body)).enabled;
+        return jsonResponse({ id: "erun_1", is_baseline: baselineEnabled });
+      }
+      if (url.pathname === "/api/v1/admin/evals/runs/erun_1/diff") {
+        expect(url.searchParams.get("baseline")).toBe("erun_2");
+        return jsonResponse({
+          run_id: "erun_1",
+          baseline_run_id: "erun_2",
+          cases: [
+            { case_id: "c1", change: "REGRESSED", baseline: metrics, current: { ...metrics, pass_rate: 0 } },
+            { case_id: "c2", change: "PASSING", baseline: metrics, current: { ...metrics, title: "稳定用例" } },
+          ],
         });
       }
       if (url.pathname === "/api/v1/admin/evals/runs/erun_1/trials" && method === "GET") {
@@ -127,13 +163,13 @@ describe("AdminEvalsPage", () => {
               latency_ms: 1200,
               input_tokens: 100,
               output_tokens: 50,
-              total_cost_usd: 0.0012,
+              total_cost_usd: 0,
               trajectory_summary: {},
-              auto_score: 0.5,
-              auto_passed: false,
+              auto_score: 1.0,
+              auto_passed: true,
               human_override_score: null,
               human_override_passed: null,
-              final_passed: false,
+              final_passed: true,
               error_message: null,
               created_at: "2026-12-10T00:00:00Z",
               finished_at: "2026-12-10T00:00:05Z",
@@ -142,178 +178,6 @@ describe("AdminEvalsPage", () => {
           total: 1,
           page: 1,
           page_size: 50,
-        });
-      }
-      if (url.pathname === "/api/v1/admin/evals/trials/etrial_1" && method === "GET") {
-        return jsonResponse({
-          trial: {
-            id: "etrial_1",
-            eval_run_id: "erun_1",
-            case_id: "ecase_1",
-            case_key: "kb_refund_01",
-            case_title: "退货政策查询",
-            version_case_id: "evc_1",
-            trial_index: 1,
-            session_id: "sess_eval_1",
-            run_ids: ["run_1"],
-            status: "completed",
-            latency_ms: 1200,
-            input_tokens: 100,
-            output_tokens: 50,
-            total_cost_usd: 0.0012,
-            trajectory_summary: {},
-            auto_score: 0.5,
-            auto_passed: false,
-            human_override_score: null,
-            human_override_passed: null,
-            final_passed: false,
-            error_message: null,
-            created_at: "2026-12-10T00:00:00Z",
-            finished_at: "2026-12-10T00:00:05Z",
-          },
-          messages: [
-            {
-              id: "msg_1",
-              role: "user",
-              content: "超过15天还能退货吗？",
-              sequence: 1,
-              created_at: "2026-12-10T00:00:00Z",
-            },
-          ],
-          tool_calls: [],
-          grader_results: [],
-        });
-      }
-      if (
-        url.pathname === "/api/v1/admin/evals/trials/etrial_1/human-review" &&
-        method === "POST"
-      ) {
-        return jsonResponse({
-          trial: {
-            id: "etrial_1",
-            eval_run_id: "erun_1",
-            case_id: "ecase_1",
-            case_key: "kb_refund_01",
-            case_title: "退货政策查询",
-            version_case_id: "evc_1",
-            trial_index: 1,
-            session_id: "sess_eval_1",
-            run_ids: ["run_1"],
-            status: "completed",
-            latency_ms: 1200,
-            input_tokens: 100,
-            output_tokens: 50,
-            total_cost_usd: 0.0012,
-            trajectory_summary: {},
-            auto_score: 0.5,
-            auto_passed: false,
-            human_override_score: 0.9,
-            human_override_passed: true,
-            final_passed: true,
-            error_message: null,
-            created_at: "2026-12-10T00:00:00Z",
-            finished_at: "2026-12-10T00:00:05Z",
-          },
-          messages: [],
-          tool_calls: [],
-          grader_results: [
-            {
-              id: "escore_h1",
-              trial_id: "etrial_1",
-              grader_name: "human_review",
-              grader_type: "human",
-              score: 0.9,
-              max_score: 1.0,
-              passed: true,
-              reasoning: "人工复核通过",
-              evidence: {},
-              judge_model_id: null,
-              reviewer_id: TEST_ADMIN.id,
-              created_at: "2026-12-10T00:01:00Z",
-            },
-          ],
-        });
-      }
-      if (url.pathname === "/api/v1/admin/evals/sessions/preview" && method === "POST") {
-        return jsonResponse({
-          session_id: "sess_prod_1",
-          suggested_case_key: "sess_prod_1",
-          suggested_title: "客户 [REDACTED_PHONE] 咨询",
-          context_setup: {},
-          turns: [{ role: "user", content: "我的手机号是 [REDACTED_PHONE]" }],
-          suggested_graders: [],
-          preview_messages: [],
-          observed_tools: ["knowledge_search"],
-          redactions: [
-            { type: "cn_phone", placeholder: "[REDACTED_PHONE]", count: 1 },
-          ],
-        });
-      }
-      if (
-        url.pathname === "/api/v1/admin/evals/datasets/eds_1/import-session" &&
-        method === "POST"
-      ) {
-        return jsonResponse(
-          {
-            eval_case: {
-              id: "ecase_2",
-              dataset_id: "eds_1",
-              case_key: "sess_prod_1",
-              title: "客户 [REDACTED_PHONE] 咨询",
-              category: "production_import",
-              severity: "normal",
-              enabled: true,
-              context_setup: {},
-              turns: [{ role: "user", content: "我的手机号是 [REDACTED_PHONE]" }],
-              tool_mocks: [],
-              approval_policy: {},
-              graders: [],
-              source_session_id: "sess_prod_1",
-              sort_order: 0,
-              created_at: "2026-12-10T00:00:00Z",
-              updated_at: "2026-12-10T00:00:00Z",
-            },
-            redactions: [
-              { type: "cn_phone", placeholder: "[REDACTED_PHONE]", count: 1 },
-            ],
-          },
-          201,
-        );
-      }
-      if (url.pathname === "/api/v1/admin/evals/reports/cost" && method === "GET") {
-        return jsonResponse({
-          days: 30,
-          dataset_id: null,
-          run_count: 2,
-          trial_count: 5,
-          total_input_tokens: 1000,
-          total_output_tokens: 500,
-          total_tokens: 1500,
-          total_cost_usd: 0.025,
-          avg_cost_per_run_usd: 0.0125,
-          avg_tokens_per_trial: 300,
-          daily: [
-            {
-              date: "2026-12-10",
-              run_count: 2,
-              trial_count: 5,
-              input_tokens: 1000,
-              output_tokens: 500,
-              total_cost_usd: 0.025,
-              pass_rate: 0.8,
-            },
-          ],
-          by_dataset: [
-            {
-              dataset_id: "eds_1",
-              dataset_name: "核心冒烟集",
-              run_count: 2,
-              trial_count: 5,
-              input_tokens: 1000,
-              output_tokens: 500,
-              total_cost_usd: 0.025,
-            },
-          ],
         });
       }
       return jsonResponse({}, 404);
@@ -329,15 +193,6 @@ describe("AdminEvalsPage", () => {
     expect(await screen.findByText("退货政策查询")).toBeInTheDocument();
 
     const user = userEvent.setup();
-
-    // 1. 测试从线上会话脱敏导入弹窗
-    await user.click(screen.getByRole("button", { name: "从会话导入" }));
-    await user.type(screen.getByPlaceholderText("例如: sess_01..."), "sess_prod_1");
-    await user.click(screen.getByRole("button", { name: "拉取并脱敏预览" }));
-    expect(await screen.findByText("cn_phone x1")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "导入为用例" }));
-
-    // 2. 切换到实验运行与报告，测试 Trial 详情人工复核
     await user.click(screen.getByRole("button", { name: "实验运行与报告" }));
 
     expect(await screen.findByText("Nightly Smoke")).toBeInTheDocument();
@@ -345,18 +200,127 @@ describe("AdminEvalsPage", () => {
       expect(screen.getByText("100.0%")).toBeInTheDocument();
     });
 
-    await user.click(await screen.findByText("退货政策查询"));
-    expect(await screen.findByText("人工复核与校准")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "判定通过" }));
-    await user.click(screen.getByRole("button", { name: "提交人工复核" }));
-    expect(
-      await screen.findByText("人工复核已保存，并已更新 Judge 一致率统计。"),
-    ).toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText("对比基线"), "erun_2");
+    expect(await screen.findByText("通过率下降")).toBeInTheDocument();
+    expect(screen.getByText("稳定用例")).toBeInTheDocument();
+    await user.click(screen.getByRole("checkbox", { name: "只看回归" }));
+    expect(screen.queryByText("稳定用例")).toBeNull();
 
-    // 3. 切换到成本与校准报表 Tab
-    await user.click(screen.getByRole("button", { name: "成本与校准报表" }));
-    expect(await screen.findByText("评测成本与消耗报表")).toBeInTheDocument();
-    expect(await screen.findByText("2026-12-10")).toBeInTheDocument();
-    expect(screen.getAllByText("1,500").length).toBeGreaterThan(0);
+    await user.click(screen.getByRole("button", { name: "设为推荐基线" }));
+    expect(await screen.findByRole("button", { name: "取消推荐基线" })).toBeInTheDocument();
+  });
+
+  it("auto-selects and lists an older recommended baseline outside the 100-run page", async () => {
+    const metrics = {
+      case_key: "kb_refund_01",
+      title: "退货政策查询",
+      samples: 1,
+      pass_rate: 1,
+      pass_at_k: true,
+      pass_pow_k: true,
+      mean_score: 1,
+      mean_latency_ms: 900,
+      mean_tokens: 120,
+    };
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = requestUrl(input);
+      const method = (init?.method ?? "GET").toUpperCase();
+
+      if (url.pathname === "/api/v1/auth/me") {
+        return jsonResponse(TEST_ADMIN);
+      }
+      if (url.pathname === "/api/v1/projects" || url.pathname === "/api/v1/sessions") {
+        return jsonResponse({ items: [], total: 0, page: 1, page_size: 20 });
+      }
+      if (url.pathname === "/api/v1/admin/evals/datasets" && method === "GET") {
+        return jsonResponse({ items: [], total: 0, page: 1, page_size: 20 });
+      }
+      if (url.pathname === "/api/v1/admin/evals/runs" && method === "GET") {
+        const isDatasetQuery = url.searchParams.get("dataset_id") === "eds_1";
+        return jsonResponse({
+          items: [
+            {
+              id: "erun_101",
+              name: "Latest Run",
+              dataset_id: "eds_1",
+              dataset_version_id: "edv_1",
+              baseline_run_id: null,
+              is_baseline: false,
+              target_config: {},
+              judge_config: {},
+              trials_per_case: 1,
+              budget_config: {},
+              status: "completed",
+              summary_metrics: { pass_rate: 1, passed_trials: 1, total_trials: 1 },
+              trigger_source: "web",
+              git_commit: null,
+              triggered_by: TEST_ADMIN.id,
+              started_at: "2026-12-10T00:00:00Z",
+              finished_at: "2026-12-10T00:00:05Z",
+              created_at: "2026-12-10T00:00:00Z",
+              updated_at: "2026-12-10T00:00:05Z",
+            },
+          ],
+          total: 101,
+          page: 1,
+          page_size: isDatasetQuery ? 100 : 20,
+          recommended_baseline: isDatasetQuery
+            ? {
+                id: "erun_001",
+                name: "历史推荐基线 v1",
+                dataset_id: "eds_1",
+                dataset_version_id: "edv_1",
+                baseline_run_id: null,
+                is_baseline: true,
+                target_config: {},
+                judge_config: {},
+                trials_per_case: 1,
+                budget_config: {},
+                status: "completed",
+                summary_metrics: { pass_rate: 1, passed_trials: 1, total_trials: 1 },
+                trigger_source: "web",
+                git_commit: null,
+                triggered_by: TEST_ADMIN.id,
+                started_at: "2026-11-01T00:00:00Z",
+                finished_at: "2026-11-01T00:00:05Z",
+                created_at: "2026-11-01T00:00:00Z",
+                updated_at: "2026-11-01T00:00:05Z",
+              }
+            : null,
+        });
+      }
+      if (url.pathname === "/api/v1/admin/evals/runs/erun_101/trials" && method === "GET") {
+        return jsonResponse({ items: [], total: 0, page: 1, page_size: 50 });
+      }
+      if (url.pathname === "/api/v1/admin/evals/runs/erun_101/diff" && method === "GET") {
+        expect(url.searchParams.get("baseline")).toBe("erun_001");
+        return jsonResponse({
+          run_id: "erun_101",
+          baseline_run_id: "erun_001",
+          cases: [
+            {
+              case_id: "c1",
+              change: "REGRESSED",
+              baseline: metrics,
+              current: { ...metrics, pass_rate: 0 },
+            },
+          ],
+        });
+      }
+      return jsonResponse({}, 404);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderApp(["/admin/evals"]);
+
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "实验运行与报告" }));
+
+    const select = (await screen.findByLabelText("对比基线")) as HTMLSelectElement;
+    await waitFor(() => {
+      expect(select.value).toBe("erun_001");
+    });
+    expect(screen.getByRole("option", { name: "历史推荐基线 v1" })).toBeInTheDocument();
+    expect(await screen.findByText("通过率下降")).toBeInTheDocument();
   });
 });

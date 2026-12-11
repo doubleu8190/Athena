@@ -1,6 +1,7 @@
 package com.athena.mcp.entity;
 
 import com.athena.config.typehandler.JsonbMapTypeHandler;
+import com.athena.config.typehandler.JsonbStringMapTypeHandler;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
@@ -28,11 +29,11 @@ public class McpToolEntity {
     private String displayName;
     private String approvalSummaryTemplate;
 
-    @TableField(typeHandler = JsonbMapTypeHandler.class)
-    private Map<String, Object> parameterLabelsJson;
+    @TableField(typeHandler = JsonbStringMapTypeHandler.class)
+    private Map<String, String> parameterLabelsJson;
 
-    @TableField(typeHandler = JsonbMapTypeHandler.class)
-    private Map<String, Object> resultLabelsJson;
+    @TableField(typeHandler = JsonbStringMapTypeHandler.class)
+    private Map<String, String> resultLabelsJson;
 
     private Instant createdAt;
 
@@ -108,19 +109,19 @@ public class McpToolEntity {
         this.approvalSummaryTemplate = approvalSummaryTemplate;
     }
 
-    public Map<String, Object> getParameterLabelsJson() {
+    public Map<String, String> getParameterLabelsJson() {
         return parameterLabelsJson;
     }
 
-    public void setParameterLabelsJson(Map<String, Object> parameterLabelsJson) {
+    public void setParameterLabelsJson(Map<String, String> parameterLabelsJson) {
         this.parameterLabelsJson = parameterLabelsJson;
     }
 
-    public Map<String, Object> getResultLabelsJson() {
+    public Map<String, String> getResultLabelsJson() {
         return resultLabelsJson;
     }
 
-    public void setResultLabelsJson(Map<String, Object> resultLabelsJson) {
+    public void setResultLabelsJson(Map<String, String> resultLabelsJson) {
         this.resultLabelsJson = resultLabelsJson;
     }
 

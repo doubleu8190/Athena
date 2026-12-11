@@ -6,6 +6,14 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Optional;
+
+import org.junit.jupiter.api.Test;
+
 import com.athena.config.AthenaProperties;
 import com.athena.eval.entity.EvalRunEntity;
 import com.athena.eval.entity.EvalTrialEntity;
@@ -14,6 +22,11 @@ import com.athena.eval.grader.EvalGraderEngine;
 import com.athena.eval.mapper.EvalRunMapper;
 import com.athena.eval.mapper.EvalTrialMapper;
 import com.athena.eval.mapper.EvalVersionCaseMapper;
+import com.athena.eval.model.EvalCaseModels.ApprovalPolicy;
+import com.athena.eval.model.EvalCaseModels.AttachmentRef;
+import com.athena.eval.model.EvalCaseModels.ContextSetup;
+import com.athena.eval.model.EvalCaseModels.EvalCasePayload;
+import com.athena.eval.model.EvalCaseModels.EvalTurn;
 import com.athena.eval.service.EvalRunService;
 import com.athena.file.entity.SessionFileEntity;
 import com.athena.file.mapper.SessionFileMapper;
@@ -26,85 +39,88 @@ import com.athena.run.worker.RunExecutor;
 import com.athena.session.entity.SessionEntity;
 import com.athena.session.mapper.SessionMapper;
 import com.athena.storage.ObjectStorageService;
-import java.time.Clock;
-import java.time.Instant;
-import java.time.ZoneOffset;
-import java.util.List;
-import java.util.Map;
-import java.util.Optional;
-import org.junit.jupiter.api.Test;
 
 class EvalTrialRunnerAttachmentTest {
 
-    private static final Instant NOW = Instant.parse("2026-12-10T08:00:00Z");
+        private static final Instant NOW = Instant.parse("2026-12-10T08:00:00Z");
 
-    @Test
-    void rejectsAttachmentFromSoftDeletedSourceSession() {
-        EvalRunMapper evalRunMapper = mock(EvalRunMapper.class);
-        EvalTrialMapper evalTrialMapper = mock(EvalTrialMapper.class);
-        EvalVersionCaseMapper versionCaseMapper = mock(EvalVersionCaseMapper.class);
-        SessionMapper sessionMapper = mock(SessionMapper.class);
-        SessionFileMapper sessionFileMapper = mock(SessionFileMapper.class);
+        @Test
+        void rejectsAttachmentFromSoftDeletedSourceSession() {
+                EvalRunMapper evalRunMapper = mock(EvalRunMapper.class);
+                EvalTrialMapper evalTrialMapper = mock(EvalTrialMapper.class);
+                EvalVersionCaseMapper versionCaseMapper = mock(EvalVersionCaseMapper.class);
+                SessionMapper sessionMapper = mock(SessionMapper.class);
+                SessionFileMapper sessionFileMapper = mock(SessionFileMapper.class);
 
-        EvalTrialRunner runner =
-                new EvalTrialRunner(
-                        evalRunMapper,
-                        evalTrialMapper,
-                        versionCaseMapper,
-                        mock(EvalRunService.class),
-                        mock(EvalGraderEngine.class),
-                        sessionMapper,
-                        mock(RunService.class),
-                        mock(RunMapper.class),
-                        mock(RunExecutor.class),
-                        mock(ConversationMessageMapper.class),
-                        mock(RunToolCallMapper.class),
-                        mock(UserMemoryMapper.class),
-                        Optional.of(sessionFileMapper),
-                        Optional.of(mock(ObjectStorageService.class)),
-                        Optional.empty(),
-                        new AthenaProperties(),
-                        Clock.fixed(NOW, ZoneOffset.UTC));
+                EvalTrialRunner runner = new EvalTrialRunner(
+                                evalRunMapper,
+                                evalTrialMapper,
+                                versionCaseMapper,
+                                mock(EvalRunService.class),
+                                mock(EvalGraderEngine.class),
+                                sessionMapper,
+                                mock(RunService.class),
+                                mock(RunMapper.class),
+                                mock(RunExecutor.class),
+                                mock(ConversationMessageMapper.class),
+                                mock(RunToolCallMapper.class),
+                                mock(UserMemoryMapper.class),
+                                Optional.of(sessionFileMapper),
+                                Optional.of(mock(ObjectStorageService.class)),
+                                Optional.empty(),
+                                new AthenaProperties(),
+                                Clock.fixed(NOW, ZoneOffset.UTC));
 
-        EvalRunEntity run = new EvalRunEntity();
-        run.setId("erun_1");
-        run.setStatus("running");
-        run.setTriggeredBy("admin_1");
-        when(evalRunMapper.selectById("erun_1")).thenReturn(run);
+                EvalRunEntity run = new EvalRunEntity();
+                run.setId("erun_1");
+                run.setStatus("running");
+                run.setTriggeredBy("admin_1");
+                when(evalRunMapper.selectById("erun_1")).thenReturn(run);
 
-        EvalVersionCaseEntity vc = new EvalVersionCaseEntity();
-        vc.setId("evc_1");
-        vc.setCaseKey("c1");
-        vc.setPayloadJson(
-                Map.of(
-                        "context_setup",
-                        Map.of("attachments", List.of("sfile_deleted_sess")),
-                        "turns",
-                        List.of("hi")));
-        when(versionCaseMapper.selectById("evc_1")).thenReturn(vc);
+                EvalVersionCaseEntity vc = new EvalVersionCaseEntity();
+                vc.setId("evc_1");
+                vc.setCaseKey("c1");
+                vc.setPayload(
+                                new EvalCasePayload(
+                                                null,
+                                                "c1",
+                                                null,
+                                                null,
+                                                null,
+                                                new ContextSetup(
+                                                                null,
+                                                                List.of(),
+                                                                List.of(),
+                                                                List.of(new AttachmentRef("sfile_deleted_sess")),
+                                                                List.of()),
+                                                List.of(EvalTurn.user("hi")),
+                                                List.of(),
+                                                ApprovalPolicy.EMPTY,
+                                                List.of()));
+                when(versionCaseMapper.selectById("evc_1")).thenReturn(vc);
 
-        SessionFileEntity sf = new SessionFileEntity();
-        sf.setId("sfile_deleted_sess");
-        sf.setOwnerId("admin_1");
-        sf.setSessionId("sess_old");
-        when(sessionFileMapper.selectById("sfile_deleted_sess")).thenReturn(sf);
+                SessionFileEntity sf = new SessionFileEntity();
+                sf.setId("sfile_deleted_sess");
+                sf.setOwnerId("admin_1");
+                sf.setSessionId("sess_old");
+                when(sessionFileMapper.selectById("sfile_deleted_sess")).thenReturn(sf);
 
-        SessionEntity deletedSession = new SessionEntity();
-        deletedSession.setId("sess_old");
-        deletedSession.setOwnerId("admin_1");
-        deletedSession.setDeletedAt(NOW.minusSeconds(60));
-        when(sessionMapper.selectById("sess_old")).thenReturn(deletedSession);
+                SessionEntity deletedSession = new SessionEntity();
+                deletedSession.setId("sess_old");
+                deletedSession.setOwnerId("admin_1");
+                deletedSession.setDeletedAt(NOW.minusSeconds(60));
+                when(sessionMapper.selectById("sess_old")).thenReturn(deletedSession);
 
-        EvalTrialEntity trial = new EvalTrialEntity();
-        trial.setId("etrial_1");
-        trial.setEvalRunId("erun_1");
-        trial.setVersionCaseId("evc_1");
-        trial.setTrialIndex(1);
+                EvalTrialEntity trial = new EvalTrialEntity();
+                trial.setId("etrial_1");
+                trial.setEvalRunId("erun_1");
+                trial.setVersionCaseId("evc_1");
+                trial.setTrialIndex(1);
 
-        runner.executeTrial(trial);
+                runner.executeTrial(trial);
 
-        verify(evalTrialMapper, atLeastOnce()).updateById(trial);
-        assertThat(trial.getStatus()).isEqualTo("failed");
-        assertThat(trial.getErrorMessage()).contains("eval_attachment_not_found");
-    }
+                verify(evalTrialMapper, atLeastOnce()).updateById(trial);
+                assertThat(trial.getStatus()).isEqualTo("failed");
+                assertThat(trial.getErrorMessage()).contains("eval_attachment_not_found");
+        }
 }

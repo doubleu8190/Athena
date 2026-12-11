@@ -1,13 +1,20 @@
 package com.athena.run.entity;
 
-import com.athena.config.typehandler.JsonbMapTypeHandler;
+import java.time.Instant;
+import java.util.List;
+
 import com.athena.config.typehandler.StringListJsonbTypeHandler;
+import com.athena.llm.model.LlmModels.ModelSnapshot;
+import com.athena.run.model.RunSnapshotModels.RunSkillSnapshot;
+import com.athena.run.model.RunSnapshotModels.RunToolSnapshot;
+import com.athena.run.model.RunSnapshotModels.RunUsage;
+import com.athena.run.typehandler.ModelSnapshotTypeHandler;
+import com.athena.run.typehandler.RunSkillSnapshotTypeHandler;
+import com.athena.run.typehandler.RunToolSnapshotTypeHandler;
+import com.athena.run.typehandler.RunUsageTypeHandler;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
-import java.time.Instant;
-import java.util.List;
-import java.util.Map;
 
 /**
  * 异步执行任务持久化实体（对应 runs 表）。
@@ -38,14 +45,14 @@ public class RunEntity {
     private String modelConfigVersionId;
 
     @TableField(exist = false)
-    private Map<String, Object> modelSnapshotJson;
+    private ModelSnapshot modelSnapshot;
 
     private String mainPromptVersionId;
     private String compressionPromptVersionId;
     private String compressionPolicyVersionId;
 
     @TableField(exist = false)
-    private Map<String, Object> skillSnapshot;
+    private RunSkillSnapshot skillSnapshot;
 
     @TableField(exist = false)
     private List<String> inputFileIds;
@@ -54,7 +61,7 @@ public class RunEntity {
     private List<String> knowledgeBaseIds;
 
     @TableField(exist = false)
-    private Map<String, Object> toolSnapshot;
+    private RunToolSnapshot toolSnapshot;
 
     private String authSessionId;
     private Long llmRequestCount;
@@ -73,8 +80,8 @@ public class RunEntity {
     private String safeErrorCode;
     private String reportMessageId;
 
-    @TableField(typeHandler = JsonbMapTypeHandler.class)
-    private Map<String, Object> usage;
+    @TableField(typeHandler = RunUsageTypeHandler.class)
+    private RunUsage usage;
 
     private String parentRunId;
     private String rootRunId;
@@ -103,7 +110,7 @@ public class RunEntity {
         if (snapshot == null) {
             return;
         }
-        this.modelSnapshotJson = snapshot.getModelSnapshotJson();
+        this.modelSnapshot = snapshot.getModelSnapshot();
         this.skillSnapshot = snapshot.getSkillSnapshot();
         this.toolSnapshot = snapshot.getToolSnapshot();
         this.inputFileIds = snapshot.getInputFileIds();
@@ -171,12 +178,12 @@ public class RunEntity {
         this.modelConfigVersionId = modelConfigVersionId;
     }
 
-    public Map<String, Object> getModelSnapshotJson() {
-        return modelSnapshotJson;
+    public ModelSnapshot getModelSnapshot() {
+        return modelSnapshot;
     }
 
-    public void setModelSnapshotJson(Map<String, Object> modelSnapshotJson) {
-        this.modelSnapshotJson = modelSnapshotJson;
+    public void setModelSnapshot(ModelSnapshot modelSnapshotJson) {
+        this.modelSnapshot = modelSnapshotJson;
     }
 
     public String getMainPromptVersionId() {
@@ -203,11 +210,11 @@ public class RunEntity {
         this.compressionPolicyVersionId = compressionPolicyVersionId;
     }
 
-    public Map<String, Object> getSkillSnapshot() {
+    public RunSkillSnapshot getSkillSnapshot() {
         return skillSnapshot;
     }
 
-    public void setSkillSnapshot(Map<String, Object> skillSnapshot) {
+    public void setSkillSnapshot(RunSkillSnapshot skillSnapshot) {
         this.skillSnapshot = skillSnapshot;
     }
 
@@ -227,11 +234,11 @@ public class RunEntity {
         this.knowledgeBaseIds = knowledgeBaseIds;
     }
 
-    public Map<String, Object> getToolSnapshot() {
+    public RunToolSnapshot getToolSnapshot() {
         return toolSnapshot;
     }
 
-    public void setToolSnapshot(Map<String, Object> toolSnapshot) {
+    public void setToolSnapshot(RunToolSnapshot toolSnapshot) {
         this.toolSnapshot = toolSnapshot;
     }
 
@@ -363,11 +370,11 @@ public class RunEntity {
         this.reportMessageId = reportMessageId;
     }
 
-    public Map<String, Object> getUsage() {
+    public RunUsage getUsage() {
         return usage;
     }
 
-    public void setUsage(Map<String, Object> usage) {
+    public void setUsage(RunUsage usage) {
         this.usage = usage;
     }
 
@@ -477,7 +484,7 @@ public class RunEntity {
             String triggerMessageId,
             Long contextCutoffSequence,
             String modelConfigVersionId,
-            Map<String, Object> modelSnapshotJson,
+            ModelSnapshot modelSnapshotJson,
             String mainPromptVersionId,
             String compressionPromptVersionId,
             String compressionPolicyVersionId,
@@ -495,7 +502,7 @@ public class RunEntity {
         run.setTriggerMessageId(triggerMessageId);
         run.setContextCutoffSequence(contextCutoffSequence);
         run.setModelConfigVersionId(modelConfigVersionId);
-        run.setModelSnapshotJson(modelSnapshotJson);
+        run.setModelSnapshot(modelSnapshotJson);
         run.setMainPromptVersionId(mainPromptVersionId);
         run.setCompressionPromptVersionId(compressionPromptVersionId);
         run.setCompressionPolicyVersionId(compressionPolicyVersionId);
@@ -508,7 +515,7 @@ public class RunEntity {
         run.setQueuedAt(now);
         run.setCreatedAt(now);
         run.setUpdatedAt(now);
-        run.setUsage(Map.of());
+        run.setUsage(RunUsage.EMPTY);
         run.setRootRunId(rootRunId != null ? rootRunId : id);
         run.setDepth(depth);
         run.setOrigin("user");

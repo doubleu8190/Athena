@@ -33,15 +33,25 @@ import com.athena.tool.model.ToolModels.PublicToolListResponse;
 import com.athena.tool.model.ToolModels.ToolBatchApprovalRequest;
 import com.athena.tool.model.ToolModels.ToolMetadataPatch;
 import com.athena.web.DomainException;
+import com.athena.config.typehandler.JsonbStringMapTypeHandler;
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.apache.ibatis.mapping.MappedStatement;
+import org.apache.ibatis.mapping.ResultMap;
+import org.apache.ibatis.mapping.ResultMapping;
+import org.apache.ibatis.type.JdbcType;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.postgresql.util.PGobject;
 import org.springframework.http.HttpStatus;
 import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.support.TransactionCallback;
@@ -280,5 +290,52 @@ class ToolGovernanceServiceTest {
         assertEquals(1L, list.total());
         assertEquals("tool_1", list.items().get(0).toolId());
         assertEquals("公开工具", list.items().get(0).displayName());
+    }
+
+    @Test
+    void jsonbStringMapTypeHandlerRoundTripsAndMcpToolForUpdateQueriesBindEntityResultMap()
+            throws Exception {
+        JsonbStringMapTypeHandler handler = new JsonbStringMapTypeHandler();
+        PreparedStatement ps = mock(PreparedStatement.class);
+        Map<String, String> labels = new LinkedHashMap<>();
+        labels.put("employee", "员工");
+        labels.put("days", "天数");
+
+        handler.setNonNullParameter(ps, 1, labels, JdbcType.OTHER);
+        ArgumentCaptor<Object> captor = ArgumentCaptor.forClass(Object.class);
+        verify(ps).setObject(eq(1), captor.capture());
+        assertTrue(captor.getValue() instanceof PGobject);
+        PGobject pgObject = (PGobject) captor.getValue();
+        assertEquals("jsonb", pgObject.getType());
+
+        ResultSet rs = mock(ResultSet.class);
+        when(rs.getString("parameter_labels_json")).thenReturn(pgObject.getValue());
+        assertEquals(labels, handler.getNullableResult(rs, "parameter_labels_json"));
+
+        MybatisConfiguration configuration = new MybatisConfiguration();
+        configuration.setMapUnderscoreToCamelCase(true);
+        configuration.addMapper(McpToolMapper.class);
+
+        String expectedMapId =
+                configuration
+                        .getMappedStatement(McpToolMapper.class.getName() + ".selectById")
+                        .getResultMaps()
+                        .get(0)
+                        .getId();
+        for (String stmtName : List.of("selectActiveByIdForUpdate", "selectActiveByIdsForUpdate")) {
+            MappedStatement ms =
+                    configuration.getMappedStatement(McpToolMapper.class.getName() + "." + stmtName);
+            assertFalse(ms.getResultMaps().isEmpty(), stmtName);
+            ResultMap rm = ms.getResultMaps().get(0);
+            assertEquals(expectedMapId, rm.getId(), stmtName);
+            for (String prop : List.of("parameterLabelsJson", "resultLabelsJson")) {
+                ResultMapping mapping =
+                        rm.getResultMappings().stream()
+                                .filter(m -> prop.equals(m.getProperty()))
+                                .findFirst()
+                                .orElseThrow();
+                assertTrue(mapping.getTypeHandler() instanceof JsonbStringMapTypeHandler, prop);
+            }
+        }
     }
 }

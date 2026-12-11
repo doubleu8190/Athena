@@ -2,12 +2,12 @@ package com.athena.run.service;
 
 import com.athena.common.Ids;
 import com.athena.llm.entity.LlmCompressionPolicyVersionEntity;
-import com.athena.llm.model.LlmModels;
 import com.athena.llm.model.LlmModels.ModelSnapshot;
 import com.athena.llm.service.ModelProfileService;
 import com.athena.mcp.entity.McpToolEntity;
 import com.athena.message.entity.ConversationMessageEntity;
 import com.athena.message.mapper.ConversationMessageMapper;
+import com.athena.message.model.MessagePart;
 import com.athena.message.service.ExecutionMessageWriter;
 import com.athena.project.entity.ProjectEntity;
 import com.athena.project.mapper.ProjectMapper;
@@ -25,6 +25,8 @@ import com.athena.run.model.RunModels.RunToolApprovalRequest;
 import com.athena.run.model.RunModels.RunToolCallDetailResponse;
 import com.athena.run.model.RunModels.RunToolCallListResponse;
 import com.athena.run.model.RunModels.RunToolCallSummaryResponse;
+import com.athena.run.model.RunSnapshotModels.RunSkillSnapshot;
+import com.athena.run.model.RunSnapshotModels.SkillSnapshotItem;
 import com.athena.run.service.SubagentProjectionService.SubagentProjectionBundle;
 import com.athena.run.worker.SubagentRunCoordinator;
 import com.athena.session.entity.SessionEntity;
@@ -257,21 +259,19 @@ public class RunService {
             throw new DomainException(HttpStatus.NOT_FOUND, "session_not_found");
         }
 
-        StringBuilder fpRaw =
-                new StringBuilder("submit|")
-                        .append(req.text())
-                        .append('|')
-                        .append(req.modelProfileId() != null ? req.modelProfileId() : "")
-                        .append('|')
-                        .append(req.inputFileIds() != null ? req.inputFileIds() : List.of());
+        StringBuilder fpRaw = new StringBuilder("submit|")
+                .append(req.text())
+                .append('|')
+                .append(req.modelProfileId() != null ? req.modelProfileId() : "")
+                .append('|')
+                .append(req.inputFileIds() != null ? req.inputFileIds() : List.of());
         if (!requestedSkillIds.isEmpty()) {
             fpRaw.append("|skills=").append(requestedSkillIds);
         }
         String fingerprint = RunModels.sha256Hex(fpRaw.toString());
 
-        RunResponse replay =
-                findIdempotentReplay(
-                        ownerId, sessionId, "submit", req.requestId(), fingerprint, null);
+        RunResponse replay = findIdempotentReplay(
+                ownerId, sessionId, "submit", req.requestId(), fingerprint, null);
         if (replay != null) {
             return replay;
         }
@@ -281,41 +281,38 @@ public class RunService {
             throw new DomainException(HttpStatus.CONFLICT, "session_has_active_run");
         }
 
-        Map<String, Object> skillSnapshot = buildSkillSnapshot(ownerId, session, requestedSkillIds);
+        RunSkillSnapshot skillSnapshot = buildSkillSnapshot(ownerId, session, requestedSkillIds);
 
         // 固化脱敏模型快照（绝不含 api_key）
         ModelSnapshot modelSnapshot = modelProfileService.buildModelSnapshot(req.modelProfileId());
         String mainPromptVersionId = resolvePromptVersionId("main");
         String compressionPromptVersionId = resolvePromptVersionId("compression");
-        LlmCompressionPolicyVersionEntity compressionPolicy =
-                modelProfileService.getCurrentCompressionPolicyEntity();
+        LlmCompressionPolicyVersionEntity compressionPolicy = modelProfileService.getCurrentCompressionPolicyEntity();
 
         Instant now = clock.instant();
         String runId = Ids.newId("run");
-        AppendedUserMessage userMsg =
-                appendSessionUserMessage(session, runId, req.text(), null, null, now);
+        AppendedUserMessage userMsg = appendSessionUserMessage(session, runId, req.text(), null, null, now);
 
         executionMessageWriter.writeParts(
                 null, sessionId, runId, "user", userMsg.parts(), null, userMsg.messageId(), now);
 
-        RunEntity run =
-                RunEntity.newQueued(
-                        runId,
-                        sessionId,
-                        ownerId,
-                        userMsg.messageId(),
-                        userMsg.sequence(),
-                        modelSnapshot.id(),
-                        LlmModels.snapshotToMap(modelSnapshot),
-                        mainPromptVersionId,
-                        compressionPromptVersionId,
-                        compressionPolicy != null ? compressionPolicy.getId() : null,
-                        req.inputFileIds(),
-                        req.knowledgeBaseIds(),
-                        authSessionId,
-                        runId,
-                        0,
-                        now);
+        RunEntity run = RunEntity.newQueued(
+                runId,
+                sessionId,
+                ownerId,
+                userMsg.messageId(),
+                userMsg.sequence(),
+                modelSnapshot.id(),
+                modelSnapshot,
+                mainPromptVersionId,
+                compressionPromptVersionId,
+                compressionPolicy != null ? compressionPolicy.getId() : null,
+                req.inputFileIds(),
+                req.knowledgeBaseIds(),
+                authSessionId,
+                runId,
+                0,
+                now);
         run.setSkillSnapshot(skillSnapshot);
         run.setOrigin(origin);
         run.setEvalTrialId(evalTrialId);
@@ -348,13 +345,12 @@ public class RunService {
             throw new DomainException(HttpStatus.NOT_FOUND, "session_not_found");
         }
         DecodedCursor decoded = RunModels.decodeCursor(cursor);
-        List<RunEntity> rows =
-                runMapper.listRunsCursor(
-                        sessionId,
-                        ownerId,
-                        decoded != null ? decoded.createdAt() : null,
-                        decoded != null ? decoded.id() : null,
-                        limit + 1);
+        List<RunEntity> rows = runMapper.listRunsCursor(
+                sessionId,
+                ownerId,
+                decoded != null ? decoded.createdAt() : null,
+                decoded != null ? decoded.id() : null,
+                limit + 1);
         boolean hasMore = rows.size() > limit;
         List<RunEntity> page = hasMore ? rows.subList(0, limit) : rows;
         String nextCursor = null;
@@ -445,9 +441,8 @@ public class RunService {
                     Map.of("run_id", runId, "status", RunModels.STATUS_CANCELLED));
             if (run.getParentRunId() != null && !run.getParentRunId().isBlank()) {
                 runAfterCommit(
-                        () ->
-                                subagentRunCoordinator.onSubRunTerminal(
-                                        run, RunModels.STATUS_CANCELLED, null, "run_cancelled"));
+                        () -> subagentRunCoordinator.onSubRunTerminal(
+                                run, RunModels.STATUS_CANCELLED, null, "run_cancelled"));
             }
         }
         return toRunResponse(runMapper.selectByIdSessionOwner(runId, sessionId, ownerId), false);
@@ -477,9 +472,8 @@ public class RunService {
 
         boolean confirmUnknown = Boolean.TRUE.equals(req.confirmUnknown());
         String fingerprint = RunModels.sha256Hex("retry|" + runId + "|" + confirmUnknown);
-        RunResponse replay =
-                findIdempotentReplay(
-                        ownerId, sessionId, "retry", req.requestId(), fingerprint, null);
+        RunResponse replay = findIdempotentReplay(
+                ownerId, sessionId, "retry", req.requestId(), fingerprint, null);
         if (replay != null) {
             return replay;
         }
@@ -505,29 +499,27 @@ public class RunService {
             throw new DomainException(HttpStatus.CONFLICT, "tool_retry_confirmation_required");
         }
 
-        ModelSnapshot modelSnapshot =
-                modelProfileService.buildModelSnapshot(source.getModelConfigVersionId());
+        ModelSnapshot modelSnapshot = modelProfileService.buildModelSnapshot(source.getModelConfigVersionId());
         Instant now = clock.instant();
         String newRunId = Ids.newId("run");
 
-        RunEntity newRun =
-                RunEntity.newQueued(
-                        newRunId,
-                        sessionId,
-                        ownerId,
-                        source.getTriggerMessageId(),
-                        source.getContextCutoffSequence(),
-                        modelSnapshot.id(),
-                        LlmModels.snapshotToMap(modelSnapshot),
-                        source.getMainPromptVersionId(),
-                        source.getCompressionPromptVersionId(),
-                        source.getCompressionPolicyVersionId(),
-                        source.getInputFileIds(),
-                        source.getKnowledgeBaseIds(),
-                        authSessionId,
-                        newRunId,
-                        0,
-                        now);
+        RunEntity newRun = RunEntity.newQueued(
+                newRunId,
+                sessionId,
+                ownerId,
+                source.getTriggerMessageId(),
+                source.getContextCutoffSequence(),
+                modelSnapshot.id(),
+                modelSnapshot,
+                source.getMainPromptVersionId(),
+                source.getCompressionPromptVersionId(),
+                source.getCompressionPolicyVersionId(),
+                source.getInputFileIds(),
+                source.getKnowledgeBaseIds(),
+                authSessionId,
+                newRunId,
+                0,
+                now);
         newRun.setRetryOfRunId(source.getId());
         newRun.setSkillSnapshot(source.getSkillSnapshot());
         runMapper.insert(newRun);
@@ -572,11 +564,9 @@ public class RunService {
             throw new DomainException(HttpStatus.NOT_FOUND, "session_not_found");
         }
 
-        String fingerprint =
-                RunModels.sha256Hex("answer|" + runId + "|" + inputRequestId + "|" + req.text());
-        RunResponse replay =
-                findIdempotentReplay(
-                        ownerId, sessionId, "answer", req.requestId(), fingerprint, runId);
+        String fingerprint = RunModels.sha256Hex("answer|" + runId + "|" + inputRequestId + "|" + req.text());
+        RunResponse replay = findIdempotentReplay(
+                ownerId, sessionId, "answer", req.requestId(), fingerprint, runId);
         if (replay != null) {
             return replay;
         }
@@ -589,8 +579,8 @@ public class RunService {
             throw new DomainException(HttpStatus.CONFLICT, "run_not_waiting_for_input");
         }
 
-        RunInputRequestEntity inputReq =
-                runInputRequestMapper.selectByIdAndRunForUpdate(inputRequestId, runId, sessionId);
+        RunInputRequestEntity inputReq = runInputRequestMapper.selectByIdAndRunForUpdate(inputRequestId, runId,
+                sessionId);
         if (inputReq == null) {
             throw new DomainException(HttpStatus.NOT_FOUND, "input_request_not_found");
         }
@@ -599,14 +589,13 @@ public class RunService {
         }
 
         Instant now = clock.instant();
-        AppendedUserMessage answerMsg =
-                appendSessionUserMessage(
-                        session,
-                        runId,
-                        req.text(),
-                        inputReq.getQuestionMessageId(),
-                        run.getTriggerMessageId(),
-                        now);
+        AppendedUserMessage answerMsg = appendSessionUserMessage(
+                session,
+                runId,
+                req.text(),
+                inputReq.getQuestionMessageId(),
+                run.getTriggerMessageId(),
+                now);
         String answerMsgId = answerMsg.messageId();
 
         inputReq.setStatus("answered");
@@ -649,9 +638,8 @@ public class RunService {
                 && run.getParentRunId() != null
                 && !run.getParentRunId().isBlank()) {
             runAfterCommit(
-                    () ->
-                            subagentRunCoordinator.notifyParentSubagentStatusChanged(
-                                    run, RunModels.STATUS_QUEUED));
+                    () -> subagentRunCoordinator.notifyParentSubagentStatusChanged(
+                            run, RunModels.STATUS_QUEUED));
         }
 
         return toRunResponse(runMapper.selectByIdSessionOwner(runId, sessionId, ownerId), false);
@@ -669,12 +657,10 @@ public class RunService {
         if (run == null) {
             throw new DomainException(HttpStatus.NOT_FOUND, "run_not_found");
         }
-        List<RunEventEntity> rows =
-                runEventMapper.listAfterSequence(runId, sessionId, afterSequence, limit + 1);
+        List<RunEventEntity> rows = runEventMapper.listAfterSequence(runId, sessionId, afterSequence, limit + 1);
         boolean hasMore = rows.size() > limit;
         List<RunEventEntity> page = hasMore ? rows.subList(0, limit) : rows;
-        Long nextAfter =
-                hasMore && !page.isEmpty() ? page.get(page.size() - 1).getSequence() : null;
+        Long nextAfter = hasMore && !page.isEmpty() ? page.get(page.size() - 1).getSequence() : null;
         List<RunEventResponse> items = page.stream().map(RunEventResponse::fromEntity).toList();
         return new RunEventListResponse(items, nextAfter);
     }
@@ -691,14 +677,11 @@ public class RunService {
         if (run == null) {
             throw new DomainException(HttpStatus.NOT_FOUND, "run_not_found");
         }
-        List<RunToolCallEntity> rows =
-                runToolCallMapper.listAfterOrdinal(runId, sessionId, afterOrdinal, limit + 1);
+        List<RunToolCallEntity> rows = runToolCallMapper.listAfterOrdinal(runId, sessionId, afterOrdinal, limit + 1);
         boolean hasMore = rows.size() > limit;
         List<RunToolCallEntity> page = hasMore ? rows.subList(0, limit) : rows;
-        Long nextAfter =
-                hasMore && !page.isEmpty() ? page.getLast().getOrdinal() : null;
-        List<RunToolCallSummaryResponse> items =
-                page.stream().map(RunToolCallSummaryResponse::fromEntity).toList();
+        Long nextAfter = hasMore && !page.isEmpty() ? page.getLast().getOrdinal() : null;
+        List<RunToolCallSummaryResponse> items = page.stream().map(RunToolCallSummaryResponse::fromEntity).toList();
         return new RunToolCallListResponse(items, nextAfter);
     }
 
@@ -735,27 +718,24 @@ public class RunService {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "run_approval_invalid");
         }
 
-        String expectedScriptSha =
-                req.expectedScriptSha256() != null
-                        ? req.expectedScriptSha256().trim().toLowerCase(java.util.Locale.ROOT)
-                        : "";
-        String fingerprint =
-                RunModels.sha256Hex(
-                        "approval|"
-                                + runId
-                                + "|"
-                                + callId
-                                + "|"
-                                + req.decision()
-                                + (expectedScriptSha.isEmpty() ? "" : "|" + expectedScriptSha));
-        RunResponse replay =
-                findIdempotentReplay(
-                        ownerId,
-                        sessionId,
-                        "decide_tool_approval",
-                        req.requestId(),
-                        fingerprint,
-                        runId);
+        String expectedScriptSha = req.expectedScriptSha256() != null
+                ? req.expectedScriptSha256().trim().toLowerCase(java.util.Locale.ROOT)
+                : "";
+        String fingerprint = RunModels.sha256Hex(
+                "approval|"
+                        + runId
+                        + "|"
+                        + callId
+                        + "|"
+                        + req.decision()
+                        + (expectedScriptSha.isEmpty() ? "" : "|" + expectedScriptSha));
+        RunResponse replay = findIdempotentReplay(
+                ownerId,
+                sessionId,
+                "decide_tool_approval",
+                req.requestId(),
+                fingerprint,
+                runId);
         if (replay != null) {
             return replay;
         }
@@ -768,8 +748,7 @@ public class RunService {
             throw new DomainException(HttpStatus.CONFLICT, "run_not_waiting_for_approval");
         }
 
-        RunToolCallEntity call =
-                runToolCallMapper.selectByRunAndCallIdForUpdate(runId, sessionId, callId);
+        RunToolCallEntity call = runToolCallMapper.selectByRunAndCallIdForUpdate(runId, sessionId, callId);
         if (call == null) {
             throw new DomainException(HttpStatus.NOT_FOUND, "tool_call_not_found");
         }
@@ -780,8 +759,7 @@ public class RunService {
         Instant now = clock.instant();
         boolean approved = "approve".equals(req.decision());
         if (approved && ToolCallProjectionHelper.isSandboxExecuteCall(call)) {
-            String actualSha =
-                    toolCallProjectionHelper.computeExpectedSandboxApprovalHash(run, call);
+            String actualSha = toolCallProjectionHelper.computeExpectedSandboxApprovalHash(run, call);
             if (actualSha == null
                     || expectedScriptSha.isEmpty()
                     || !actualSha.equalsIgnoreCase(expectedScriptSha)) {
@@ -795,7 +773,8 @@ public class RunService {
         if (!approved) {
             call.setFinishedAt(now);
             call.setSafeErrorCode("tool_approval_rejected");
-            // 统一工具 outcome.status 枚举为前端可识别的 cancelled（数据库 run_tool_calls.status 仍为 cancelled）
+            // 统一工具 outcome.status 枚举为前端可识别的 cancelled（数据库 run_tool_calls.status 仍为
+            // cancelled）
             call.setOutcome(
                     Map.of("status", "cancelled", "summary", "Rejected by user", "truncated", false));
         }
@@ -821,7 +800,8 @@ public class RunService {
             run.setStatus(RunModels.STATUS_QUEUED);
             run.setQueuedAt(now);
             run.setUpdatedAt(now);
-            // 仅局部更新状态与入队时间，严禁在 eventPublisher.publish 之后调用 updateById(run) 回退 event_sequence
+            // 仅局部更新状态与入队时间，严禁在 eventPublisher.publish 之后调用 updateById(run) 回退
+            // event_sequence
             runMapper.update(
                     null,
                     new UpdateWrapper<RunEntity>()
@@ -839,20 +819,19 @@ public class RunService {
         }
 
         if (run.getParentRunId() != null && !run.getParentRunId().isBlank()) {
-            String nextChildStatus =
-                    remaining.isEmpty()
-                            ? RunModels.STATUS_QUEUED
-                            : RunModels.STATUS_WAITING_FOR_APPROVAL;
+            String nextChildStatus = remaining.isEmpty()
+                    ? RunModels.STATUS_QUEUED
+                    : RunModels.STATUS_WAITING_FOR_APPROVAL;
             runAfterCommit(
-                    () ->
-                            subagentRunCoordinator.notifyParentSubagentStatusChanged(
-                                    run, nextChildStatus));
+                    () -> subagentRunCoordinator.notifyParentSubagentStatusChanged(
+                            run, nextChildStatus));
         }
 
         return toRunResponse(runMapper.selectByIdSessionOwner(runId, sessionId, ownerId), false);
     }
 
-    private record AppendedUserMessage(String messageId, long sequence, List<Object> parts) {}
+    private record AppendedUserMessage(String messageId, long sequence, List<MessagePart> parts) {
+    }
 
     private RunResponse findIdempotentReplay(
             String ownerId,
@@ -861,20 +840,18 @@ public class RunService {
             String requestId,
             String fingerprint,
             String fallbackRunId) {
-        RunRequestEntity existingReq =
-                runRequestMapper.selectByScopeKey(ownerId, sessionId, operation, requestId);
+        RunRequestEntity existingReq = runRequestMapper.selectByScopeKey(ownerId, sessionId, operation, requestId);
         if (existingReq == null) {
             return null;
         }
         if (!fingerprint.equals(existingReq.getFingerprint())) {
             throw new DomainException(HttpStatus.CONFLICT, "run_request_conflict");
         }
-        String targetRunId =
-                fallbackRunId != null
-                        ? fallbackRunId
-                        : (existingReq.getResult() != null
-                                ? (String) existingReq.getResult().get("run_id")
-                                : null);
+        String targetRunId = fallbackRunId != null
+                ? fallbackRunId
+                : (existingReq.getResult() != null
+                        ? (String) existingReq.getResult().get("run_id")
+                        : null);
         if (targetRunId == null) {
             return null;
         }
@@ -909,15 +886,14 @@ public class RunService {
             String replyToMessageId,
             String contextTurnIdOverride,
             Instant now) {
-        long nextSeq =
-                (session.getLastMessageSequence() != null ? session.getLastMessageSequence() : 0L)
-                        + 1L;
+        long nextSeq = (session.getLastMessageSequence() != null ? session.getLastMessageSequence() : 0L)
+                + 1L;
         session.setLastMessageSequence(nextSeq);
         session.setUpdatedAt(now);
         sessionMapper.updateById(session);
 
         String messageId = Ids.newId("msg");
-        List<Object> parts = List.of(Map.of("type", "text", "text", text));
+        List<MessagePart> parts = MessagePart.textParts(text);
         ConversationMessageEntity convMsg = new ConversationMessageEntity();
         convMsg.setId(messageId);
         convMsg.setSessionId(session.getId());
@@ -963,20 +939,19 @@ public class RunService {
         return List.copyOf(seen);
     }
 
-    private Map<String, Object> buildSkillSnapshot(
+    private RunSkillSnapshot buildSkillSnapshot(
             String ownerId, SessionEntity session, List<String> requestedSkillIds) {
         if (skillService == null) {
             return null;
         }
         List<SkillEntity> visibleSkills = skillService.listEnabledSkillsForUser(ownerId);
-        Map<String, SkillEntity> visibleById =
-                visibleSkills.stream()
-                        .collect(
-                                Collectors.toMap(
-                                        SkillEntity::getId,
-                                        s -> s,
-                                        (left, right) -> left,
-                                        LinkedHashMap::new));
+        Map<String, SkillEntity> visibleById = visibleSkills.stream()
+                .collect(
+                        Collectors.toMap(
+                                SkillEntity::getId,
+                                s -> s,
+                                (left, right) -> left,
+                                LinkedHashMap::new));
 
         List<String> selectedSkillIds;
         if (requestedSkillIds != null && !requestedSkillIds.isEmpty()) {
@@ -1010,47 +985,37 @@ public class RunService {
             selectedSkillIds = List.of();
         }
 
-        List<Map<String, Object>> skillEntries = new ArrayList<>(visibleSkills.size());
+        List<SkillSnapshotItem> skillEntries = new ArrayList<>(visibleSkills.size());
         for (SkillEntity s : visibleSkills) {
-            SkillVersionEntity ver =
-                    s.getCurrentVersionId() != null
-                            ? skillService.getVersionEntity(s.getCurrentVersionId())
-                            : null;
-            Map<String, Object> manifest =
-                    ver != null && ver.getManifest() != null ? ver.getManifest() : Map.of();
-            String name =
-                    manifest.get("name") instanceof String n && !n.isBlank()
-                            ? n.trim()
-                            : s.getSlug();
-            String description =
-                    manifest.get("description") instanceof String d ? d.trim() : "";
-            String versionId =
-                    ver != null
-                            ? ver.getId()
-                            : (s.getCurrentVersionId() != null ? s.getCurrentVersionId() : "");
+            SkillVersionEntity ver = s.getCurrentVersionId() != null
+                    ? skillService.getVersionEntity(s.getCurrentVersionId())
+                    : null;
+            Map<String, Object> manifest = ver != null && ver.getManifest() != null ? ver.getManifest() : Map.of();
+            String name = manifest.get("name") instanceof String n && !n.isBlank()
+                    ? n.trim()
+                    : s.getSlug();
+            String description = manifest.get("description") instanceof String d ? d.trim() : "";
+            String versionId = ver != null
+                    ? ver.getId()
+                    : (s.getCurrentVersionId() != null ? s.getCurrentVersionId() : "");
             int ordinal = ver != null && ver.getOrdinal() != null ? ver.getOrdinal() : 1;
-            String versionLabel =
-                    ver != null && ver.getLabel() != null && !ver.getLabel().isBlank()
-                            ? ver.getLabel().trim()
-                            : "v" + ordinal;
+            String versionLabel = ver != null && ver.getLabel() != null && !ver.getLabel().isBlank()
+                    ? ver.getLabel().trim()
+                    : "v" + ordinal;
 
-            Map<String, Object> entry = new LinkedHashMap<>();
-            entry.put("skill_id", s.getId());
-            entry.put("slug", s.getSlug());
-            entry.put("name", name);
-            entry.put("description", description);
-            entry.put("scope", s.getScope());
-            entry.put("version_id", versionId);
-            entry.put("version_label", versionLabel);
-            entry.put("requires_approval", Boolean.TRUE.equals(s.getScriptRequiresApproval()));
-            skillEntries.add(Collections.unmodifiableMap(entry));
+            skillEntries.add(
+                    new SkillSnapshotItem(
+                            s.getId(),
+                            s.getSlug(),
+                            name,
+                            description,
+                            s.getScope(),
+                            versionId,
+                            versionLabel,
+                            Boolean.TRUE.equals(s.getScriptRequiresApproval())));
         }
 
-        Map<String, Object> snapshot = new LinkedHashMap<>();
-        snapshot.put("version", 1);
-        snapshot.put("selected_skill_ids", selectedSkillIds);
-        snapshot.put("skills", Collections.unmodifiableList(skillEntries));
-        return Collections.unmodifiableMap(snapshot);
+        return new RunSkillSnapshot(1, selectedSkillIds, skillEntries);
     }
 
     private String resolvePromptVersionId(String kind) {
@@ -1062,20 +1027,18 @@ public class RunService {
     }
 
     private RunResponse toRunResponse(RunEntity run, boolean replayed) {
-        if (runSnapshotService != null && run != null && run.getModelSnapshotJson() == null) {
+        if (runSnapshotService != null && run != null && run.getModelSnapshot() == null) {
             runSnapshotService.hydrate(run);
         }
         RunInputRequestEntity pendingInput = runInputRequestMapper.selectPendingByRunId(run.getId());
-        List<RunToolCallEntity> pendingApprovals =
-                RunModels.STATUS_WAITING_FOR_APPROVAL.equals(run.getStatus())
-                        ? runToolCallMapper.selectPendingApprovals(run.getId())
-                        : List.of();
-        List<RunPendingToolApprovalResponse> projected =
-                pendingApprovals.stream().map(call -> projectPendingApproval(run, call)).toList();
-        SubagentProjectionBundle subagentBundle =
-                subagentProjectionService.projectForParentRun(run);
-        List<RunInputInteractionResponse> inputInteractions =
-                subagentProjectionService.projectInputInteractions(run.getId());
+        List<RunToolCallEntity> pendingApprovals = RunModels.STATUS_WAITING_FOR_APPROVAL.equals(run.getStatus())
+                ? runToolCallMapper.selectPendingApprovals(run.getId())
+                : List.of();
+        List<RunPendingToolApprovalResponse> projected = pendingApprovals.stream()
+                .map(call -> projectPendingApproval(run, call)).toList();
+        SubagentProjectionBundle subagentBundle = subagentProjectionService.projectForParentRun(run);
+        List<RunInputInteractionResponse> inputInteractions = subagentProjectionService
+                .projectInputInteractions(run.getId());
         return RunResponse.fromEntityProjected(
                 run,
                 pendingInput,
@@ -1092,9 +1055,8 @@ public class RunService {
      */
     private RunPendingToolApprovalResponse projectPendingApproval(
             RunEntity run, RunToolCallEntity call) {
-        ApprovalCardProjection card =
-                toolCallProjectionHelper.buildToolCardProjection(
-                        run, call, toolCallProjectionHelper.loadMcpToolMeta(call));
+        ApprovalCardProjection card = toolCallProjectionHelper.buildToolCardProjection(
+                run, call, toolCallProjectionHelper.loadMcpToolMeta(call));
         return RunPendingToolApprovalResponse.fromEntity(call, card);
     }
 
@@ -1104,15 +1066,13 @@ public class RunService {
     private RunToolCallDetailResponse projectToolCallDetail(
             RunEntity run, RunToolCallEntity call) {
         McpToolEntity mcpTool = toolCallProjectionHelper.loadMcpToolMeta(call);
-        ApprovalCardProjection card =
-                toolCallProjectionHelper.buildToolCardProjection(run, call, mcpTool);
-        List<Map<String, Object>> formattedArgs =
-                ToolModels.toFormattedArgumentMaps(card.formattedArguments());
+        ApprovalCardProjection card = toolCallProjectionHelper.buildToolCardProjection(run, call, mcpTool);
+        List<Map<String, Object>> formattedArgs = ToolModels.toFormattedArgumentMaps(card.formattedArguments());
 
         Map<String, Object> enrichedOutcome = call.getOutcome();
         if (mcpTool != null && enrichedOutcome != null) {
-            List<Map<String, Object>> formattedResults =
-                    toolCallProjectionHelper.projectWhitelistedResults(enrichedOutcome, mcpTool);
+            List<Map<String, Object>> formattedResults = toolCallProjectionHelper
+                    .projectWhitelistedResults(enrichedOutcome, mcpTool);
             Map<String, Object> copy = new LinkedHashMap<>(enrichedOutcome);
             copy.put("formatted_results", formattedResults);
             enrichedOutcome = copy;

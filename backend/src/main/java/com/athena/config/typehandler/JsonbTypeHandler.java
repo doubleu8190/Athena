@@ -1,8 +1,10 @@
 package com.athena.config.typehandler;
 
+import com.athena.config.JacksonConfig;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.ObjectWriter;
 import java.sql.CallableStatement;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -10,7 +12,6 @@ import java.sql.SQLException;
 import org.apache.ibatis.type.BaseTypeHandler;
 import org.apache.ibatis.type.JdbcType;
 import org.postgresql.util.PGobject;
-import com.athena.config.JacksonConfig;
 
 /**
  * PostgreSQL JSONB 列通用 MyBatis TypeHandler 基类。
@@ -20,9 +21,19 @@ public abstract class JsonbTypeHandler<T> extends BaseTypeHandler<T> {
     private static final ObjectMapper MAPPER = JacksonConfig.createJsonbMapper();
 
     private final TypeReference<T> typeReference;
+    private final ObjectWriter objectWriter;
 
     protected JsonbTypeHandler(TypeReference<T> typeReference) {
         this.typeReference = typeReference;
+        this.objectWriter = MAPPER.writerFor(typeReference);
+    }
+
+    protected static ObjectMapper jsonbMapper() {
+        return MAPPER;
+    }
+
+    protected String serialize(T parameter) throws JsonProcessingException {
+        return objectWriter.writeValueAsString(parameter);
     }
 
     @Override
@@ -31,7 +42,7 @@ public abstract class JsonbTypeHandler<T> extends BaseTypeHandler<T> {
         PGobject pgObject = new PGobject();
         pgObject.setType("jsonb");
         try {
-            pgObject.setValue(MAPPER.writeValueAsString(parameter));
+            pgObject.setValue(serialize(parameter));
         } catch (JsonProcessingException e) {
             throw new SQLException("Failed to serialize JSONB parameter", e);
         }

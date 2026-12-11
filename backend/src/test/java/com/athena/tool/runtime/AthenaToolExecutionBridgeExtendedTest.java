@@ -13,6 +13,7 @@ import com.athena.file.mapper.SessionFileMapper;
 import com.athena.mcp.client.McpTransportClient;
 import com.athena.mcp.entity.McpServerEntity;
 import com.athena.mcp.entity.McpToolEntity;
+import com.athena.mcp.model.McpModels.StreamableHttpConfig;
 import com.athena.mcp.mapper.McpServerMapper;
 import com.athena.mcp.mapper.McpToolMapper;
 import com.athena.mcp.service.McpService;
@@ -21,6 +22,7 @@ import com.athena.run.mapper.RunMapper;
 import com.athena.run.worker.ToolExecutionBridge.ToolCallInspection;
 import com.athena.run.worker.ToolExecutionBridge.ToolExecutionContext;
 import com.athena.run.worker.ToolExecutionBridge.ToolExecutionResult;
+import com.athena.sandbox.SandboxModels.SavedArtifactInfo;
 import com.athena.sandbox.SandboxToolExecutor;
 import com.athena.session.mapper.SessionMapper;
 import com.athena.skill.entity.SkillEntity;
@@ -139,7 +141,7 @@ class AthenaToolExecutionBridgeExtendedTest {
         // skill_execute run -> success with artifacts, failure, DomainException
         when(skillExec.executeScript(eq("r1"), eq("s1"), eq("rtc_1"), eq(skill), eq(ver), eq("scripts/calc.py"), any(), any(), eq("u1")))
                 .thenReturn(new ScriptExecutionOutcome(true, "exec_1", "42", null,
-                        List.of(Map.of("filename", "out.xlsx", "file_id", "f_out", "size_bytes", 100))));
+                        List.of(new SavedArtifactInfo("f_out", "out.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", 100L, 0))));
         ToolExecutionResult execOk = bridge.executeToolCall(
                 new ToolExecutionContext("r1", "s1", "u1", "c7", "skill_execute",
                         "{\"slug\":\"finance-calc\",\"script_path\":\"scripts/calc.py\"}", "rtc_1"));
@@ -162,7 +164,7 @@ class AthenaToolExecutionBridgeExtendedTest {
         // MCP tool execution: structuredContent, isError=true, exception
         McpServerEntity srv = new McpServerEntity();
         srv.setId("srv_1"); srv.setEnabled(true); srv.setVisibilityScope("company"); srv.setTransport("streamable_http");
-        srv.setConfigJson(Map.of("url", "https://mcp.example.com/rpc"));
+        srv.setConfig(new StreamableHttpConfig("https://mcp.example.com/rpc"));
         McpToolEntity mcpTool = new McpToolEntity();
         mcpTool.setId("mt_1"); mcpTool.setServerId("srv_1"); mcpTool.setModelName("crm__get"); mcpTool.setRemoteName("get");
         when(mcpToolMapper.selectByModelName("crm__get")).thenReturn(mcpTool);

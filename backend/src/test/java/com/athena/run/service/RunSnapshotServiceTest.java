@@ -2,13 +2,15 @@ package com.athena.run.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.athena.llm.model.LlmModels.ModelSnapshot;
 import com.athena.run.entity.RunEntity;
 import com.athena.run.entity.RunSnapshotEntity;
 import com.athena.run.mapper.RunSnapshotMapper;
+import com.athena.run.model.RunSnapshotModels.RunSkillSnapshot;
+import com.athena.run.model.RunSnapshotModels.RunToolSnapshot;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 class RunSnapshotServiceTest {
@@ -41,11 +43,32 @@ class RunSnapshotServiceTest {
 
         RunSnapshotService service = new RunSnapshotService(mapper);
 
+        ModelSnapshot modelSnapshot =
+                new ModelSnapshot(
+                        "prof_1",
+                        "GPT-4o",
+                        "gpt-4o",
+                        null,
+                        false,
+                        1,
+                        128000,
+                        "o200k_base",
+                        true,
+                        true,
+                        true,
+                        4096,
+                        30,
+                        300,
+                        4,
+                        0.7);
+        RunSkillSnapshot skillSnapshot = new RunSkillSnapshot(1, List.of("sk_1"), List.of());
+        RunToolSnapshot toolSnapshot = new RunToolSnapshot(List.of("tool_1"), 1, "summary");
+
         RunEntity source = new RunEntity();
         source.setId("run_1");
-        source.setModelSnapshotJson(Map.of("model", "gpt-4o"));
-        source.setSkillSnapshot(Map.of("selected_skill_ids", List.of("sk_1")));
-        source.setToolSnapshot(Map.of("task_index", 1));
+        source.setModelSnapshot(modelSnapshot);
+        source.setSkillSnapshot(skillSnapshot);
+        source.setToolSnapshot(toolSnapshot);
         source.setInputFileIds(List.of("file_1"));
         source.setKnowledgeBaseIds(List.of("kb_1"));
         source.setSubagentSystemPrompt("You are a helper.");
@@ -57,9 +80,9 @@ class RunSnapshotServiceTest {
         target.setId("run_1");
         service.hydrate(target);
 
-        assertThat(target.getModelSnapshotJson()).containsEntry("model", "gpt-4o");
-        assertThat(target.getSkillSnapshot()).containsKey("selected_skill_ids");
-        assertThat(target.getToolSnapshot()).containsEntry("task_index", 1);
+        assertThat(target.getModelSnapshot()).isEqualTo(modelSnapshot);
+        assertThat(target.getSkillSnapshot()).isEqualTo(skillSnapshot);
+        assertThat(target.getToolSnapshot()).isEqualTo(toolSnapshot);
         assertThat(target.getInputFileIds()).containsExactly("file_1");
         assertThat(target.getKnowledgeBaseIds()).containsExactly("kb_1");
         assertThat(target.getSubagentSystemPrompt()).isEqualTo("You are a helper.");
@@ -67,7 +90,7 @@ class RunSnapshotServiceTest {
         RunEntity batchTarget = new RunEntity();
         batchTarget.setId("run_1");
         service.hydrateAll(List.of(batchTarget));
-        assertThat(batchTarget.getModelSnapshotJson()).containsEntry("model", "gpt-4o");
+        assertThat(batchTarget.getModelSnapshot()).isEqualTo(modelSnapshot);
         assertThat(batchTarget.getSubagentSystemPrompt()).isEqualTo("You are a helper.");
     }
 }

@@ -40,6 +40,18 @@ import com.athena.skill.entity.SkillEntity;
 import com.athena.skill.entity.SkillExecutionEntity;
 import com.athena.skill.entity.SkillVersionEntity;
 import com.athena.skill.mapper.SkillExecutionMapper;
+import com.athena.skill.model.SkillModels.SkillDependencyCheckResponse;
+import com.athena.skill.model.SkillModels.SkillDependencyItemResponse;
+import com.athena.skill.typehandler.SavedArtifactListTypeHandler;
+import com.athena.skill.typehandler.SkillDependencyCheckTypeHandler;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.time.Instant;
+import org.apache.ibatis.type.JdbcType;
+import org.mockito.ArgumentCaptor;
+import org.postgresql.util.PGobject;
 
 class SkillScriptExecutorTest {
 
@@ -276,6 +288,70 @@ class SkillScriptExecutorTest {
         assertTrue(outcome.success());
         assertTrue(outcome.outputText().contains("bash_ok"));
         assertEquals(1, outcome.artifacts().size());
-        assertEquals("file_out_1", outcome.artifacts().get(0).get("file_id"));
+        assertEquals("file_out_1", outcome.artifacts().get(0).fileId());
+    }
+
+    @Test
+    void savedArtifactAndDependencyCheckTypeHandlersRoundTripSnakeCaseJsonb() throws Exception {
+        ObjectMapper mapper = new ObjectMapper();
+
+        // 1. SavedArtifactListTypeHandler
+        SavedArtifactListTypeHandler artifactHandler = new SavedArtifactListTypeHandler();
+        PreparedStatement artPs = mock(PreparedStatement.class);
+        List<SavedArtifactInfo> artifacts =
+                List.of(new SavedArtifactInfo("file_1", "out.csv", "text/csv", 42L, 0));
+        artifactHandler.setNonNullParameter(artPs, 1, artifacts, JdbcType.OTHER);
+        ArgumentCaptor<Object> artCaptor = ArgumentCaptor.forClass(Object.class);
+        verify(artPs).setObject(org.mockito.ArgumentMatchers.eq(1), artCaptor.capture());
+        PGobject artPg = (PGobject) artCaptor.getValue();
+        assertEquals("jsonb", artPg.getType());
+        JsonNode artTree = mapper.readTree(artPg.getValue());
+        assertEquals("file_1", artTree.get(0).get("file_id").asText());
+        assertEquals("text/csv", artTree.get(0).get("mime_type").asText());
+        assertEquals(42L, artTree.get(0).get("size_bytes").asLong());
+        assertEquals(0, artTree.get(0).get("output_index").asInt());
+
+        ResultSet artRs = mock(ResultSet.class);
+        when(artRs.getString("result_artifacts")).thenReturn(artPg.getValue());
+        assertEquals(artifacts, artifactHandler.getNullableResult(artRs, "result_artifacts"));
+
+        // 2. SkillDependencyCheckTypeHandler
+        SkillDependencyCheckTypeHandler depHandler = new SkillDependencyCheckTypeHandler();
+        PreparedStatement depPs = mock(PreparedStatement.class);
+        Instant checkedAt = Instant.parse("2026-12-10T10:00:00Z");
+        SkillDependencyCheckResponse check =
+                new SkillDependencyCheckResponse(
+                        "satisfied",
+                        "3.12",
+                        "CPython",
+                        checkedAt,
+                        List.of(
+                                new SkillDependencyItemResponse(
+                                        "pandas>=2.0", "pandas", true, "2.2.0", "ok", true)));
+        depHandler.setNonNullParameter(depPs, 1, check, JdbcType.OTHER);
+        ArgumentCaptor<Object> depCaptor = ArgumentCaptor.forClass(Object.class);
+        verify(depPs).setObject(org.mockito.ArgumentMatchers.eq(1), depCaptor.capture());
+        PGobject depPg = (PGobject) depCaptor.getValue();
+        assertEquals("jsonb", depPg.getType());
+        JsonNode depTree = mapper.readTree(depPg.getValue());
+        assertEquals("3.12", depTree.get("python_version").asText());
+        assertEquals("CPython", depTree.get("python_implementation").asText());
+        assertEquals("2026-12-10T10:00:00Z", depTree.get("checked_at").asText());
+        assertEquals("pandas", depTree.get("items").get(0).get("package_name").asText());
+        assertTrue(depTree.get("items").get(0).get("marker_applies").asBoolean());
+
+        ResultSet depRs = mock(ResultSet.class);
+        when(depRs.getString("dependency_check")).thenReturn(depPg.getValue());
+        assertEquals(check, depHandler.getNullableResult(depRs, "dependency_check"));
+
+        // 兼容历史含未知字段和精简字段的 JSONB
+        when(depRs.getString("dependency_check"))
+                .thenReturn("{\"status\":\"satisfied\",\"legacy_extra\":1}");
+        SkillDependencyCheckResponse legacy =
+                depHandler.getNullableResult(depRs, "dependency_check");
+        assertEquals("satisfied", legacy.status());
+        assertEquals("unknown", legacy.pythonVersion());
+        assertEquals("CPython", legacy.pythonImplementation());
+        assertEquals(List.of(), legacy.items());
     }
 }

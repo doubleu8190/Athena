@@ -1,12 +1,16 @@
 package com.athena.run.entity;
 
-import com.athena.config.typehandler.JsonbMapTypeHandler;
 import com.athena.config.typehandler.StringListJsonbTypeHandler;
+import com.athena.llm.model.LlmModels.ModelSnapshot;
+import com.athena.run.model.RunSnapshotModels.RunSkillSnapshot;
+import com.athena.run.model.RunSnapshotModels.RunToolSnapshot;
+import com.athena.run.typehandler.ModelSnapshotTypeHandler;
+import com.athena.run.typehandler.RunSkillSnapshotTypeHandler;
+import com.athena.run.typehandler.RunToolSnapshotTypeHandler;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import java.util.List;
-import java.util.Map;
 
 /**
  * Run 不可变配置快照实体（对应 run_snapshots 表，与主表 runs 垂直拆分以降低高频更新行宽）。
@@ -17,14 +21,14 @@ public class RunSnapshotEntity {
     @TableId
     private String runId;
 
-    @TableField(typeHandler = JsonbMapTypeHandler.class)
-    private Map<String, Object> modelSnapshotJson;
+    @TableField(value = "model_snapshot_json", typeHandler = ModelSnapshotTypeHandler.class)
+    private ModelSnapshot modelSnapshot;
 
-    @TableField(typeHandler = JsonbMapTypeHandler.class)
-    private Map<String, Object> skillSnapshot;
+    @TableField(typeHandler = RunSkillSnapshotTypeHandler.class)
+    private RunSkillSnapshot skillSnapshot;
 
-    @TableField(typeHandler = JsonbMapTypeHandler.class)
-    private Map<String, Object> toolSnapshot;
+    @TableField(typeHandler = RunToolSnapshotTypeHandler.class)
+    private RunToolSnapshot toolSnapshot;
 
     @TableField(typeHandler = StringListJsonbTypeHandler.class)
     private List<String> inputFileIds;
@@ -42,27 +46,27 @@ public class RunSnapshotEntity {
         this.runId = runId;
     }
 
-    public Map<String, Object> getModelSnapshotJson() {
-        return modelSnapshotJson;
+    public ModelSnapshot getModelSnapshot() {
+        return modelSnapshot;
     }
 
-    public void setModelSnapshotJson(Map<String, Object> modelSnapshotJson) {
-        this.modelSnapshotJson = modelSnapshotJson;
+    public void setModelSnapshot(ModelSnapshot modelSnapshot) {
+        this.modelSnapshot = modelSnapshot;
     }
 
-    public Map<String, Object> getSkillSnapshot() {
+    public RunSkillSnapshot getSkillSnapshot() {
         return skillSnapshot;
     }
 
-    public void setSkillSnapshot(Map<String, Object> skillSnapshot) {
+    public void setSkillSnapshot(RunSkillSnapshot skillSnapshot) {
         this.skillSnapshot = skillSnapshot;
     }
 
-    public Map<String, Object> getToolSnapshot() {
+    public RunToolSnapshot getToolSnapshot() {
         return toolSnapshot;
     }
 
-    public void setToolSnapshot(Map<String, Object> toolSnapshot) {
+    public void setToolSnapshot(RunToolSnapshot toolSnapshot) {
         this.toolSnapshot = toolSnapshot;
     }
 
@@ -93,8 +97,7 @@ public class RunSnapshotEntity {
     public static RunSnapshotEntity fromRun(RunEntity run) {
         RunSnapshotEntity snapshot = new RunSnapshotEntity();
         snapshot.setRunId(run.getId());
-        snapshot.setModelSnapshotJson(
-                run.getModelSnapshotJson() != null ? run.getModelSnapshotJson() : Map.of());
+        snapshot.setModelSnapshot(run.getModelSnapshot());
         snapshot.setSkillSnapshot(run.getSkillSnapshot());
         snapshot.setToolSnapshot(run.getToolSnapshot());
         snapshot.setInputFileIds(run.getInputFileIds() != null ? run.getInputFileIds() : List.of());

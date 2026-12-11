@@ -35,7 +35,7 @@ public class KnowledgeIndexService {
         var saved = stages.load(versionId);
         boolean reusable = saved.size() == rows.size() && saved.stream().allMatch(s -> title.equals(s.indexedTitle()));
         List<String> texts = rows.stream().map(c -> TextChunker.buildIndexText(c.getContent(),
-                ChunkLocator.fromMap(c.getLocator()), title)).toList();
+                c.getLocator() != null ? c.getLocator() : new ChunkLocator("text"), title)).toList();
         List<float[]> vectors =
                 !reusable && embeddings.isConfigured() && embeddings.profileId().equals(profileId)
                         ? embeddings.embed(texts)

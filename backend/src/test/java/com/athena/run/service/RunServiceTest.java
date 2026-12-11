@@ -23,6 +23,8 @@ import com.athena.message.entity.ConversationMessageEntity;
 import com.athena.message.mapper.ConversationMessageMapper;
 import com.athena.message.entity.ExecutionMessageEntity;
 import com.athena.message.mapper.ExecutionMessageMapper;
+import com.athena.message.model.MessagePart;
+import com.athena.message.model.MessagePart.OpenAiToolCall;
 import com.athena.message.service.ExecutionMessageWriter;
 import com.athena.project.entity.ProjectEntity;
 import com.athena.project.mapper.ProjectMapper;
@@ -63,6 +65,9 @@ import com.athena.run.mapper.RunMapper;
 import com.athena.run.mapper.RunRequestMapper;
 import com.athena.run.mapper.RunToolCallMapper;
 import com.athena.run.model.RunModels;
+import com.athena.run.model.RunSnapshotModels.RunToolSnapshot;
+import com.athena.run.model.RunSnapshotModels.RunUsage;
+import com.athena.run.model.RunSnapshotModels.SkillSnapshotItem;
 
 class RunServiceTest {
 
@@ -352,22 +357,12 @@ class RunServiceTest {
         callMsg.setId("emsg_1");
         callMsg.setParts(
                 List.of(
-                        Map.of(
-                                "type",
-                                "tool_calls",
-                                "tool_calls",
+                        MessagePart.toolCalls(
                                 List.of(
-                                        Map.of(
-                                                "id",
+                                        OpenAiToolCall.function(
                                                 "call_mcp_1",
-                                                "type",
-                                                "function",
-                                                "function",
-                                                Map.of(
-                                                        "name",
-                                                        "restart_service",
-                                                        "arguments",
-                                                        "{\"service_name\":\"payment-api\",\"reason\":\"内存溢出\"}"))))));
+                                                "restart_service",
+                                                "{\"service_name\":\"payment-api\",\"reason\":\"内存溢出\"}")))));
 
         McpToolEntity mcpTool = new McpToolEntity();
         mcpTool.setId("mcptool_1");
@@ -491,8 +486,7 @@ class RunServiceTest {
         childApproval.setSubagentProfileId("sa_1");
         childApproval.setSubagentSlug("researcher");
         childApproval.setSubagentName("调研助手");
-        childApproval.setToolSnapshot(
-                Map.of("task_index", 1, "task_summary", "分析 2024 年财报"));
+        childApproval.setToolSnapshot(new RunToolSnapshot(null, 1, "分析 2024 年财报"));
         childApproval.setTriggerMessageId("msg_1");
         childApproval.setModelConfigVersionId("llmprof_1");
         childApproval.setQueuedAt(now);
@@ -510,8 +504,7 @@ class RunServiceTest {
         childInput.setSubagentProfileId("sa_2");
         childInput.setSubagentSlug("reviewer");
         childInput.setSubagentName("代码助手");
-        childInput.setToolSnapshot(
-                Map.of("task_index", 2, "task_summary", "检查构建脚本"));
+        childInput.setToolSnapshot(new RunToolSnapshot(null, 2, "检查构建脚本"));
         childInput.setTriggerMessageId("msg_1");
         childInput.setModelConfigVersionId("llmprof_1");
         childInput.setQueuedAt(now);
@@ -540,7 +533,7 @@ class RunServiceTest {
 
         ConversationMessageEntity qMsg = new ConversationMessageEntity();
         qMsg.setId("msg_q_2");
-        qMsg.setParts(List.of(Map.of("type", "text", "text", "请问要检查哪个分支？")));
+        qMsg.setParts(MessagePart.textParts("请问要检查哪个分支？"));
 
         when(runMapper.selectByIdSessionOwner("run_parent", "ses_1", "usr_1")).thenReturn(parent);
         when(runMapper.listByParentRunId("run_parent"))
@@ -601,13 +594,7 @@ class RunServiceTest {
 
     @Test
     void projectsActiveRunUsageCompleteAsFalseWhilePreservingAccumulatedCounts() {
-        Map<String, Object> checkpointUsage =
-                Map.of(
-                        "input_tokens", 100,
-                        "output_tokens", 40,
-                        "total_tokens", 140,
-                        "complete", true,
-                        "attempts", List.of());
+        RunUsage checkpointUsage = RunUsage.of(100L, 40L, true);
 
         RunEntity waitingSubagents = new RunEntity();
         waitingSubagents.setId("run_wait_sub");
@@ -631,13 +618,7 @@ class RunServiceTest {
         completedComplete.setOwnerId("usr_1");
         completedComplete.setStatus(RunModels.STATUS_COMPLETED);
         completedComplete.setDepth(0);
-        completedComplete.setUsage(
-                Map.of(
-                        "input_tokens", 300,
-                        "output_tokens", 100,
-                        "total_tokens", 400,
-                        "complete", true,
-                        "attempts", List.of()));
+        completedComplete.setUsage(RunUsage.of(300L, 100L, true));
 
         RunEntity completedIncomplete = new RunEntity();
         completedIncomplete.setId("run_done_partial");
@@ -645,13 +626,7 @@ class RunServiceTest {
         completedIncomplete.setOwnerId("usr_1");
         completedIncomplete.setStatus(RunModels.STATUS_COMPLETED);
         completedIncomplete.setDepth(0);
-        completedIncomplete.setUsage(
-                Map.of(
-                        "input_tokens", 200,
-                        "output_tokens", 60,
-                        "total_tokens", 260,
-                        "complete", false,
-                        "attempts", List.of()));
+        completedIncomplete.setUsage(RunUsage.of(200L, 60L, false));
 
         when(runMapper.selectByIdSessionOwner("run_wait_sub", "ses_1", "usr_1"))
                 .thenReturn(waitingSubagents);
@@ -689,7 +664,6 @@ class RunServiceTest {
     }
 
     @Test
-    @SuppressWarnings("unchecked")
     void createRunPersistsExplicitAndProjectInheritedSkillSnapshots() {
         SkillService skillService = mock(SkillService.class);
         ProjectMapper projectMapper = mock(ProjectMapper.class);
@@ -800,12 +774,11 @@ class RunServiceTest {
 
         for (RunEntity inserted : runCaptor.getAllValues()) {
             assertNotNull(inserted.getSkillSnapshot());
-            assertEquals(1, inserted.getSkillSnapshot().get("version"));
-            assertEquals(List.of("skill_1"), inserted.getSkillSnapshot().get("selected_skill_ids"));
-            List<Map<String, Object>> skills =
-                    (List<Map<String, Object>>) inserted.getSkillSnapshot().get("skills");
+            assertEquals(1, inserted.getSkillSnapshot().version());
+            assertEquals(List.of("skill_1"), inserted.getSkillSnapshot().selectedSkillIds());
+            List<SkillSnapshotItem> skills = inserted.getSkillSnapshot().skills();
             assertEquals(1, skills.size());
-            assertEquals("hr-audit", skills.get(0).get("slug"));
+            assertEquals("hr-audit", skills.get(0).slug());
         }
 
         // 3. 非法 skillIds 返回 422 run_skill_ids_invalid
@@ -841,22 +814,12 @@ class RunServiceTest {
         callMsg.setId("emsg_sbx");
         callMsg.setParts(
                 List.of(
-                        Map.of(
-                                "type",
-                                "tool_calls",
-                                "tool_calls",
+                        MessagePart.toolCalls(
                                 List.of(
-                                        Map.of(
-                                                "id",
+                                        OpenAiToolCall.function(
                                                 "call_sbx_1",
-                                                "type",
-                                                "function",
-                                                "function",
-                                                Map.of(
-                                                        "name",
-                                                        "sandbox_execute",
-                                                        "arguments",
-                                                        "{\"runtime\":\"python\",\"purpose\":\"计算指标\",\"script\":\"def calc():\\n    return 1 + 2\\nprint(calc())\\n\"}"))))));
+                                                "sandbox_execute",
+                                                "{\"runtime\":\"python\",\"purpose\":\"计算指标\",\"script\":\"def calc():\\n    return 1 + 2\\nprint(calc())\\n\"}")))));
         when(executionMessageMapper.selectById("emsg_sbx")).thenReturn(callMsg);
 
         RunToolCallEntity call = new RunToolCallEntity();

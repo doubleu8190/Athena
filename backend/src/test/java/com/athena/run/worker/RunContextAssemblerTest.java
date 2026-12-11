@@ -354,13 +354,13 @@ class RunContextAssemblerTest {
         RunToolCallEntity recallSelf = new RunToolCallEntity();
         recallSelf.setRunId("run_hist_1");
         recallSelf.setToolCallId("tc_self");
-        recallSelf.setModelName("search_session_history");
+        recallSelf.setFunctionName("search_session_history");
         recallSelf.setStatus("succeeded");
 
         RunToolCallEntity payrollCall = new RunToolCallEntity();
         payrollCall.setRunId("run_hist_1");
         payrollCall.setToolCallId("tc_pay_99");
-        payrollCall.setModelName("payroll__calc");
+        payrollCall.setFunctionName("payroll__calc");
         payrollCall.setStatus("failed");
         payrollCall.setSafeErrorCode("ERR_BATCH_99");
         payrollCall.setCallMessageId("emsg_call_99");

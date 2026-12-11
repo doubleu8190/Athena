@@ -187,7 +187,7 @@ class ToolGovernanceServiceTest {
         t1.setId("tool_1");
         t1.setServerId("mcp_1");
         t1.setRemoteName("a");
-        t1.setModelName("mcp__1");
+        t1.setFunctionName("mcp__1");
         t1.setDescription("A");
         t1.setInputSchemaJson(Map.of("type", "object"));
         t1.setRequiresApproval(false);
@@ -196,7 +196,7 @@ class ToolGovernanceServiceTest {
         t2.setId("tool_2");
         t2.setServerId("mcp_1");
         t2.setRemoteName("b");
-        t2.setModelName("mcp__2");
+        t2.setFunctionName("mcp__2");
         t2.setDescription("B");
         t2.setInputSchemaJson(Map.of("type", "object"));
         t2.setRequiresApproval(false);
@@ -236,7 +236,7 @@ class ToolGovernanceServiceTest {
         tool.setId("tool_1");
         tool.setServerId("mcp_1");
         tool.setRemoteName("r1");
-        tool.setModelName("mcp__1");
+        tool.setFunctionName("mcp__1");
         tool.setDescription("desc");
         tool.setInputSchemaJson(Map.of("type", "object"));
         tool.setRequiresApproval(false);

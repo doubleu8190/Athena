@@ -19,7 +19,7 @@ public class McpToolEntity {
 
     private String serverId;
     private String remoteName;
-    private String modelName;
+    private String functionName;
     private String description;
 
     @TableField(typeHandler = JsonbMapTypeHandler.class)
@@ -61,12 +61,12 @@ public class McpToolEntity {
         this.remoteName = remoteName;
     }
 
-    public String getModelName() {
-        return modelName;
+    public String getFunctionName() {
+        return functionName;
     }
 
-    public void setModelName(String modelName) {
-        this.modelName = modelName;
+    public void setFunctionName(String functionName) {
+        this.functionName = functionName;
     }
 
     public String getDescription() {

@@ -354,7 +354,7 @@ public final class EvalModels {
         public record TrialToolCallView(
                         String id,
                         String toolId,
-                        String modelName,
+                        String functionName,
                         String status,
                         Boolean mocked,
                         Map<String, Object> outcome,

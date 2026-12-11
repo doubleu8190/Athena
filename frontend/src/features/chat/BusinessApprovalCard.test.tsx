@@ -39,7 +39,7 @@ describe("BusinessApprovalCard sandbox_execute full code review", () => {
             { key: "purpose", label: "执行目的", value: "统计销售汇总" },
           ],
           hidden_argument_count: 0,
-          model_name: "sandbox_execute",
+          function_name: "sandbox_execute",
           safe_sandbox_projection: {
             can_approve: true,
             char_count: fullScript.length,
@@ -95,7 +95,7 @@ describe("BusinessApprovalCard sandbox_execute full code review", () => {
           display_name: "沙盒执行脚本",
           formatted_arguments: [],
           hidden_argument_count: 0,
-          model_name: "sandbox_execute",
+          function_name: "sandbox_execute",
           safe_sandbox_projection: null,
           safe_skill_projection: null,
           tool_kind: "builtin",

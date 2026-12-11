@@ -512,6 +512,7 @@ public class SubagentRunCoordinator {
     /**
      * 取消已落库但尚未派发的待执行子智能体工具调用。
      */
+    @SuppressWarnings("null")
     public void cancelPendingDispatches(List<PendingSubagentDispatch> dispatches) {
         if (dispatches == null || dispatches.isEmpty()) {
             return;
@@ -868,6 +869,7 @@ public class SubagentRunCoordinator {
         eventPublisher.publish(parentRunId, sessionId, "subagent_status_changed", payload);
     }
 
+    @SuppressWarnings("null")
     private String resolveSubRunFinalAssistantText(String subRunId) {
         if (subRunId == null || subRunId.isBlank()) {
             return "";

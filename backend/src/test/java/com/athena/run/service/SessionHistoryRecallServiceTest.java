@@ -67,13 +67,13 @@ class SessionHistoryRecallServiceTest {
         RunToolCallEntity recallCall = new RunToolCallEntity();
         recallCall.setToolCallId("tc_recall");
         recallCall.setRunId("run_main");
-        recallCall.setModelName("search_session_history");
+        recallCall.setFunctionName("search_session_history");
         recallCall.setStatus("succeeded");
 
         RunToolCallEntity subCall = new RunToolCallEntity();
         subCall.setToolCallId("tc_sub_1");
         subCall.setRunId("run_sub");
-        subCall.setModelName("payroll__calc_tax");
+        subCall.setFunctionName("payroll__calc_tax");
         subCall.setStatus("failed");
         subCall.setSafeErrorCode("TAX_BATCH_LOCKED");
         subCall.setRequestedAt(Instant.parse("2026-12-08T10:00:00Z"));
@@ -81,7 +81,7 @@ class SessionHistoryRecallServiceTest {
         RunToolCallEntity mainCall = new RunToolCallEntity();
         mainCall.setToolCallId("tc_main_1");
         mainCall.setRunId("run_main");
-        mainCall.setModelName("hroa__query_employee");
+        mainCall.setFunctionName("hroa__query_employee");
         mainCall.setStatus("succeeded");
         mainCall.setRequestedAt(Instant.parse("2026-12-08T09:50:00Z"));
 
@@ -112,7 +112,7 @@ class SessionHistoryRecallServiceTest {
         RunToolCallEntity call = new RunToolCallEntity();
         call.setToolCallId("tc_pay_1");
         call.setRunId("run_1");
-        call.setModelName("payroll__calc");
+        call.setFunctionName("payroll__calc");
         call.setStatus("succeeded");
         call.setCallMessageId("emsg_call_1");
         call.setResultMessageId("emsg_res_1");
@@ -153,7 +153,7 @@ class SessionHistoryRecallServiceTest {
         call.setSessionId("ses_1");
         call.setRunId("run_sub_2");
         call.setToolCallId("tc_sub_2");
-        call.setModelName("skill_execute");
+        call.setFunctionName("skill_execute");
         call.setStatus("succeeded");
         call.setCallMessageId("emsg_c2");
         call.setResultMessageId("emsg_r2");
@@ -250,7 +250,7 @@ class SessionHistoryRecallServiceTest {
             RunToolCallEntity call = new RunToolCallEntity();
             call.setToolCallId("tc_" + i);
             call.setRunId("run_1");
-            call.setModelName("sandbox_execute");
+            call.setFunctionName("sandbox_execute");
             call.setStatus("succeeded");
             call.setResultMessageId("emsg_" + i);
             calls.add(call);
@@ -299,7 +299,7 @@ class SessionHistoryRecallServiceTest {
         call.setSessionId("ses_1");
         call.setRunId("run_1");
         call.setToolCallId("tc_big_args");
-        call.setModelName("sandbox_execute");
+        call.setFunctionName("sandbox_execute");
         call.setStatus("succeeded");
         call.setCallMessageId("emsg_big_c");
         call.setResultMessageId("emsg_big_r");

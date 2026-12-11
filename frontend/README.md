@@ -133,7 +133,7 @@ OPENAPI_SCHEMA=http://127.0.0.1:8080/openapi.json npm run generate:api
 - 等待补充输入时，使用 `pending_input.id` 回答当前问题；展示的问题文本来自
   对应真实消息，未加载到历史窗口时明确提示而不伪造问题。
 - 等待工具审批时，逐项展示服务端 `pending_approvals` 的调用记录 ID、
-  `model_name`、`tool_kind`、序号和时间，并通过工具详情端点读取参数；
+  `function_name`、`tool_kind`、序号和时间，并通过工具详情端点读取参数；
   approve/reject 使用同一调用记录 ID。最后一个决定使 Run 重新排队时，页面
   自动连接同一 Run 的新 SSE。
 - 仅最新 failed Run 显示重试入口；确认弹窗明确说明从头执行和副作用重复风险，

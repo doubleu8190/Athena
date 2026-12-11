@@ -591,7 +591,7 @@ public class McpService {
     // ---------------- 内部辅助方法 ----------------
 
     /**
-     * 按 remote_name 增量对齐工具快照：无损保留既有工具 ID、model_name、审批开关及业务展示元信息。
+     * 按 remote_name 增量对齐工具快照：无损保留既有工具 ID、function_name、审批开关及业务展示元信息。
      */
     private void alignServerToolsInTx(
             String serverId, List<PreparedTool> desiredTools, Instant now) {
@@ -616,7 +616,7 @@ public class McpService {
             if (existing == null) {
                 toolMapper.insert(newToolEntity(serverId, tool, now));
             } else {
-                // 仅更新描述与输入 Schema，完整保留 id、model_name、requires_approval 与中文审批元信息
+                // 仅更新描述与输入 Schema，完整保留 id、function_name、requires_approval 与中文审批元信息
                 existing.setDescription(tool.description());
                 existing.setInputSchemaJson(tool.inputSchema());
                 toolMapper.updateById(existing);
@@ -626,7 +626,7 @@ public class McpService {
 
     private record PreparedTool(
             String toolId,
-            String modelName,
+            String functionName,
             String remoteName,
             String description,
             Map<String, Object> inputSchema) {}
@@ -645,11 +645,11 @@ public class McpService {
                         HttpStatus.INTERNAL_SERVER_ERROR, "mcp_tool_id_factory_invalid");
             }
             String uuidHex = toolId.substring("tool_".length());
-            String modelName = "mcp__" + uuidHex;
+            String functionName = "mcp__" + uuidHex;
             prepared.add(
                     new PreparedTool(
                             toolId,
-                            modelName,
+                            functionName,
                             tool.remoteName(),
                             tool.description(),
                             tool.inputSchema()));
@@ -663,7 +663,7 @@ public class McpService {
         entity.setId(tool.toolId());
         entity.setServerId(serverId);
         entity.setRemoteName(tool.remoteName());
-        entity.setModelName(tool.modelName());
+        entity.setFunctionName(tool.functionName());
         entity.setDescription(tool.description());
         entity.setInputSchemaJson(tool.inputSchema());
         entity.setRequiresApproval(false);

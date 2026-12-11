@@ -22,7 +22,7 @@ class RuleGraderEvaluatorTest {
     void evaluatesKeywordsToolCallsAndLatency() {
         RunToolCallEntity tc = new RunToolCallEntity();
         tc.setToolId("builtin_knowledge_search");
-        tc.setModelName("knowledge_search");
+        tc.setFunctionName("knowledge_search");
         tc.setStatus("completed");
 
         TrialEvidence evidence =

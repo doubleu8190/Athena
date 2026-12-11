@@ -127,7 +127,7 @@ public class ToolCallProjectionHelper {
                 toolApprovalFormatter.formatApprovalCard(
                         call.getToolId(),
                         call.getToolKind(),
-                        call.getModelName(),
+                        call.getFunctionName(),
                         metaDisplayName,
                         summaryTemplate,
                         parameterLabels,
@@ -204,7 +204,7 @@ public class ToolCallProjectionHelper {
         if (call == null) {
             return false;
         }
-        return SandboxModels.isSandboxExecuteCall(call.getToolId(), call.getModelName());
+        return SandboxModels.isSandboxExecuteCall(call.getToolId(), call.getFunctionName());
     }
 
     public List<Map<String, Object>> projectWhitelistedResults(

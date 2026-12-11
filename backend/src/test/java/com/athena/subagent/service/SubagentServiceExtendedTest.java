@@ -117,7 +117,7 @@ class SubagentServiceExtendedTest {
         McpToolEntity tool = new McpToolEntity();
         tool.setId("tool_1");
         tool.setServerId("srv_1");
-        tool.setModelName("hr_lookup");
+        tool.setFunctionName("hr_lookup");
         tool.setDescription("Lookup HR");
         tool.setRequiresApproval(true);
         when(mcpToolMapper.selectList(any())).thenReturn(List.of(tool));

@@ -205,7 +205,7 @@ erDiagram
         varchar id PK
         varchar server_id FK
         varchar remote_name
-        varchar model_name UK
+        varchar function_name UK
         boolean requires_approval
     }
     subagents {
@@ -782,7 +782,7 @@ erDiagram
 | `id` | `VARCHAR(64)` | NO | - | 主键 |
 | `server_id` | `VARCHAR(64)` | NO | - | FK → `mcp_servers(id) ON DELETE CASCADE` |
 | `remote_name` | `VARCHAR(256)` | NO | - | 远端工具名 |
-| `model_name` | `VARCHAR(128)` | NO | - | 暴露给模型的全局唯一工具名 |
+| `function_name` | `VARCHAR(128)` | NO | - | 暴露给模型的全局唯一工具名 |
 | `description` | `VARCHAR(8192)` | NO | - | 工具描述 |
 | `input_schema_json` | `JSONB` | NO | - | JSON Schema |
 | `requires_approval` | `BOOLEAN` | NO | `false` | 是否需要人工审批 |
@@ -792,7 +792,7 @@ erDiagram
 | `result_labels_json` | `JSONB` | NO | `'{}'` | 结果标签映射 |
 | `created_at` | `TIMESTAMPTZ` | NO | - | 创建时间 |
 
-- **约束**：`uq_mcp_tools_server_remote UNIQUE (server_id, remote_name)`；`uq_mcp_tools_model_name UNIQUE (model_name)`
+- **约束**：`uq_mcp_tools_server_remote UNIQUE (server_id, remote_name)`；`uq_mcp_tools_function_name UNIQUE (function_name)`
 
 #### 4.3 `subagents`
 - **业务职责**：可委派子智能体（Subagent）配置定义表。
@@ -1232,7 +1232,7 @@ erDiagram
 | `ordinal` | `BIGINT` | NO | - | Run 内调用序号（>0） |
 | `tool_id` | `VARCHAR(64)` | YES | - | 内部工具 ID（`builtin_*` 或 MCP 工具 ID） |
 | `tool_kind` | `VARCHAR(16)` | YES | - | `builtin` / `mcp` |
-| `model_name` | `VARCHAR(256)` | NO | - | 暴露给模型的工具名 |
+| `function_name` | `VARCHAR(256)` | NO | - | 暴露给模型的工具名 |
 | `execution_epoch` | `BIGINT` | NO | - | 执行代次（>0） |
 | `status` | `VARCHAR(16)` | NO | - | `pending_approval` / `approved` / `executing` / `completed` / `failed` / `cancelled` / `unknown` |
 | `call_message_id` | `VARCHAR(64)` | NO | - | 复合 FK → `execution_messages` `ON DELETE RESTRICT` |

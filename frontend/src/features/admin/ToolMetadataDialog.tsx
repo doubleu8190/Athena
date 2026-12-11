@@ -357,7 +357,7 @@ export function ToolMetadataDialog({
   return (
     <Modal
       closeDisabled={pending}
-      description={`配置工具 ${tool.remote_name}（${tool.model_name}）在审批卡片与工具列表中的业务展示信息。`}
+      description={`配置工具 ${tool.remote_name}（${tool.function_name}）在审批卡片与工具列表中的业务展示信息。`}
       footer={
         <>
           <Button

@@ -527,7 +527,7 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
 
     private record BuiltinToolSpec(
             String toolId,
-            String modelName,
+            String functionName,
             String description,
             Map<String, Object> schema,
             boolean core,
@@ -621,7 +621,7 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
                             false),
                     new BuiltinToolSpec(
                             SandboxModels.SANDBOX_EXECUTE_TOOL_ID,
-                            SandboxModels.SANDBOX_EXECUTE_MODEL_NAME,
+                            SandboxModels.SANDBOX_EXECUTE_FUNCTION_NAME,
                             null,
                             SCHEMA_SANDBOX_EXECUTE,
                             false,
@@ -640,7 +640,7 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
         Map<String, BuiltinToolSpec> index = new LinkedHashMap<>();
         for (BuiltinToolSpec spec : BUILTIN_TOOLS) {
             index.put(spec.toolId(), spec);
-            index.put(spec.modelName(), spec);
+            index.put(spec.functionName(), spec);
             if (BuiltinToolExecutor.MEMORY_SAVE_TOOL_ID.equals(spec.toolId())) {
                 index.put(BuiltinToolExecutor.SAVE_USER_MEMORY_TOOL_ID, spec);
                 index.put("save_user_memory", spec);
@@ -877,7 +877,7 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
         // 1. 内置核心工具
         for (BuiltinToolSpec spec : BUILTIN_TOOLS) {
             if (spec.core()) {
-                tools.add(buildFunctionTool(spec.modelName(), spec.description(), spec.schema()));
+                tools.add(buildFunctionTool(spec.functionName(), spec.description(), spec.schema()));
             }
         }
 
@@ -885,7 +885,7 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
         if (isSandboxToolEnabled()) {
             tools.add(
                     buildFunctionTool(
-                            SandboxModels.SANDBOX_EXECUTE_MODEL_NAME,
+                            SandboxModels.SANDBOX_EXECUTE_FUNCTION_NAME,
                             "在隔离沙盒容器中执行临时编写的 Python / Bash / Node.js 脚本（完全断网，预装 pandas/openpyxl/matplotlib/pypdf 等常用库；会话输入文件位于 /workspace/inputs/，写入 /workspace/outputs/ 的产物会自动保存为可下载的会话文件）",
                             SCHEMA_SANDBOX_EXECUTE));
         }
@@ -896,7 +896,7 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
             if (!options.allowsMcpServer(mcpTool.getServerId())) {
                 continue;
             }
-            mcpModelToId.put(mcpTool.getModelName(), mcpTool.getId());
+            mcpModelToId.put(mcpTool.getFunctionName(), mcpTool.getId());
             Map<String, Object> rawSchema =
                     mcpTool.getInputSchemaJson() != null
                             ? mcpTool.getInputSchemaJson()
@@ -907,7 +907,7 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
                             : rawSchema;
             tools.add(
                     buildFunctionTool(
-                            mcpTool.getModelName(),
+                            mcpTool.getFunctionName(),
                             mcpTool.getDescription() != null ? mcpTool.getDescription() : "",
                             schema));
         }
@@ -1067,7 +1067,7 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
                 BuiltinToolOutcome outcome = builtinToolExecutor.execute(name, execCtx, args);
                 return convertBuiltinOutcome(outcome);
             }
-            return switch (builtinSpec.modelName()) {
+            return switch (builtinSpec.functionName()) {
                 case "skill_load" -> executeSkillLoad(context.ownerId(), args);
                 case "skill_read_resource" -> executeSkillReadResource(context.ownerId(), args);
                 case "skill_execute" ->
@@ -1077,7 +1077,7 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
                                 validated.resolvedSkill(),
                                 validated.resolvedSkillVersion(),
                                 args);
-                case SandboxModels.SANDBOX_EXECUTE_MODEL_NAME ->
+                case SandboxModels.SANDBOX_EXECUTE_FUNCTION_NAME ->
                         executeSandboxTool(validated.resolvedRun(), context, args);
                 case "dispatch_subagents" ->
                         ToolExecutionResult.error(
@@ -1247,14 +1247,14 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
                         ToolExecutionResult.error(
                                 "tool_arguments_invalid", validation.errorMessage()));
             }
-            String modelName = builtinSpec.modelName();
-            if ("skill_load".equals(modelName)
-                    || "skill_read_resource".equals(modelName)
-                    || "skill_execute".equals(modelName)) {
+            String functionName = builtinSpec.functionName();
+            if ("skill_load".equals(functionName)
+                    || "skill_read_resource".equals(functionName)
+                    || "skill_execute".equals(functionName)) {
                 return prepareSkillCall(
                         name, builtinId, builtinSpec, validation.arguments(), currentRun, context);
             }
-            if (SandboxModels.SANDBOX_EXECUTE_MODEL_NAME.equals(modelName)) {
+            if (SandboxModels.SANDBOX_EXECUTE_FUNCTION_NAME.equals(functionName)) {
                 boolean sandboxApproval = isSandboxRequiresApproval();
                 if (!isSandboxToolEnabled()) {
                     return ValidatedCall.failure(
@@ -1303,7 +1303,7 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
                     null);
         }
 
-        McpToolEntity mcpTool = findReadableEnabledMcpToolByModelName(context.ownerId(), name);
+        McpToolEntity mcpTool = findReadableEnabledMcpToolByFunctionName(context.ownerId(), name);
         String mcpToolId = mcpTool != null ? mcpTool.getId() : null;
         String toolKind = mcpTool != null ? "mcp" : "builtin";
         boolean mcpApproval = mcpTool != null && Boolean.TRUE.equals(mcpTool.getRequiresApproval());
@@ -1379,7 +1379,7 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
         if (BuiltinToolExecutor.MEMORY_DELETE_TOOL_ID.equals(spec.toolId())) {
             return true;
         }
-        if (SandboxModels.SANDBOX_EXECUTE_MODEL_NAME.equals(spec.modelName())) {
+        if (SandboxModels.SANDBOX_EXECUTE_FUNCTION_NAME.equals(spec.functionName())) {
             return isSandboxRequiresApproval();
         }
         if (ownerId == null) {
@@ -1411,7 +1411,7 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
             Map<String, Object> args,
             RunEntity currentRun,
             ToolExecutionContext context) {
-        String modelName = builtinSpec.modelName();
+        String functionName = builtinSpec.functionName();
         SkillEntity skill = resolveVisibleSkill(context.ownerId(), args);
         if (skill == null || !context.options().allowsSkill(skill.getId())) {
             return ValidatedCall.failure(
@@ -1422,7 +1422,7 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
                     ToolExecutionResult.error("skill_not_found", "未找到可用的技能。"));
         }
         boolean skillApproval =
-                "skill_execute".equals(modelName)
+                "skill_execute".equals(functionName)
                         && Boolean.TRUE.equals(skill.getScriptRequiresApproval());
         SkillVersionEntity version = skillService.getVersionEntity(skill.getCurrentVersionId());
         if (version == null) {
@@ -1434,7 +1434,7 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
                     ToolExecutionResult.error("skill_not_found", "未找到可用的技能。"));
         }
 
-        if ("skill_load".equals(modelName)) {
+        if ("skill_load".equals(functionName)) {
             List<Map<String, Object>> paramSummary =
                     List.of(Map.of("name", "slug", "label", "技能标识", "value", skill.getSlug()));
             Map<String, Object> projection =
@@ -1461,7 +1461,7 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
                     projection);
         }
 
-        if ("skill_read_resource".equals(modelName)) {
+        if ("skill_read_resource".equals(functionName)) {
             String path = args.get("path") instanceof String s ? s.trim() : "";
             List<Map<String, Object>> paramSummary =
                     List.of(
@@ -1978,12 +1978,12 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
                 continue;
             }
             Object nObj = m.get("name");
-            if (!(nObj instanceof String modelName)) {
+            if (!(nObj instanceof String functionName)) {
                 continue;
             }
-            BuiltinToolSpec builtinSpec = BUILTIN_TOOLS_BY_KEY.get(modelName);
-            String toolId = builtinSpec != null ? builtinSpec.toolId() : mcpModelToId.get(modelName);
-            if (isToolAllowedForSubagent(allowedIds, toolId, modelName)) {
+            BuiltinToolSpec builtinSpec = BUILTIN_TOOLS_BY_KEY.get(functionName);
+            String toolId = builtinSpec != null ? builtinSpec.toolId() : mcpModelToId.get(functionName);
+            if (isToolAllowedForSubagent(allowedIds, toolId, functionName)) {
                 filtered.add(t);
             }
         }
@@ -2006,12 +2006,12 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
     }
 
     private static boolean isToolAllowedForSubagent(
-            Set<String> allowedIds, String toolId, String modelName) {
+            Set<String> allowedIds, String toolId, String functionName) {
         if (allowedIds == null || allowedIds.isEmpty()) {
             return false;
         }
         if (SubagentModels.FORBIDDEN_TOOL_IDS.contains(toolId)
-                || SubagentModels.FORBIDDEN_TOOL_IDS.contains(modelName)) {
+                || SubagentModels.FORBIDDEN_TOOL_IDS.contains(functionName)) {
             return false;
         }
         return toolId != null && allowedIds.contains(toolId);
@@ -2038,11 +2038,11 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
         return mcpToolMapper.selectList(
                 new LambdaQueryWrapper<McpToolEntity>()
                         .in(McpToolEntity::getServerId, serverIds)
-                        .orderByAsc(McpToolEntity::getModelName));
+                        .orderByAsc(McpToolEntity::getFunctionName));
     }
 
-    private McpToolEntity findReadableEnabledMcpToolByModelName(String userId, String modelName) {
-        McpToolEntity tool = mcpToolMapper.selectByModelName(modelName);
+    private McpToolEntity findReadableEnabledMcpToolByFunctionName(String userId, String functionName) {
+        McpToolEntity tool = mcpToolMapper.selectByFunctionName(functionName);
         if (tool == null) {
             return null;
         }

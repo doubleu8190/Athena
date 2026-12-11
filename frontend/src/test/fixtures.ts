@@ -336,7 +336,7 @@ export function makeToolCall(
     duration_ms: 120,
     finished_at: "2026-11-10T03:00:01Z",
     id,
-    model_name: "web_search",
+    function_name: "web_search",
     ordinal,
     round_no: 1,
     safe_error_code: null,

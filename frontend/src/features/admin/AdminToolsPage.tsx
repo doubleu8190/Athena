@@ -268,7 +268,7 @@ export function AdminToolsPage() {
                   <div className="flex min-w-0 flex-1 items-start gap-3">
                     <div className="pt-1">
                       <Checkbox
-                        aria-label={`选择工具：${tool.model_name}`}
+                        aria-label={`选择工具：${tool.function_name}`}
                         checked={selected}
                         disabled={controlsLocked}
                         onCheckedChange={() => toggleSelectTool(tool.tool_id)}
@@ -276,7 +276,7 @@ export function AdminToolsPage() {
                     </div>
                     <div className="min-w-0 flex-1">
                       <div className={ADMIN_TITLE_LINE_CLASS}>
-                        <h3>{tool.model_name}</h3>
+                        <h3>{tool.function_name}</h3>
                         {tool.display_name?.trim() ? (
                           <Badge variant="brand">
                             {tool.display_name.trim()}
@@ -351,7 +351,7 @@ export function AdminToolsPage() {
                   <div className="flex w-full shrink-0 flex-wrap items-center justify-end gap-2.5 border-t border-border-subtle pt-2.5 sm:w-auto sm:flex-col sm:items-end sm:border-t-0 sm:pt-0.5">
                     <div className="flex items-center gap-2 sm:flex-col sm:items-end sm:gap-1">
                       <Switch
-                        aria-label={`${tool.model_name} 需要审批`}
+                        aria-label={`${tool.function_name} 需要审批`}
                         checked={tool.requires_approval}
                         disabled={controlsLocked}
                         onCheckedChange={() => policy.update(tool)}
@@ -364,7 +364,7 @@ export function AdminToolsPage() {
                       </small>
                     </div>
                     <Button
-                      aria-label={`编辑业务展示：${tool.model_name}`}
+                      aria-label={`编辑业务展示：${tool.function_name}`}
                       disabled={controlsLocked}
                       onClick={() => setEditingToolId(tool.tool_id)}
                       size="sm"

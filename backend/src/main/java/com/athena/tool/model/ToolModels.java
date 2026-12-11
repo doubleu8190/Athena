@@ -27,7 +27,7 @@ public final class ToolModels {
 
     public record AdminToolResponse(
             String toolId,
-            String modelName,
+            String functionName,
             String description,
             Map<String, Object> inputSchema,
             String serverId,
@@ -202,7 +202,7 @@ public final class ToolModels {
     public static AdminToolResponse toAdminResponse(McpToolEntity row) {
         return new AdminToolResponse(
                 row.getId(),
-                row.getModelName(),
+                row.getFunctionName(),
                 row.getDescription() != null ? row.getDescription() : "",
                 row.getInputSchemaJson() != null ? row.getInputSchemaJson() : Map.of(),
                 row.getServerId(),

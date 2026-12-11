@@ -320,7 +320,7 @@ class McpServiceTest {
         survivingTool.setId("tool_11111111111111111111111111111111");
         survivingTool.setServerId(server.getId());
         survivingTool.setRemoteName("approve_leave");
-        survivingTool.setModelName("mcp__11111111111111111111111111111111");
+        survivingTool.setFunctionName("mcp__11111111111111111111111111111111");
         survivingTool.setDescription("旧描述");
         survivingTool.setInputSchemaJson(Map.of("type", "object"));
         survivingTool.setRequiresApproval(true);
@@ -333,7 +333,7 @@ class McpServiceTest {
         removedTool.setId("tool_22222222222222222222222222222222");
         removedTool.setServerId(server.getId());
         removedTool.setRemoteName("legacy_tool");
-        removedTool.setModelName("mcp__22222222222222222222222222222222");
+        removedTool.setFunctionName("mcp__22222222222222222222222222222222");
 
         when(serverMapper.selectOne(any())).thenReturn(server);
         when(serverMapper.selectActiveByIdForUpdate(server.getId())).thenReturn(server);
@@ -356,12 +356,12 @@ class McpServiceTest {
         // 下线工具被删除
         verify(toolMapper).deleteById("tool_22222222222222222222222222222222");
 
-        // 存活工具无损保留 ID、model_name 与审批配置，仅更新 description 与 schema
+        // 存活工具无损保留 ID、function_name 与审批配置，仅更新 description 与 schema
         ArgumentCaptor<McpToolEntity> updatedCaptor = ArgumentCaptor.forClass(McpToolEntity.class);
         verify(toolMapper).updateById(updatedCaptor.capture());
         McpToolEntity updated = updatedCaptor.getValue();
         assertEquals("tool_11111111111111111111111111111111", updated.getId());
-        assertEquals("mcp__11111111111111111111111111111111", updated.getModelName());
+        assertEquals("mcp__11111111111111111111111111111111", updated.getFunctionName());
         assertTrue(updated.getRequiresApproval());
         assertEquals("审批请假", updated.getDisplayName());
         assertEquals("批准 {employee} 的请假申请", updated.getApprovalSummaryTemplate());

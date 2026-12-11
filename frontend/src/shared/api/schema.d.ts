@@ -2016,7 +2016,7 @@ export interface components {
                 [key: string]: unknown;
             };
             /** Model Name */
-            model_name: string;
+            function_name: string;
             /** Parameter Labels */
             parameter_labels: {
                 [key: string]: string;
@@ -3082,7 +3082,7 @@ export interface components {
             /** Hidden Argument Count */
             hidden_argument_count: number;
             /** Model Name */
-            model_name: string;
+            function_name: string;
             /** Ordinal */
             ordinal: number;
             /**
@@ -3212,7 +3212,7 @@ export interface components {
         };
         /**
          * PublicToolResponse
-         * @description 普通用户可见的最小工具投影，彻底收口 model_name 与入参 Schema。
+         * @description 普通用户可见的最小工具投影，彻底收口 function_name 与入参 Schema。
          */
         PublicToolResponse: {
             /** Description */
@@ -3356,7 +3356,7 @@ export interface components {
             /** Hidden Argument Count */
             hidden_argument_count: number;
             /** Model Name */
-            model_name: string;
+            function_name: string;
             /** Ordinal */
             ordinal: number;
             /**
@@ -3574,7 +3574,7 @@ export interface components {
             /** Id */
             id: string;
             /** Model Name */
-            model_name: string;
+            function_name: string;
             /** Ordinal */
             ordinal: number;
             /** Round No */
@@ -3613,7 +3613,7 @@ export interface components {
             /** Id */
             id: string;
             /** Model Name */
-            model_name: string;
+            function_name: string;
             /** Ordinal */
             ordinal: number;
             /** Round No */

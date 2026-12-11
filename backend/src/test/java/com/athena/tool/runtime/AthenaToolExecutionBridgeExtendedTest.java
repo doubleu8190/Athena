@@ -166,8 +166,8 @@ class AthenaToolExecutionBridgeExtendedTest {
         srv.setId("srv_1"); srv.setEnabled(true); srv.setVisibilityScope("company"); srv.setTransport("streamable_http");
         srv.setConfig(new StreamableHttpConfig("https://mcp.example.com/rpc"));
         McpToolEntity mcpTool = new McpToolEntity();
-        mcpTool.setId("mt_1"); mcpTool.setServerId("srv_1"); mcpTool.setModelName("crm__get"); mcpTool.setRemoteName("get");
-        when(mcpToolMapper.selectByModelName("crm__get")).thenReturn(mcpTool);
+        mcpTool.setId("mt_1"); mcpTool.setServerId("srv_1"); mcpTool.setFunctionName("crm__get"); mcpTool.setRemoteName("get");
+        when(mcpToolMapper.selectByFunctionName("crm__get")).thenReturn(mcpTool);
         when(mcpServerMapper.selectById("srv_1")).thenReturn(srv);
         when(accessPolicy.canReadTarget(eq("u1"), any())).thenReturn(true);
         when(mcpService.decryptServerSecrets(srv)).thenReturn(Map.of());

@@ -701,7 +701,7 @@ describe("安全技能审批与多文件交付", () => {
       display_name: null,
       formatted_arguments: [],
       hidden_argument_count: 0,
-      model_name: "skill_execute",
+      function_name: "skill_execute",
       ordinal: 1,
       requested_at: "2026-11-12T03:00:00Z",
       safe_skill_projection: PROJECTION,
@@ -741,7 +741,7 @@ describe("安全技能审批与多文件交付", () => {
     ];
     const call = makeToolCall({
       id: "call-skill",
-      model_name: "skill_execute",
+      function_name: "skill_execute",
       ordinal: 1,
       tool_call_id: "protocol-skill",
       tool_id: "builtin_skill_execute",
@@ -897,7 +897,7 @@ describe("安全技能审批与多文件交付", () => {
           display_name: null,
           formatted_arguments: [],
           hidden_argument_count: 0,
-          model_name: "skill_execute",
+          function_name: "skill_execute",
           ordinal: 1,
           requested_at: "2026-11-12T03:00:00Z",
           safe_skill_projection: null,
@@ -912,7 +912,7 @@ describe("安全技能审批与多文件交付", () => {
       toolCallDetail: (callId) => ({
         ...makeToolCallDetail({
           id: callId,
-          model_name: "skill_execute",
+          function_name: "skill_execute",
           ordinal: 1,
           tool_call_id: "protocol-missing-projection",
           tool_id: "builtin_skill_execute",
@@ -956,21 +956,21 @@ describe("安全技能审批与多文件交付", () => {
     const calls = [
       makeToolCall({
         id: "call-load",
-        model_name: "opaque_loader",
+        function_name: "opaque_loader",
         ordinal: 1,
         tool_call_id: "protocol-load",
         tool_id: "builtin_skill_load",
       }),
       makeToolCall({
         id: "call-read",
-        model_name: "skill_read_resource",
+        function_name: "skill_read_resource",
         ordinal: 2,
         tool_call_id: "protocol-read",
         tool_id: null,
       }),
       makeToolCall({
         id: "call-execute",
-        model_name: "skill_execute",
+        function_name: "skill_execute",
         ordinal: 3,
         tool_call_id: "protocol-execute",
         tool_id: "builtin_skill_execute",
@@ -981,7 +981,7 @@ describe("安全技能审批与多文件交付", () => {
       toolCallDetail: (callId) => ({
         ...makeToolCallDetail({
           id: callId,
-          model_name: "opaque_tool",
+          function_name: "opaque_tool",
           ordinal: calls.findIndex((call) => call.id === callId) + 1,
           tool_call_id: `protocol-${callId}`,
         }),

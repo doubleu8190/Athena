@@ -71,16 +71,16 @@ export const BUILTIN_TOOL_DISPLAY_NAMES: Record<string, string> = {
 
 function pickSafeExplicitDisplayName(
   candidate: string | null | undefined,
-  modelName: string,
+  functionName: string,
 ): string | null {
   const trimmed = candidate?.trim();
   if (!trimmed) {
     return null;
   }
   const normalized = trimmed.toLowerCase();
-  // 纵深防御：若服务端/历史载荷中的 display_name 等同底层 model_name 或以 mcp__ 开头，视为无效别名并走安全兜底。
+  // 纵深防御：若服务端/历史载荷中的 display_name 等同底层 function_name 或以 mcp__ 开头，视为无效别名并走安全兜底。
   if (
-    normalized === modelName.trim().toLowerCase() ||
+    normalized === functionName.trim().toLowerCase() ||
     normalized.startsWith("mcp__")
   ) {
     return null;
@@ -91,35 +91,35 @@ function pickSafeExplicitDisplayName(
 /**
  * 解析普通用户可见的工具展示名称：
  * 优先采用管理员/服务端下发的有效业务展示名，其次匹配内置工具中文映射；
- * 若仍无名称且属于 MCP 工具（tool_kind === "mcp" 或 model_name 以 mcp__ 开头），
+ * 若仍无名称且属于 MCP 工具（tool_kind === "mcp" 或 function_name 以 mcp__ 开头），
  * 兜底显示「业务工具操作」，防止向普通用户暴露底层 mcp__xxxx 标识。
  */
 export function resolveToolDisplayName(
   tool: {
     display_name?: string | null;
-    model_name: string;
+    function_name: string;
     tool_id?: string | null;
     tool_kind?: ToolKind | null;
   },
   fallbackDisplayName?: string | null,
 ): string {
   const explicit =
-    pickSafeExplicitDisplayName(tool.display_name, tool.model_name) ??
-    pickSafeExplicitDisplayName(fallbackDisplayName, tool.model_name);
+    pickSafeExplicitDisplayName(tool.display_name, tool.function_name) ??
+    pickSafeExplicitDisplayName(fallbackDisplayName, tool.function_name);
   if (explicit) {
     return explicit;
   }
   if (tool.tool_id && Object.hasOwn(BUILTIN_TOOL_DISPLAY_NAMES, tool.tool_id)) {
     return BUILTIN_TOOL_DISPLAY_NAMES[tool.tool_id];
   }
-  const normalized = tool.model_name.toLowerCase();
+  const normalized = tool.function_name.toLowerCase();
   if (Object.hasOwn(BUILTIN_TOOL_DISPLAY_NAMES, normalized)) {
     return BUILTIN_TOOL_DISPLAY_NAMES[normalized];
   }
   if (tool.tool_kind === "mcp" || normalized.startsWith("mcp__")) {
     return "业务工具操作";
   }
-  return tool.model_name;
+  return tool.function_name;
 }
 
 export type RunContextStopReason =
@@ -212,10 +212,10 @@ export function isTerminalRunStatus(
 }
 
 export function isSkillTool(
-  modelName: string,
+  functionName: string,
   toolId: string | null = null,
 ): boolean {
-  const normalized = modelName.toLowerCase();
+  const normalized = functionName.toLowerCase();
   return (
     toolId === "builtin_skill_execute" ||
     toolId === "builtin_skill_load" ||
@@ -230,10 +230,10 @@ export function isSkillTool(
 }
 
 export function isSandboxTool(
-  modelName: string,
+  functionName: string,
   toolId: string | null = null,
 ): boolean {
-  const normalized = modelName.toLowerCase();
+  const normalized = functionName.toLowerCase();
   return (
     toolId === "builtin_sandbox_execute" ||
     normalized === "sandbox_execute" ||

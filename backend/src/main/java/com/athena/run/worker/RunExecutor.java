@@ -64,7 +64,8 @@ public class RunExecutor {
 
     private static final Logger log = LoggerFactory.getLogger(RunExecutor.class);
     private static final ObjectMapper JSON_MAPPER = JacksonConfig.sharedJsonMapper();
-    private static final TypeReference<Map<String, Object>> MAP_TYPE_REF = new TypeReference<>() {};
+    private static final TypeReference<Map<String, Object>> MAP_TYPE_REF = new TypeReference<>() {
+    };
 
     private final RunMapper runMapper;
     private final RunToolCallMapper runToolCallMapper;
@@ -132,7 +133,10 @@ public class RunExecutor {
         execute(run, false);
     }
 
-    /** Executes a claimed Run, with ephemeral streaming enabled only after successful epoch registration. */
+    /**
+     * Executes a claimed Run, with ephemeral streaming enabled only after
+     * successful epoch registration.
+     */
     public void execute(RunEntity run, boolean streamAllowed) {
         execute(run, streamAllowed, RunExecutionOptions.DEFAULT);
     }
@@ -146,8 +150,8 @@ public class RunExecutor {
         long usedRounds = resolveUsedRounds(run);
         UsageAccumulator usage = UsageAccumulator.fromRun(run, usedRounds);
         boolean llmCallInFlight = false;
-        final long[] deltaSequence = {0L};
-        final boolean[] streamOpen = {!subagentRun && streamAllowed};
+        final long[] deltaSequence = { 0L };
+        final boolean[] streamOpen = { !subagentRun && streamAllowed };
         try {
             eventPublisher.publish(
                     runId,
@@ -175,14 +179,13 @@ public class RunExecutor {
                 return;
             }
             if (subagentRun) {
-                subagentRunCoordinator.notifyParentSubagentStatusChanged(
-                        run, RunModels.STATUS_RUNNING);
+                subagentRunCoordinator.notifyParentSubagentStatusChanged(run, RunModels.STATUS_RUNNING);
             }
 
             var modelOptions = options.model();
             ToolOptions toolOptions = options.tools();
-            RuntimeModelProfile runtime =
-                    modelProfileService.resolveRuntimeCredentials(run.getModelConfigVersionId());
+            RuntimeModelProfile modelProfile = modelProfileService
+                    .resolveRuntimeCredentials(run.getModelConfigVersionId());
             SessionEntity session = subagentRun ? null : sessionMapper.selectById(sessionId);
 
             // 检查已批准待执行的工具调用（审批恢复场景）
@@ -200,13 +203,13 @@ public class RunExecutor {
             }
 
             // 构建历史上下文（主 Run 过滤 depth=0 并检查压缩，子 Run 仅使用自身系统提示与执行轨迹）
-            List<ChatMessage> messages =
-                    options.prompts() == RunExecutionOptions.PromptOptions.DEFAULT
-                            ? contextAssembler.buildInitialMessages(run, runtime, session)
-                            : contextAssembler.buildInitialMessages(run, runtime, session, options.prompts());
+            List<ChatMessage> messages = options.prompts() == RunExecutionOptions.PromptOptions.DEFAULT
+                    ? contextAssembler.buildInitialMessages(run, modelProfile, session)
+                    : contextAssembler.buildInitialMessages(run, modelProfile, session, options.prompts());
 
             List<Map<String, Object>> tools = toolOptions == ToolOptions.DEFAULT
-                    ? toolBridge.listToolsForRun(run) : toolBridge.listToolsForRun(run, toolOptions);
+                    ? toolBridge.listToolsForRun(run)
+                    : toolBridge.listToolsForRun(run, toolOptions);
 
             String finalAnswerText = "";
             boolean completedWithAnswer = false;
@@ -219,9 +222,8 @@ public class RunExecutor {
                 }
 
                 // 带 worker_id + execution_epoch 条件的局部 UPDATE，防止并发取消被覆盖或租约丢失后脑裂脏写
-                int updatedCount =
-                        runMapper.incrementLlmRequestCountIfOwner(
-                                runId, workerId, epoch, clock.instant());
+                int updatedCount = runMapper.incrementLlmRequestCountIfOwner(
+                        runId, workerId, epoch, clock.instant());
                 if (updatedCount == 0) {
                     log.warn(
                             "run_lease_lost_or_cancelled_before_llm run_id={} worker_id={} epoch={}",
@@ -234,62 +236,60 @@ public class RunExecutor {
                 run.setLlmRequestCount(usedRounds);
 
                 // 拆分单块空闲超时（requestTimeoutSeconds）与总超时（受 executionTimeoutSeconds 与任务剩余截止时间封顶）
-                int readTimeoutSec = Math.max(1, runtime.requestTimeoutSeconds());
-                int totalTimeoutSec = resolveStreamTotalTimeoutSeconds(run, runtime);
-                ChatCompletionRequest req =
-                        new ChatCompletionRequest(
-                                messages,
-                                tools,
-                                tools != null && !tools.isEmpty() ? "auto" : null,
-                                modelOptions.maxTokens() != null ? modelOptions.maxTokens() : runtime.maxOutputTokens(),
-                                modelOptions.temperature() != null ? modelOptions.temperature() : runtime.temperature(),
-                                readTimeoutSec,
-                                totalTimeoutSec,
-                                modelOptions.topP(),
-                                modelOptions.reasoningEffort());
+                int readTimeoutSec = Math.max(1, modelProfile.requestTimeoutSeconds());
+                int totalTimeoutSec = resolveStreamTotalTimeoutSeconds(run, modelProfile);
+                ChatCompletionRequest req = new ChatCompletionRequest(
+                        messages,
+                        tools,
+                        tools != null && !tools.isEmpty() ? "auto" : null,
+                        modelOptions.maxTokens() != null ? modelOptions.maxTokens() : modelProfile.maxOutputTokens(),
+                        modelOptions.temperature() != null ? modelOptions.temperature() : modelProfile.temperature(),
+                        readTimeoutSec,
+                        totalTimeoutSec,
+                        modelOptions.topP(),
+                        modelOptions.reasoningEffort());
 
-                StreamListener listener =
-                        subagentRun || !streamAllowed
-                                ? new StreamListener() {}
-                                : new StreamListener() {
-                                    @Override
-                                    public void onContentDelta(String delta) {
-                                        if (!streamOpen[0] || delta == null || delta.isEmpty()) {
-                                            return;
-                                        }
-                                        long seq = ++deltaSequence[0];
-                                        if (!eventPublisher.publishEphemeral(
-                                                runId, epoch, round + 1, seq, "text_delta", delta)) {
-                                            streamOpen[0] = false;
-                                        }
-                                    }
+                StreamListener listener = subagentRun || !streamAllowed
+                        ? new StreamListener() {
+                        }
+                        : new StreamListener() {
+                            @Override
+                            public void onContentDelta(String delta) {
+                                if (!streamOpen[0] || delta == null || delta.isEmpty()) {
+                                    return;
+                                }
+                                long seq = ++deltaSequence[0];
+                                if (!eventPublisher.publishEphemeral(
+                                        runId, epoch, round + 1, seq, "text_delta", delta)) {
+                                    streamOpen[0] = false;
+                                }
+                            }
 
-                                    @Override
-                                    public void onReasoningDelta(String delta) {
-                                        if (!streamOpen[0] || delta == null || delta.isEmpty()) {
-                                            return;
-                                        }
-                                        long seq = ++deltaSequence[0];
-                                        if (!eventPublisher.publishEphemeral(
-                                                runId,
-                                                epoch,
-                                                round + 1,
-                                                seq,
-                                                "reasoning_delta",
-                                                delta)) {
-                                            streamOpen[0] = false;
-                                        }
-                                    }
-                                };
+                            @Override
+                            public void onReasoningDelta(String delta) {
+                                if (!streamOpen[0] || delta == null || delta.isEmpty()) {
+                                    return;
+                                }
+                                long seq = ++deltaSequence[0];
+                                if (!eventPublisher.publishEphemeral(
+                                        runId,
+                                        epoch,
+                                        round + 1,
+                                        seq,
+                                        "reasoning_delta",
+                                        delta)) {
+                                    streamOpen[0] = false;
+                                }
+                            }
+                        };
 
                 llmCallInFlight = true;
-                StreamResult result =
-                        llmClient.stream(
-                                runtime,
-                                req,
-                                listener,
-                                () -> isRunOrParentCancelled(run),
-                                cancelPollInterval);
+                StreamResult result = llmClient.stream(
+                        modelProfile,
+                        req,
+                        listener,
+                        () -> isRunOrParentCancelled(run),
+                        cancelPollInterval);
                 llmCallInFlight = false;
 
                 usage.record(result.usage());
@@ -333,8 +333,7 @@ public class RunExecutor {
                 }
 
                 // 处理工具调用轮次
-                ToolRoundOutcome roundOutcome =
-                        handleToolCallRound(run, result, messages, round, toolOptions);
+                ToolRoundOutcome roundOutcome = handleToolCallRound(run, result, messages, round, toolOptions);
                 if (roundOutcome == ToolRoundOutcome.WAITING_FOR_APPROVAL
                         || roundOutcome == ToolRoundOutcome.WAITING_FOR_SUBAGENTS
                         || roundOutcome == ToolRoundOutcome.LEASE_LOST) {
@@ -438,16 +437,15 @@ public class RunExecutor {
             serializedToolCalls.add(item.toMap());
         }
 
-        String callMsgId =
-                executionMessageWriter.writeParts(
-                        null,
-                        sessionId,
-                        runId,
-                        "assistant",
-                        List.of(MessagePart.toolCalls(toolCallItems)),
-                        null,
-                        null,
-                        now);
+        String callMsgId = executionMessageWriter.writeParts(
+                null,
+                sessionId,
+                runId,
+                "assistant",
+                List.of(MessagePart.toolCalls(toolCallItems)),
+                null,
+                null,
+                now);
 
         messages.add(
                 new ChatMessage(
@@ -465,14 +463,12 @@ public class RunExecutor {
                 subagentRunCoordinator.cancelPendingDispatches(pendingSubagentDispatches);
                 return ToolRoundOutcome.CANCELLED;
             }
-            ToolExecutionContext toolCtx =
-                    new ToolExecutionContext(
-                            runId, sessionId, run.getOwnerId(), tc.id(), tc.name(), tc.arguments(), null, null, options);
+            ToolExecutionContext toolCtx = new ToolExecutionContext(
+                    runId, sessionId, run.getOwnerId(), tc.id(), tc.name(), tc.arguments(), null, null, options);
             ToolCallInspection rawInspection = toolBridge.inspectToolCall(run, toolCtx);
-            ToolCallInspection inspection =
-                    rawInspection != null
-                            ? rawInspection
-                            : ToolCallInspection.ok(null, "builtin", false);
+            ToolCallInspection inspection = rawInspection != null
+                    ? rawInspection
+                    : ToolCallInspection.ok(null, "builtin", false);
             boolean needsApproval = inspection.requiresApproval();
             RunToolCallEntity entity = new RunToolCallEntity();
             entity.setId(Ids.newId("rtcall"));
@@ -483,7 +479,7 @@ public class RunExecutor {
             entity.setToolId(inspection.toolId());
             entity.setToolKind(
                     inspection.toolKind() != null ? inspection.toolKind() : "builtin");
-            entity.setModelName(tc.name());
+            entity.setFunctionName(tc.name());
             entity.setExecutionEpoch(epoch);
             entity.setCallMessageId(callMsgId);
             entity.setRequiresApproval(needsApproval);
@@ -543,9 +539,8 @@ public class RunExecutor {
                     runToolCallMapper.insert(call);
                 }
             }
-            int updated =
-                    runMapper.markWaitingForApprovalIfOwner(
-                            runId, run.getWorkerId(), epoch, clock.instant());
+            int updated = runMapper.markWaitingForApprovalIfOwner(
+                    runId, run.getWorkerId(), epoch, clock.instant());
             if (updated == 0) {
                 log.warn(
                         "run_lease_lost_before_waiting_approval run_id={} worker_id={} epoch={}",
@@ -576,7 +571,8 @@ public class RunExecutor {
                 "run_lease_lost_before_waiting_subagents");
     }
 
-    private ToolRoundOutcome executeApprovedTools(RunEntity run, List<RunToolCallEntity> approved, ToolOptions options) {
+    private ToolRoundOutcome executeApprovedTools(RunEntity run, List<RunToolCallEntity> approved,
+            ToolOptions options) {
         long epoch = run.getExecutionEpoch() != null ? run.getExecutionEpoch() : 1L;
         List<PendingSubagentDispatch> pendingSubagentDispatches = new ArrayList<>();
         for (RunToolCallEntity entity : approved) {
@@ -585,7 +581,7 @@ public class RunExecutor {
                 return ToolRoundOutcome.CANCELLED;
             }
             String argumentsJson = contextAssembler.resolveCallArgumentsJson(entity);
-            if (isDispatchSubagentsCall(entity.getModelName(), entity.getToolId())) {
+            if (isDispatchSubagentsCall(entity.getFunctionName(), entity.getToolId())) {
                 stageSubagentDispatch(
                         run,
                         entity,
@@ -598,7 +594,7 @@ public class RunExecutor {
             }
 
             if (com.athena.sandbox.SandboxModels.isSandboxExecuteCall(
-                            entity.getToolId(), entity.getModelName())
+                    entity.getToolId(), entity.getFunctionName())
                     && (entity.getApprovedPayloadSha256() == null
                             || entity.getApprovedPayloadSha256().isBlank())) {
                 recordImmediateFailedToolCall(
@@ -627,7 +623,8 @@ public class RunExecutor {
     }
 
     private ToolExecutionResult executeAndRecordToolCall(
-            RunEntity run, RunToolCallEntity entity, String argumentsJson, boolean insertBeforeExecute, ToolOptions options) {
+            RunEntity run, RunToolCallEntity entity, String argumentsJson, boolean insertBeforeExecute,
+            ToolOptions options) {
         entity.setStatus("executing");
         entity.setStartedAt(clock.instant());
         if (insertBeforeExecute) {
@@ -636,27 +633,25 @@ public class RunExecutor {
             runToolCallMapper.updateById(entity);
         }
 
-        ToolExecutionContext context =
-                new ToolExecutionContext(
-                        run.getId(),
-                        run.getSessionId(),
-                        run.getOwnerId(),
-                        entity.getToolCallId(),
-                        entity.getModelName(),
-                        argumentsJson,
-                        entity.getId(),
-                        entity.getApprovedPayloadSha256(),
-                        options);
+        ToolExecutionContext context = new ToolExecutionContext(
+                run.getId(),
+                run.getSessionId(),
+                run.getOwnerId(),
+                entity.getToolCallId(),
+                entity.getFunctionName(),
+                argumentsJson,
+                entity.getId(),
+                entity.getApprovedPayloadSha256(),
+                options);
         ToolExecutionResult toolRes = toolBridge.executeToolCall(context);
         Instant finishedAt = clock.instant();
-        String resultMsgId =
-                executionMessageWriter.writeToolResult(
-                        null,
-                        run.getSessionId(),
-                        run.getId(),
-                        entity.getToolCallId(),
-                        toolRes.outputText(),
-                        finishedAt);
+        String resultMsgId = executionMessageWriter.writeToolResult(
+                null,
+                run.getSessionId(),
+                run.getId(),
+                entity.getToolCallId(),
+                toolRes.outputText(),
+                finishedAt);
 
         entity.setResultMessageId(resultMsgId);
         entity.setFinishedAt(finishedAt);
@@ -677,13 +672,11 @@ public class RunExecutor {
             List<ChatMessage> messages,
             List<PendingSubagentDispatch> pendingDispatches, ToolOptions options) {
         if (inspection != null && !inspection.isValid()) {
-            recordImmediateFailedToolCall(
-                    run, entity, inspection.validationError(), isNewEntity, messages);
+            recordImmediateFailedToolCall(run, entity, inspection.validationError(), isNewEntity, messages);
             return;
         }
         if (options != null && options.interceptor() != null) {
-            ToolExecutionResult intercepted =
-                    interceptSubagentDispatch(entity, argumentsJson, options.interceptor());
+            ToolExecutionResult intercepted = interceptSubagentDispatch(entity, argumentsJson, options.interceptor());
             if (intercepted != null) {
                 recordInterceptedToolCall(run, entity, intercepted, isNewEntity, messages);
                 return;
@@ -716,30 +709,27 @@ public class RunExecutor {
                 return null;
             }
         }
-        String modelName =
-                entity.getModelName() != null && !entity.getModelName().isBlank()
-                        ? entity.getModelName().trim()
-                        : null;
-        String toolId =
-                entity.getToolId() != null && !entity.getToolId().isBlank()
-                        ? entity.getToolId().trim()
-                        : null;
+        String functionName = entity.getFunctionName() != null && !entity.getFunctionName().isBlank()
+                ? entity.getFunctionName().trim()
+                : null;
+        String toolId = entity.getToolId() != null && !entity.getToolId().isBlank()
+                ? entity.getToolId().trim()
+                : null;
         try {
-            if (modelName != null) {
-                ToolExecutionResult intercepted = interceptor.intercept(modelName, args);
+            if (functionName != null) {
+                ToolExecutionResult intercepted = interceptor.intercept(functionName, args);
                 if (intercepted != null) {
                     return intercepted;
                 }
             }
-            if (toolId != null && !toolId.equals(modelName)) {
+            if (toolId != null && !toolId.equals(functionName)) {
                 return interceptor.intercept(toolId, args);
             }
             return null;
         } catch (IllegalArgumentException ex) {
-            String code =
-                    ex.getMessage() != null && !ex.getMessage().isBlank()
-                            ? ex.getMessage()
-                            : "tool_interceptor_invalid";
+            String code = ex.getMessage() != null && !ex.getMessage().isBlank()
+                    ? ex.getMessage()
+                    : "tool_interceptor_invalid";
             return ToolExecutionResult.error(code, "工具拦截规则配置无效。");
         }
     }
@@ -751,14 +741,13 @@ public class RunExecutor {
             boolean isNewEntity,
             List<ChatMessage> messages) {
         Instant now = clock.instant();
-        String resultMsgId =
-                executionMessageWriter.writeToolResult(
-                        null,
-                        run.getSessionId(),
-                        run.getId(),
-                        entity.getToolCallId(),
-                        toolRes.outputText(),
-                        now);
+        String resultMsgId = executionMessageWriter.writeToolResult(
+                null,
+                run.getSessionId(),
+                run.getId(),
+                entity.getToolCallId(),
+                toolRes.outputText(),
+                now);
         entity.setStartedAt(now);
         entity.setFinishedAt(now);
         entity.setResultMessageId(resultMsgId);
@@ -788,9 +777,8 @@ public class RunExecutor {
         if (pendingDispatches.isEmpty()) {
             return ToolRoundOutcome.CONTINUE;
         }
-        DispatchOutcome outcome =
-                subagentRunCoordinator.dispatchSubRunsAndSuspendParent(
-                        run, epoch, pendingDispatches);
+        DispatchOutcome outcome = subagentRunCoordinator.dispatchSubRunsAndSuspendParent(
+                run, epoch, pendingDispatches);
         if (outcome == null || outcome.status() == DispatchStatus.LEASE_LOST_OR_CANCELLED) {
             if (isRunOrParentCancelled(run)) {
                 subagentRunCoordinator.cancelPendingDispatches(pendingDispatches);
@@ -825,14 +813,13 @@ public class RunExecutor {
             boolean isNewEntity,
             List<ChatMessage> messages) {
         Instant failedAt = clock.instant();
-        String resultMsgId =
-                executionMessageWriter.writeToolResult(
-                        null,
-                        run.getSessionId(),
-                        run.getId(),
-                        entity.getToolCallId(),
-                        failure.outputText(),
-                        failedAt);
+        String resultMsgId = executionMessageWriter.writeToolResult(
+                null,
+                run.getSessionId(),
+                run.getId(),
+                entity.getToolCallId(),
+                failure.outputText(),
+                failedAt);
         entity.setStartedAt(failedAt);
         entity.setFinishedAt(failedAt);
         entity.setResultMessageId(resultMsgId);
@@ -877,9 +864,9 @@ public class RunExecutor {
         return run != null && run.getDepth() != null && run.getDepth() > 0;
     }
 
-    private static boolean isDispatchSubagentsCall(String modelName, String toolId) {
-        return SubagentModels.DISPATCH_SUBAGENTS_MODEL_NAME.equals(modelName)
-                || SubagentModels.DISPATCH_SUBAGENTS_TOOL_ID.equals(modelName)
+    private static boolean isDispatchSubagentsCall(String functionName, String toolId) {
+        return SubagentModels.DISPATCH_SUBAGENTS_FUNCTION_NAME.equals(functionName)
+                || SubagentModels.DISPATCH_SUBAGENTS_TOOL_ID.equals(functionName)
                 || SubagentModels.DISPATCH_SUBAGENTS_TOOL_ID.equals(toolId);
     }
 
@@ -887,9 +874,8 @@ public class RunExecutor {
             RunEntity run, String workerId, long epoch, UsageAccumulator usage) {
         RunUsage runUsage = usage.toRunUsage();
         run.setUsage(runUsage);
-        int updated =
-                runMapper.updateUsageIfOwner(
-                        run.getId(), workerId, epoch, runUsage, clock.instant());
+        int updated = runMapper.updateUsageIfOwner(
+                run.getId(), workerId, epoch, runUsage, clock.instant());
         if (updated == 0) {
             log.warn(
                     "run_lease_lost_after_llm run_id={} worker_id={} epoch={}",
@@ -993,13 +979,11 @@ public class RunExecutor {
 
         String assistantMsgId = null;
         if (!subagentRun) {
-            SessionEntity lockedSession =
-                    sessionMapper.selectActiveByIdAndOwnerForUpdate(sessionId, run.getOwnerId());
-            long nextConvSeq =
-                    (lockedSession != null && lockedSession.getLastMessageSequence() != null
-                                    ? lockedSession.getLastMessageSequence()
-                                    : 0L)
-                            + 1L;
+            SessionEntity lockedSession = sessionMapper.selectActiveByIdAndOwnerForUpdate(sessionId, run.getOwnerId());
+            long nextConvSeq = (lockedSession != null && lockedSession.getLastMessageSequence() != null
+                    ? lockedSession.getLastMessageSequence()
+                    : 0L)
+                    + 1L;
             if (lockedSession != null) {
                 lockedSession.setLastMessageSequence(nextConvSeq);
                 lockedSession.setUpdatedAt(now);
@@ -1030,9 +1014,8 @@ public class RunExecutor {
         run.setUsage(runUsage);
 
         long epoch = run.getExecutionEpoch() != null ? run.getExecutionEpoch() : 1L;
-        int completedRows =
-                runMapper.markCompletedIfOwner(
-                        runId, run.getWorkerId(), epoch, assistantMsgId, runUsage, now);
+        int completedRows = runMapper.markCompletedIfOwner(
+                runId, run.getWorkerId(), epoch, assistantMsgId, runUsage, now);
         if (completedRows == 0) {
             log.warn(
                     "run_lease_lost_or_cancelled_before_complete run_id={} worker_id={} epoch={}",
@@ -1043,16 +1026,15 @@ public class RunExecutor {
         }
         usage.markPersisted();
 
-        Map<String, Object> completedPayload =
-                assistantMsgId != null
-                        ? Map.of(
-                                "run_id",
-                                runId,
-                                "status",
-                                RunModels.STATUS_COMPLETED,
-                                "report_message_id",
-                                assistantMsgId)
-                        : Map.of("run_id", runId, "status", RunModels.STATUS_COMPLETED);
+        Map<String, Object> completedPayload = assistantMsgId != null
+                ? Map.of(
+                        "run_id",
+                        runId,
+                        "status",
+                        RunModels.STATUS_COMPLETED,
+                        "report_message_id",
+                        assistantMsgId)
+                : Map.of("run_id", runId, "status", RunModels.STATUS_COMPLETED);
         eventPublisher.publish(runId, sessionId, "run_completed", completedPayload);
 
         if (subagentRun) {
@@ -1064,8 +1046,7 @@ public class RunExecutor {
 
         // 仅主 Run 且会话标题为空时触发异步自动标题生成
         if (session != null && session.getTitle() == null) {
-            ConversationMessageEntity triggerMsg =
-                    conversationMessageMapper.selectById(run.getTriggerMessageId());
+            ConversationMessageEntity triggerMsg = conversationMessageMapper.selectById(run.getTriggerMessageId());
             if (triggerMsg != null) {
                 String userText = MessageModels.extractText(triggerMsg.getParts());
                 autoTitleService.scheduleAutoTitleIfEmpty(
@@ -1103,9 +1084,8 @@ public class RunExecutor {
         Instant now = clock.instant();
         String safeCode = errorCode != null ? errorCode : "run_execution_failed";
         long epoch = run.getExecutionEpoch() != null ? run.getExecutionEpoch() : 1L;
-        int updated =
-                runMapper.markFailedIfOwner(
-                        run.getId(), run.getWorkerId(), epoch, safeCode, now);
+        int updated = runMapper.markFailedIfOwner(
+                run.getId(), run.getWorkerId(), epoch, safeCode, now);
         if (updated == 0) {
             log.warn(
                     "run_lease_lost_before_fail run_id={} worker_id={} epoch={}",
@@ -1133,17 +1113,15 @@ public class RunExecutor {
     }
 
     private int resolveStreamTotalTimeoutSeconds(RunEntity run, RuntimeModelProfile runtime) {
-        int profileCap =
+        int profileCap = Math.max(
+                1,
                 Math.max(
-                        1,
-                        Math.max(
-                                runtime.requestTimeoutSeconds(),
-                                runtime.executionTimeoutSeconds()));
+                        runtime.requestTimeoutSeconds(),
+                        runtime.executionTimeoutSeconds()));
         if (run.getExecutionDeadlineAt() == null) {
             return profileCap;
         }
-        long remainingSec =
-                Duration.between(clock.instant(), run.getExecutionDeadlineAt()).getSeconds();
+        long remainingSec = Duration.between(clock.instant(), run.getExecutionDeadlineAt()).getSeconds();
         long boundedRemaining = Math.max(1L, remainingSec);
         return (int) Math.min((long) profileCap, boundedRemaining);
     }

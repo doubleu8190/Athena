@@ -153,7 +153,7 @@ public final class RunModels {
             String callId,
             String batchMessageId,
             long ordinal,
-            String modelName,
+            String functionName,
             String toolKind,
             Instant requestedAt,
             Map<String, Object> safeSkillProjection,
@@ -167,7 +167,7 @@ public final class RunModels {
                 RunToolCallEntity entity, ApprovalCardProjection projection) {
             String displayName = projection != null && projection.displayName() != null
                     ? projection.displayName()
-                    : entity.getModelName();
+                    : entity.getFunctionName();
             String approvalSummary = projection != null ? projection.approvalSummary() : null;
             List<Map<String, Object>> formattedArgs = projection != null
                     ? ToolModels.toFormattedArgumentMaps(projection.formattedArguments())
@@ -178,7 +178,7 @@ public final class RunModels {
                     entity.getToolCallId(),
                     entity.getCallMessageId(),
                     entity.getOrdinal() != null ? entity.getOrdinal() : 0L,
-                    entity.getModelName(),
+                    entity.getFunctionName(),
                     entity.getToolKind(),
                     entity.getRequestedAt() != null ? entity.getRequestedAt() : Instant.EPOCH,
                     entity.getSafeSkillProjection(),
@@ -226,7 +226,7 @@ public final class RunModels {
             String callId,
             String batchMessageId,
             long ordinal,
-            String modelName,
+            String functionName,
             String displayName,
             String approvalSummary,
             List<Map<String, Object>> formattedArguments,
@@ -368,7 +368,7 @@ public final class RunModels {
             int roundNo,
             String toolId,
             String toolKind,
-            String modelName,
+            String functionName,
             String displayName,
             String status,
             Instant startedAt,
@@ -391,8 +391,8 @@ public final class RunModels {
                     roundNo,
                     row.getToolId(),
                     row.getToolKind(),
-                    row.getModelName(),
-                    row.getModelName(),
+                    row.getFunctionName(),
+                    row.getFunctionName(),
                     row.getStatus(),
                     row.getStartedAt(),
                     row.getFinishedAt(),
@@ -409,7 +409,7 @@ public final class RunModels {
             int roundNo,
             String toolId,
             String toolKind,
-            String modelName,
+            String functionName,
             String displayName,
             String status,
             Instant startedAt,
@@ -441,7 +441,7 @@ public final class RunModels {
                     base.roundNo(),
                     base.toolId(),
                     base.toolKind(),
-                    base.modelName(),
+                    base.functionName(),
                     displayName,
                     base.status(),
                     base.startedAt(),

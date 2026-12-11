@@ -343,7 +343,7 @@ class RunServiceTest {
         call.setToolCallId("call_mcp_1");
         call.setToolId("mcptool_1");
         call.setToolKind("mcp");
-        call.setModelName("restart_service");
+        call.setFunctionName("restart_service");
         call.setCallMessageId("emsg_1");
         call.setStatus("pending_approval");
         call.setOutcome(
@@ -428,7 +428,7 @@ class RunServiceTest {
         call.setToolCallId("call_rej");
         call.setToolId("builtin_web_search");
         call.setToolKind("builtin");
-        call.setModelName("web_search");
+        call.setFunctionName("web_search");
         call.setStatus("pending_approval");
         call.setOrdinal(1L);
 
@@ -519,7 +519,7 @@ class RunServiceTest {
         subApprovalCall.setCallMessageId("emsg_sub_1");
         subApprovalCall.setOrdinal(1L);
         subApprovalCall.setToolKind("mcp");
-        subApprovalCall.setModelName("crm__query");
+        subApprovalCall.setFunctionName("crm__query");
         subApprovalCall.setStatus("pending_approval");
         subApprovalCall.setRequestedAt(now);
 
@@ -829,7 +829,7 @@ class RunServiceTest {
         call.setToolCallId("call_sbx_1");
         call.setToolId("builtin_sandbox_execute");
         call.setToolKind("builtin");
-        call.setModelName("sandbox_execute");
+        call.setFunctionName("sandbox_execute");
         call.setCallMessageId("emsg_sbx");
         call.setStatus("pending_approval");
 

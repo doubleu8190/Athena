@@ -24,7 +24,7 @@ public final class SandboxModels {
     private SandboxModels() {}
 
     public static final String SANDBOX_EXECUTE_TOOL_ID = "builtin_sandbox_execute";
-    public static final String SANDBOX_EXECUTE_MODEL_NAME = "sandbox_execute";
+    public static final String SANDBOX_EXECUTE_FUNCTION_NAME = "sandbox_execute";
 
     public static final Set<String> ALLOWED_RUNTIMES =
             Set.of("python", "bash", "sh", "node", "auto");
@@ -98,10 +98,10 @@ public final class SandboxModels {
     /**
      * 判断是否为内置沙盒即时脚本执行工具调用。
      */
-    public static boolean isSandboxExecuteCall(String toolId, String modelName) {
+    public static boolean isSandboxExecuteCall(String toolId, String functionName) {
         return SANDBOX_EXECUTE_TOOL_ID.equals(toolId)
-                || SANDBOX_EXECUTE_MODEL_NAME.equals(modelName)
-                || SANDBOX_EXECUTE_TOOL_ID.equals(modelName);
+                || SANDBOX_EXECUTE_FUNCTION_NAME.equals(functionName)
+                || SANDBOX_EXECUTE_TOOL_ID.equals(functionName);
     }
 
     /**

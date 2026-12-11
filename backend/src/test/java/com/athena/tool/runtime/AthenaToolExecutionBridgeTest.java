@@ -108,7 +108,7 @@ class AthenaToolExecutionBridgeTest {
     }
 
     private void allowMcpLookup(McpServerEntity server, McpToolEntity tool) {
-        when(mcpToolMapper.selectByModelName(tool.getModelName())).thenReturn(tool);
+        when(mcpToolMapper.selectByFunctionName(tool.getFunctionName())).thenReturn(tool);
         when(mcpServerMapper.selectById(server.getId())).thenReturn(server);
         when(accessPolicyService.canReadTarget("usr_1", server.toAccessTarget())).thenReturn(true);
     }
@@ -139,7 +139,7 @@ class AthenaToolExecutionBridgeTest {
         McpToolEntity mcpTool = new McpToolEntity();
         mcpTool.setId("tool_1");
         mcpTool.setServerId("srv_1");
-        mcpTool.setModelName("crm__query_customer");
+        mcpTool.setFunctionName("crm__query_customer");
         mcpTool.setDescription("查询客户");
         mcpTool.setRequiresApproval(true);
         mcpTool.setInputSchemaJson(Map.of("type", "object", "properties", Map.of()));
@@ -228,7 +228,7 @@ class AthenaToolExecutionBridgeTest {
         mcpTool.setId("tool_1");
         mcpTool.setServerId("srv_1");
         mcpTool.setRemoteName("query_crm");
-        mcpTool.setModelName("crm__query_crm");
+        mcpTool.setFunctionName("crm__query_crm");
         mcpTool.setResultLabelsJson(Map.of("customer_name", "客户名称"));
         allowMcpLookup(srv, mcpTool);
         when(mcpService.decryptServerSecrets(srv)).thenReturn(Map.of("Authorization", "Bearer t"));
@@ -262,8 +262,8 @@ class AthenaToolExecutionBridgeTest {
         McpToolEntity tool = new McpToolEntity();
         tool.setId("tool_lookup");
         tool.setServerId(server.getId());
-        tool.setModelName("hr__lookup");
-        when(mcpToolMapper.selectByModelName("hr__lookup")).thenReturn(tool);
+        tool.setFunctionName("hr__lookup");
+        when(mcpToolMapper.selectByFunctionName("hr__lookup")).thenReturn(tool);
         when(mcpServerMapper.selectById("srv_hr")).thenReturn(server);
         ResourceAccessTarget target = new ResourceAccessTarget(
                 ResourceType.MCP_SERVER, "srv_hr", VisibilityScope.DEPARTMENT, null, "dept_hr");
@@ -404,7 +404,7 @@ class AthenaToolExecutionBridgeTest {
         mcpTool.setId("tool_1");
         mcpTool.setServerId("srv_1");
         mcpTool.setRemoteName("submit_leave");
-        mcpTool.setModelName("hroa__submit_leave");
+        mcpTool.setFunctionName("hroa__submit_leave");
         mcpTool.setRequiresApproval(true);
         mcpTool.setInputSchemaJson(
                 Map.of(
@@ -749,14 +749,14 @@ class AthenaToolExecutionBridgeTest {
         McpToolEntity allowedMcp = new McpToolEntity();
         allowedMcp.setId("mcp_tool_allowed");
         allowedMcp.setServerId("srv_1");
-        allowedMcp.setModelName("crm__search");
+        allowedMcp.setFunctionName("crm__search");
         allowedMcp.setDescription("搜索客户");
         allowedMcp.setInputSchemaJson(Map.of("type", "object", "properties", Map.of()));
 
         McpToolEntity forbiddenMcp = new McpToolEntity();
         forbiddenMcp.setId("mcp_tool_forbidden");
         forbiddenMcp.setServerId("srv_1");
-        forbiddenMcp.setModelName("crm__delete");
+        forbiddenMcp.setFunctionName("crm__delete");
         forbiddenMcp.setDescription("删除客户");
         forbiddenMcp.setInputSchemaJson(Map.of("type", "object", "properties", Map.of()));
 
@@ -843,7 +843,7 @@ class AthenaToolExecutionBridgeTest {
         mcpTool.setId("tool_1");
         mcpTool.setServerId("srv_1");
         mcpTool.setRemoteName("submit_leave");
-        mcpTool.setModelName("hroa__submit_leave");
+        mcpTool.setFunctionName("hroa__submit_leave");
         mcpTool.setInputSchemaJson(Map.of("type", "object", "properties", Map.of()));
         allowMcpLookup(srv, mcpTool);
         when(mcpService.decryptServerSecrets(srv)).thenReturn(Map.of());
@@ -1321,7 +1321,7 @@ class AthenaToolExecutionBridgeTest {
         mcpTool.setId("tool_hr_terminate");
         mcpTool.setServerId("srv_hr");
         mcpTool.setRemoteName("hr_terminate");
-        mcpTool.setModelName("hr__terminate");
+        mcpTool.setFunctionName("hr__terminate");
         mcpTool.setDescription("办理离职");
         mcpTool.setRequiresApproval(false);
         mcpTool.setInputSchemaJson(

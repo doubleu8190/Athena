@@ -108,7 +108,7 @@ class EvalSessionImportServiceTest {
         RunToolCallEntity tc = new RunToolCallEntity();
         tc.setId("tc_1");
         tc.setToolId("kb_search");
-        tc.setModelName("knowledge_search");
+        tc.setFunctionName("knowledge_search");
         when(toolCallMapper.selectList(any())).thenReturn(List.of(tc));
 
         SessionImportPreviewResponse preview =

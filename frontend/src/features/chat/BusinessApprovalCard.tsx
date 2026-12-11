@@ -16,7 +16,7 @@ import { SafeSkillProjection } from "./SafeSkillProjection";
 
 export interface BusinessApprovalItem {
   call_id: string;
-  model_name: string;
+  function_name: string;
   display_name: string | null;
   approval_summary: string | null;
   formatted_arguments: FormattedToolArgument[];
@@ -62,11 +62,11 @@ export function BusinessApprovalCard({
 
   const projectedSkill = approval.safe_skill_projection;
   const skillCall =
-    Boolean(projectedSkill) || isSkillTool(approval.model_name);
+    Boolean(projectedSkill) || isSkillTool(approval.function_name);
   const projectedSandbox = approval.safe_sandbox_projection ?? null;
   const sandboxCall =
     !skillCall &&
-    (Boolean(projectedSandbox) || isSandboxTool(approval.model_name));
+    (Boolean(projectedSandbox) || isSandboxTool(approval.function_name));
   const formattedArguments = approval.formatted_arguments;
   const hasFormattedArguments = formattedArguments.length > 0;
   const hiddenArgumentCount = approval.hidden_argument_count ?? 0;

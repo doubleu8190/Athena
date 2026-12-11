@@ -72,7 +72,7 @@ public interface RunToolCallMapper extends BaseMapper<RunToolCallEntity> {
     @Select(
             "SELECT * FROM run_tool_calls "
                     + "WHERE run_id = #{runId} AND status = 'executing' "
-                    + "AND (model_name = 'dispatch_subagents' OR tool_id = 'builtin_dispatch_subagents') "
+                    + "AND (function_name = 'dispatch_subagents' OR tool_id = 'builtin_dispatch_subagents') "
                     + "ORDER BY ordinal ASC")
     @ResultMap("mybatis-plus_RunToolCallEntity")
     List<RunToolCallEntity> selectExecutingDispatchCalls(@Param("runId") String runId);

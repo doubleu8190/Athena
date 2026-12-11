@@ -226,7 +226,7 @@ class RunExecutorTest {
         approvedCall.setRunId("run_1");
         approvedCall.setSessionId("ses_1");
         approvedCall.setToolCallId("call_abc");
-        approvedCall.setModelName("kb_search");
+        approvedCall.setFunctionName("kb_search");
         approvedCall.setCallMessageId("emsg_call");
         approvedCall.setStatus("approved");
         when(runToolCallMapper.selectApprovedCalls("run_1")).thenReturn(List.of(approvedCall));
@@ -823,7 +823,7 @@ class RunExecutorTest {
         call1.setRunId("run_1");
         call1.setSessionId("ses_1");
         call1.setToolCallId("call_1");
-        call1.setModelName("crm__step1");
+        call1.setFunctionName("crm__step1");
         call1.setStatus("approved");
 
         RunToolCallEntity call2 = new RunToolCallEntity();
@@ -831,7 +831,7 @@ class RunExecutorTest {
         call2.setRunId("run_1");
         call2.setSessionId("ses_1");
         call2.setToolCallId("call_2");
-        call2.setModelName("crm__step2");
+        call2.setFunctionName("crm__step2");
         call2.setStatus("approved");
 
         when(runToolCallMapper.selectApprovedCalls("run_1")).thenReturn(List.of(call1, call2));
@@ -1119,7 +1119,7 @@ class RunExecutorTest {
         approvedMcp.setRunId("run_1");
         approvedMcp.setSessionId("ses_1");
         approvedMcp.setToolCallId("c_mcp");
-        approvedMcp.setModelName("crm__create_ticket");
+        approvedMcp.setFunctionName("crm__create_ticket");
         approvedMcp.setCallMessageId("emsg_call");
         approvedMcp.setStatus("approved");
 
@@ -1129,7 +1129,7 @@ class RunExecutorTest {
         approvedSub.setSessionId("ses_1");
         approvedSub.setToolCallId("c_sub");
         approvedSub.setToolId("builtin_dispatch_subagents");
-        approvedSub.setModelName("dispatch_subagents");
+        approvedSub.setFunctionName("dispatch_subagents");
         approvedSub.setCallMessageId("emsg_call");
         approvedSub.setStatus("approved");
 
@@ -1235,7 +1235,7 @@ class RunExecutorTest {
         approvedCall.setRunId("run_1");
         approvedCall.setSessionId("ses_1");
         approvedCall.setToolCallId("call_1");
-        approvedCall.setModelName("crm__step1");
+        approvedCall.setFunctionName("crm__step1");
         approvedCall.setStatus("approved");
 
         when(runMapper.selectStatusById("run_1")).thenReturn(RunModels.STATUS_RUNNING);
@@ -1723,7 +1723,7 @@ class RunExecutorTest {
         approvedMcp.setRunId("run_1");
         approvedMcp.setSessionId("ses_1");
         approvedMcp.setToolCallId("c_mcp");
-        approvedMcp.setModelName("crm__create_ticket");
+        approvedMcp.setFunctionName("crm__create_ticket");
         approvedMcp.setCallMessageId("emsg_call");
         approvedMcp.setStatus("approved");
 
@@ -1733,7 +1733,7 @@ class RunExecutorTest {
         approvedSub.setSessionId("ses_1");
         approvedSub.setToolCallId("c_sub");
         approvedSub.setToolId("builtin_dispatch_subagents");
-        approvedSub.setModelName("dispatch_subagents");
+        approvedSub.setFunctionName("dispatch_subagents");
         approvedSub.setCallMessageId("emsg_call");
         approvedSub.setStatus("approved");
 

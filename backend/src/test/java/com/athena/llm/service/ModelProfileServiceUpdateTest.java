@@ -118,7 +118,7 @@ class ModelProfileServiceUpdateTest {
 
         // Conflict when disabling default model
         LlmDefaultModelProfileEntity defRow = new LlmDefaultModelProfileEntity();
-        defRow.setProfileId("llmprof_1");
+        defRow.setModelProfileId("llmprof_1");
         when(defaultMapper.selectForUpdate()).thenReturn(defRow);
         ModelProfileUpdatePatch disablePatch = patchOf(Map.of("enabled", false));
         assertThatThrownBy(() -> service.update(admin, "llmprof_1", disablePatch))

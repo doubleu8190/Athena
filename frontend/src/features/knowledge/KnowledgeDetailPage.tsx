@@ -91,12 +91,12 @@ function DocumentRow({
   const hasNoVersions = latest === null;
   const canRetry =
     canManage &&
-    latest?.state === "failed" &&
+    latest?.status === "failed" &&
     document.pending_version_id === null;
   const activeVersionAvailable = document.active_version_id !== null;
   // 当 latest_version 缺失时，根据 pending_version_id / active_version_id 推导合理状态，避免误显“状态未知”
   const effectiveState =
-    latest?.state ??
+    latest?.status ??
     (document.pending_version_id !== null
       ? "queued"
       : activeVersionAvailable
@@ -137,7 +137,7 @@ function DocumentRow({
         aria-live="polite"
       >
         <KnowledgeStateBadge state={effectiveState} />
-        {latest?.state === "ready" ? (
+        {latest?.status === "ready" ? (
           <span>
             {latest.chunk_count} 个检索片段
             {latest.warnings.length > 0
@@ -147,7 +147,7 @@ function DocumentRow({
               : ""}
           </span>
         ) : null}
-        {latest?.state === "failed" ? (
+        {latest?.status === "failed" ? (
           <span className="text-xs leading-[1.5] text-danger">
             {versionErrorMessage(latest.error_code)}
             {activeVersionAvailable
@@ -155,7 +155,7 @@ function DocumentRow({
               : " 当前没有可检索版本。"}
           </span>
         ) : null}
-        {latest?.state === "queued" || latest?.state === "processing" ? (
+        {latest?.status === "queued" || latest?.status === "processing" ? (
           <span>
             {activeVersionAvailable
               ? "当前仍使用上一已就绪版本。"

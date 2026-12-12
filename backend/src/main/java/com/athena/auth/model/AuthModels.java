@@ -38,7 +38,7 @@ public final class AuthModels {
             String id,
             String name,
             String path,
-            boolean isPrimary) {}
+            boolean primaryDepartment) {}
 
     public record UserOrgMembership(
             List<UserDepartmentItem> departments,

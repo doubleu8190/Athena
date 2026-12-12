@@ -1,16 +1,16 @@
 package com.athena.skill.entity;
 
-import com.athena.config.typehandler.JsonbMapTypeHandler;
 import com.athena.config.typehandler.StringListJsonbTypeHandler;
 import com.athena.skill.enums.SkillRequestOperation;
 import com.athena.skill.model.SkillModels.SkillDependencyCheckResponse;
+import com.athena.skill.model.SkillModels.SkillManifest;
 import com.athena.skill.typehandler.SkillDependencyCheckTypeHandler;
+import com.athena.skill.typehandler.SkillManifestTypeHandler;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import java.time.Instant;
 import java.util.List;
-import java.util.Map;
 
 /**
  * 技能不可变版本实体（对应 skill_versions 表）。
@@ -26,8 +26,8 @@ public class SkillVersionEntity {
     private String label;
     private String guide;
 
-    @TableField(typeHandler = JsonbMapTypeHandler.class)
-    private Map<String, Object> manifest;
+    @TableField(typeHandler = SkillManifestTypeHandler.class)
+    private SkillManifest manifest;
 
     private String objectKey;
     private String packageSha256;
@@ -85,11 +85,11 @@ public class SkillVersionEntity {
         this.guide = guide;
     }
 
-    public Map<String, Object> getManifest() {
+    public SkillManifest getManifest() {
         return manifest;
     }
 
-    public void setManifest(Map<String, Object> manifest) {
+    public void setManifest(SkillManifest manifest) {
         this.manifest = manifest;
     }
 

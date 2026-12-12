@@ -153,7 +153,7 @@ public class KnowledgeSearchService {
                 degraded.add("semantic_unavailable");
             }
         } else degraded.add("semantic_unavailable");
-        if (versions.stream().anyMatch(v -> !profileId.equals(v.profileId()))) {
+        if (versions.stream().anyMatch(v -> !profileId.equals(v.embeddingProfileId()))) {
             degraded.add("semantic_profile_incompatible");
         }
         if (vector != null) channels.add("semantic");

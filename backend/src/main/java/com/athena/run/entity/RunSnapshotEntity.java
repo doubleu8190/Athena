@@ -21,7 +21,7 @@ public class RunSnapshotEntity {
     @TableId
     private String runId;
 
-    @TableField(value = "model_snapshot_json", typeHandler = ModelSnapshotTypeHandler.class)
+    @TableField(typeHandler = ModelSnapshotTypeHandler.class)
     private ModelSnapshot modelSnapshot;
 
     @TableField(typeHandler = RunSkillSnapshotTypeHandler.class)

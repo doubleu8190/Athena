@@ -159,7 +159,7 @@ public class SkillScriptExecutor {
             return loadSkillGuide(skill, version);
         }
         List<SkillModels.SkillPackageResourceResponse> files =
-                SkillModels.extractFiles(version.getManifest());
+                version.getManifest() != null ? version.getManifest().files() : List.of();
         SkillModels.SkillPackageResourceResponse target =
                 files.stream()
                         .filter(f -> normalizedPath.equals(f.path()))
@@ -266,8 +266,10 @@ public class SkillScriptExecutor {
             throw new DomainException(
                     HttpStatus.UNPROCESSABLE_ENTITY, "skill_script_path_invalid");
         }
+        List<SkillModels.SkillScriptResponse> scripts =
+                version.getManifest() != null ? version.getManifest().scripts() : List.of();
         SkillModels.SkillScriptResponse scriptDef =
-                SkillModels.extractScripts(version.getManifest()).stream()
+                scripts.stream()
                         .filter(s -> normalizedScript.equals(s.path()))
                         .findFirst()
                         .orElseThrow(
@@ -311,7 +313,7 @@ public class SkillScriptExecutor {
         record.setId(executionId);
         record.setRunId(runId);
         record.setSessionId(sessionId);
-        record.setToolCallRecordId(toolCallRecordId);
+        record.setToolCallId(toolCallRecordId);
         record.setSkillId(skill.getId());
         record.setSkillVersionId(version.getId());
         record.setScriptPath(normalizedScript);

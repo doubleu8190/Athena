@@ -286,15 +286,15 @@ public final class ToolModels {
                 row.getId(),
                 row.getFunctionName(),
                 row.getDescription() != null ? row.getDescription() : "",
-                row.getInputSchemaJson() != null ? row.getInputSchemaJson() : Map.of(),
+                row.getInputSchema() != null ? row.getInputSchema() : Map.of(),
                 row.getServerId(),
                 row.getRemoteName(),
                 Boolean.TRUE.equals(row.getRequiresApproval()),
                 normalizeSideEffectLevel(row.getSideEffectLevel()),
                 row.getDisplayName(),
                 row.getApprovalSummaryTemplate(),
-                safeStringMap(row.getParameterLabelsJson()),
-                safeStringMap(row.getResultLabelsJson()));
+                safeStringMap(row.getParameterLabels()),
+                safeStringMap(row.getResultLabels()));
     }
 
     public static ToolSideEffectLevel normalizeSideEffectLevel(ToolSideEffectLevel level) {

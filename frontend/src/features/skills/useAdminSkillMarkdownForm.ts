@@ -221,7 +221,7 @@ export function useAdminSkillMarkdownForm(
       setGuide(currentVersion?.guide ?? "");
       setVersionLabel("");
       setActivate(true);
-      setBaselineRevision(targetSkill.revision);
+      setBaselineRevision(targetSkill.version);
     }
   }, [
     defaultOwnerIncludeSub,
@@ -398,7 +398,7 @@ export function useAdminSkillMarkdownForm(
             featured,
             guide,
             name: name.trim(),
-            scope,
+            visibility_scope: scope,
             ...(scope === "department"
               ? {
                   owner_department_id: trimmedOwnerDept,
@@ -426,7 +426,7 @@ export function useAdminSkillMarkdownForm(
           const payload: AdminSkillMarkdownVersionInput = {
             activate,
             description: description.trim(),
-            expected_revision: baselineRevision,
+            expected_version: baselineRevision,
             guide,
             name: name.trim(),
             ...(trimmedLabel ? { label: trimmedLabel } : {}),
@@ -439,8 +439,8 @@ export function useAdminSkillMarkdownForm(
           requestIdRef.current = null;
           toast.success(
             activate
-              ? `已发布并激活新版本（revision ${updated.revision}）`
-              : `已保存新版本草稿（revision ${updated.revision}），当前生效版本未变更`,
+              ? `已发布并激活新版本（revision ${updated.version}）`
+              : `已保存新版本草稿（revision ${updated.version}），当前生效版本未变更`,
           );
           onSaved(updated);
         }

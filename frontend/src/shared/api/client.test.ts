@@ -188,7 +188,7 @@ describe("OpenAPI 客户端与底层请求管道", () => {
         featured: false,
         guide: "body",
         name: "name",
-        scope: "company",
+        visibility_scope: "company",
       },
       params: { header: { "Idempotency-Key": "idem-1" } },
     }).catch((reason: unknown) => reason);

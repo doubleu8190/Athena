@@ -26,7 +26,7 @@ public interface RunToolCallMapper extends BaseMapper<RunToolCallEntity> {
     @Select(
             "SELECT * FROM run_tool_calls "
                     + "WHERE run_id = #{runId} AND session_id = #{sessionId} "
-                    + "AND (id = #{callId} OR tool_call_id = #{callId})")
+                    + "AND (id = #{callId} OR protocol_tool_call_id = #{callId})")
     @ResultMap("mybatis-plus_RunToolCallEntity")
     RunToolCallEntity selectByRunAndCallId(
             @Param("runId") String runId,
@@ -36,7 +36,7 @@ public interface RunToolCallMapper extends BaseMapper<RunToolCallEntity> {
     @Select(
             "SELECT * FROM run_tool_calls "
                     + "WHERE run_id = #{runId} AND session_id = #{sessionId} "
-                    + "AND (id = #{callId} OR tool_call_id = #{callId}) "
+                    + "AND (id = #{callId} OR protocol_tool_call_id = #{callId}) "
                     + "FOR UPDATE")
     @ResultMap("mybatis-plus_RunToolCallEntity")
     RunToolCallEntity selectByRunAndCallIdForUpdate(

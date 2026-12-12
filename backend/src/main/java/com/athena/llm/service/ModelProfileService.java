@@ -216,7 +216,7 @@ public class ModelProfileService {
         row.setModel(validated.model());
         row.setApiKeyCiphertext(sealed.ciphertext());
         row.setApiKeyNonce(sealed.nonce());
-        row.setApiKeyKeyVersion(sealed.keyVersion());
+        row.setApiKeyEncryptionKeyVersion(sealed.keyVersion());
         row.setContextWindowTokens(validated.contextWindowTokens());
         row.setTokenizerEncoding(validated.tokenizerEncoding());
         row.setSupportsStream(validated.supportsStream());
@@ -330,7 +330,7 @@ public class ModelProfileService {
         // 活跃引用保护：禁止把默认模型降级为禁用或不支持流式/工具调用；禁止禁用压缩模型
         if (!merged.enabled() || !merged.supportsStream() || !merged.supportsTools()) {
             LlmDefaultModelProfileEntity defaultRow = defaultMapper.selectForUpdate();
-            if (defaultRow != null && profileId.equals(defaultRow.getProfileId())) {
+            if (defaultRow != null && profileId.equals(defaultRow.getModelProfileId())) {
                 throw new DomainException(HttpStatus.CONFLICT, "model_profile_in_use_as_default");
             }
         }
@@ -360,7 +360,7 @@ public class ModelProfileService {
                         Map.of("api_key", patch.apiKey()));
                 row.setApiKeyCiphertext(sealed.ciphertext());
                 row.setApiKeyNonce(sealed.nonce());
-                row.setApiKeyKeyVersion(sealed.keyVersion());
+                row.setApiKeyEncryptionKeyVersion(sealed.keyVersion());
             } catch (SecretCipherException e) {
                 throw new DomainException(
                         HttpStatus.UNPROCESSABLE_ENTITY, "llm_model_credential_invalid");
@@ -549,7 +549,7 @@ public class ModelProfileService {
                     SecretPurpose.LLM_API_KEY,
                     row.getApiKeyCiphertext(),
                     row.getApiKeyNonce(),
-                    row.getApiKeyKeyVersion() != null ? row.getApiKeyKeyVersion() : 1);
+                    row.getApiKeyEncryptionKeyVersion() != null ? row.getApiKeyEncryptionKeyVersion() : 1);
             String apiKey = secrets.get("api_key");
             if (apiKey == null || apiKey.isBlank()) {
                 return null;
@@ -579,7 +579,7 @@ public class ModelProfileService {
 
     private void guardAgainstActiveReferences(String profileId, boolean checkSubagents) {
         LlmDefaultModelProfileEntity defaultRow = defaultMapper.selectForUpdate();
-        if (defaultRow != null && profileId.equals(defaultRow.getProfileId())) {
+        if (defaultRow != null && profileId.equals(defaultRow.getModelProfileId())) {
             throw new DomainException(HttpStatus.CONFLICT, "model_profile_in_use_as_default");
         }
         LlmCurrentCompressionPolicyEntity currentPolicy = currentPolicyMapper.selectForUpdate();
@@ -607,7 +607,7 @@ public class ModelProfileService {
                 new LambdaQueryWrapper<AuthSessionEntity>()
                         .eq(AuthSessionEntity::getId, actor.sessionId())
                         .eq(AuthSessionEntity::getUserId, actor.user().id())
-                        .isNull(AuthSessionEntity::getRevokedTime)
+                        .isNull(AuthSessionEntity::getRevokedAt)
                         .gt(AuthSessionEntity::getExpiresAt, now));
         if (session == null) {
             throw new DomainException(HttpStatus.FORBIDDEN, "llm_model_profile_forbidden");

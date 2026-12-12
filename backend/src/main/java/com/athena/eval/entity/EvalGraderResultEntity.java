@@ -27,10 +27,10 @@ public class EvalGraderResultEntity {
     private Boolean passed;
     private String reasoning;
 
-    @TableField(value = "evidence_json", typeHandler = GraderEvidenceTypeHandler.class)
+    @TableField(typeHandler = GraderEvidenceTypeHandler.class)
     private GraderEvidence evidence;
 
-    private String judgeModelId;
+    private String judgeModelProfileId;
     private String reviewerId;
     private Instant createdAt;
 
@@ -106,12 +106,12 @@ public class EvalGraderResultEntity {
         this.evidence = evidence;
     }
 
-    public String getJudgeModelId() {
-        return judgeModelId;
+    public String getJudgeModelProfileId() {
+        return judgeModelProfileId;
     }
 
-    public void setJudgeModelId(String judgeModelId) {
-        this.judgeModelId = judgeModelId;
+    public void setJudgeModelProfileId(String judgeModelProfileId) {
+        this.judgeModelProfileId = judgeModelProfileId;
     }
 
     public String getReviewerId() {

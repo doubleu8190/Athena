@@ -163,13 +163,13 @@ class RunWorkerSchedulerTest {
         cancelledSub.setId("sub_can");
         cancelledSub.setSessionId("ses_1");
         cancelledSub.setParentRunId("run_parent_1");
-        cancelledSub.setParentToolCallId("call_can");
+        cancelledSub.setParentProtocolToolCallId("call_can");
 
         RunEntity timedOutSub = new RunEntity();
         timedOutSub.setId("sub_to");
         timedOutSub.setSessionId("ses_1");
         timedOutSub.setParentRunId("run_parent_1");
-        timedOutSub.setParentToolCallId("call_to");
+        timedOutSub.setParentProtocolToolCallId("call_to");
 
         RunEntity timedOutMain = new RunEntity();
         timedOutMain.setId("run_main_to");

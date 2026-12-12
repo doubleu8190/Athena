@@ -23,7 +23,7 @@ const COMPANY_LEGACY_SKILL = makeSkill({
   description: "按统一模板生成项目复盘。",
   id: "company-review",
   name: "项目复盘",
-  scope: "company",
+  visibility_scope: "company",
   script_requires_approval: true,
   slug: "project-review",
 });
@@ -34,7 +34,7 @@ const DEPARTMENT_SKILL = makeSkill({
   id: "dept-expense",
   name: "费用报销审核",
   owner_department_id: "dept-fin",
-  scope: "department",
+  visibility_scope: "department",
   script_requires_approval: false,
   slug: "expense-audit",
 });
@@ -45,7 +45,7 @@ const PERSONAL_SKILL = makeSkill({
   enabled: true,
   id: "personal-notes",
   name: "会议纪要",
-  scope: "personal",
+  visibility_scope: "personal",
   script_requires_approval: false,
   slug: "meeting-notes",
 });

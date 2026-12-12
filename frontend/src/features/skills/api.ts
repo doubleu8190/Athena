@@ -46,7 +46,7 @@ export function importSkillPackage(
   const form = new FormData();
   form.set("package", file);
   if (options?.scope) {
-    form.set("scope", options.scope);
+    form.set("visibility_scope", options.scope);
   }
   if (options?.scope === "department" && options.ownerDepartmentId?.trim()) {
     form.set("owner_department_id", options.ownerDepartmentId.trim());
@@ -162,7 +162,7 @@ export function deleteAdminSkill(
   return apiDelete("/api/v1/admin/skills/{skill_id}", {
     params: {
       path: { skill_id: skillId },
-      query: { expected_revision: expectedRevision },
+      query: { expected_version: expectedRevision },
     },
   });
 }
@@ -200,7 +200,7 @@ export function createPersonalSkill(
 
 export function savePersonalSkillVersion(
   skillId: string,
-  input: PersonalSkillInput & { expected_revision: number },
+  input: PersonalSkillInput & { expected_version: number },
   requestId: string,
 ): Promise<SkillAdminDetails> {
   return apiPost("/api/v1/me/skills/{skill_id}/versions", {
@@ -220,7 +220,7 @@ export function setPersonalSkillEnabled(
   return apiPatch("/api/v1/me/skills/{skill_id}", {
     body: {
       enabled,
-      expected_revision: expectedRevision,
+      expected_version: expectedRevision,
     },
     params: { path: { skill_id: skillId } },
   });
@@ -233,7 +233,7 @@ export function deletePersonalSkill(
   return apiDelete("/api/v1/me/skills/{skill_id}", {
     params: {
       path: { skill_id: skillId },
-      query: { expected_revision: expectedRevision },
+      query: { expected_version: expectedRevision },
     },
   });
 }

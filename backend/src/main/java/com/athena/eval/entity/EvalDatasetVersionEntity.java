@@ -16,7 +16,7 @@ public class EvalDatasetVersionEntity {
 
     private String datasetId;
     private Integer versionNo;
-    private String snapshotHash;
+    private String snapshotSha256;
     private Integer caseCount;
     private String changelog;
     private String createdBy;
@@ -46,12 +46,12 @@ public class EvalDatasetVersionEntity {
         this.versionNo = versionNo;
     }
 
-    public String getSnapshotHash() {
-        return snapshotHash;
+    public String getSnapshotSha256() {
+        return snapshotSha256;
     }
 
-    public void setSnapshotHash(String snapshotHash) {
-        this.snapshotHash = snapshotHash;
+    public void setSnapshotSha256(String snapshotSha256) {
+        this.snapshotSha256 = snapshotSha256;
     }
 
     public Integer getCaseCount() {

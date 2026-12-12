@@ -517,9 +517,9 @@ function NestedSubagentTaskRow({
               {task.task_summary}
             </p>
           ) : null}
-          {task.safe_error_code ? (
+          {task.error_code ? (
             <p className="text-xs text-danger">
-              {runFailureReason(task.safe_error_code)}
+              {runFailureReason(task.error_code)}
             </p>
           ) : null}
         </div>

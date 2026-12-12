@@ -49,6 +49,7 @@ import com.athena.session.entity.SessionEntity;
 import com.athena.session.mapper.SessionMapper;
 import com.athena.skill.entity.SkillEntity;
 import com.athena.skill.entity.SkillVersionEntity;
+import com.athena.skill.model.SkillModels.SkillManifest;
 import com.athena.skill.service.SkillService;
 import com.athena.systemprompt.entity.SystemPromptSettingEntity;
 import com.athena.systemprompt.enums.SystemPromptKind;
@@ -178,7 +179,7 @@ class RunServiceTest {
         String fp = RunModels.sha256Hex("submit|你好 Athena||[]");
 
         RunRequestEntity existingReq = new RunRequestEntity();
-        existingReq.setFingerprint(fp);
+        existingReq.setRequestFingerprint(fp);
         existingReq.setResult(Map.of("run_id", "run_old"));
 
         RunEntity existingRun = new RunEntity();
@@ -187,7 +188,7 @@ class RunServiceTest {
         existingRun.setOwnerId("usr_1");
         existingRun.setStatus(RunModels.STATUS_QUEUED);
         existingRun.setTriggerMessageId("msg_1");
-        existingRun.setModelConfigVersionId("llmprof_1");
+        existingRun.setModelProfileId("llmprof_1");
         existingRun.setQueuedAt(now);
         existingRun.setCreatedAt(now);
         existingRun.setUpdatedAt(now);
@@ -262,7 +263,7 @@ class RunServiceTest {
                             r.setOwnerId("usr_1");
                             r.setStatus(RunModels.STATUS_QUEUED);
                             r.setTriggerMessageId("msg_1");
-                            r.setModelConfigVersionId("llmprof_1");
+                            r.setModelProfileId("llmprof_1");
                             r.setQueuedAt(now);
                             r.setCreatedAt(now);
                             r.setUpdatedAt(now);
@@ -284,7 +285,7 @@ class RunServiceTest {
         running.setOwnerId("usr_1");
         running.setStatus(RunModels.STATUS_RUNNING);
         running.setTriggerMessageId("msg_1");
-        running.setModelConfigVersionId("llmprof_1");
+        running.setModelProfileId("llmprof_1");
         running.setQueuedAt(now);
         running.setCreatedAt(now);
         running.setUpdatedAt(now);
@@ -304,7 +305,7 @@ class RunServiceTest {
         waiting.setOwnerId("usr_1");
         waiting.setStatus(RunModels.STATUS_WAITING_FOR_APPROVAL);
         waiting.setTriggerMessageId("msg_2");
-        waiting.setModelConfigVersionId("llmprof_1");
+        waiting.setModelProfileId("llmprof_1");
         waiting.setQueuedAt(now);
         waiting.setCreatedAt(now);
         waiting.setUpdatedAt(now);
@@ -313,7 +314,7 @@ class RunServiceTest {
         call.setId("rtc_1");
         call.setRunId("run_2");
         call.setSessionId("ses_1");
-        call.setToolCallId("call_1");
+        call.setProtocolToolCallId("call_1");
         call.setStatus(RunToolCallStatus.PENDING_APPROVAL);
 
         when(runMapper.selectByIdSessionOwnerForUpdate("run_2", "ses_1", "usr_1"))
@@ -350,7 +351,7 @@ class RunServiceTest {
         waiting.setOwnerId("usr_1");
         waiting.setStatus(RunModels.STATUS_WAITING_FOR_APPROVAL);
         waiting.setTriggerMessageId("msg_1");
-        waiting.setModelConfigVersionId("llmprof_1");
+        waiting.setModelProfileId("llmprof_1");
         waiting.setQueuedAt(now);
         waiting.setCreatedAt(now);
         waiting.setUpdatedAt(now);
@@ -359,7 +360,7 @@ class RunServiceTest {
         call.setId("rtcall_1");
         call.setRunId("run_mcp");
         call.setSessionId("ses_1");
-        call.setToolCallId("call_mcp_1");
+        call.setProtocolToolCallId("call_mcp_1");
         call.setToolId("mcptool_1");
         call.setToolKind(ToolKind.MCP);
         call.setFunctionName("restart_service");
@@ -387,9 +388,9 @@ class RunServiceTest {
         mcpTool.setId("mcptool_1");
         mcpTool.setDisplayName("重启微服务");
         mcpTool.setApprovalSummaryTemplate("即将重启服务 {service_name}，原因：{reason}");
-        mcpTool.setParameterLabelsJson(
+        mcpTool.setParameterLabels(
                 Map.of("service_name", "服务名称", "reason", "重启原因"));
-        mcpTool.setResultLabelsJson(Map.of("restarted", "重启结果", "duration_s", "耗时(秒)"));
+        mcpTool.setResultLabels(Map.of("restarted", "重启结果", "duration_s", "耗时(秒)"));
 
         when(runMapper.selectByIdSessionOwner("run_mcp", "ses_1", "usr_1")).thenReturn(waiting);
         when(runToolCallMapper.selectPendingApprovals("run_mcp")).thenReturn(List.of(call));
@@ -444,7 +445,7 @@ class RunServiceTest {
         call.setId("rtcall_rej");
         call.setRunId("run_rej");
         call.setSessionId("ses_1");
-        call.setToolCallId("call_rej");
+        call.setProtocolToolCallId("call_rej");
         call.setToolId("builtin_web_search");
         call.setToolKind(ToolKind.BUILTIN);
         call.setFunctionName("web_search");
@@ -489,7 +490,7 @@ class RunServiceTest {
         parent.setStatus(RunModels.STATUS_WAITING_FOR_SUBAGENTS);
         parent.setDepth(0);
         parent.setTriggerMessageId("msg_1");
-        parent.setModelConfigVersionId("llmprof_1");
+        parent.setModelProfileId("llmprof_1");
         parent.setQueuedAt(now);
         parent.setCreatedAt(now);
         parent.setUpdatedAt(now);
@@ -499,7 +500,7 @@ class RunServiceTest {
         childApproval.setSessionId("ses_1");
         childApproval.setOwnerId("usr_1");
         childApproval.setParentRunId("run_parent");
-        childApproval.setParentToolCallId("call_p1");
+        childApproval.setParentProtocolToolCallId("call_p1");
         childApproval.setDepth(1);
         childApproval.setStatus(RunModels.STATUS_WAITING_FOR_APPROVAL);
         childApproval.setSubagentProfileId("sa_1");
@@ -507,7 +508,7 @@ class RunServiceTest {
         childApproval.setSubagentName("调研助手");
         childApproval.setToolSnapshot(new RunToolSnapshot(null, 1, "分析 2024 年财报"));
         childApproval.setTriggerMessageId("msg_1");
-        childApproval.setModelConfigVersionId("llmprof_1");
+        childApproval.setModelProfileId("llmprof_1");
         childApproval.setQueuedAt(now);
         childApproval.setCreatedAt(now);
         childApproval.setUpdatedAt(now);
@@ -517,7 +518,7 @@ class RunServiceTest {
         childInput.setSessionId("ses_1");
         childInput.setOwnerId("usr_1");
         childInput.setParentRunId("run_parent");
-        childInput.setParentToolCallId("call_p2");
+        childInput.setParentProtocolToolCallId("call_p2");
         childInput.setDepth(1);
         childInput.setStatus(RunModels.STATUS_WAITING_FOR_INPUT);
         childInput.setSubagentProfileId("sa_2");
@@ -525,7 +526,7 @@ class RunServiceTest {
         childInput.setSubagentName("代码助手");
         childInput.setToolSnapshot(new RunToolSnapshot(null, 2, "检查构建脚本"));
         childInput.setTriggerMessageId("msg_1");
-        childInput.setModelConfigVersionId("llmprof_1");
+        childInput.setModelProfileId("llmprof_1");
         childInput.setQueuedAt(now);
         childInput.setCreatedAt(now);
         childInput.setUpdatedAt(now);
@@ -534,13 +535,13 @@ class RunServiceTest {
         subApprovalCall.setId("rtc_sub_1");
         subApprovalCall.setRunId("sub_1");
         subApprovalCall.setSessionId("ses_1");
-        subApprovalCall.setToolCallId("call_mcp_sub");
+        subApprovalCall.setProtocolToolCallId("call_mcp_sub");
         subApprovalCall.setCallMessageId("emsg_sub_1");
         subApprovalCall.setOrdinal(1L);
         subApprovalCall.setToolKind(ToolKind.MCP);
         subApprovalCall.setFunctionName("crm__query");
         subApprovalCall.setStatus(RunToolCallStatus.PENDING_APPROVAL);
-        subApprovalCall.setRequestedAt(now);
+        subApprovalCall.setApprovalRequestedAt(now);
 
         RunInputRequestEntity subInputReq = new RunInputRequestEntity();
         subInputReq.setId("ireq_sub_2");
@@ -721,7 +722,7 @@ class RunServiceTest {
         ver.setId("ver_1");
         ver.setSkillId("skill_1");
         ver.setOrdinal(1);
-        ver.setManifest(Map.of("name", "HR合规审计", "description", "发薪前异常扫描"));
+        ver.setManifest(new SkillManifest(1, "hr-audit", "HR合规审计", "发薪前异常扫描", List.of(), "", List.of(), List.of()));
 
         when(skillService.listEnabledSkillsForUser("usr_1")).thenReturn(List.of(visibleSkill));
         when(skillService.getVersionEntity("ver_1")).thenReturn(ver);
@@ -761,7 +762,7 @@ class RunServiceTest {
                             r.setOwnerId("usr_1");
                             r.setStatus(RunModels.STATUS_QUEUED);
                             r.setTriggerMessageId("msg_1");
-                            r.setModelConfigVersionId("llmprof_1");
+                            r.setModelProfileId("llmprof_1");
                             r.setQueuedAt(now);
                             r.setCreatedAt(now);
                             r.setUpdatedAt(now);
@@ -823,7 +824,7 @@ class RunServiceTest {
         waiting.setOwnerId("usr_1");
         waiting.setStatus(RunModels.STATUS_WAITING_FOR_APPROVAL);
         waiting.setTriggerMessageId("msg_t1");
-        waiting.setModelConfigVersionId("llmprof_1");
+        waiting.setModelProfileId("llmprof_1");
         waiting.setInputFileIds(List.of("file_1"));
         waiting.setQueuedAt(now);
         waiting.setCreatedAt(now);
@@ -846,7 +847,7 @@ class RunServiceTest {
         call.setId("rtc_sbx_1");
         call.setRunId("run_sbx");
         call.setSessionId("ses_1");
-        call.setToolCallId("call_sbx_1");
+        call.setProtocolToolCallId("call_sbx_1");
         call.setToolId("builtin_sandbox_execute");
         call.setToolKind(ToolKind.BUILTIN);
         call.setFunctionName("sandbox_execute");

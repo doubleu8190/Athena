@@ -22,11 +22,11 @@ const ACTIVE_DEPARTMENTS: OrgDepartment[] = [
     external_id: "ext-fin",
     id: "dept-fin",
     name: "财务部",
-    order_index: 1,
+    sort_order: 1,
     parent_id: null,
     path: "/dept-fin",
     status: "active",
-    synced_at: null,
+    last_synced_at: null,
     updated_at: "2026-10-01T00:00:00Z",
   },
   {
@@ -34,11 +34,11 @@ const ACTIVE_DEPARTMENTS: OrgDepartment[] = [
     external_id: "ext-ops",
     id: "dept-ops",
     name: "运营部",
-    order_index: 2,
+    sort_order: 2,
     parent_id: null,
     path: "/dept-ops",
     status: "active",
-    synced_at: null,
+    last_synced_at: null,
     updated_at: "2026-10-01T00:00:00Z",
   },
   {
@@ -46,11 +46,11 @@ const ACTIVE_DEPARTMENTS: OrgDepartment[] = [
     external_id: "ext-hr",
     id: "dept-hr",
     name: "人力部",
-    order_index: 3,
+    sort_order: 3,
     parent_id: null,
     path: "/dept-hr",
     status: "active",
-    synced_at: null,
+    last_synced_at: null,
     updated_at: "2026-10-01T00:00:00Z",
   },
 ];
@@ -255,10 +255,10 @@ describe("VisibilityGrantsEditor", () => {
   it("dept_admin 权限裁剪：归属部门与新增附加部门默认不含子部门，绝不渲染角色授权且仅展示本人管辖部门", async () => {
     const deptAdmin = makeDeptAdmin({
       departments: [
-        { id: "dept-fin", is_primary: true, name: "财务部", path: "/dept-fin" },
+        { id: "dept-fin", primary_department: true, name: "财务部", path: "/dept-fin" },
         {
           id: "dept-audit",
-          is_primary: false,
+          primary_department: false,
           name: "内审部",
           path: "/dept-audit",
         },

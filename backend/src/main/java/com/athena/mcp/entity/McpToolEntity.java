@@ -24,7 +24,7 @@ public class McpToolEntity {
     private String description;
 
     @TableField(typeHandler = JsonbMapTypeHandler.class)
-    private Map<String, Object> inputSchemaJson;
+    private Map<String, Object> inputSchema;
 
     private Boolean requiresApproval;
     private ToolSideEffectLevel sideEffectLevel;
@@ -32,10 +32,10 @@ public class McpToolEntity {
     private String approvalSummaryTemplate;
 
     @TableField(typeHandler = JsonbStringMapTypeHandler.class)
-    private Map<String, String> parameterLabelsJson;
+    private Map<String, String> parameterLabels;
 
     @TableField(typeHandler = JsonbStringMapTypeHandler.class)
-    private Map<String, String> resultLabelsJson;
+    private Map<String, String> resultLabels;
 
     private Instant createdAt;
 
@@ -79,12 +79,12 @@ public class McpToolEntity {
         this.description = description;
     }
 
-    public Map<String, Object> getInputSchemaJson() {
-        return inputSchemaJson;
+    public Map<String, Object> getInputSchema() {
+        return inputSchema;
     }
 
-    public void setInputSchemaJson(Map<String, Object> inputSchemaJson) {
-        this.inputSchemaJson = inputSchemaJson;
+    public void setInputSchema(Map<String, Object> inputSchema) {
+        this.inputSchema = inputSchema;
     }
 
     public Boolean getRequiresApproval() {
@@ -119,20 +119,20 @@ public class McpToolEntity {
         this.approvalSummaryTemplate = approvalSummaryTemplate;
     }
 
-    public Map<String, String> getParameterLabelsJson() {
-        return parameterLabelsJson;
+    public Map<String, String> getParameterLabels() {
+        return parameterLabels;
     }
 
-    public void setParameterLabelsJson(Map<String, String> parameterLabelsJson) {
-        this.parameterLabelsJson = parameterLabelsJson;
+    public void setParameterLabels(Map<String, String> parameterLabels) {
+        this.parameterLabels = parameterLabels;
     }
 
-    public Map<String, String> getResultLabelsJson() {
-        return resultLabelsJson;
+    public Map<String, String> getResultLabels() {
+        return resultLabels;
     }
 
-    public void setResultLabelsJson(Map<String, String> resultLabelsJson) {
-        this.resultLabelsJson = resultLabelsJson;
+    public void setResultLabels(Map<String, String> resultLabels) {
+        this.resultLabels = resultLabels;
     }
 
     public Instant getCreatedAt() {

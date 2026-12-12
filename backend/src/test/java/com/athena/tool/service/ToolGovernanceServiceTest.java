@@ -196,7 +196,7 @@ class ToolGovernanceServiceTest {
         t1.setRemoteName("a");
         t1.setFunctionName("mcp__1");
         t1.setDescription("A");
-        t1.setInputSchemaJson(Map.of("type", "object"));
+        t1.setInputSchema(Map.of("type", "object"));
         t1.setRequiresApproval(false);
 
         McpToolEntity t2 = new McpToolEntity();
@@ -205,7 +205,7 @@ class ToolGovernanceServiceTest {
         t2.setRemoteName("b");
         t2.setFunctionName("mcp__2");
         t2.setDescription("B");
-        t2.setInputSchemaJson(Map.of("type", "object"));
+        t2.setInputSchema(Map.of("type", "object"));
         t2.setRequiresApproval(false);
 
         when(toolMapper.selectActiveByIdsForUpdate(List.of("tool_2", "tool_1")))
@@ -245,7 +245,7 @@ class ToolGovernanceServiceTest {
         tool.setRemoteName("r1");
         tool.setFunctionName("mcp__1");
         tool.setDescription("desc");
-        tool.setInputSchemaJson(Map.of("type", "object"));
+        tool.setInputSchema(Map.of("type", "object"));
         tool.setRequiresApproval(false);
         tool.setDisplayName("旧名称");
 
@@ -316,8 +316,8 @@ class ToolGovernanceServiceTest {
         assertEquals("jsonb", pgObject.getType());
 
         ResultSet rs = mock(ResultSet.class);
-        when(rs.getString("parameter_labels_json")).thenReturn(pgObject.getValue());
-        assertEquals(labels, handler.getNullableResult(rs, "parameter_labels_json"));
+        when(rs.getString("parameter_labels")).thenReturn(pgObject.getValue());
+        assertEquals(labels, handler.getNullableResult(rs, "parameter_labels"));
 
         MybatisConfiguration configuration = new MybatisConfiguration();
         configuration.setMapUnderscoreToCamelCase(true);
@@ -335,7 +335,7 @@ class ToolGovernanceServiceTest {
             assertFalse(ms.getResultMaps().isEmpty(), stmtName);
             ResultMap rm = ms.getResultMaps().get(0);
             assertEquals(expectedMapId, rm.getId(), stmtName);
-            for (String prop : List.of("parameterLabelsJson", "resultLabelsJson")) {
+            for (String prop : List.of("parameterLabels", "resultLabels")) {
                 ResultMapping mapping =
                         rm.getResultMappings().stream()
                                 .filter(m -> prop.equals(m.getProperty()))

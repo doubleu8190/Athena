@@ -33,6 +33,7 @@ import com.athena.skill.model.SkillModels.SkillAdminDetailsResponse;
 import com.athena.skill.model.SkillModels.SkillDependencyCheckResponse;
 import com.athena.skill.model.SkillModels.SkillExecutionResponse;
 import com.athena.skill.model.SkillModels.SkillListResponse;
+import com.athena.skill.model.SkillModels.SkillManifest;
 import com.athena.skill.model.SkillModels.SkillMarkdownParseResponse;
 import com.athena.skill.model.SkillModels.SkillVersionListResponse;
 import com.athena.skill.model.SkillModels.SkillVersionResponse;
@@ -82,13 +83,13 @@ class SkillControllerExtendedTest {
         SkillEntity sk = new SkillEntity();
         sk.setId("sk_1");
         sk.setSlug("slug-1");
-        sk.setScope(VisibilityScope.COMPANY);
+        sk.setVisibilityScope(VisibilityScope.COMPANY);
         sk.setFormat(SkillFormat.MARKDOWN);
         sk.setCurrentVersionId("ver_1");
         sk.setEnabled(true);
         sk.setScriptRequiresApproval(false);
         sk.setFeatured(false);
-        sk.setRevision(1);
+        sk.setVersion(1);
         sk.setCreatedBy("u1");
         sk.setCreatedAt(NOW);
         sk.setUpdatedAt(NOW);
@@ -99,7 +100,7 @@ class SkillControllerExtendedTest {
         verEntity.setOrdinal(1);
         verEntity.setLabel("v1");
         verEntity.setGuide("Guide");
-        verEntity.setManifest(Map.of("name", "Name", "description", "Desc", "scripts", List.of(), "files", List.of()));
+        verEntity.setManifest(new SkillManifest(1, "slug-1", "Name", "Desc", List.of(), "Guide", List.of(), List.of()));
         verEntity.setDependencyRequirements(List.of());
         verEntity.setDependencyCheck(SkillDependencyCheckResponse.defaultSatisfied(NOW));
         verEntity.setCreatedBy("u1");
@@ -107,7 +108,7 @@ class SkillControllerExtendedTest {
 
         SkillExecutionEntity execEntity = new SkillExecutionEntity();
         execEntity.setId("exec_1");
-        execEntity.setToolCallRecordId("call_1");
+        execEntity.setToolCallId("call_1");
         execEntity.setSkillId("sk_1");
         execEntity.setSkillVersionId("ver_1");
         execEntity.setRunId("run_1");
@@ -153,10 +154,10 @@ class SkillControllerExtendedTest {
         mockMvc.perform(get("/api/v1/me/skills/sk_1").requestAttr(AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR, auth)).andExpect(status().isOk());
         mockMvc.perform(post("/api/v1/me/skills/sk_1/versions").requestAttr(AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR, auth)
                 .header("Idempotency-Key", "k2").contentType(MediaType.APPLICATION_JSON)
-                .content("{\"name\":\"N\",\"description\":\"D\",\"guide\":\"G\",\"expected_revision\":1}")).andExpect(status().isCreated());
+                .content("{\"name\":\"N\",\"description\":\"D\",\"guide\":\"G\",\"expected_version\":1}")).andExpect(status().isCreated());
         mockMvc.perform(patch("/api/v1/me/skills/sk_1").requestAttr(AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR, auth)
-                .contentType(MediaType.APPLICATION_JSON).content("{\"enabled\":false,\"expected_revision\":1}")).andExpect(status().isOk());
-        mockMvc.perform(delete("/api/v1/me/skills/sk_1").param("expected_revision", "1")
+                .contentType(MediaType.APPLICATION_JSON).content("{\"enabled\":false,\"expected_version\":1}")).andExpect(status().isOk());
+        mockMvc.perform(delete("/api/v1/me/skills/sk_1").param("expected_version", "1")
                 .requestAttr(AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR, auth)).andExpect(status().isNoContent());
 
         mockMvc.perform(get("/api/v1/admin/skills").requestAttr(AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR, auth)).andExpect(status().isOk());
@@ -172,13 +173,13 @@ class SkillControllerExtendedTest {
                 .header("Idempotency-Key", "k5").requestAttr(AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR, auth)).andExpect(status().isCreated());
         mockMvc.perform(post("/api/v1/admin/skills/sk_1/versions/markdown").requestAttr(AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR, auth)
                 .header("Idempotency-Key", "k6").contentType(MediaType.APPLICATION_JSON)
-                .content("{\"name\":\"N\",\"description\":\"D\",\"guide\":\"G\",\"expected_revision\":1}")).andExpect(status().isCreated());
+                .content("{\"name\":\"N\",\"description\":\"D\",\"guide\":\"G\",\"expected_version\":1}")).andExpect(status().isCreated());
         mockMvc.perform(get("/api/v1/admin/skills/sk_1/versions").requestAttr(AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR, auth)).andExpect(status().isOk());
         mockMvc.perform(get("/api/v1/admin/skills/sk_1/versions/ver_1").requestAttr(AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR, auth)).andExpect(status().isOk());
         mockMvc.perform(patch("/api/v1/admin/skills/sk_1").requestAttr(AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR, auth)
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"expected_revision\":1,\"current_version_id\":\"ver_1\",\"enabled\":true,\"script_requires_approval\":false}")).andExpect(status().isOk());
-        mockMvc.perform(delete("/api/v1/admin/skills/sk_1").param("expected_revision", "1")
+                .content("{\"expected_version\":1,\"current_version_id\":\"ver_1\",\"enabled\":true,\"script_requires_approval\":false}")).andExpect(status().isOk());
+        mockMvc.perform(delete("/api/v1/admin/skills/sk_1").param("expected_version", "1")
                 .requestAttr(AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR, auth)).andExpect(status().isNoContent());
         mockMvc.perform(get("/api/v1/admin/skill-executions/call_1").requestAttr(AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR, auth)).andExpect(status().isOk());
         mockMvc.perform(get("/api/v1/admin/skill-executions/call_1/log").requestAttr(AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR, auth)).andExpect(status().isOk());

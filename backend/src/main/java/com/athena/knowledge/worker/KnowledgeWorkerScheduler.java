@@ -220,8 +220,8 @@ public class KnowledgeWorkerScheduler {
                     }
 
                     Instant now = Instant.now();
-                    int currentAttempt = job.getAttempt() != null ? job.getAttempt() : 0;
-                    if (job.getState() == KnowledgeJobState.PROCESSING && currentAttempt >= MAX_ATTEMPTS) {
+                    int currentAttempt = job.getAttemptCount() != null ? job.getAttemptCount() : 0;
+                    if (job.getStatus() == KnowledgeJobState.PROCESSING && currentAttempt >= MAX_ATTEMPTS) {
                         if (job.getKind() == KnowledgeJobKind.INGEST) {
                             // 释放 knowledge_jobs 行锁后再按 base -> doc -> job -> version 顺序收尾，避免死锁
                             exhaustedIngest.set(
@@ -232,7 +232,7 @@ public class KnowledgeWorkerScheduler {
                         return null;
                     }
 
-                    int nextToken = (job.getFencingToken() != null ? job.getFencingToken() : 0) + 1;
+                    int nextToken = (job.getExecutionEpoch() != null ? job.getExecutionEpoch() : 0) + 1;
 
                     if (job.getKind() == KnowledgeJobKind.CLEANUP || job.getKind() == KnowledgeJobKind.INDEX_CLEANUP) {
                         String targetId = job.getTargetId();
@@ -282,7 +282,7 @@ public class KnowledgeWorkerScheduler {
 
                     activateJobLease(job, nextToken, now);
                     if (job.getKind() != KnowledgeJobKind.REINDEX) {
-                        version.setState(DocumentState.PROCESSING);
+                        version.setStatus(DocumentState.PROCESSING);
                         versionMapper.updateById(version);
                     }
 
@@ -296,9 +296,9 @@ public class KnowledgeWorkerScheduler {
                             doc.getId(),
                             doc.getTitle(),
                             version.getSourceText(),
-                            src != null ? src.getStorageKey() : null,
+                            src != null ? src.getObjectKey() : null,
                             src != null ? src.getFilename() : null,
-                            version.getProfileId(),
+                            version.getEmbeddingProfileId(),
                             List.of());
                 });
         if (exhaustedIngest.get() != null) {
@@ -325,10 +325,10 @@ public class KnowledgeWorkerScheduler {
                     KnowledgeJobEntity task = jobMapper.lockById(ref.jobId());
                     Instant now = Instant.now();
                     if (task == null
-                            || task.getState() != KnowledgeJobState.PROCESSING
-                            || task.getLeaseUntil() == null
-                            || task.getLeaseUntil().isAfter(now)
-                            || (task.getAttempt() != null ? task.getAttempt() : 0) < MAX_ATTEMPTS) {
+                            || task.getStatus() != KnowledgeJobState.PROCESSING
+                            || task.getLeaseExpiresAt() == null
+                            || task.getLeaseExpiresAt().isAfter(now)
+                            || (task.getAttemptCount() != null ? task.getAttemptCount() : 0) < MAX_ATTEMPTS) {
                         return;
                     }
                     KnowledgeDocumentVersionEntity version =
@@ -339,7 +339,7 @@ public class KnowledgeWorkerScheduler {
 
                     markJobDead(task, LEASE_EXHAUSTED_ERROR_CODE, now);
                     if (version != null) {
-                        version.setState(DocumentState.FAILED);
+                        version.setStatus(DocumentState.FAILED);
                         version.setErrorCode(LEASE_EXHAUSTED_ERROR_CODE);
                         version.setCompletedAt(now);
                         versionMapper.markFailed(
@@ -518,9 +518,9 @@ public class KnowledgeWorkerScheduler {
                             || doc == null
                             || task == null
                             || version == null
-                            || task.getState() != KnowledgeJobState.PROCESSING
-                            || !Integer.valueOf(job.fencingToken()).equals(task.getFencingToken())
-                            || task.getLeaseUntil() == null || !task.getLeaseUntil().isAfter(now)
+                            || task.getStatus() != KnowledgeJobState.PROCESSING
+                            || !Integer.valueOf(job.fencingToken()).equals(task.getExecutionEpoch())
+                            || task.getLeaseExpiresAt() == null || !task.getLeaseExpiresAt().isAfter(now)
                             || !job.versionId().equals(doc.getPendingVersionId())) {
                         return;
                     }
@@ -596,7 +596,7 @@ public class KnowledgeWorkerScheduler {
                         return;
                     }
                     String oldVersion = doc.getActiveVersionId();
-                    version.setState(DocumentState.READY);
+                    version.setStatus(DocumentState.READY);
                     version.setErrorCode(null);
                     version.setCompletedAt(now);
                     versionMapper.markReady(version.getId(), doc.getId(), now);
@@ -642,9 +642,9 @@ public class KnowledgeWorkerScheduler {
     }
 
     private void requeueForTitleChange(KnowledgeJobEntity task, Instant now) {
-        task.setState(KnowledgeJobState.QUEUED);
-        task.setAttempt(0);
-        task.setLeaseUntil(null);
+        task.setStatus(KnowledgeJobState.QUEUED);
+        task.setAttemptCount(0);
+        task.setLeaseExpiresAt(null);
         task.setNextAttemptAt(now);
         task.setErrorCode("knowledge_index_title_changed");
         task.setUpdatedAt(now);
@@ -652,14 +652,14 @@ public class KnowledgeWorkerScheduler {
     }
 
     private static boolean validLease(KnowledgeJobEntity task, ClaimedJob job, Instant now) {
-        return task != null && task.getState() == KnowledgeJobState.PROCESSING
-                && Integer.valueOf(job.fencingToken()).equals(task.getFencingToken())
-                && task.getLeaseUntil() != null && task.getLeaseUntil().isAfter(now);
+        return task != null && task.getStatus() == KnowledgeJobState.PROCESSING
+                && Integer.valueOf(job.fencingToken()).equals(task.getExecutionEpoch())
+                && task.getLeaseExpiresAt() != null && task.getLeaseExpiresAt().isAfter(now);
     }
 
     private void completeTask(KnowledgeJobEntity task, Instant now) {
-        task.setState(KnowledgeJobState.DONE);
-        task.setLeaseUntil(null);
+        task.setStatus(KnowledgeJobState.DONE);
+        task.setLeaseExpiresAt(null);
         task.setErrorCode(null);
         task.setUpdatedAt(now);
         jobMapper.markDone(task.getId(), now);
@@ -681,12 +681,12 @@ public class KnowledgeWorkerScheduler {
                         return;
                     }
                     Instant now = Instant.now();
-                    int attempt = task.getAttempt() != null ? task.getAttempt() : 1;
+                    int attempt = task.getAttemptCount() != null ? task.getAttemptCount() : 1;
                     if (retryable && attempt < MAX_ATTEMPTS) {
                         long delaySeconds = (long) Math.min(300, Math.pow(2, attempt) * 5);
                         Instant nextAttemptAt = now.plusSeconds(delaySeconds);
-                        task.setState(KnowledgeJobState.RETRY);
-                        task.setLeaseUntil(null);
+                        task.setStatus(KnowledgeJobState.RETRY);
+                        task.setLeaseExpiresAt(null);
                         task.setNextAttemptAt(nextAttemptAt);
                         task.setErrorCode(errorCode);
                         task.setUpdatedAt(now);
@@ -701,7 +701,7 @@ public class KnowledgeWorkerScheduler {
                                 versionMapper.lockByIdAndDocumentId(
                                         job.versionId(), job.documentId());
                         if (version != null) {
-                            version.setState(DocumentState.FAILED);
+                            version.setStatus(DocumentState.FAILED);
                             version.setErrorCode(errorCode);
                             version.setCompletedAt(now);
                             versionMapper.markFailed(
@@ -721,18 +721,18 @@ public class KnowledgeWorkerScheduler {
     }
 
     private void activateJobLease(KnowledgeJobEntity job, int nextToken, Instant now) {
-        job.setState(KnowledgeJobState.PROCESSING);
-        job.setAttempt((job.getAttempt() != null ? job.getAttempt() : 0) + 1);
-        job.setFencingToken(nextToken);
-        job.setLeaseUntil(now.plusSeconds(LEASE_SECONDS));
+        job.setStatus(KnowledgeJobState.PROCESSING);
+        job.setAttemptCount((job.getAttemptCount() != null ? job.getAttemptCount() : 0) + 1);
+        job.setExecutionEpoch(nextToken);
+        job.setLeaseExpiresAt(now.plusSeconds(LEASE_SECONDS));
         job.setUpdatedAt(now);
         jobMapper.updateById(job);
     }
 
     private void markJobDead(KnowledgeJobEntity job, String errorCode, Instant now) {
-        job.setState(KnowledgeJobState.FAILED);
+        job.setStatus(KnowledgeJobState.FAILED);
         job.setErrorCode(errorCode);
-        job.setLeaseUntil(null);
+        job.setLeaseExpiresAt(null);
         job.setUpdatedAt(now);
         jobMapper.markFailed(job.getId(), errorCode, now);
     }

@@ -264,7 +264,7 @@ public class EvalTrialRunner {
                         modelProfileId);
                 RunResponse created = runService.createEvalRun(sessionId, ownerId, trialId, req);
                 runIds.add(created.id());
-                trial.setRunIdsJson(List.copyOf(runIds));
+                trial.setRunIds(List.copyOf(runIds));
 
                 lastError = executeEvalRunToTerminal(
                         created.id(), trialId, trialDeadline, timeoutSeconds, tokenTotals,
@@ -295,7 +295,7 @@ public class EvalTrialRunner {
                     runIds.size(),
                     decisions);
 
-            trial.setRunIdsJson(runIds);
+            trial.setRunIds(runIds);
             trial.setLatencyMs(latencyMs);
             trial.setInputTokens(totalInputTokens);
             trial.setOutputTokens(totalOutputTokens);
@@ -488,8 +488,8 @@ public class EvalTrialRunner {
                 }
                 return "run_ended_with_status:"
                         + (current.getStatus() != null ? current.getStatus().value() : null)
-                        + (current.getSafeErrorCode() != null
-                                ? "(" + current.getSafeErrorCode() + ")"
+                        + (current.getErrorCode() != null
+                                ? "(" + current.getErrorCode() + ")"
                                 : "");
             }
 
@@ -537,8 +537,8 @@ public class EvalTrialRunner {
             }
             return "run_ended_with_status:"
                     + (afterChildren.getStatus() != null ? afterChildren.getStatus().value() : null)
-                    + (afterChildren.getSafeErrorCode() != null
-                            ? "(" + afterChildren.getSafeErrorCode() + ")"
+                    + (afterChildren.getErrorCode() != null
+                            ? "(" + afterChildren.getErrorCode() + ")"
                             : "");
         }
     }
@@ -637,14 +637,14 @@ public class EvalTrialRunner {
             Long newExtractedBytes = null;
             FileExtractionStatus extractionStatus = FileExtractionStatus.NONE;
             if (source.getExtractionStatus() == FileExtractionStatus.READY
-                    && source.getExtractedTextKey() != null
-                    && !source.getExtractedTextKey().isBlank()) {
+                    && source.getExtractedTextObjectKey() != null
+                    && !source.getExtractedTextObjectKey().isBlank()) {
                 int maxTextBytes = source.getExtractedTextBytes() != null
                         ? (int) Math.min(
                                 Integer.MAX_VALUE,
                                 Math.max(1024L, source.getExtractedTextBytes() + 1024L))
                         : 10 * 1024 * 1024;
-                byte[] textBytes = objectStorageService.getBytes(source.getExtractedTextKey(), maxTextBytes);
+                byte[] textBytes = objectStorageService.getBytes(source.getExtractedTextObjectKey(), maxTextBytes);
                 newExtractedKey = "session-files-extracted/" + evalSessionId + "/" + newFileId + ".txt";
                 objectStorageService.putBytes(
                         newExtractedKey, textBytes, "text/plain; charset=utf-8");
@@ -661,12 +661,12 @@ public class EvalTrialRunner {
             cloned.setLabel(source.getLabel());
             cloned.setMimeType(source.getMimeType());
             cloned.setSizeBytes(source.getSizeBytes());
-            cloned.setSha256(source.getSha256());
+            cloned.setContentSha256(source.getContentSha256());
             cloned.setObjectKey(newObjectKey);
             cloned.setIdempotencyKey("eval:" + trialId + ":" + sourceFileId);
-            cloned.setRequestFingerprint(source.getSha256());
+            cloned.setRequestFingerprint(source.getContentSha256());
             cloned.setExtractionStatus(extractionStatus);
-            cloned.setExtractedTextKey(newExtractedKey);
+            cloned.setExtractedTextObjectKey(newExtractedKey);
             cloned.setExtractedTextBytes(newExtractedBytes);
             cloned.setCreatedAt(now);
             sessionFileMapper.insert(cloned);

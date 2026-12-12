@@ -156,7 +156,7 @@ public class EvalRunService {
         run.setDatasetVersionId(version.getId());
         EvalRunEntity baseline = findBaseline(version.getDatasetId(), request.baselineRunId());
         run.setBaselineRunId(baseline == null ? null : baseline.getId());
-        run.setIsBaseline(false);
+        run.setBaseline(false);
         run.setExecutionOverrides(
                 request.executionOverrides() != null
                         ? request.executionOverrides()
@@ -181,10 +181,10 @@ public class EvalRunService {
                 EvalTrialEntity trial = new EvalTrialEntity();
                 trial.setId(Ids.newId("etrial"));
                 trial.setEvalRunId(runId);
-                trial.setCaseId(vc.getCaseId());
+                trial.setDraftCaseId(vc.getDraftCaseId());
                 trial.setVersionCaseId(vc.getId());
                 trial.setTrialIndex(i);
-                trial.setRunIdsJson(List.of());
+                trial.setRunIds(List.of());
                 trial.setStatus(EvalTrialStatus.PENDING);
                 trial.setInputTokens(0);
                 trial.setOutputTokens(0);
@@ -308,7 +308,7 @@ public class EvalRunService {
                             EvalVersionCaseEntity vc = versionCaseMap.get(t.getVersionCaseId());
                             return EvalTrialResponse.fromEntity(
                                     t,
-                                    vc != null ? vc.getCaseKey() : t.getCaseId(),
+                                    vc != null ? vc.getCaseKey() : t.getDraftCaseId(),
                                     vc != null ? vc.getTitle() : "");
                         })
                 .toList();
@@ -324,7 +324,7 @@ public class EvalRunService {
         EvalVersionCaseEntity vc = versionCaseMapper.selectById(trial.getVersionCaseId());
         EvalTrialResponse trialResp = EvalTrialResponse.fromEntity(
                 trial,
-                vc != null ? vc.getCaseKey() : trial.getCaseId(),
+                vc != null ? vc.getCaseKey() : trial.getDraftCaseId(),
                 vc != null ? vc.getTitle() : "");
 
         List<TrialMessageView> messages = List.of();
@@ -480,7 +480,7 @@ public class EvalRunService {
         boolean allTerminal = !trials.isEmpty();
         boolean anyStarted = false;
         for (EvalTrialEntity t : trials) {
-            byCase.computeIfAbsent(t.getCaseId(), k -> new ArrayList<>()).add(t);
+            byCase.computeIfAbsent(t.getDraftCaseId(), k -> new ArrayList<>()).add(t);
             if (t.getStatus() != EvalTrialStatus.PENDING) {
                 anyStarted = true;
             }
@@ -650,7 +650,7 @@ public class EvalRunService {
         if (baselineId == null || baselineId.isBlank()) {
             return evalRunMapper.selectOne(new LambdaQueryWrapper<EvalRunEntity>()
                     .eq(EvalRunEntity::getDatasetId, datasetId)
-                    .eq(EvalRunEntity::getIsBaseline, true)
+                    .eq(EvalRunEntity::getBaseline, true)
                     .eq(EvalRunEntity::getStatus, EvalRunStatus.COMPLETED));
         }
         EvalRunEntity baseline = requireRun(baselineId);
@@ -670,13 +670,13 @@ public class EvalRunService {
             findBaseline(run.getDatasetId(), runId);
             evalRunMapper.update(null, new LambdaUpdateWrapper<EvalRunEntity>()
                     .eq(EvalRunEntity::getDatasetId, run.getDatasetId())
-                    .eq(EvalRunEntity::getIsBaseline, true)
-                    .set(EvalRunEntity::getIsBaseline, false)
+                    .eq(EvalRunEntity::getBaseline, true)
+                    .set(EvalRunEntity::getBaseline, false)
                     .set(EvalRunEntity::getUpdatedAt, clock.instant()));
         }
         evalRunMapper.update(null, new LambdaUpdateWrapper<EvalRunEntity>()
                 .eq(EvalRunEntity::getId, runId)
-                .set(EvalRunEntity::getIsBaseline, enabled)
+                .set(EvalRunEntity::getBaseline, enabled)
                 .set(EvalRunEntity::getUpdatedAt, clock.instant()));
         return EvalRunResponse.fromEntity(requireRun(runId));
     }
@@ -720,7 +720,7 @@ public class EvalRunService {
                 .eq(EvalTrialEntity::getEvalRunId, runId));
         Map<String, EvalVersionCaseEntity> versions = loadVersionCaseMap(trials);
         Map<String, CaseMetrics> metrics = new LinkedHashMap<>();
-        for (var entry : trials.stream().collect(Collectors.groupingBy(EvalTrialEntity::getCaseId)).entrySet()) {
+        for (var entry : trials.stream().collect(Collectors.groupingBy(EvalTrialEntity::getDraftCaseId)).entrySet()) {
             List<EvalTrialEntity> samples = entry.getValue();
             EvalVersionCaseEntity version = versions.get(samples.getFirst().getVersionCaseId());
             long passed = samples.stream().filter(t -> Boolean.TRUE.equals(t.getFinalPassed())).count();

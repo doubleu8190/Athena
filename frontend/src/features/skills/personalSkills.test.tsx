@@ -44,7 +44,7 @@ function personalSkill(
     enabled: true,
     id: "personal-skill-1",
     name: "周报整理",
-    scope: "personal",
+    visibility_scope: "personal",
     slug: "weekly-report",
     ...overrides,
   });
@@ -159,7 +159,7 @@ describe("普通用户个人技能管理", () => {
             description: createBody.description,
             id: "personal-created",
             name: createBody.name,
-            revision: 1,
+            version: 1,
             slug: "created-personal-skill",
           });
           return jsonResponse(created, 201);
@@ -567,7 +567,7 @@ describe("普通用户个人技能管理", () => {
             description: String(versionBody.description),
             enabled: true,
             name: String(versionBody.name),
-            revision: 2,
+            version: 2,
             versions: [
               personalVersion({
                 description: String(versionBody.description),
@@ -594,7 +594,7 @@ describe("普通用户个人技能管理", () => {
           details = {
             ...(details as SkillAdminDetails),
             enabled: Boolean(patchBody.enabled),
-            revision: 3,
+            version: 3,
           };
           return jsonResponse(details);
         }
@@ -603,7 +603,7 @@ describe("普通用户个人技能管理", () => {
             "/api/v1/me/skills/personal-skill-1" &&
           method === "DELETE"
         ) {
-          deleteRevision = url.searchParams.get("expected_revision");
+          deleteRevision = url.searchParams.get("expected_version");
           details = null;
           return new Response(null, { status: 204 });
         }
@@ -649,7 +649,7 @@ describe("普通用户个人技能管理", () => {
     ).toBeInTheDocument();
     expect(versionBody).toEqual({
       description: "按项目拆分进展与风险。",
-      expected_revision: 1,
+      expected_version: 1,
       guide: "# 新版周报\n\n先列风险。",
       name: "周报整理",
     });
@@ -662,7 +662,7 @@ describe("普通用户个人技能管理", () => {
     );
     expect(patchBody).toEqual({
       enabled: false,
-      expected_revision: 2,
+      expected_version: 2,
     });
     expect(
       await screen.findByText(
@@ -697,7 +697,7 @@ describe("普通用户个人技能管理", () => {
       {
         description: "另一页面保存的说明",
         name: "另一页面名称",
-        revision: 2,
+        version: 2,
       },
       {
         description: "另一页面保存的说明",
@@ -786,7 +786,7 @@ describe("普通用户个人技能管理", () => {
     const publicSkill = makeSkill({
       id: "public-skill",
       name: "公共审批技能",
-      scope: "company",
+      visibility_scope: "company",
       script_requires_approval: true,
       slug: "public-approval",
     });

@@ -160,7 +160,7 @@ describe("SSE 纯解析层（sseParsers）边界与容错", () => {
           call_id: "call-1",
           function_name: "skill_execute",
           ordinal: 1,
-          requested_at: "2026-11-27T00:00:00Z",
+          approval_requested_at: "2026-11-27T00:00:00Z",
           safe_skill_projection: {
             call_id: "call-1",
             purpose: "执行核算脚本",
@@ -180,7 +180,7 @@ describe("SSE 纯解析层（sseParsers）边界与容错", () => {
           call_id: "call-2",
           function_name: "mcp_tool",
           ordinal: 2,
-          requested_at: "2026-11-27T00:00:01Z",
+          approval_requested_at: "2026-11-27T00:00:01Z",
           safe_skill_projection: {
             call_id: "call-2",
             input_files: [{ bad: true }],

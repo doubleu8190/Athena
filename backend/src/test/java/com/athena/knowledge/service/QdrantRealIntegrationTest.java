@@ -174,7 +174,7 @@ class QdrantRealIntegrationTest {
             Flyway.configure().dataSource(ds).schemas(schema).defaultSchema(schema)
                     .locations("classpath:db/migration").load().migrate();
             stages.save("leave",KnowledgeIndexService.json(vectors.get(0)),"Validation");
-            assertThat(KnowledgeIndexService.vector(stages.load("v_leave").get(0).vectorJson())).hasSize(1024);
+            assertThat(KnowledgeIndexService.vector(stages.load("v_leave").get(0).vector())).hasSize(1024);
             stages.deleteVersion("v_leave");
             assertThat(stages.load("v_leave")).isEmpty();
             assertThat(mapper.versionChunks("v_leave")).hasSize(1);
@@ -207,7 +207,7 @@ class QdrantRealIntegrationTest {
             return null;
         }).when(index).indexVersion(eq("v_runtime"),eq("kb"),eq("Runtime title"),eq(embedding.profileId()));
         jdbc.update("INSERT INTO knowledge_documents(id,owner_id,knowledge_base_id,title,pending_version_id,created_at,updated_at) VALUES('d_runtime','u1','kb','Runtime title','v_runtime',now(),now())");
-        jdbc.update("INSERT INTO knowledge_document_versions(id,document_id,owner_id,source_text,content_hash,profile_id,state,warnings,chunk_count,created_at) VALUES('v_runtime','d_runtime','u1','Runtime数据发布需要先确认向量索引写入成功。','runtime',?,'queued','[]',0,now())",embedding.profileId());
+        jdbc.update("INSERT INTO knowledge_document_versions(id,document_id,owner_id,source_text,content_sha256,embedding_profile_id,status,warnings,chunk_count,created_at) VALUES('v_runtime','d_runtime','u1','Runtime数据发布需要先确认向量索引写入成功。','runtime',?,'queued','[]',0,now())",embedding.profileId());
         knowledge.enqueueIndexJob("u1","ingest","v_runtime",java.time.Instant.now());
         var tx = new org.springframework.transaction.support.TransactionTemplate(new org.springframework.jdbc.datasource.DataSourceTransactionManager(ds));
         var chunker = spy(new com.athena.knowledge.pipeline.TextChunker(new TokenCounter()));
@@ -238,7 +238,7 @@ class QdrantRealIntegrationTest {
             assertThat(jdbc.queryForObject("SELECT count(*) FROM knowledge_jobs WHERE kind='reindex' AND target_id='v_runtime'",Integer.class)).isEqualTo(1);
             awaitJob(jdbc,"reindex","v_runtime","done");
             assertThat(qdrant.query(List.of("v_runtime"),"renamedxyz",null,embedding.profileId(),0,40)).hasSize(1);
-            jdbc.update("INSERT INTO knowledge_document_versions(id,document_id,owner_id,source_text,content_hash,profile_id,state,warnings,chunk_count,created_at) VALUES('v_runtime2','d_runtime','u1','Replacement新版本替换旧版本。','runtime2',?,'queued','[]',0,now())",embedding.profileId());
+            jdbc.update("INSERT INTO knowledge_document_versions(id,document_id,owner_id,source_text,content_sha256,embedding_profile_id,status,warnings,chunk_count,created_at) VALUES('v_runtime2','d_runtime','u1','Replacement新版本替换旧版本。','runtime2',?,'queued','[]',0,now())",embedding.profileId());
             jdbc.update("UPDATE knowledge_documents SET pending_version_id='v_runtime2' WHERE id='d_runtime'");
             knowledge.enqueueIndexJob("u1","ingest","v_runtime2",java.time.Instant.now());
             awaitJob(jdbc,"ingest","v_runtime2","done");
@@ -273,7 +273,7 @@ class QdrantRealIntegrationTest {
 
     private static void seed(JdbcTemplate jdbc,String id,String owner,String text,String profile,float[] vector) {
         jdbc.update("INSERT INTO knowledge_documents(id,owner_id,knowledge_base_id,title,active_version_id,created_at,updated_at) VALUES(?,?,'kb','Validation',?,now(),now())","d_"+id,owner,"v_"+id);
-        jdbc.update("INSERT INTO knowledge_document_versions(id,document_id,owner_id,source_text,content_hash,profile_id,state,warnings,chunk_count,created_at) VALUES(?,?,?,?,?,?,'ready','[]',1,now())","v_"+id,"d_"+id,owner,text,id,profile);
+        jdbc.update("INSERT INTO knowledge_document_versions(id,document_id,owner_id,source_text,content_sha256,embedding_profile_id,status,warnings,chunk_count,created_at) VALUES(?,?,?,?,?,?,'ready','[]',1,now())","v_"+id,"d_"+id,owner,text,id,profile);
         String search=new ChineseTokenizer().buildSearchDocumentText(text);
         jdbc.update("INSERT INTO knowledge_chunks(id,document_id,version_id,ordinal,content,locator,token_count,search_document,embedding) VALUES(?,?,?,0,?,'{\"kind\":\"text\"}',30,to_tsvector('simple',?),CAST(? AS vector))",id,"d_"+id,"v_"+id,text,search,vector==null?null:KnowledgeIndexService.json(vector));
     }

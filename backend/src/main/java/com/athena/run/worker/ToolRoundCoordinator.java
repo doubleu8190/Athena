@@ -260,7 +260,7 @@ public class ToolRoundCoordinator {
 
             if (prepared.requiresApproval()) {
                 entity.setStatus(RunToolCallStatus.PENDING_APPROVAL);
-                entity.setRequestedAt(now);
+                entity.setApprovalRequestedAt(now);
                 runToolCallMapper.insert(entity);
                 waitingApproval = true;
                 continue;
@@ -294,7 +294,7 @@ public class ToolRoundCoordinator {
                 circuitBreaker.recordFailure(task.functionName(), task.argumentsJson());
             }
             slotMessages[task.slotIndex()] = ChatMessage.ofToolResult(
-                    task.entity().getToolCallId(),
+                    task.entity().getProtocolToolCallId(),
                     toolRes.outputText() != null ? toolRes.outputText() : "");
         }
         for (ChatMessage msg : slotMessages) {
@@ -364,7 +364,7 @@ public class ToolRoundCoordinator {
                         run.getId(),
                         run.getSessionId(),
                         run.getOwnerId(),
-                        entity.getToolCallId(),
+                        entity.getProtocolToolCallId(),
                         entity.getFunctionName(),
                         argumentsJson,
                         entity.getId(),
@@ -470,7 +470,7 @@ public class ToolRoundCoordinator {
                                             log.warn(
                                                     "tool_parallel_execution_unexpected_error run_id={} tool_call_id={} err={}",
                                                     run.getId(),
-                                                    task.entity().getToolCallId(),
+                                                    task.entity().getProtocolToolCallId(),
                                                     ex.getMessage());
                                             ToolExecutionResult fallbackFailure = formatFailedResultForLlm(
                                                     ToolExecutionResult.error(
@@ -526,7 +526,7 @@ public class ToolRoundCoordinator {
                     log.warn(
                             "tool_parallel_future_failed run_id={} tool_call_id={} err={}",
                             run.getId(),
-                            task.entity().getToolCallId(),
+                            task.entity().getProtocolToolCallId(),
                             cause != null ? cause.getMessage() : ee.getMessage());
                     ToolExecutionResult fallbackFailure = formatFailedResultForLlm(
                             ToolExecutionResult.error("tool_execution_failed", "工具并行执行失败。"));
@@ -577,7 +577,7 @@ public class ToolRoundCoordinator {
                 run.getId(),
                 run.getSessionId(),
                 run.getOwnerId(),
-                entity.getToolCallId(),
+                entity.getProtocolToolCallId(),
                 entity.getFunctionName(),
                 task.argumentsJson(),
                 entity.getId(),
@@ -712,14 +712,14 @@ public class ToolRoundCoordinator {
                 null,
                 run.getSessionId(),
                 run.getId(),
-                entity.getToolCallId(),
+                entity.getProtocolToolCallId(),
                 toolRes.outputText(),
                 finishedAt);
         String finalStatus = toolRes.success() ? "completed" : "failed";
         entity.setResultMessageId(resultMsgId);
         entity.setFinishedAt(finishedAt);
         entity.setStatus(RunToolCallStatus.fromValue(finalStatus));
-        entity.setSafeErrorCode(toolRes.errorCode());
+        entity.setErrorCode(toolRes.errorCode());
         entity.setOutcome(toolRes.outcome());
         entity.setMocked(toolRes.mocked());
         if (insertRecord) {
@@ -737,7 +737,7 @@ public class ToolRoundCoordinator {
         if (messages != null) {
             messages.add(
                     ChatMessage.ofToolResult(
-                            entity.getToolCallId(),
+                            entity.getProtocolToolCallId(),
                             toolRes.outputText() != null ? toolRes.outputText() : ""));
         }
     }
@@ -759,7 +759,7 @@ public class ToolRoundCoordinator {
         entity.setId(Ids.newId("rtcall"));
         entity.setRunId(runId);
         entity.setSessionId(sessionId);
-        entity.setToolCallId(toolCallId);
+        entity.setProtocolToolCallId(toolCallId);
         entity.setOrdinal(ordinal);
         entity.setToolId(toolId);
         entity.setToolKind(toolKind == null ? null : ToolKind.fromValue(toolKind));
@@ -767,7 +767,7 @@ public class ToolRoundCoordinator {
         entity.setExecutionEpoch(epoch);
         entity.setCallMessageId(callMessageId);
         entity.setRequiresApproval(requiresApproval);
-        entity.setRound((long) round);
+        entity.setRoundNo((long) round);
         if (safeSkillProjection != null) {
             entity.setSafeSkillProjection(safeSkillProjection);
         }
@@ -778,8 +778,8 @@ public class ToolRoundCoordinator {
             String runId, RunToolCallEntity entity, String status) {
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("run_id", runId);
-        if (entity.getToolCallId() != null) {
-            payload.put("tool_call_id", entity.getToolCallId());
+        if (entity.getProtocolToolCallId() != null) {
+            payload.put("protocol_tool_call_id", entity.getProtocolToolCallId());
         }
         if (entity.getId() != null) {
             payload.put("record_id", entity.getId());

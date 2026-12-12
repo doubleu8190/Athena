@@ -52,9 +52,12 @@ import com.athena.web.DomainException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.athena.sandbox.SandboxToolExecutor;
 import com.athena.skill.entity.SkillEntity;
+import com.athena.skill.entity.SkillVersionEntity;
+import com.athena.skill.model.SkillModels.SkillManifest;
+import com.athena.skill.model.SkillModels.SkillPackageResourceResponse;
+import com.athena.skill.model.SkillModels.SkillScriptResponse;
 import com.athena.skill.runtime.SkillScriptExecutor;
 import com.athena.skill.service.SkillService;
-import com.athena.skill.entity.SkillVersionEntity;
 import com.athena.subagent.entity.SubagentEntity;
 import com.athena.subagent.service.SubagentService;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -165,7 +168,7 @@ class AthenaToolExecutionBridgeTest {
         mcpTool.setFunctionName("mcp__crm_query_customer");
         mcpTool.setDescription("查询客户");
         mcpTool.setRequiresApproval(true);
-        mcpTool.setInputSchemaJson(Map.of("type", "object", "properties", Map.of()));
+        mcpTool.setInputSchema(Map.of("type", "object", "properties", Map.of()));
         when(mcpToolMapper.selectList(any())).thenReturn(List.of(mcpTool));
         allowMcpLookup(srv, mcpTool);
 
@@ -252,7 +255,7 @@ class AthenaToolExecutionBridgeTest {
         mcpTool.setServerId("srv_1");
         mcpTool.setRemoteName("query_crm");
         mcpTool.setFunctionName("mcp__crm_query_crm");
-        mcpTool.setResultLabelsJson(Map.of("customer_name", "客户名称"));
+        mcpTool.setResultLabels(Map.of("customer_name", "客户名称"));
         allowMcpLookup(srv, mcpTool);
         when(mcpService.decryptServerSecrets(srv)).thenReturn(Map.of("Authorization", "Bearer t"));
         when(mcpTransportClient.callTool(any(), any(), eq("query_crm"), any(), any()))
@@ -333,7 +336,7 @@ class AthenaToolExecutionBridgeTest {
         mcpTool.setFunctionName("mcp__crm_create");
         mcpTool.setRemoteName("crm_create");
         mcpTool.setSideEffectLevel(ToolSideEffectLevel.WRITE);
-        mcpTool.setInputSchemaJson(Map.of("type", "object", "properties", Map.of()));
+        mcpTool.setInputSchema(Map.of("type", "object", "properties", Map.of()));
         McpServerEntity server = new McpServerEntity();
         server.setId("srv_1");
         server.setEnabled(true);
@@ -454,7 +457,7 @@ class AthenaToolExecutionBridgeTest {
         mcpTool.setRemoteName("submit_leave");
         mcpTool.setFunctionName("mcp__hroa_submit_leave");
         mcpTool.setRequiresApproval(true);
-        mcpTool.setInputSchemaJson(
+        mcpTool.setInputSchema(
                 Map.of(
                         "type",
                         "object",
@@ -670,17 +673,18 @@ class AthenaToolExecutionBridgeTest {
         SkillVersionEntity ver = new SkillVersionEntity();
         ver.setId("ver_1");
         ver.setManifest(
-                Map.of(
-                        "scripts",
+                new SkillManifest(
+                        1,
+                        "payroll-calc",
+                        "薪资核算",
+                        "",
+                        List.of(),
+                        "",
                         List.of(
-                                Map.of(
-                                        "path",
+                                new SkillScriptResponse(
                                         "scripts/calc.py",
-                                        "label",
                                         "薪资核算",
-                                        "purpose",
                                         "按月计算",
-                                        "parameters",
                                         Map.of(
                                                 "type",
                                                 "object",
@@ -695,7 +699,8 @@ class AthenaToolExecutionBridgeTest {
                                                 "required",
                                                 List.of("month"),
                                                 "additionalProperties",
-                                                false)))));
+                                                false))),
+                        List.of()));
         when(skillService.listEnabledSkillsForUser("usr_1")).thenReturn(List.of(skill));
         when(skillService.getVersionEntity("ver_1")).thenReturn(ver);
 
@@ -799,14 +804,14 @@ class AthenaToolExecutionBridgeTest {
         allowedMcp.setServerId("srv_1");
         allowedMcp.setFunctionName("mcp__crm_search");
         allowedMcp.setDescription("搜索客户");
-        allowedMcp.setInputSchemaJson(Map.of("type", "object", "properties", Map.of()));
+        allowedMcp.setInputSchema(Map.of("type", "object", "properties", Map.of()));
 
         McpToolEntity forbiddenMcp = new McpToolEntity();
         forbiddenMcp.setId("mcp_tool_forbidden");
         forbiddenMcp.setServerId("srv_1");
         forbiddenMcp.setFunctionName("mcp__crm_delete");
         forbiddenMcp.setDescription("删除客户");
-        forbiddenMcp.setInputSchemaJson(Map.of("type", "object", "properties", Map.of()));
+        forbiddenMcp.setInputSchema(Map.of("type", "object", "properties", Map.of()));
 
         when(mcpToolMapper.selectList(any())).thenReturn(List.of(allowedMcp, forbiddenMcp));
         allowMcpLookup(srv, allowedMcp);
@@ -892,7 +897,7 @@ class AthenaToolExecutionBridgeTest {
         mcpTool.setServerId("srv_1");
         mcpTool.setRemoteName("submit_leave");
         mcpTool.setFunctionName("mcp__hroa_submit_leave");
-        mcpTool.setInputSchemaJson(Map.of("type", "object", "properties", Map.of()));
+        mcpTool.setInputSchema(Map.of("type", "object", "properties", Map.of()));
         allowMcpLookup(srv, mcpTool);
         when(mcpService.decryptServerSecrets(srv)).thenReturn(Map.of());
         when(mcpTransportClient.callTool(any(), any(), eq("submit_leave"), any(), any()))
@@ -940,19 +945,18 @@ class AthenaToolExecutionBridgeTest {
         ver.setLabel("v2");
         ver.setOrdinal(2);
         ver.setManifest(
-                Map.of(
-                        "name",
+                new SkillManifest(
+                        1,
+                        "hr-audit",
                         "HR月度合规审计",
-                        "scripts",
+                        "",
+                        List.of(),
+                        "",
                         List.of(
-                                Map.of(
-                                        "path",
+                                new SkillScriptResponse(
                                         "scripts/audit.py",
-                                        "label",
                                         "月度风控扫描",
-                                        "purpose",
                                         "扫描年假结转与分段计薪风险",
-                                        "parameters",
                                         Map.of(
                                                 "type",
                                                 "object",
@@ -963,7 +967,8 @@ class AthenaToolExecutionBridgeTest {
                                                                 "type",
                                                                 "string",
                                                                 "title",
-                                                                "核算月份")))))));
+                                                                "核算月份"))))),
+                        List.of()));
         when(skillService.listEnabledSkillsForUser("usr_1")).thenReturn(List.of(skill));
         when(skillService.getVersionEntity("ver_1")).thenReturn(ver);
 
@@ -1073,41 +1078,18 @@ class AthenaToolExecutionBridgeTest {
         ver.setLabel("v1");
         ver.setGuide("# 审计操作指南");
         ver.setManifest(
-                Map.of(
-                        "name",
+                new SkillManifest(
+                        1,
+                        "hr-monthly-compliance-audit",
                         "HR月度合规审计",
-                        "description",
                         "执行发薪合规核验并提交发薪批次",
-                        "files",
+                        List.of(),
+                        "# 审计操作指南",
                         List.of(
-                                Map.of(
-                                        "path",
-                                        "SKILL.md",
-                                        "size_bytes",
-                                        100,
-                                        "sha256",
-                                        "a",
-                                        "text",
-                                        true),
-                                Map.of(
-                                        "path",
-                                        "references/policy.md",
-                                        "size_bytes",
-                                        50,
-                                        "sha256",
-                                        "b",
-                                        "text",
-                                        true)),
-                        "scripts",
-                        List.of(
-                                Map.of(
-                                        "path",
+                                new SkillScriptResponse(
                                         "scripts/audit_hr_payroll.py",
-                                        "label",
                                         "月度薪酬审计",
-                                        "purpose",
                                         "扫描考勤与休假异常",
-                                        "parameters",
                                         Map.of(
                                                 "type",
                                                 "object",
@@ -1118,7 +1100,11 @@ class AthenaToolExecutionBridgeTest {
                                                         "month",
                                                         Map.of("type", "string"),
                                                         "employees",
-                                                        Map.of("type", "array")))))));
+                                                        Map.of("type", "array"))))),
+                        List.of(
+                                new SkillPackageResourceResponse("SKILL.md", 100L, "a", true),
+                                new SkillPackageResourceResponse(
+                                        "references/policy.md", 50L, "b", true))));
 
         when(skillService.listEnabledSkillsForUser("usr_1")).thenReturn(List.of(skill));
         when(skillService.getVersionEntity("ver_pkg")).thenReturn(ver);
@@ -1377,7 +1363,7 @@ class AthenaToolExecutionBridgeTest {
         mcpTool.setFunctionName("mcp__hr_terminate");
         mcpTool.setDescription("办理离职");
         mcpTool.setRequiresApproval(false);
-        mcpTool.setInputSchemaJson(
+        mcpTool.setInputSchema(
                 Map.of(
                         "type",
                         "object",

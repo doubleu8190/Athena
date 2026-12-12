@@ -67,25 +67,25 @@ class SessionHistoryRecallServiceTest {
         when(runMapper.selectList(any())).thenReturn(List.of(mainRun, subRun));
 
         RunToolCallEntity recallCall = new RunToolCallEntity();
-        recallCall.setToolCallId("tc_recall");
+        recallCall.setProtocolToolCallId("tc_recall");
         recallCall.setRunId("run_main");
         recallCall.setFunctionName("search_session_history");
         recallCall.setStatus(RunToolCallStatus.COMPLETED);
 
         RunToolCallEntity subCall = new RunToolCallEntity();
-        subCall.setToolCallId("tc_sub_1");
+        subCall.setProtocolToolCallId("tc_sub_1");
         subCall.setRunId("run_sub");
         subCall.setFunctionName("payroll__calc_tax");
         subCall.setStatus(RunToolCallStatus.FAILED);
-        subCall.setSafeErrorCode("TAX_BATCH_LOCKED");
-        subCall.setRequestedAt(Instant.parse("2026-12-08T10:00:00Z"));
+        subCall.setErrorCode("TAX_BATCH_LOCKED");
+        subCall.setApprovalRequestedAt(Instant.parse("2026-12-08T10:00:00Z"));
 
         RunToolCallEntity mainCall = new RunToolCallEntity();
-        mainCall.setToolCallId("tc_main_1");
+        mainCall.setProtocolToolCallId("tc_main_1");
         mainCall.setRunId("run_main");
         mainCall.setFunctionName("hroa__query_employee");
         mainCall.setStatus(RunToolCallStatus.COMPLETED);
-        mainCall.setRequestedAt(Instant.parse("2026-12-08T09:50:00Z"));
+        mainCall.setApprovalRequestedAt(Instant.parse("2026-12-08T09:50:00Z"));
 
         when(runToolCallMapper.selectList(any()))
                 .thenReturn(List.of(recallCall, subCall, mainCall));
@@ -94,10 +94,10 @@ class SessionHistoryRecallServiceTest {
         List<Map<String, Object>> items = (List<Map<String, Object>>) result.get("items");
 
         assertThat(items).hasSize(2);
-        assertThat(items.get(0).get("tool_call_id")).isEqualTo("tc_sub_1");
+        assertThat(items.get(0).get("protocol_tool_call_id")).isEqualTo("tc_sub_1");
         assertThat(items.get(0).get("subagent")).isEqualTo(true);
-        assertThat(items.get(0).get("safe_error_code")).isEqualTo("TAX_BATCH_LOCKED");
-        assertThat(items.get(1).get("tool_call_id")).isEqualTo("tc_main_1");
+        assertThat(items.get(0).get("error_code")).isEqualTo("TAX_BATCH_LOCKED");
+        assertThat(items.get(1).get("protocol_tool_call_id")).isEqualTo("tc_main_1");
         assertThat(items.get(1).get("subagent")).isEqualTo(false);
     }
 
@@ -112,7 +112,7 @@ class SessionHistoryRecallServiceTest {
         when(runMapper.selectList(any())).thenReturn(List.of(mainRun));
 
         RunToolCallEntity call = new RunToolCallEntity();
-        call.setToolCallId("tc_pay_1");
+        call.setProtocolToolCallId("tc_pay_1");
         call.setRunId("run_1");
         call.setFunctionName("payroll__calc");
         call.setStatus(RunToolCallStatus.COMPLETED);
@@ -154,7 +154,7 @@ class SessionHistoryRecallServiceTest {
         call.setId("rtc_1");
         call.setSessionId("ses_1");
         call.setRunId("run_sub_2");
-        call.setToolCallId("tc_sub_2");
+        call.setProtocolToolCallId("tc_sub_2");
         call.setFunctionName("skill_execute");
         call.setStatus(RunToolCallStatus.COMPLETED);
         call.setCallMessageId("emsg_c2");
@@ -216,7 +216,7 @@ class SessionHistoryRecallServiceTest {
                 .isEqualTo("tool_call_not_found");
 
         RunToolCallEntity call = new RunToolCallEntity();
-        call.setToolCallId("tc_1");
+        call.setProtocolToolCallId("tc_1");
         call.setRunId("run_1");
         call.setResultMessageId("emsg_r1");
         when(runToolCallMapper.selectList(any())).thenReturn(List.of(call));
@@ -250,7 +250,7 @@ class SessionHistoryRecallServiceTest {
         List<RunToolCallEntity> calls = new ArrayList<>();
         for (int i = 0; i < 250; i++) {
             RunToolCallEntity call = new RunToolCallEntity();
-            call.setToolCallId("tc_" + i);
+            call.setProtocolToolCallId("tc_" + i);
             call.setRunId("run_1");
             call.setFunctionName("sandbox_execute");
             call.setStatus(RunToolCallStatus.COMPLETED);
@@ -288,7 +288,7 @@ class SessionHistoryRecallServiceTest {
         assertThat(result.get("total_matched")).isEqualTo(2);
         assertThat(result.get("truncated")).isEqualTo(false);
         assertThat(items).hasSize(2);
-        assertThat(items.get(0).get("tool_call_id")).isEqualTo("tc_249");
+        assertThat(items.get(0).get("protocol_tool_call_id")).isEqualTo("tc_249");
         assertThat(items.get(1).get("message_id")).isEqualTo("cmsg_249");
     }
 
@@ -300,7 +300,7 @@ class SessionHistoryRecallServiceTest {
         call.setId("rtc_big");
         call.setSessionId("ses_1");
         call.setRunId("run_1");
-        call.setToolCallId("tc_big_args");
+        call.setProtocolToolCallId("tc_big_args");
         call.setFunctionName("sandbox_execute");
         call.setStatus(RunToolCallStatus.COMPLETED);
         call.setCallMessageId("emsg_big_c");

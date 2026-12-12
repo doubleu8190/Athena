@@ -66,7 +66,7 @@ public interface EvalTrialMapper extends BaseMapper<EvalTrialEntity> {
     @Update(
             "UPDATE runs r SET "
                     + "status = 'failed', "
-                    + "safe_error_code = #{errorCode}, "
+                    + "error_code = #{errorCode}, "
                     + "finished_at = COALESCE(r.finished_at, #{now}), "
                     + "updated_at = #{now} "
                     + "FROM eval_trials t "
@@ -84,7 +84,7 @@ public interface EvalTrialMapper extends BaseMapper<EvalTrialEntity> {
     @Update(
             "UPDATE run_tool_calls tc SET "
                     + "status = 'failed', "
-                    + "safe_error_code = #{errorCode}, "
+                    + "error_code = #{errorCode}, "
                     + "finished_at = COALESCE(tc.finished_at, #{now}) "
                     + "FROM runs r "
                     + "JOIN eval_trials t ON t.id = r.eval_trial_id "

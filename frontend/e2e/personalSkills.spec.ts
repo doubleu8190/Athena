@@ -10,7 +10,7 @@ const USER = {
   departments: [
     {
       id: "dept-product",
-      is_primary: true,
+      primary_department: true,
       name: "产品部",
     },
   ],
@@ -74,8 +74,8 @@ interface SkillFixture {
   id: string;
   name: string;
   owner_department_id: string | null;
-  revision: number;
-  scope: "company" | "personal";
+  version: number;
+  visibility_scope: "company" | "personal";
   script_requires_approval: boolean;
   slug: string;
   starter_prompt: string | null;
@@ -144,8 +144,8 @@ async function installPersonalSkillsFixtures(
       id: "company-skill-1",
       name: "全公司审批技能",
       owner_department_id: null,
-      revision: 1,
-      scope: "company",
+      version: 1,
+      visibility_scope: "company",
       script_requires_approval: true,
       slug: "company-approval-skill",
       starter_prompt: null,
@@ -221,8 +221,8 @@ async function installPersonalSkillsFixtures(
         id: identity.id,
         name: input.name,
         owner_department_id: null,
-        revision: 1,
-        scope: "personal",
+        version: 1,
+        visibility_scope: "personal",
         script_requires_approval: false,
         slug: identity.slug,
         starter_prompt: null,
@@ -254,7 +254,7 @@ async function installPersonalSkillsFixtures(
       if (versionsPath && method === "POST") {
         const input = request.postDataJSON() as {
           description: string;
-          expected_revision: number;
+          expected_version: number;
           guide: string;
           name: string;
         };
@@ -274,7 +274,7 @@ async function installPersonalSkillsFixtures(
           description: input.description,
           enabled: true,
           name: input.name,
-          revision: input.expected_revision + 1,
+          version: input.expected_version + 1,
           updated_at: NOW,
           versions: [version, ...state.personal.versions!],
         };
@@ -283,12 +283,12 @@ async function installPersonalSkillsFixtures(
       if (!versionsPath && method === "PATCH") {
         const input = request.postDataJSON() as {
           enabled: boolean;
-          expected_revision: number;
+          expected_version: number;
         };
         state.personal = {
           ...state.personal,
           enabled: input.enabled,
-          revision: input.expected_revision + 1,
+          version: input.expected_version + 1,
           updated_at: NOW,
         };
         return json(route, state.personal);

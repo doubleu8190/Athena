@@ -21,7 +21,7 @@ public class LlmModelProfileVersionEntity {
     private String model;
     private byte[] apiKeyCiphertext;
     private byte[] apiKeyNonce;
-    private Integer apiKeyKeyVersion;
+    private Integer apiKeyEncryptionKeyVersion;
     private Integer contextWindowTokens;
     private TokenizerEncoding tokenizerEncoding;
     private Boolean supportsStream;
@@ -98,12 +98,12 @@ public class LlmModelProfileVersionEntity {
         this.apiKeyNonce = apiKeyNonce;
     }
 
-    public Integer getApiKeyKeyVersion() {
-        return apiKeyKeyVersion;
+    public Integer getApiKeyEncryptionKeyVersion() {
+        return apiKeyEncryptionKeyVersion;
     }
 
-    public void setApiKeyKeyVersion(Integer apiKeyKeyVersion) {
-        this.apiKeyKeyVersion = apiKeyKeyVersion;
+    public void setApiKeyEncryptionKeyVersion(Integer apiKeyEncryptionKeyVersion) {
+        this.apiKeyEncryptionKeyVersion = apiKeyEncryptionKeyVersion;
     }
 
     public Integer getContextWindowTokens() {

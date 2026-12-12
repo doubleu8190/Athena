@@ -80,14 +80,14 @@ public class ToolCallProjectionHelper {
         String metaDisplayName = mcpTool != null ? mcpTool.getDisplayName() : null;
         String summaryTemplate = mcpTool != null ? mcpTool.getApprovalSummaryTemplate() : null;
         Map<String, String> parameterLabels =
-                mcpTool != null && mcpTool.getParameterLabelsJson() != null
-                        ? mcpTool.getParameterLabelsJson()
+                mcpTool != null && mcpTool.getParameterLabels() != null
+                        ? mcpTool.getParameterLabels()
                         : Map.of();
         Map<String, Object> formattedSourceArgs = arguments;
         if (mcpTool != null && run != null) {
             formattedSourceArgs =
                     identityArgumentBinder.applyForDisplay(
-                            run.getOwnerId(), mcpTool.getInputSchemaJson(), formattedSourceArgs);
+                            run.getOwnerId(), mcpTool.getInputSchema(), formattedSourceArgs);
         }
         Map<String, Object> safeSandboxProjection = null;
         if (mcpTool == null && isSandboxExecuteCall(call)) {
@@ -195,8 +195,8 @@ public class ToolCallProjectionHelper {
         List<FormattedToolArgument> resultItems =
                 toolApprovalFormatter.projectWhitelistedResults(
                         outcome,
-                        mcpTool.getResultLabelsJson() != null
-                                ? mcpTool.getResultLabelsJson()
+                        mcpTool.getResultLabels() != null
+                                ? mcpTool.getResultLabels()
                                 : Map.of());
         return ToolModels.toFormattedArgumentMaps(resultItems);
     }
@@ -204,7 +204,7 @@ public class ToolCallProjectionHelper {
     public Map<String, Object> extractCallArguments(RunToolCallEntity call) {
         if (call == null
                 || call.getCallMessageId() == null
-                || call.getToolCallId() == null) {
+                || call.getProtocolToolCallId() == null) {
             return Map.of();
         }
         ExecutionMessageEntity msg = executionMessageMapper.selectById(call.getCallMessageId());
@@ -212,7 +212,7 @@ public class ToolCallProjectionHelper {
             return Map.of();
         }
         return parseArgumentsJson(
-                MessageModels.findToolCallArgumentsJson(msg.getParts(), call.getToolCallId()));
+                MessageModels.findToolCallArgumentsJson(msg.getParts(), call.getProtocolToolCallId()));
     }
 
     private Map<String, Object> parseArgumentsJson(String json) {

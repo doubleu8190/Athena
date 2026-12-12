@@ -189,7 +189,7 @@ public class EvalDatasetService {
         entity.setDescription(request.description() != null ? request.description().trim() : null);
         entity.setLatestVersionNo(0);
         entity.setDraftDirty(false);
-        entity.setTagsJson(request.tags() != null ? List.copyOf(request.tags()) : List.of());
+        entity.setTags(request.tags() != null ? List.copyOf(request.tags()) : List.of());
         entity.setCreatedBy(actorId);
         entity.setCreatedAt(now);
         entity.setUpdatedAt(now);
@@ -216,7 +216,7 @@ public class EvalDatasetService {
             entity.setDescription(request.description().trim());
         }
         if (request.tags() != null) {
-            entity.setTagsJson(List.copyOf(request.tags()));
+            entity.setTags(List.copyOf(request.tags()));
         }
         entity.setUpdatedAt(clock.instant());
         datasetMapper.updateById(entity);
@@ -521,7 +521,7 @@ public class EvalDatasetService {
             EvalVersionCaseEntity vc = new EvalVersionCaseEntity();
             vc.setId(Ids.newId("evc"));
             vc.setDatasetVersionId(versionId);
-            vc.setCaseId(draft.getId());
+            vc.setDraftCaseId(draft.getId());
             vc.setCaseKey(draft.getCaseKey());
             vc.setTitle(draft.getTitle());
             vc.setCategory(draft.getCategory());
@@ -536,7 +536,7 @@ public class EvalDatasetService {
         version.setId(versionId);
         version.setDatasetId(datasetId);
         version.setVersionNo(nextVersionNo);
-        version.setSnapshotHash(snapshotHash);
+        version.setSnapshotSha256(snapshotHash);
         version.setCaseCount(frozenCases.size());
         version.setChangelog(changelog);
         version.setCreatedBy(actorId);

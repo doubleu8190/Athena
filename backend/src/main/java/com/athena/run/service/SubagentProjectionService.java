@@ -85,7 +85,7 @@ public class SubagentProjectionService {
             String subRunId = nonNull(child.getId());
             String subagentSlug = nonNull(child.getSubagentSlug());
             String subagentName = nonNull(child.getSubagentName());
-            String parentToolCallId = nonNull(child.getParentToolCallId());
+            String parentToolCallId = nonNull(child.getParentProtocolToolCallId());
             Instant createdAt =
                     child.getCreatedAt() != null ? child.getCreatedAt() : Instant.EPOCH;
 
@@ -99,7 +99,7 @@ public class SubagentProjectionService {
                             taskIndex,
                             taskSummary,
                             child.getStatus(),
-                            child.getSafeErrorCode(),
+                            child.getErrorCode(),
                             createdAt,
                             child.getFirstStartedAt(),
                             child.getFinishedAt()));
@@ -140,7 +140,7 @@ public class SubagentProjectionService {
                                         subagentName,
                                         taskIndex,
                                         taskSummary,
-                                        nonNull(call.getToolCallId()),
+                                        nonNull(call.getProtocolToolCallId()),
                                         nonNull(call.getCallMessageId()),
                                         call.getOrdinal() != null ? call.getOrdinal() : 0L,
                                         nonNull(call.getFunctionName()),
@@ -150,8 +150,8 @@ public class SubagentProjectionService {
                                                 card.formattedArguments()),
                                         card.hiddenArgumentCount(),
                                         call.getToolKind(),
-                                        call.getRequestedAt() != null
-                                                ? call.getRequestedAt()
+                                        call.getApprovalRequestedAt() != null
+                                                ? call.getApprovalRequestedAt()
                                                 : createdAt,
                                         call.getSafeSkillProjection(),
                                         card.safeSandboxProjection()));

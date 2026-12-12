@@ -776,7 +776,7 @@ public class RunStreamService {
                         : null;
 
         // 确保当前 Run 对应的最终消息在超页截断时依然可见
-        String expectedAssistantId = run.getReportMessageId();
+        String expectedAssistantId = run.getResponseMessageId();
         boolean hasExpectedAssistant =
                 expectedAssistantId == null
                         || ascMessages.stream().anyMatch(m -> expectedAssistantId.equals(m.getId()));
@@ -835,7 +835,7 @@ public class RunStreamService {
         payload.put("saved_reasoning_rounds", savedReasoningRounds);
         payload.put("status", run.getStatus() != null ? run.getStatus().value() : null);
         payload.put("event_sequence", run.getEventSequence() != null ? run.getEventSequence() : 0L);
-        payload.put("report_message_id", null);
+        payload.put("response_message_id", null);
         payload.put("assistant_message_id", assistantMessageId);
         payload.put("messages", messageDtos);
         payload.put("has_reasoning", run.getHasReasoning());
@@ -866,7 +866,7 @@ public class RunStreamService {
         payload.put("saved_reasoning_rounds", savedReasoningRounds);
         payload.put("status", run.getStatus() != null ? run.getStatus().value() : null);
         payload.put("event_sequence", run.getEventSequence() != null ? run.getEventSequence() : 0L);
-        payload.put("report_message_id", null);
+        payload.put("response_message_id", null);
         payload.put("assistant_message_id", null);
         payload.put("has_reasoning", run.getHasReasoning());
         SubagentProjectionBundle subagentBundle =

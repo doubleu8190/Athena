@@ -40,7 +40,7 @@ public class RunEntity {
     private String triggerMessageId;
     private Long contextCutoffSequence;
     private String retryOfRunId;
-    private String modelConfigVersionId;
+    private String modelProfileId;
 
     @TableField(exist = false)
     private ModelSnapshot modelSnapshot;
@@ -75,15 +75,15 @@ public class RunEntity {
     private Instant createdAt;
     private Instant updatedAt;
     private Instant cancelRequestedAt;
-    private String safeErrorCode;
-    private String reportMessageId;
+    private String errorCode;
+    private String responseMessageId;
 
     @TableField(typeHandler = RunUsageTypeHandler.class)
     private RunUsage usage;
 
     private String parentRunId;
     private String rootRunId;
-    private String parentToolCallId;
+    private String parentProtocolToolCallId;
     private Integer depth;
     private String subagentProfileId;
     private String subagentSlug;
@@ -168,12 +168,12 @@ public class RunEntity {
         this.retryOfRunId = retryOfRunId;
     }
 
-    public String getModelConfigVersionId() {
-        return modelConfigVersionId;
+    public String getModelProfileId() {
+        return modelProfileId;
     }
 
-    public void setModelConfigVersionId(String modelConfigVersionId) {
-        this.modelConfigVersionId = modelConfigVersionId;
+    public void setModelProfileId(String modelProfileId) {
+        this.modelProfileId = modelProfileId;
     }
 
     public ModelSnapshot getModelSnapshot() {
@@ -352,20 +352,20 @@ public class RunEntity {
         this.cancelRequestedAt = cancelRequestedAt;
     }
 
-    public String getSafeErrorCode() {
-        return safeErrorCode;
+    public String getErrorCode() {
+        return errorCode;
     }
 
-    public void setSafeErrorCode(String safeErrorCode) {
-        this.safeErrorCode = safeErrorCode;
+    public void setErrorCode(String errorCode) {
+        this.errorCode = errorCode;
     }
 
-    public String getReportMessageId() {
-        return reportMessageId;
+    public String getResponseMessageId() {
+        return responseMessageId;
     }
 
-    public void setReportMessageId(String reportMessageId) {
-        this.reportMessageId = reportMessageId;
+    public void setResponseMessageId(String responseMessageId) {
+        this.responseMessageId = responseMessageId;
     }
 
     public RunUsage getUsage() {
@@ -392,12 +392,12 @@ public class RunEntity {
         this.rootRunId = rootRunId;
     }
 
-    public String getParentToolCallId() {
-        return parentToolCallId;
+    public String getParentProtocolToolCallId() {
+        return parentProtocolToolCallId;
     }
 
-    public void setParentToolCallId(String parentToolCallId) {
-        this.parentToolCallId = parentToolCallId;
+    public void setParentProtocolToolCallId(String parentProtocolToolCallId) {
+        this.parentProtocolToolCallId = parentProtocolToolCallId;
     }
 
     public Integer getDepth() {
@@ -481,8 +481,8 @@ public class RunEntity {
             String ownerId,
             String triggerMessageId,
             Long contextCutoffSequence,
-            String modelConfigVersionId,
-            ModelSnapshot modelSnapshotJson,
+            String modelProfileId,
+            ModelSnapshot modelSnapshot,
             String mainPromptVersionId,
             String compressionPromptVersionId,
             String compressionPolicyVersionId,
@@ -499,8 +499,8 @@ public class RunEntity {
         run.setStatus(RunStatus.QUEUED);
         run.setTriggerMessageId(triggerMessageId);
         run.setContextCutoffSequence(contextCutoffSequence);
-        run.setModelConfigVersionId(modelConfigVersionId);
-        run.setModelSnapshot(modelSnapshotJson);
+        run.setModelProfileId(modelProfileId);
+        run.setModelSnapshot(modelSnapshot);
         run.setMainPromptVersionId(mainPromptVersionId);
         run.setCompressionPromptVersionId(compressionPromptVersionId);
         run.setCompressionPolicyVersionId(compressionPolicyVersionId);

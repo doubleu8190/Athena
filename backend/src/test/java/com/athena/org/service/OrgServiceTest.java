@@ -133,9 +133,9 @@ class OrgServiceTest {
         d.setParentId(parentId);
         d.setName(name);
         d.setPath(path);
-        d.setOrderIndex(orderIndex);
+        d.setSortOrder(orderIndex);
         d.setStatus(DepartmentStatus.fromValue(status));
-        d.setSyncedAt(NOW);
+        d.setLastSyncedAt(NOW);
         d.setCreatedAt(NOW);
         d.setUpdatedAt(NOW);
         return d;
@@ -145,7 +145,7 @@ class OrgServiceTest {
         UserDepartmentEntity m = new UserDepartmentEntity();
         m.setUserId(userId);
         m.setDepartmentId(deptId);
-        m.setIsPrimary(isPrimary);
+        m.setPrimaryDepartment(isPrimary);
         return m;
     }
 
@@ -214,7 +214,7 @@ class OrgServiceTest {
 
         DepartmentListResponse resp = orgService.listDepartments(superAdminActor, true);
         assertThat(resp.items()).hasSize(2);
-        assertThat(resp.items().get(0).orderIndex()).isZero();
+        assertThat(resp.items().get(0).sortOrder()).isZero();
         assertThat(resp.items().get(0).userCount()).isEqualTo(2L);
         assertThat(resp.items().get(1).userCount()).isEqualTo(0L);
     }
@@ -418,7 +418,7 @@ class OrgServiceTest {
 
         UserOrgMembership mem = orgService.getUserOrgMembership("u1");
         assertThat(mem.departments()).hasSize(1);
-        assertThat(mem.departments().get(0).isPrimary()).isTrue();
+        assertThat(mem.departments().get(0).primaryDepartment()).isTrue();
         assertThat(mem.managedDepartmentIds()).containsExactly("d1");
 
         UserEntity mockUser = userEntity("mock_1", "m@mock.local", "Mock", "active", "member", "mock");

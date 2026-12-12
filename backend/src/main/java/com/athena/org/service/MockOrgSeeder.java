@@ -122,9 +122,9 @@ public class MockOrgSeeder implements ApplicationRunner {
             dept.setParentId(seed.parentId());
             dept.setName(seed.name());
             dept.setPath(seed.path());
-            dept.setOrderIndex(seed.orderIndex());
+            dept.setSortOrder(seed.orderIndex());
             dept.setStatus(DepartmentStatus.ACTIVE);
-            dept.setSyncedAt(now);
+            dept.setLastSyncedAt(now);
             dept.setCreatedAt(now);
             dept.setUpdatedAt(now);
             departmentMapper.insert(dept);
@@ -163,7 +163,7 @@ public class MockOrgSeeder implements ApplicationRunner {
                 UserDepartmentEntity ud = new UserDepartmentEntity();
                 ud.setUserId(seed.id());
                 ud.setDepartmentId(seed.deptId());
-                ud.setIsPrimary(true);
+                ud.setPrimaryDepartment(true);
                 userDepartmentMapper.insert(ud);
             }
         }

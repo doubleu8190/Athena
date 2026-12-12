@@ -47,7 +47,7 @@ public class KnowledgeReindexService {
             throw new IllegalArgumentException("knowledge_reindex_page_size_invalid");
         }
         Long pending = jdbc.queryForObject(
-                "SELECT count(*) FROM knowledge_jobs WHERE state IN ('queued','retry','processing')", Long.class);
+                "SELECT count(*) FROM knowledge_jobs WHERE status IN ('queued','retry','processing')", Long.class);
         if (pending != null && pending > 0) {
             throw new IllegalStateException("knowledge_reindex_jobs_not_drained");
         }
@@ -61,7 +61,7 @@ public class KnowledgeReindexService {
         while (true) {
             List<Map<String, Object>> rows = jdbc.queryForList("""
                     SELECT c.id, c.document_id, c.version_id, c.content, c.locator::text AS locator,
-                           d.title, d.knowledge_base_id, v.profile_id
+                           d.title, d.knowledge_base_id, v.embedding_profile_id
                     FROM knowledge_chunks c
                     JOIN knowledge_documents d ON d.id=c.document_id AND d.active_version_id=c.version_id
                     JOIN knowledge_document_versions v ON v.id=c.version_id
@@ -76,7 +76,7 @@ public class KnowledgeReindexService {
             List<Integer> embeddingIndices = new ArrayList<>();
             List<String> embeddingTexts = new ArrayList<>();
             for (var row : rows) {
-                String profile = (String) row.get("profile_id");
+                String profile = (String) row.get("embedding_profile_id");
                 boolean compatible =
                         !keywordsOnly && embeddings.isConfigured() && embeddings.profileId().equals(profile);
                 String text = TextChunker.buildIndexText(

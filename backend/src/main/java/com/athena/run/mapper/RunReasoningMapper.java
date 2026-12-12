@@ -10,33 +10,33 @@ import org.apache.ibatis.annotations.Select;
 public interface RunReasoningMapper {
 
     @Insert("""
-            INSERT INTO run_reasoning_rounds (run_id, round_no, text, created_at)
-            VALUES (#{runId}, #{roundNo}, #{text}, CURRENT_TIMESTAMP)
+            INSERT INTO run_reasoning_rounds (run_id, round_no, content, created_at)
+            VALUES (#{runId}, #{roundNo}, #{content}, CURRENT_TIMESTAMP)
             ON CONFLICT (run_id, round_no) DO NOTHING
             """)
     int insert(@Param("runId") String runId, @Param("roundNo") int roundNo,
-            @Param("text") String text);
+            @Param("content") String content);
 
     @Select("SELECT round_no FROM run_reasoning_rounds WHERE run_id = #{runId} ORDER BY round_no ASC")
     List<Integer> listRoundNumbers(@Param("runId") String runId);
 
-    record RoundRow(int roundNo, String text, boolean hasMore) {}
+    record RoundRow(int roundNo, String content, boolean hasMore) {}
 
     @Select("""
             WITH page AS (
-                SELECT round_no, text
+                SELECT round_no, content
                 FROM run_reasoning_rounds
                 WHERE run_id = #{runId} AND round_no > #{afterRound}
                 ORDER BY round_no
                 LIMIT #{limit} + 1
             ), sized AS (
-                SELECT round_no, text,
+                SELECT round_no, content,
                        LEAD(round_no) OVER (ORDER BY round_no) IS NOT NULL AS has_more,
                        ROW_NUMBER() OVER (ORDER BY round_no) AS position,
-                       SUM(6::bigint * octet_length(text) + 64) OVER (ORDER BY round_no) AS estimated_size
+                       SUM(6::bigint * octet_length(content) + 64) OVER (ORDER BY round_no) AS estimated_size
                 FROM page
             )
-            SELECT round_no, text, has_more
+            SELECT round_no, content, has_more
             FROM sized
             WHERE position = 1 OR (position <= #{limit} AND estimated_size <= 524288)
             ORDER BY round_no

@@ -39,7 +39,7 @@ describe("管理员技能管理", () => {
       enabled: false,
       id: "skill-imported",
       name: "导入技能",
-      revision: 1,
+      version: 1,
       slug: "imported-skill",
     });
     let importBody: unknown = null;
@@ -190,7 +190,7 @@ describe("管理员技能管理", () => {
     const updated = {
       ...initial,
       enabled: true,
-      revision: 2,
+      version: 2,
       script_requires_approval: true,
     };
     let patchBody: Record<string, unknown> | null = null;
@@ -266,7 +266,7 @@ describe("管理员技能管理", () => {
     expect(patchBody).toEqual({
       current_version_id: "skill-version-1",
       enabled: true,
-      expected_revision: 1,
+      expected_version: 1,
       featured: false,
       script_requires_approval: true,
       starter_prompt: null,
@@ -283,7 +283,7 @@ describe("管理员技能管理", () => {
     const latest = {
       ...initial,
       enabled: true,
-      revision: 2,
+      version: 2,
       script_requires_approval: false,
     };
     let serverDetails = initial;
@@ -684,7 +684,7 @@ describe("管理员技能管理", () => {
       dependency_check: makeDependencyCheck(),
       enabled: true,
       name: "另一位管理员保存后的名称",
-      revision: 2,
+      version: 2,
       versions: [latestVersion, ...initial.versions],
     };
     let detailCalls = 0;
@@ -1132,16 +1132,16 @@ describe("管理员技能管理", () => {
       id: "skill-fin-dept",
       name: "财务报销核对",
       owner_department_id: "dept-fin",
-      revision: 3,
-      scope: "department",
+      version: 3,
+      visibility_scope: "department",
       slug: "fin-expense-check",
     });
     const companySkill = makeSkillDetails({
       id: "skill-company-global",
       name: "全公司通用模板",
       owner_department_id: null,
-      revision: 1,
-      scope: "company",
+      version: 1,
+      visibility_scope: "company",
       slug: "company-template",
     });
     let currentSkills = [deptSkill];
@@ -1220,7 +1220,7 @@ describe("管理员技能管理", () => {
       name: "技能：财务报销核对",
     });
     expect(importForm).toBeInstanceOf(FormData);
-    expect((importForm as unknown as FormData).get("scope")).toBe("department");
+    expect((importForm as unknown as FormData).get("visibility_scope")).toBe("department");
     expect((importForm as unknown as FormData).get("owner_department_id")).toBe(
       "dept-fin",
     );
@@ -1267,7 +1267,7 @@ describe("管理员技能管理", () => {
     );
     await waitFor(() => {
       expect(deletedUrl).toBe(
-        `/api/v1/admin/skills/${deptSkill.id}?expected_revision=3`,
+        `/api/v1/admin/skills/${deptSkill.id}?expected_version=3`,
       );
     });
     expect(

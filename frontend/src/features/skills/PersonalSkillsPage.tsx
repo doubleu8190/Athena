@@ -297,7 +297,7 @@ function SkillsLibraryView({
     try {
       const details = await toggleMutation.mutateAsync({
         enabled: !skill.enabled,
-        expectedRevision: skill.revision,
+        expectedRevision: skill.version,
         skillId: skill.id,
       });
       setSuccessMessage(
@@ -321,7 +321,7 @@ function SkillsLibraryView({
     setSuccessMessage(null);
     try {
       await deleteMutation.mutateAsync({
-        expectedRevision: deleteTarget.revision,
+        expectedRevision: deleteTarget.version,
         skillId: deleteTarget.id,
       });
       setSuccessMessage(

@@ -275,7 +275,7 @@ describe("会话工作台初始加载与历史", () => {
       display_name: "联网检索",
       id: "call-record-1",
       ordinal: 1,
-      tool_call_id: "model-call-1",
+      protocol_tool_call_id: "model-call-1",
     });
     const fetchMock = installWorkspaceFetch({
       getRuns: () => [runningRun],
@@ -605,7 +605,7 @@ describe("Run 命令与真实状态", () => {
       hidden_argument_count: 0,
       function_name: "approval_tool",
       ordinal: 2,
-      requested_at: "2026-11-10T03:00:02Z",
+      approval_requested_at: "2026-11-10T03:00:02Z",
       safe_skill_projection: null,
       tool_kind: "builtin",
     };
@@ -1036,7 +1036,7 @@ describe("Run 命令与真实状态", () => {
           ],
           messages_before_sequence: null,
           messages_complete: true,
-          report_message_id: null,
+          response_message_id: null,
           status: "completed",
         },
       });
@@ -1175,7 +1175,7 @@ describe("Run 命令与真实状态", () => {
           ],
           messages_before_sequence: null,
           messages_complete: true,
-          report_message_id: null,
+          response_message_id: null,
           status: "completed",
         },
       });
@@ -1372,7 +1372,7 @@ describe("Run 命令与真实状态", () => {
           messages: [],
           messages_before_sequence: 4,
           messages_complete: false,
-          report_message_id: null,
+          response_message_id: null,
           status: "completed",
         },
       });
@@ -1483,7 +1483,7 @@ describe("Run 命令与真实状态", () => {
               id: `event-${terminalStatus}`,
               payload:
                 terminalStatus === "failed"
-                  ? { safe_error_code: "e2e_failed" }
+                  ? { error_code: "e2e_failed" }
                   : {},
               run_id: running.id,
               sequence: 3,
@@ -1575,8 +1575,8 @@ describe("Run 命令与真实状态", () => {
     currentRun = {
       ...running,
       event_sequence: 4,
-      report_message_id: "msg-failed-inline-report",
-      safe_error_code: "run_context_safety_stop",
+      response_message_id: "msg-failed-inline-report",
+      error_code: "run_context_safety_stop",
       status: "failed",
     };
 
@@ -1604,7 +1604,7 @@ describe("Run 命令与真实状态", () => {
           ],
           messages_before_sequence: null,
           messages_complete: true,
-          report_message_id: "msg-failed-inline-report",
+          response_message_id: "msg-failed-inline-report",
           status: "failed",
         },
       });
@@ -1705,8 +1705,8 @@ describe("Run 命令与真实状态", () => {
             id: "event-failed-report",
             payload: {
               context_stop_reason: "compression_failed",
-              report_message_id: report.id,
-              safe_error_code: "run_context_safety_stop",
+              response_message_id: report.id,
+              error_code: "run_context_safety_stop",
             },
             run_id: running.id,
             sequence: 4,
@@ -1752,8 +1752,8 @@ describe("Run 命令与真实状态", () => {
     });
     const failed = makeRun({
       id: "run-refresh-report",
-      report_message_id: report.id,
-      safe_error_code: "run_context_safety_stop",
+      response_message_id: report.id,
+      error_code: "run_context_safety_stop",
       session_id: SESSION.id,
       status: "failed",
       trigger_message_id: trigger.id,
@@ -1882,8 +1882,8 @@ describe("Run 命令与真实状态", () => {
             created_at: "2026-11-10T03:00:03Z",
             id: "event-invalid-report",
             payload: {
-              report_message_id: wrongRunReport.id,
-              safe_error_code: "run_context_safety_stop",
+              response_message_id: wrongRunReport.id,
+              error_code: "run_context_safety_stop",
             },
             run_id: running.id,
             sequence: 4,
@@ -2635,7 +2635,7 @@ describe("审批与失败重试", () => {
       hidden_argument_count: 0,
       function_name: "write_crm",
       ordinal: 1,
-      requested_at: "2026-11-10T03:00:00Z",
+      approval_requested_at: "2026-11-10T03:00:00Z",
       safe_skill_projection: null,
       tool_kind: "mcp",
     };
@@ -2648,7 +2648,7 @@ describe("审批与失败重试", () => {
       hidden_argument_count: 0,
       function_name: "send_email",
       ordinal: 2,
-      requested_at: "2026-11-10T03:00:01Z",
+      approval_requested_at: "2026-11-10T03:00:01Z",
       safe_skill_projection: null,
       tool_kind: "mcp",
     };
@@ -2737,7 +2737,7 @@ describe("审批与失败重试", () => {
       hidden_argument_count: 0,
       function_name: "write_crm",
       ordinal: 1,
-      requested_at: "2026-11-10T03:00:00Z",
+      approval_requested_at: "2026-11-10T03:00:00Z",
       safe_skill_projection: null,
       tool_kind: "mcp",
     };
@@ -2750,7 +2750,7 @@ describe("审批与失败重试", () => {
       hidden_argument_count: 0,
       function_name: "send_email",
       ordinal: 2,
-      requested_at: "2026-11-10T03:00:01Z",
+      approval_requested_at: "2026-11-10T03:00:01Z",
       safe_skill_projection: null,
       tool_kind: "mcp",
     };
@@ -2851,7 +2851,7 @@ describe("审批与失败重试", () => {
       hidden_argument_count: 0,
       function_name: "write_crm",
       ordinal: 1,
-      requested_at: "2026-11-10T03:00:00Z",
+      approval_requested_at: "2026-11-10T03:00:00Z",
       safe_skill_projection: null,
       tool_kind: "mcp",
     };
@@ -2927,7 +2927,7 @@ describe("审批与失败重试", () => {
       hidden_argument_count: 0,
       function_name: "send_email",
       ordinal: 1,
-      requested_at: "2026-11-10T03:00:00Z",
+      approval_requested_at: "2026-11-10T03:00:00Z",
       safe_skill_projection: null,
       tool_kind: "mcp",
     };
@@ -2987,7 +2987,7 @@ describe("审批与失败重试", () => {
     const failed = makeRun({
       finished_at: "2026-11-10T03:05:00Z",
       id: "run-failed",
-      safe_error_code: "tool_execution_failed",
+      error_code: "tool_execution_failed",
       session_id: SESSION.id,
       status: "failed",
     });
@@ -3181,7 +3181,7 @@ describe("窄屏消息内执行进度与输入区", () => {
         display_name: "联网检索",
         id: "call-record-trace",
         ordinal: 1,
-        tool_call_id: "model-call-trace",
+        protocol_tool_call_id: "model-call-trace",
       });
       installWorkspaceFetch({
         getRuns: () => [completed],
@@ -3193,7 +3193,7 @@ describe("窄屏消息内执行进度与输入区", () => {
           makeToolCallDetail({
             id: toolCall.id,
             ordinal: 1,
-            tool_call_id: toolCall.tool_call_id,
+            protocol_tool_call_id: toolCall.protocol_tool_call_id,
           }),
         toolCalls: () => [toolCall],
       });
@@ -3554,7 +3554,7 @@ describe("聊天热路径隔离、节流对账与步骤详情按需加载", () =
       id: "call-lazy-1",
       function_name: "lazy_search_tool",
       ordinal: 1,
-      tool_call_id: "model-call-lazy-1",
+      protocol_tool_call_id: "model-call-lazy-1",
     });
     const fetchMock = installWorkspaceFetch({
       getRuns: () => [completedRun],
@@ -3567,7 +3567,7 @@ describe("聊天热路径隔离、节流对账与步骤详情按需加载", () =
           id: toolCall.id,
           function_name: toolCall.function_name,
           ordinal: 1,
-          tool_call_id: toolCall.tool_call_id,
+          protocol_tool_call_id: toolCall.protocol_tool_call_id,
         }),
       toolCalls: () => [toolCall],
     });
@@ -3748,7 +3748,7 @@ describe("聊天热路径隔离、节流对账与步骤详情按需加载", () =
           messages: [],
           messages_before_sequence: null,
           messages_complete: true,
-          report_message_id: null,
+          response_message_id: null,
           status: "running",
         },
       });
@@ -3954,7 +3954,7 @@ describe("聊天热路径隔离、节流对账与步骤详情按需加载", () =
           messages: [],
           messages_before_sequence: null,
           messages_complete: true,
-          report_message_id: null,
+          response_message_id: null,
           status: "running",
         },
       });
@@ -4008,7 +4008,7 @@ describe("聊天热路径隔离、节流对账与步骤详情按需加载", () =
           messages: [deliverySnapshotMessage],
           messages_before_sequence: null,
           messages_complete: true,
-          report_message_id: null,
+          response_message_id: null,
           status: "running",
         },
       });
@@ -4045,7 +4045,7 @@ describe("聊天热路径隔离、节流对账与步骤详情按需加载", () =
           messages: [deliverySnapshotMessage],
           messages_before_sequence: null,
           messages_complete: true,
-          report_message_id: null,
+          response_message_id: null,
           status: "running",
         },
       });
@@ -4172,7 +4172,7 @@ describe("聊天热路径隔离、节流对账与步骤详情按需加载", () =
           ],
           messages_before_sequence: null,
           messages_complete: true,
-          report_message_id: null,
+          response_message_id: null,
           status: "running",
         },
       });
@@ -4297,7 +4297,7 @@ describe("聊天热路径隔离、节流对账与步骤详情按需加载", () =
           ],
           messages_before_sequence: null,
           messages_complete: true,
-          report_message_id: null,
+          response_message_id: null,
           status: "completed",
         },
       });

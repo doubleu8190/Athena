@@ -21,7 +21,7 @@ public class RunToolCallEntity {
 
     private String runId;
     private String sessionId;
-    private String toolCallId;
+    private String protocolToolCallId;
     private Long ordinal;
     private String toolId;
     private ToolKind toolKind;
@@ -31,12 +31,12 @@ public class RunToolCallEntity {
     private String callMessageId;
     private String resultMessageId;
     private Boolean requiresApproval;
-    private Instant requestedAt;
+    private Instant approvalRequestedAt;
     private ApprovalDecision approvalDecision;
     private Instant approvalDecidedAt;
     private Instant startedAt;
     private Instant finishedAt;
-    private String safeErrorCode;
+    private String errorCode;
 
     @TableField(typeHandler = JsonbMapTypeHandler.class)
     private Map<String, Object> outcome;
@@ -44,7 +44,7 @@ public class RunToolCallEntity {
     @TableField(typeHandler = JsonbMapTypeHandler.class)
     private Map<String, Object> safeSkillProjection;
 
-    private Long round;
+    private Long roundNo;
     private Boolean mocked;
 
     public String getId() {
@@ -71,12 +71,12 @@ public class RunToolCallEntity {
         this.sessionId = sessionId;
     }
 
-    public String getToolCallId() {
-        return toolCallId;
+    public String getProtocolToolCallId() {
+        return protocolToolCallId;
     }
 
-    public void setToolCallId(String toolCallId) {
-        this.toolCallId = toolCallId;
+    public void setProtocolToolCallId(String protocolToolCallId) {
+        this.protocolToolCallId = protocolToolCallId;
     }
 
     public Long getOrdinal() {
@@ -151,12 +151,12 @@ public class RunToolCallEntity {
         this.requiresApproval = requiresApproval;
     }
 
-    public Instant getRequestedAt() {
-        return requestedAt;
+    public Instant getApprovalRequestedAt() {
+        return approvalRequestedAt;
     }
 
-    public void setRequestedAt(Instant requestedAt) {
-        this.requestedAt = requestedAt;
+    public void setApprovalRequestedAt(Instant approvalRequestedAt) {
+        this.approvalRequestedAt = approvalRequestedAt;
     }
 
     public ApprovalDecision getApprovalDecision() {
@@ -191,12 +191,12 @@ public class RunToolCallEntity {
         this.finishedAt = finishedAt;
     }
 
-    public String getSafeErrorCode() {
-        return safeErrorCode;
+    public String getErrorCode() {
+        return errorCode;
     }
 
-    public void setSafeErrorCode(String safeErrorCode) {
-        this.safeErrorCode = safeErrorCode;
+    public void setErrorCode(String errorCode) {
+        this.errorCode = errorCode;
     }
 
     public Map<String, Object> getOutcome() {
@@ -215,12 +215,12 @@ public class RunToolCallEntity {
         this.safeSkillProjection = safeSkillProjection;
     }
 
-    public Long getRound() {
-        return round;
+    public Long getRoundNo() {
+        return roundNo;
     }
 
-    public void setRound(Long round) {
-        this.round = round;
+    public void setRoundNo(Long roundNo) {
+        this.roundNo = roundNo;
     }
 
     public Boolean getMocked() {

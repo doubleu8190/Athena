@@ -144,7 +144,7 @@ class KnowledgeWorkerSchedulerTest {
         when(jobMapper.claimNextJobForOwner("u1")).thenReturn(job);
         when(versionMapper.selectById("kver_missing")).thenReturn(null);
         assertThat(scheduler.claimNextJob()).isNull();
-        assertThat(job.getState()).isEqualTo(KnowledgeJobState.FAILED);
+        assertThat(job.getStatus()).isEqualTo(KnowledgeJobState.FAILED);
         assertThat(job.getErrorCode()).isEqualTo("version_missing");
 
         // Version not pending -> marks job dead
@@ -173,15 +173,15 @@ class KnowledgeWorkerSchedulerTest {
         job.setOwnerId("u1");
         job.setKind(KnowledgeJobKind.INGEST);
         job.setTargetId("kver_1");
-        job.setAttempt(0);
-        job.setFencingToken(0);
+        job.setAttemptCount(0);
+        job.setExecutionEpoch(0);
 
         KnowledgeDocumentVersionEntity ver = new KnowledgeDocumentVersionEntity();
         ver.setId("kver_1");
         ver.setDocumentId("kdoc_1");
         ver.setSourceText("Athena architecture overview.");
-        ver.setProfileId("prof_1");
-        ver.setState(DocumentState.QUEUED);
+        ver.setEmbeddingProfileId("prof_1");
+        ver.setStatus(DocumentState.QUEUED);
 
         KnowledgeDocumentEntity doc = new KnowledgeDocumentEntity();
         doc.setId("kdoc_1");
@@ -213,7 +213,7 @@ class KnowledgeWorkerSchedulerTest {
         scheduler.pollAndDispatch();
         assertThat(done.await(5, TimeUnit.SECONDS)).isTrue();
 
-        assertThat(ver.getState()).isEqualTo(DocumentState.READY);
+        assertThat(ver.getStatus()).isEqualTo(DocumentState.READY);
         assertThat(ver.getChunkCount()).isEqualTo(1);
         assertThat(doc.getActiveVersionId()).isEqualTo("kver_1");
         assertThat(doc.getPendingVersionId()).isNull();
@@ -227,8 +227,8 @@ class KnowledgeWorkerSchedulerTest {
         job.setOwnerId("u1");
         job.setKind(KnowledgeJobKind.CLEANUP);
         job.setTargetId("doc:kdoc_9");
-        job.setAttempt(0);
-        job.setFencingToken(0);
+        job.setAttemptCount(0);
+        job.setExecutionEpoch(0);
 
         when(jobMapper.findClaimableOwnerIds()).thenReturn(List.of("u1"), List.of());
         when(jobMapper.countActiveProcessingByOwner("u1")).thenReturn(0L);
@@ -258,14 +258,14 @@ class KnowledgeWorkerSchedulerTest {
         retryJob.setOwnerId("u1");
         retryJob.setKind(KnowledgeJobKind.INGEST);
         retryJob.setTargetId("kver_r");
-        retryJob.setAttempt(0);
-        retryJob.setFencingToken(0);
+        retryJob.setAttemptCount(0);
+        retryJob.setExecutionEpoch(0);
 
         KnowledgeDocumentVersionEntity ver = new KnowledgeDocumentVersionEntity();
         ver.setId("kver_r");
         ver.setDocumentId("kdoc_r");
         ver.setSourceId("ksrc_r");
-        ver.setProfileId("prof_1");
+        ver.setEmbeddingProfileId("prof_1");
 
         KnowledgeDocumentEntity doc = new KnowledgeDocumentEntity();
         doc.setId("kdoc_r");
@@ -274,7 +274,7 @@ class KnowledgeWorkerSchedulerTest {
 
         KnowledgeSourceEntity src = new KnowledgeSourceEntity();
         src.setId("ksrc_r");
-        src.setStorageKey("k/f");
+        src.setObjectKey("k/f");
         src.setFilename("a.txt");
 
         when(jobMapper.findClaimableOwnerIds()).thenReturn(List.of("u1"), List.of());
@@ -307,14 +307,14 @@ class KnowledgeWorkerSchedulerTest {
         failJob.setOwnerId("u1");
         failJob.setKind(KnowledgeJobKind.INGEST);
         failJob.setTargetId("kver_f");
-        failJob.setAttempt(2);
-        failJob.setFencingToken(0);
+        failJob.setAttemptCount(2);
+        failJob.setExecutionEpoch(0);
 
         KnowledgeDocumentVersionEntity verFail = new KnowledgeDocumentVersionEntity();
         verFail.setId("kver_f");
         verFail.setDocumentId("kdoc_r");
         verFail.setSourceText("text");
-        verFail.setProfileId("wrong_prof");
+        verFail.setEmbeddingProfileId("wrong_prof");
         doc.setPendingVersionId("kver_f");
 
         when(jobMapper.findClaimableOwnerIds()).thenReturn(List.of("u1"), List.of());
@@ -332,7 +332,7 @@ class KnowledgeWorkerSchedulerTest {
 
         scheduler.pollAndDispatch();
         assertThat(failed.await(5, TimeUnit.SECONDS)).isTrue();
-        assertThat(verFail.getState()).isEqualTo(DocumentState.FAILED);
+        assertThat(verFail.getStatus()).isEqualTo(DocumentState.FAILED);
         assertThat(verFail.getErrorCode()).isEqualTo("knowledge_embedding_profile_mismatch");
         assertThat(doc.getPendingVersionId()).isNull();
     }
@@ -344,8 +344,8 @@ class KnowledgeWorkerSchedulerTest {
         job.setOwnerId("u1");
         job.setKind(KnowledgeJobKind.CLEANUP);
         job.setTargetId("doc:kdoc_9");
-        job.setAttempt(0);
-        job.setFencingToken(0);
+        job.setAttemptCount(0);
+        job.setExecutionEpoch(0);
 
         when(jobMapper.findClaimableOwnerIds()).thenReturn(List.of("u1"), List.of());
         when(jobMapper.countActiveProcessingByOwner("u1")).thenReturn(0L);
@@ -373,14 +373,14 @@ class KnowledgeWorkerSchedulerTest {
         job.setOwnerId("u1");
         job.setKind(KnowledgeJobKind.INGEST);
         job.setTargetId("kver_del");
-        job.setAttempt(0);
-        job.setFencingToken(0);
+        job.setAttemptCount(0);
+        job.setExecutionEpoch(0);
 
         KnowledgeDocumentVersionEntity ver = new KnowledgeDocumentVersionEntity();
         ver.setId("kver_del");
         ver.setDocumentId("kdoc_del");
         ver.setSourceText("正文");
-        ver.setProfileId("prof_1");
+        ver.setEmbeddingProfileId("prof_1");
 
         KnowledgeDocumentEntity doc = new KnowledgeDocumentEntity();
         doc.setId("kdoc_del");
@@ -419,13 +419,13 @@ class KnowledgeWorkerSchedulerTest {
         job.setOwnerId("u1");
         job.setKind(KnowledgeJobKind.REINDEX);
         job.setTargetId("kver_reidx");
-        job.setAttempt(2);
-        job.setFencingToken(0);
+        job.setAttemptCount(2);
+        job.setExecutionEpoch(0);
 
         KnowledgeDocumentVersionEntity ver = new KnowledgeDocumentVersionEntity();
         ver.setId("kver_reidx");
         ver.setDocumentId("kdoc_reidx");
-        ver.setProfileId("prof_1");
+        ver.setEmbeddingProfileId("prof_1");
 
         KnowledgeDocumentEntity docInitial = new KnowledgeDocumentEntity();
         docInitial.setId("kdoc_reidx");
@@ -457,7 +457,7 @@ class KnowledgeWorkerSchedulerTest {
         scheduler.start();
         scheduler.pollAndDispatch();
         assertThat(requeued.await(5, TimeUnit.SECONDS)).isTrue();
-        assertThat(job.getAttempt()).isZero();
+        assertThat(job.getAttemptCount()).isZero();
         assertThat(job.getErrorCode()).isEqualTo("knowledge_index_title_changed");
     }
 
@@ -468,15 +468,15 @@ class KnowledgeWorkerSchedulerTest {
         expiredJob.setOwnerId("u1");
         expiredJob.setKind(KnowledgeJobKind.INGEST);
         expiredJob.setTargetId("kver_oom");
-        expiredJob.setState(KnowledgeJobState.PROCESSING);
-        expiredJob.setAttempt(3);
-        expiredJob.setFencingToken(3);
-        expiredJob.setLeaseUntil(java.time.Instant.now().minusSeconds(30));
+        expiredJob.setStatus(KnowledgeJobState.PROCESSING);
+        expiredJob.setAttemptCount(3);
+        expiredJob.setExecutionEpoch(3);
+        expiredJob.setLeaseExpiresAt(java.time.Instant.now().minusSeconds(30));
 
         KnowledgeDocumentVersionEntity ver = new KnowledgeDocumentVersionEntity();
         ver.setId("kver_oom");
         ver.setDocumentId("kdoc_oom");
-        ver.setState(DocumentState.PROCESSING);
+        ver.setStatus(DocumentState.PROCESSING);
 
         KnowledgeDocumentEntity doc = new KnowledgeDocumentEntity();
         doc.setId("kdoc_oom");
@@ -509,9 +509,9 @@ class KnowledgeWorkerSchedulerTest {
         retryJob.setOwnerId("u1");
         retryJob.setKind(KnowledgeJobKind.INGEST);
         retryJob.setTargetId("kver_busy");
-        retryJob.setState(KnowledgeJobState.QUEUED);
-        retryJob.setAttempt(0);
-        retryJob.setFencingToken(0);
+        retryJob.setStatus(KnowledgeJobState.QUEUED);
+        retryJob.setAttemptCount(0);
+        retryJob.setExecutionEpoch(0);
 
         when(jobMapper.findClaimableOwnerIds()).thenReturn(List.of("u1"));
         when(jobMapper.countActiveProcessingByOwner("u1")).thenReturn(0L);

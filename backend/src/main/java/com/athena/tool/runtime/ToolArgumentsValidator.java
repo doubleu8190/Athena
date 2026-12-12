@@ -31,7 +31,8 @@ import java.util.regex.PatternSyntaxException;
 import org.springframework.stereotype.Component;
 
 /**
- * 工具调用统一 JSON 语法解析与 JSON Schema 参数校验器（基于 networknt json-schema-validator + 自定义 ResourceLoader 禁外链 $ref）。
+ * 工具调用统一 JSON 语法解析与 JSON Schema 参数校验器（基于 networknt json-schema-validator + 自定义
+ * ResourceLoader 禁外链 $ref）。
  */
 @Component
 public class ToolArgumentsValidator {
@@ -43,22 +44,23 @@ public class ToolArgumentsValidator {
     private static final String EXTERNAL_REF_ERROR = "Schema 包含被禁止的外部 $ref 引用，已拒绝执行";
 
     private static final ObjectMapper JSON_MAPPER = JacksonConfig.sharedJsonMapper();
-    private static final ObjectReader STRICT_READER =
-            JSON_MAPPER.readerFor(JsonNode.class).with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
-    private static final TypeReference<Map<String, Object>> MAP_TYPE_REF = new TypeReference<>() {};
+    private static final ObjectReader STRICT_READER = JSON_MAPPER.readerFor(JsonNode.class)
+            .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
+    private static final TypeReference<Map<String, Object>> MAP_TYPE_REF = new TypeReference<>() {
+    };
 
     private final JsonSchemaFactory schemaFactory;
     private final SchemaValidatorsConfig validatorConfig;
-    private final Map<String, CompiledSchema> schemaCache =
-            Collections.synchronizedMap(
-                    new LinkedHashMap<>(64, 0.75f, true) {
-                        @Override
-                        protected boolean removeEldestEntry(Map.Entry<String, CompiledSchema> eldest) {
-                            return size() > MAX_SCHEMA_CACHE_SIZE;
-                        }
-                    });
+    private final Map<String, CompiledSchema> schemaCache = Collections.synchronizedMap(
+            new LinkedHashMap<>(64, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, CompiledSchema> eldest) {
+                    return size() > MAX_SCHEMA_CACHE_SIZE;
+                }
+            });
 
-    private record CompiledSchema(JsonSchema schema, String compileError) {}
+    private record CompiledSchema(JsonSchema schema, String compileError) {
+    }
 
     private static final class ExternalRefBlockedException extends RuntimeException {
         ExternalRefBlockedException(String ref) {
@@ -80,22 +82,18 @@ public class ToolArgumentsValidator {
     }
 
     public ToolArgumentsValidator() {
-        this.schemaFactory =
-                JsonSchemaFactory.getInstance(
-                        SpecVersion.VersionFlag.V202012,
-                        builder ->
-                                builder.schemaLoaders(
-                                        loaders ->
-                                                loaders.schemas(
-                                                        iri -> {
-                                                            throw new ExternalRefBlockedException(iri);
-                                                        })));
-        this.validatorConfig =
-                SchemaValidatorsConfig.builder()
-                        .pathType(PathType.JSON_POINTER)
-                        .typeLoose(false)
-                        .failFast(false)
-                        .build();
+        this.schemaFactory = JsonSchemaFactory.getInstance(
+                SpecVersion.VersionFlag.V202012,
+                builder -> builder.schemaLoaders(
+                        loaders -> loaders.schemas(
+                                iri -> {
+                                    throw new ExternalRefBlockedException(iri);
+                                })));
+        this.validatorConfig = SchemaValidatorsConfig.builder()
+                .pathType(PathType.JSON_POINTER)
+                .typeLoose(false)
+                .failFast(false)
+                .build();
     }
 
     public ValidationResult parseAndValidate(String rawArgumentsJson, Map<String, Object> schemaMap) {
@@ -117,8 +115,10 @@ public class ToolArgumentsValidator {
     }
 
     private static JsonNode canonicalizeJsonNode(JsonNode node) {
-        if (node == null || node.isNull()) return JSON_MAPPER.nullNode();
-        if (node.isFloatingPointNumber()) return canonicalDecimal(node.decimalValue());
+        if (node == null || node.isNull())
+            return JSON_MAPPER.nullNode();
+        if (node.isFloatingPointNumber())
+            return canonicalDecimal(node.decimalValue());
         if (node.isObject()) {
             ObjectNode out = JSON_MAPPER.createObjectNode();
             node.fields().forEachRemaining(e -> out.set(e.getKey(), canonicalizeJsonNode(e.getValue())));
@@ -135,7 +135,8 @@ public class ToolArgumentsValidator {
     public ValidationResult validateMap(
             Map<String, Object> arguments, Map<String, Object> schemaMap, String rootPathPrefix) {
         List<String> errors = new ArrayList<>();
-        JsonNode rootNode = toCanonicalJsonNode(arguments != null ? arguments : Map.of(), rootPathPrefix != null ? rootPathPrefix : "", errors);
+        JsonNode rootNode = toCanonicalJsonNode(arguments != null ? arguments : Map.of(),
+                rootPathPrefix != null ? rootPathPrefix : "", errors);
         if (!errors.isEmpty()) {
             return ValidationResult.failed(errors);
         }
@@ -154,7 +155,8 @@ public class ToolArgumentsValidator {
             if (rawMessages != null && !rawMessages.isEmpty()) {
                 List<String> errors = new ArrayList<>(Math.min(MAX_ERRORS, rawMessages.size()));
                 for (ValidationMessage msg : rawMessages) {
-                    if (errors.size() >= MAX_ERRORS) break;
+                    if (errors.size() >= MAX_ERRORS)
+                        break;
                     errors.add(translateSingleMessage(msg, rootPathPrefix));
                 }
                 return ValidationResult.failed(errors);
@@ -163,7 +165,8 @@ public class ToolArgumentsValidator {
             return ValidationResult.failed(List.of(EXTERNAL_REF_ERROR));
         } catch (JsonSchemaException e) {
             return ValidationResult.failed(
-                    List.of(containsCause(e, ExternalRefBlockedException.class) ? EXTERNAL_REF_ERROR : "参数校验失败：" + e.getMessage()));
+                    List.of(containsCause(e, ExternalRefBlockedException.class) ? EXTERNAL_REF_ERROR
+                            : "参数校验失败：" + e.getMessage()));
         }
         Map<String, Object> converted = JSON_MAPPER.convertValue(rootNode, MAP_TYPE_REF);
         return ValidationResult.ok(converted != null ? converted : Map.of());
@@ -173,7 +176,8 @@ public class ToolArgumentsValidator {
         try {
             String key = JSON_MAPPER.writeValueAsString(schemaMap);
             CompiledSchema cached = schemaCache.get(key);
-            if (cached != null) return cached;
+            if (cached != null)
+                return cached;
             CompiledSchema compiled = compileSchema(schemaMap);
             schemaCache.put(key, compiled);
             return compiled;
@@ -201,30 +205,37 @@ public class ToolArgumentsValidator {
     }
 
     private static void normalizeWalk(JsonNode node, JsonNode rawRoot, boolean to202012, int depth) {
-        if (depth > MAX_DEPTH || node == null) return;
+        if (depth > MAX_DEPTH || node == null)
+            return;
         if (node.isArray()) {
-            for (JsonNode child : node) normalizeWalk(child, rawRoot, to202012, depth + 1);
+            for (JsonNode child : node)
+                normalizeWalk(child, rawRoot, to202012, depth + 1);
             return;
         }
-        if (!node.isObject()) return;
+        if (!node.isObject())
+            return;
         ObjectNode obj = (ObjectNode) node;
         for (String refKey : List.of("$ref", "$dynamicRef", "$recursiveRef")) {
             JsonNode rn = obj.get(refKey);
             if (rn != null && rn.isTextual()) {
                 String ref = rn.asText().trim();
-                if (!"#".equals(ref) && !ref.startsWith("#/")) throw new ExternalRefBlockedException(ref);
-                if ("$ref".equals(refKey) && isRefCycle(rawRoot, ref)) obj.remove("$ref");
+                if (!"#".equals(ref) && !ref.startsWith("#/"))
+                    throw new ExternalRefBlockedException(ref);
+                if ("$ref".equals(refKey) && isRefCycle(rawRoot, ref))
+                    obj.remove("$ref");
             }
         }
         if (to202012) {
-            for (String[] pair : new String[][] {{"exclusiveMinimum", "minimum"}, {"exclusiveMaximum", "maximum"}}) {
+            for (String[] pair : new String[][] { { "exclusiveMinimum", "minimum" },
+                    { "exclusiveMaximum", "maximum" } }) {
                 JsonNode ex = obj.get(pair[0]);
                 if (ex != null && ex.isBoolean()) {
                     JsonNode b = obj.get(pair[1]);
                     if (ex.asBoolean() && b != null && b.isNumber()) {
                         obj.set(pair[0], b);
                         obj.remove(pair[1]);
-                    } else obj.remove(pair[0]);
+                    } else
+                        obj.remove(pair[0]);
                 }
             }
             if (obj.has("items") && obj.get("items").isArray() && !obj.has("prefixItems")) {
@@ -247,7 +258,8 @@ public class ToolArgumentsValidator {
         }
         if (obj.has("pattern") && obj.get("pattern").isTextual()) {
             String pat = obj.get("pattern").asText();
-            if (pat.length() > MAX_PATTERN_LENGTH || !isValidRegex(pat)) obj.remove("pattern");
+            if (pat.length() > MAX_PATTERN_LENGTH || !isValidRegex(pat))
+                obj.remove("pattern");
         }
         for (String key : SINGLE_SUBSCHEMA_KEYS) {
             JsonNode child = obj.get(key);
@@ -280,24 +292,22 @@ public class ToolArgumentsValidator {
         }
     }
 
-    private static final List<String> SINGLE_SUBSCHEMA_KEYS =
-            List.of(
-                    "additionalProperties",
-                    "additionalItems",
-                    "items",
-                    "contains",
-                    "not",
-                    "if",
-                    "then",
-                    "else",
-                    "propertyNames",
-                    "unevaluatedProperties",
-                    "unevaluatedItems",
-                    "contentSchema");
-    private static final List<String> ARRAY_SUBSCHEMA_KEYS =
-            List.of("allOf", "anyOf", "oneOf", "prefixItems", "items");
-    private static final List<String> MAP_SUBSCHEMA_KEYS =
-            List.of("properties", "patternProperties", "$defs", "definitions", "dependentSchemas", "dependencies");
+    private static final List<String> SINGLE_SUBSCHEMA_KEYS = List.of(
+            "additionalProperties",
+            "additionalItems",
+            "items",
+            "contains",
+            "not",
+            "if",
+            "then",
+            "else",
+            "propertyNames",
+            "unevaluatedProperties",
+            "unevaluatedItems",
+            "contentSchema");
+    private static final List<String> ARRAY_SUBSCHEMA_KEYS = List.of("allOf", "anyOf", "oneOf", "prefixItems", "items");
+    private static final List<String> MAP_SUBSCHEMA_KEYS = List.of("properties", "patternProperties", "$defs",
+            "definitions", "dependentSchemas", "dependencies");
 
     private static boolean isValidRegex(String pat) {
         try {
@@ -312,23 +322,29 @@ public class ToolArgumentsValidator {
         Set<String> seen = new HashSet<>();
         String cur = ref;
         while (cur != null) {
-            if (!seen.add(cur)) return true;
-            if ("#".equals(cur)) return true;
+            if (!seen.add(cur))
+                return true;
+            if ("#".equals(cur))
+                return true;
             JsonNode target = root;
             for (String part : cur.substring(2).split("/", -1)) {
-                if (target == null) break;
+                if (target == null)
+                    break;
                 target = target.get(part.replace("~1", "/").replace("~0", "~"));
             }
             JsonNode next = target != null && target.isObject() ? target.get("$ref") : null;
-            if (next == null || !next.isTextual()) return false;
+            if (next == null || !next.isTextual())
+                return false;
             cur = next.asText().trim();
-            if (!"#".equals(cur) && !cur.startsWith("#/")) return false;
+            if (!"#".equals(cur) && !cur.startsWith("#/"))
+                return false;
         }
         return false;
     }
 
     private static JsonNode toCanonicalJsonNode(Object val, String path, List<String> errors) {
-        if (val == null) return JSON_MAPPER.nullNode();
+        if (val == null)
+            return JSON_MAPPER.nullNode();
         if (val instanceof Double d) {
             if (!Double.isFinite(d)) {
                 errors.add("参数 \"" + (path.isEmpty() ? "root" : path) + "\" 必须是有限数值");
@@ -343,16 +359,20 @@ public class ToolArgumentsValidator {
             }
             return canonicalDecimal(BigDecimal.valueOf(f.doubleValue()));
         }
-        if (val instanceof BigDecimal bd) return canonicalDecimal(bd);
-        if (val instanceof BigInteger bi) return JSON_MAPPER.getNodeFactory().numberNode(bi);
+        if (val instanceof BigDecimal bd)
+            return canonicalDecimal(bd);
+        if (val instanceof BigInteger bi)
+            return JSON_MAPPER.getNodeFactory().numberNode(bi);
         if (val instanceof Map<?, ?> map) {
             ObjectNode obj = JSON_MAPPER.createObjectNode();
-            map.forEach((k, v) -> obj.set(String.valueOf(k), toCanonicalJsonNode(v, path.isEmpty() ? String.valueOf(k) : path + "." + k, errors)));
+            map.forEach((k, v) -> obj.set(String.valueOf(k),
+                    toCanonicalJsonNode(v, path.isEmpty() ? String.valueOf(k) : path + "." + k, errors)));
             return obj;
         }
         if (val instanceof List<?> list) {
             var arr = JSON_MAPPER.createArrayNode();
-            for (int i = 0; i < list.size(); i++) arr.add(toCanonicalJsonNode(list.get(i), path + "[" + i + "]", errors));
+            for (int i = 0; i < list.size(); i++)
+                arr.add(toCanonicalJsonNode(list.get(i), path + "[" + i + "]", errors));
             return arr;
         }
         return JSON_MAPPER.valueToTree(val);
@@ -362,8 +382,10 @@ public class ToolArgumentsValidator {
         BigDecimal stripped = bd.stripTrailingZeros();
         if (stripped.scale() <= 0) {
             BigInteger bi = stripped.toBigIntegerExact();
-            if (bi.bitLength() < 32) return JSON_MAPPER.getNodeFactory().numberNode(bi.intValue());
-            if (bi.bitLength() < 64) return JSON_MAPPER.getNodeFactory().numberNode(bi.longValue());
+            if (bi.bitLength() < 32)
+                return JSON_MAPPER.getNodeFactory().numberNode(bi.intValue());
+            if (bi.bitLength() < 64)
+                return JSON_MAPPER.getNodeFactory().numberNode(bi.longValue());
             return JSON_MAPPER.getNodeFactory().numberNode(bi);
         }
         return new DecimalNode(stripped);
@@ -379,7 +401,7 @@ public class ToolArgumentsValidator {
             case "dependentRequired" -> "缺少必填参数 \"" + formatPath(loc, prefix, nonEmpty(a0, msg.getProperty())) + "\""
                     + (!a1.isEmpty() ? "（因存在参数 \"" + a1 + "\"）" : "");
             case "additionalProperties", "unevaluatedProperties", "notAllowed" ->
-                    "包含未声明的额外参数 \"" + formatPath(loc, prefix, nonEmpty(msg.getProperty(), a0)) + "\"";
+                "包含未声明的额外参数 \"" + formatPath(loc, prefix, nonEmpty(msg.getProperty(), a0)) + "\"";
             case "type", "unionType" -> "参数 \"" + path + "\" 类型不匹配：期望 " + a1 + "，实际为 " + a0;
             case "minLength" -> "参数 \"" + path + "\" 长度不能少于 " + a0 + " 个字符";
             case "maxLength" -> "参数 \"" + path + "\" 长度不能超过 " + a0 + " 个字符";
@@ -394,10 +416,12 @@ public class ToolArgumentsValidator {
             case "minItems" -> "参数 \"" + path + "\" 元素数量不能少于 " + a0 + " 个";
             case "maxItems" -> "参数 \"" + path + "\" 元素数量不能超过 " + a0 + " 个";
             case "uniqueItems" -> "参数 \"" + path + "\" 数组元素不能重复";
-            case "enum" -> "参数 \"" + path + "\" 不在允许的枚举值内，可选值：" + (a0.length() > 160 ? a0.substring(0, 157) + "..." : a0);
+            case "enum" ->
+                "参数 \"" + path + "\" 不在允许的枚举值内，可选值：" + (a0.length() > 160 ? a0.substring(0, 157) + "..." : a0);
             case "const" -> "参数 \"" + path + "\" 必须等于固定值 " + (a0.length() > 160 ? a0.substring(0, 157) + "..." : a0);
             case "anyOf" -> "参数 \"" + path + "\" 不符合任一允许的格式（anyOf）";
-            case "oneOf" -> parseInt(a0) > 1 ? "参数 \"" + path + "\" 同时匹配了多个互斥格式（oneOf）" : "参数 \"" + path + "\" 不符合任一候选格式（oneOf）";
+            case "oneOf" ->
+                parseInt(a0) > 1 ? "参数 \"" + path + "\" 同时匹配了多个互斥格式（oneOf）" : "参数 \"" + path + "\" 不符合任一候选格式（oneOf）";
             case "not" -> "参数 \"" + path + "\" 匹配了被禁止的格式（not）";
             case "false", "additionalItems", "items", "unevaluatedItems" -> {
                 String p = (!"false".equals(type) && a0.matches("\\d+") && !path.endsWith("[" + a0 + "]"))
@@ -406,7 +430,8 @@ public class ToolArgumentsValidator {
                 yield "参数 \"" + p + "\" 不被允许";
             }
             case "contains", "minContains", "maxContains" -> "参数 \"" + path + "\" 数组内容不符合包含约束（" + type + "）";
-            case "format" -> "参数 \"" + path + "\" 格式不符合要求" + (!nonEmpty(a0, a1).isEmpty() ? "（" + nonEmpty(a0, a1) + "）" : "");
+            case "format" ->
+                "参数 \"" + path + "\" 格式不符合要求" + (!nonEmpty(a0, a1).isEmpty() ? "（" + nonEmpty(a0, a1) + "）" : "");
             default -> "参数 \"" + path + "\" 校验失败（" + type + "）：" + msg.getMessage();
         };
     }
@@ -416,11 +441,14 @@ public class ToolArgumentsValidator {
         if (loc != null) {
             for (int i = 0; i < loc.getNameCount(); i++) {
                 Object el = loc.getElement(i);
-                if (el instanceof Integer idx) sb.append('[').append(idx).append(']');
-                else if (el != null) sb.append(sb.isEmpty() ? "" : ".").append(el);
+                if (el instanceof Integer idx)
+                    sb.append('[').append(idx).append(']');
+                else if (el != null)
+                    sb.append(sb.isEmpty() ? "" : ".").append(el);
             }
         }
-        if (prop != null && !prop.isEmpty()) sb.append(sb.isEmpty() ? "" : ".").append(prop);
+        if (prop != null && !prop.isEmpty())
+            sb.append(sb.isEmpty() ? "" : ".").append(prop);
         return sb.isEmpty() ? "root" : sb.toString();
     }
 
@@ -429,22 +457,40 @@ public class ToolArgumentsValidator {
         return a != null && i >= 0 && i < a.length && a[i] != null ? String.valueOf(a[i]) : "";
     }
 
-    private static String nonEmpty(String a, String b) { return a != null && !a.isEmpty() ? a : b; }
-    private static int parseInt(String s) { try { return Integer.parseInt(s.trim()); } catch (Exception e) { return 0; } }
+    private static String nonEmpty(String a, String b) {
+        return a != null && !a.isEmpty() ? a : b;
+    }
+
+    private static int parseInt(String s) {
+        try {
+            return Integer.parseInt(s.trim());
+        } catch (Exception e) {
+            return 0;
+        }
+    }
 
     private static boolean containsCause(Throwable ex, Class<? extends Throwable> target) {
-        for (Throwable c = ex; c != null; c = c.getCause()) if (target.isInstance(c)) return true;
+        for (Throwable c = ex; c != null; c = c.getCause())
+            if (target.isInstance(c))
+                return true;
         return false;
     }
 
     private static String describeJsonType(JsonNode n) {
-        if (n == null || n.isNull()) return "null";
-        if (n.isObject()) return "object";
-        if (n.isArray()) return "array";
-        if (n.isTextual()) return "string";
-        if (n.isBoolean()) return "boolean";
-        if (n.isIntegralNumber()) return "integer";
-        if (n.isNumber()) return "number";
+        if (n == null || n.isNull())
+            return "null";
+        if (n.isObject())
+            return "object";
+        if (n.isArray())
+            return "array";
+        if (n.isTextual())
+            return "string";
+        if (n.isBoolean())
+            return "boolean";
+        if (n.isIntegralNumber())
+            return "integer";
+        if (n.isNumber())
+            return "number";
         return n.getNodeType().name().toLowerCase(Locale.ROOT);
     }
 }

@@ -88,10 +88,9 @@ public class McpToolProvider implements ToolProvider {
             if (!options.allowsMcpServer(mcpTool.getServerId())) {
                 continue;
             }
-            Map<String, Object> rawSchema =
-                    mcpTool.getInputSchemaJson() != null
-                            ? mcpTool.getInputSchemaJson()
-                            : Map.of("type", "object", "properties", Map.of());
+            Map<String, Object> rawSchema = mcpTool.getInputSchema() != null
+                    ? mcpTool.getInputSchema()
+                    : Map.of("type", "object", "properties", Map.of());
             Map<String, Object> schema = identityArgumentBinder.projectSchemaForModel(rawSchema);
             descriptors.add(
                     new ToolDescriptor(
@@ -136,17 +135,15 @@ public class McpToolProvider implements ToolProvider {
                     false,
                     ToolExecutionResult.error("tool_unavailable", "MCP 工具不可用或无权访问。"));
         }
-        Map<String, Object> mcpSchema =
-                mcpTool.getInputSchemaJson() != null
-                        ? mcpTool.getInputSchemaJson()
-                        : Map.of("type", "object");
-        McpIdentityArgumentBinder.BindResult bindResult =
-                identityArgumentBinder.bindArgumentsJson(
-                        context.runId(),
-                        context.ownerId(),
-                        mcpToolId,
-                        mcpSchema,
-                        context.argumentsJson());
+        Map<String, Object> mcpSchema = mcpTool.getInputSchema() != null
+                ? mcpTool.getInputSchema()
+                : Map.of("type", "object");
+        McpIdentityArgumentBinder.BindResult bindResult = identityArgumentBinder.bindArgumentsJson(
+                context.runId(),
+                context.ownerId(),
+                mcpToolId,
+                mcpSchema,
+                context.argumentsJson());
         if (!bindResult.ok()) {
             return PreparedToolCall.failed(
                     mcpToolId,
@@ -154,8 +151,8 @@ public class McpToolProvider implements ToolProvider {
                     mcpApproval,
                     ToolExecutionResult.error(bindResult.errorCode(), bindResult.errorMessage()));
         }
-        ValidationResult validation =
-                argumentsValidator.parseAndValidate(bindResult.effectiveArgumentsJson(), mcpSchema);
+        ValidationResult validation = argumentsValidator.parseAndValidate(bindResult.effectiveArgumentsJson(),
+                mcpSchema);
         if (!validation.valid()) {
             return PreparedToolCall.failed(
                     mcpToolId,
@@ -165,9 +162,8 @@ public class McpToolProvider implements ToolProvider {
         }
         Map<String, Object> args = validation.arguments();
         boolean retryable = retryExecutor.getRetryPolicy().isRetryableMcpTool(mcpTool);
-        ToolInterceptTarget interceptTarget =
-                new ToolInterceptTarget(
-                        true, ToolModels.normalizeSideEffectLevel(mcpTool.getSideEffectLevel()).value());
+        ToolInterceptTarget interceptTarget = new ToolInterceptTarget(
+                true, ToolModels.normalizeSideEffectLevel(mcpTool.getSideEffectLevel()).value());
         return PreparedToolCall.ready(
                 name,
                 mcpToolId,
@@ -209,16 +205,14 @@ public class McpToolProvider implements ToolProvider {
                 "mcp_call_failed",
                 "MCP 工具调用失败。",
                 remainingTimeout -> {
-                    Duration callTimeout =
-                            allowRetry && remainingTimeout != null
-                                    ? Duration.ofMillis(
-                                            Math.min(
-                                                    DEFAULT_MCP_TIMEOUT.toMillis(),
-                                                    Math.max(100L, remainingTimeout.toMillis())))
-                                    : DEFAULT_MCP_TIMEOUT;
-                    JsonNode resultNode =
-                            mcpTransportClient.callTool(
-                                    config, secrets, tool.getRemoteName(), args, callTimeout);
+                    Duration callTimeout = allowRetry && remainingTimeout != null
+                            ? Duration.ofMillis(
+                                    Math.min(
+                                            DEFAULT_MCP_TIMEOUT.toMillis(),
+                                            Math.max(100L, remainingTimeout.toMillis())))
+                            : DEFAULT_MCP_TIMEOUT;
+                    JsonNode resultNode = mcpTransportClient.callTool(
+                            config, secrets, tool.getRemoteName(), args, callTimeout);
                     String textOutput = extractMcpTextOutput(resultNode);
                     if (resultNode != null && resultNode.path("isError").asBoolean(false)) {
                         String errMsg = textOutput.isBlank() ? "MCP 工具返回业务错误。" : textOutput;
@@ -234,14 +228,14 @@ public class McpToolProvider implements ToolProvider {
                                 "structured",
                                 JSON_MAPPER.convertValue(
                                         resultNode.get("structuredContent"),
-                                        new TypeReference<>() {}));
+                                        new TypeReference<>() {
+                                        }));
                     }
-                    Map<String, String> resultLabels =
-                            tool.getResultLabelsJson() != null
-                                    ? tool.getResultLabelsJson()
-                                    : Map.of();
-                    List<FormattedToolArgument> formattedResults =
-                            approvalFormatter.projectWhitelistedResults(outcomeData, resultLabels);
+                    Map<String, String> resultLabels = tool.getResultLabels() != null
+                            ? tool.getResultLabels()
+                            : Map.of();
+                    List<FormattedToolArgument> formattedResults = approvalFormatter
+                            .projectWhitelistedResults(outcomeData, resultLabels);
                     outcomeData.put("formatted_results", formattedResults);
                     outcomeData.put(
                             "summary",
@@ -252,19 +246,16 @@ public class McpToolProvider implements ToolProvider {
     }
 
     private List<McpToolEntity> listReadableEnabledMcpTools(String userId) {
-        List<McpServerEntity> servers =
-                mcpServerMapper.selectList(
-                        new LambdaQueryWrapper<McpServerEntity>()
-                                .eq(McpServerEntity::getEnabled, true)
-                                .isNull(McpServerEntity::getDeletedAt));
+        List<McpServerEntity> servers = mcpServerMapper.selectList(
+                new LambdaQueryWrapper<McpServerEntity>()
+                        .eq(McpServerEntity::getEnabled, true)
+                        .isNull(McpServerEntity::getDeletedAt));
         if (servers.isEmpty()) {
             return List.of();
         }
-        List<ResourceAccessTarget> candidates =
-                servers.stream().map(McpServerEntity::toAccessTarget).toList();
-        List<ResourceAccessTarget> readable =
-                accessPolicyService.filterReadableTargets(
-                        userId, ResourceType.MCP_SERVER, candidates);
+        List<ResourceAccessTarget> candidates = servers.stream().map(McpServerEntity::toAccessTarget).toList();
+        List<ResourceAccessTarget> readable = accessPolicyService.filterReadableTargets(
+                userId, ResourceType.MCP_SERVER, candidates);
         if (readable.isEmpty()) {
             return List.of();
         }

@@ -43,6 +43,7 @@ import com.athena.skill.model.SkillModels.SkillConfigurationRequest;
 import com.athena.skill.model.SkillModels.SkillDependencyCheckResponse;
 import com.athena.skill.model.SkillModels.SkillExecutionResponse;
 import com.athena.skill.model.SkillModels.SkillListResponse;
+import com.athena.skill.model.SkillModels.SkillManifest;
 import com.athena.skill.model.SkillModels.SkillPersonalCreateRequest;
 import com.athena.skill.model.SkillModels.SkillPersonalToggleRequest;
 import com.athena.skill.model.SkillModels.SkillPersonalVersionRequest;
@@ -111,14 +112,14 @@ class SkillServiceExtendedTest {
         SkillEntity s = new SkillEntity();
         s.setId(id);
         s.setSlug(slug);
-        s.setScope(VisibilityScope.fromValue(scope));
+        s.setVisibilityScope(VisibilityScope.fromValue(scope));
         s.setOwnerId(ownerId);
         s.setFormat(SkillFormat.fromValue(format));
         s.setCurrentVersionId("ver_1");
         s.setEnabled(true);
         s.setScriptRequiresApproval(false);
         s.setFeatured(false);
-        s.setRevision(1);
+        s.setVersion(1);
         s.setCreatedBy("u_admin");
         s.setCreatedAt(NOW);
         s.setUpdatedAt(NOW);
@@ -132,7 +133,7 @@ class SkillServiceExtendedTest {
         v.setOrdinal(ordinal);
         v.setLabel("v" + ordinal);
         v.setGuide("Guide text");
-        v.setManifest(Map.of("name", "My Skill", "description", "Desc", "scripts", List.of(), "files", List.of()));
+        v.setManifest(new SkillManifest(1, "my-skill", "My Skill", "Desc", List.of(), "Guide text", List.of(), List.of()));
         v.setDependencyRequirements(List.of());
         v.setDependencyCheck(SkillDependencyCheckResponse.defaultSatisfied(NOW));
         v.setCreatedBy("u_admin");
@@ -174,7 +175,7 @@ class SkillServiceExtendedTest {
         byte[] zip = new byte[] {1, 2, 3};
         ValidatedSkillPackage pkg = new ValidatedSkillPackage(
                 "data-skill", "Data Skill", "Desc", "Guide", List.of(), List.of(), List.of(),
-                Map.of("name", "Data Skill", "description", "Desc", "scripts", List.of(), "files", List.of()),
+                new SkillManifest(1, "data-skill", "Data Skill", "Desc", List.of(), "Guide", List.of(), List.of()),
                 "sha256_pkg", 3, 10);
         when(packageService.validateZipBytes(zip)).thenReturn(pkg);
         when(accessPolicyService.resolveAndValidateVisibility(any(), eq(ResourceType.SKILL), any(), any(), any(), eq(true), any(), eq(false)))
@@ -216,7 +217,7 @@ class SkillServiceExtendedTest {
         when(skillMapper.selectByIdForUpdate("sk_pkg")).thenReturn(pkgSkill);
         when(versionMapper.selectMaxOrdinal("sk_pkg")).thenReturn(1);
         SkillAdminDetailsResponse addedPkg = skillService.addAdminVersion(adminActor, "sk_pkg", zip, "key_av_1", "v2", true);
-        assertThat(addedPkg.revision()).isEqualTo(2);
+        assertThat(addedPkg.version()).isEqualTo(2);
 
         // addAdminMarkdownVersion
         SkillEntity mdSkill = skill("sk_md", "prompt-helper", "department", "markdown", null);
@@ -226,7 +227,7 @@ class SkillServiceExtendedTest {
         AdminSkillMarkdownVersionRequest mvReq = new AdminSkillMarkdownVersionRequest(
                 "Prompt Helper v2", "Desc v2", "Guide v2", 1, "v2", true);
         SkillAdminDetailsResponse addedMd = skillService.addAdminMarkdownVersion(adminActor, "sk_md", mvReq, "key_amv_1");
-        assertThat(addedMd.revision()).isEqualTo(2);
+        assertThat(addedMd.version()).isEqualTo(2);
 
         // listVersions & getVersion
         when(skillMapper.selectById("sk_md")).thenReturn(mdSkill);
@@ -240,7 +241,7 @@ class SkillServiceExtendedTest {
                 .thenReturn(new ResolvedVisibilityConfig(VisibilityScope.DEPARTMENT, "dept_1", null));
         SkillConfigurationRequest cfgReq = new SkillConfigurationRequest(2, "ver_1", true, true, null, true, "Start");
         SkillAdminDetailsResponse configured = skillService.configureSkill(adminActor, "sk_md", cfgReq);
-        assertThat(configured.revision()).isEqualTo(3);
+        assertThat(configured.version()).isEqualTo(3);
 
         // deleteAdminSkill: company skill rejected, dept skill succeeds
         SkillEntity compSkill = skill("sk_comp", "c1", "company", "markdown", null);
@@ -262,7 +263,7 @@ class SkillServiceExtendedTest {
 
         SkillExecutionEntity exec = new SkillExecutionEntity();
         exec.setId("exec_1");
-        exec.setToolCallRecordId("call_1");
+        exec.setToolCallId("call_1");
         exec.setSkillId("sk_1");
         exec.setSkillVersionId("ver_1");
         exec.setRunId("run_1");
@@ -292,7 +293,7 @@ class SkillServiceExtendedTest {
         when(versionMapper.selectOne(any())).thenReturn(null);
         SkillPersonalCreateRequest createReq = new SkillPersonalCreateRequest("My Note Skill", "Desc", "Guide");
         SkillAdminDetailsResponse created = personalSkillService.createPersonal(memberActor, createReq, "p_key_1");
-        assertThat(created.scope()).isEqualTo(VisibilityScope.PERSONAL);
+        assertThat(created.visibilityScope()).isEqualTo(VisibilityScope.PERSONAL);
         verify(skillMapper).insert(any(SkillEntity.class));
 
         SkillEntity pSkill = skill("sk_p1", "my-note", "personal", "markdown", "u_mem");
@@ -316,7 +317,7 @@ class SkillServiceExtendedTest {
         when(versionMapper.selectMaxOrdinal("sk_p1")).thenReturn(1);
         SkillAdminDetailsResponse pub = personalSkillService.publishPersonalVersion(
                 memberActor, "sk_p1", new SkillPersonalVersionRequest("N2", "D2", "G2", 1), "p_pub_2");
-        assertThat(pub.revision()).isEqualTo(2);
+        assertThat(pub.version()).isEqualTo(2);
 
         // togglePersonal
         SkillAdminDetailsResponse toggled = personalSkillService.togglePersonal(

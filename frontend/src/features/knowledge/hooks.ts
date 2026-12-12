@@ -107,8 +107,8 @@ export function useKnowledgeDocuments(
       queryState.state.data?.items.some(
         (document) =>
           document.pending_version_id !== null ||
-          document.latest_version?.state === "queued" ||
-          document.latest_version?.state === "processing",
+          document.latest_version?.status === "queued" ||
+          document.latest_version?.status === "processing",
       )
         ? 3_000
         : false,
@@ -126,7 +126,7 @@ export function useKnowledgeVersions(
     queryFn: () => listKnowledgeVersions(baseId, documentId),
     refetchInterval: (queryState) => {
       const latest = queryState.state.data?.[0];
-      return latest?.state === "queued" || latest?.state === "processing"
+      return latest?.status === "queued" || latest?.status === "processing"
         ? 3_000
         : false;
     },

@@ -83,7 +83,9 @@ class SkillPackageServiceTest {
         assertThat(pkg.dependencies()).containsExactly("pandas>=2.0");
         assertThat(pkg.scripts()).hasSize(1);
         assertThat(pkg.files()).hasSize(4); // SKILL.md, scripts/run.py, references/doc.md, templates/out.bin
-        assertThat(pkg.manifestMap()).containsKeys("slug", "scripts", "files");
+        assertThat(pkg.manifest().slug()).isEqualTo("data-analyzer");
+        assertThat(pkg.manifest().scripts()).hasSize(1);
+        assertThat(pkg.manifest().files()).hasSize(4);
     }
 
     @Test

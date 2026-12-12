@@ -49,7 +49,7 @@ export function getPrimaryDepartment(
     return null;
   }
   return (
-    user.departments.find((department) => department.is_primary) ??
+    user.departments.find((department) => department.primary_department) ??
     user.departments[0] ??
     null
   );

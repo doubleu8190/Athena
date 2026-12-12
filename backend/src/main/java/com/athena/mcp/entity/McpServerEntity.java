@@ -26,7 +26,7 @@ public class McpServerEntity {
     private String name;
     private McpTransport transport;
 
-    @TableField(value = "config_json", typeHandler = McpServerConfigTypeHandler.class)
+    @TableField(typeHandler = McpServerConfigTypeHandler.class)
     private McpServerConfig config;
 
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
@@ -36,7 +36,7 @@ public class McpServerEntity {
     private byte[] secretsNonce;
 
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
-    private Integer keyVersion;
+    private Integer secretsKeyVersion;
 
     private Integer configVersion;
     private Boolean enabled;
@@ -116,12 +116,12 @@ public class McpServerEntity {
         this.secretsNonce = secretsNonce;
     }
 
-    public Integer getKeyVersion() {
-        return keyVersion;
+    public Integer getSecretsKeyVersion() {
+        return secretsKeyVersion;
     }
 
-    public void setKeyVersion(Integer keyVersion) {
-        this.keyVersion = keyVersion;
+    public void setSecretsKeyVersion(Integer secretsKeyVersion) {
+        this.secretsKeyVersion = secretsKeyVersion;
     }
 
     public Integer getConfigVersion() {

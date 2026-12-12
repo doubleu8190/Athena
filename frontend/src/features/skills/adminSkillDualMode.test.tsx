@@ -44,11 +44,11 @@ const ORG_DEPARTMENTS: OrgDepartment[] = [
     external_id: "ext-fin",
     id: "dept-fin",
     name: "财务部",
-    order_index: 1,
+    sort_order: 1,
     parent_id: null,
     path: "/dept-fin",
     status: "active",
-    synced_at: null,
+    last_synced_at: null,
     updated_at: "2026-10-01T00:00:00Z",
   },
   {
@@ -56,11 +56,11 @@ const ORG_DEPARTMENTS: OrgDepartment[] = [
     external_id: "ext-ops",
     id: "dept-ops",
     name: "运营部",
-    order_index: 2,
+    sort_order: 2,
     parent_id: null,
     path: "/dept-ops",
     status: "active",
-    synced_at: null,
+    last_synced_at: null,
     updated_at: "2026-10-01T00:00:00Z",
   },
   {
@@ -68,11 +68,11 @@ const ORG_DEPARTMENTS: OrgDepartment[] = [
     external_id: "ext-archived",
     id: "dept-archived",
     name: "已归档旧部",
-    order_index: 3,
+    sort_order: 3,
     parent_id: null,
     path: "/dept-archived",
     status: "archived",
-    synced_at: null,
+    last_synced_at: null,
     updated_at: "2026-10-01T00:00:00Z",
   },
 ];
@@ -149,8 +149,8 @@ describe("管理端公共/部门技能双形态与在线 Markdown 发布", () =>
               id: "skill-md-created",
               name: String(createdPayload.name),
               owner_department_id: "dept-fin",
-              revision: 1,
-              scope: "department",
+              version: 1,
+              visibility_scope: "department",
               slug: String(createdPayload.slug ?? "fin-expense-audit"),
               starter_prompt:
                 (createdPayload.starter_prompt as string | null) ?? null,
@@ -328,7 +328,7 @@ describe("管理端公共/部门技能双形态与在线 Markdown 发布", () =>
       guide: "# 报销核查\n\n1. 校验发票抬头。\n2. 核对标准限额。",
       name: "财务报销合规审核助手",
       owner_department_id: "dept-fin",
-      scope: "department",
+      visibility_scope: "department",
       slug: "fin-expense-audit",
       starter_prompt: "请上传差旅或报销单截图/PDF，我将逐项核查合规性。",
       visibility_grants: [
@@ -369,13 +369,13 @@ describe("管理端公共/部门技能双形态与在线 Markdown 发布", () =>
       departments: [
         {
           id: "dept-fin",
-          is_primary: true,
+          primary_department: true,
           name: "财务部",
           path: "/dept-fin",
         },
         {
           id: "dept-audit",
-          is_primary: false,
+          primary_department: false,
           name: "内审部",
           path: "/dept-audit",
         },
@@ -418,7 +418,7 @@ describe("管理端公共/部门技能双形态与在线 Markdown 发布", () =>
             id: `skill-dept-md-${createBodies.length}`,
             name: String(parsedBody.name),
             owner_department_id: "dept-fin",
-            scope: "department",
+            visibility_scope: "department",
           });
           createdById.set(created.id, created);
           return jsonResponse(created, 201);
@@ -490,7 +490,7 @@ describe("管理端公共/部门技能双形态与在线 Markdown 发布", () =>
     expect(createBodies[0]).not.toHaveProperty("visibility_grants");
     expect(createBodies[0]).toMatchObject({
       owner_department_id: "dept-fin",
-      scope: "department",
+      visibility_scope: "department",
     });
 
     // 关闭详情弹窗后进入场景 B：追加另一管辖部门，归属部门与新增部门默认 include_subdepartments: false
@@ -545,7 +545,7 @@ describe("管理端公共/部门技能双形态与在线 Markdown 发布", () =>
     expect(orgDeptCalls).toBe(0);
     expect(createBodies[1]).toMatchObject({
       owner_department_id: "dept-fin",
-      scope: "department",
+      visibility_scope: "department",
       visibility_grants: [
         {
           include_subdepartments: false,
@@ -605,8 +605,8 @@ describe("管理端公共/部门技能双形态与在线 Markdown 发布", () =>
         has_scripts: false,
         id: "skill-md-1",
         name: "合同审查助手",
-        revision: 2,
-        scope: "company",
+        version: 2,
+        visibility_scope: "company",
         slug: "contract-review",
         starter_prompt: "请粘贴或上传合同正文，我将标出核心风险条款。",
       },
@@ -633,8 +633,8 @@ describe("管理端公共/部门技能双形态与在线 Markdown 发布", () =>
         has_scripts: true,
         id: "skill-pkg-1",
         name: "自动化销售脚本包",
-        revision: 1,
-        scope: "company",
+        version: 1,
+        visibility_scope: "company",
         slug: "sales-script-pkg",
       },
       {
@@ -699,7 +699,7 @@ describe("管理端公共/部门技能双形态与在线 Markdown 发布", () =>
           });
           updatedMdSkill = {
             ...mdSkill,
-            revision: 3,
+            version: 3,
             versions: [v2, ...mdSkill.versions],
           };
           return jsonResponse(updatedMdSkill, 201);
@@ -782,7 +782,7 @@ describe("管理端公共/部门技能双形态与在线 Markdown 发布", () =>
     expect(publishPayload).toEqual({
       activate: false,
       description: "合同条款快速审查",
-      expected_revision: 2,
+      expected_version: 2,
       guide: "# 合同审查指南\n\n检查违约责任与付款周期。\n- 增补保密条款核查",
       label: "v2.0-2026Q4",
       name: "合同审查助手",
@@ -816,8 +816,8 @@ describe("管理端公共/部门技能双形态与在线 Markdown 发布", () =>
       id: "skill-patch-meta",
       name: "报销审核模板",
       owner_department_id: "dept-fin",
-      revision: 4,
-      scope: "department",
+      version: 4,
+      visibility_scope: "department",
       slug: "fin-reimburse",
       starter_prompt: "旧版报销引导语",
       visibility_grants: [
@@ -834,7 +834,7 @@ describe("管理端公共/部门技能双形态与在线 Markdown 发布", () =>
     const updated: SkillAdminDetails = {
       ...initial,
       featured: true,
-      revision: 5,
+      version: 5,
       starter_prompt: null,
       visibility_grants: [
         {
@@ -916,7 +916,7 @@ describe("管理端公共/部门技能双形态与在线 Markdown 发布", () =>
     expect(patchBody).toEqual({
       current_version_id: initial.current_version_id,
       enabled: true,
-      expected_revision: 4,
+      expected_version: 4,
       featured: true,
       script_requires_approval: false,
       starter_prompt: null,
@@ -975,8 +975,8 @@ describe("管理端公共/部门技能双形态与在线 Markdown 发布", () =>
       format: "markdown",
       id: "skill-md-conflict",
       name: "周报模板",
-      revision: 3,
-      scope: "company",
+      version: 3,
+      visibility_scope: "company",
       slug: "weekly-md",
     });
 
@@ -1096,8 +1096,8 @@ describe("管理端公共/部门技能双形态与在线 Markdown 发布", () =>
       format: "markdown",
       id: "skill-md-focus",
       name: "焦点验证技能",
-      revision: 1,
-      scope: "company",
+      version: 1,
+      visibility_scope: "company",
       slug: "focus-md-skill",
     });
 

@@ -25,10 +25,10 @@ public final class OrgModels {
             String parentId,
             String name,
             String path,
-            int orderIndex,
+            int sortOrder,
             DepartmentStatus status,
             long userCount,
-            Instant syncedAt,
+            Instant lastSyncedAt,
             Instant createdAt,
             Instant updatedAt) {}
 

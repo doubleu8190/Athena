@@ -93,7 +93,7 @@ class EvalHumanReviewTest {
         EvalTrialEntity trial = new EvalTrialEntity();
         trial.setId("etrial_1");
         trial.setEvalRunId("erun_1");
-        trial.setCaseId("ecase_1");
+        trial.setDraftCaseId("ecase_1");
         trial.setVersionCaseId("evc_1");
         trial.setTrialIndex(1);
         trial.setStatus(EvalTrialStatus.COMPLETED);
@@ -107,7 +107,7 @@ class EvalHumanReviewTest {
         EvalTrialEntity trial2 = new EvalTrialEntity();
         trial2.setId("etrial_2");
         trial2.setEvalRunId("erun_1");
-        trial2.setCaseId("ecase_2");
+        trial2.setDraftCaseId("ecase_2");
         trial2.setVersionCaseId("evc_2");
         trial2.setTrialIndex(1);
         trial2.setStatus(EvalTrialStatus.COMPLETED);

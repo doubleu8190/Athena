@@ -276,7 +276,7 @@ class RunExecutorTest {
         run.setExecutionEpoch(2L);
         run.setTriggerMessageId("msg_1");
         run.setContextCutoffSequence(1L);
-        run.setModelConfigVersionId("llmprof_1");
+        run.setModelProfileId("llmprof_1");
         run.setMainPromptVersionId("sysp_main_1");
         run.setCompressionPromptVersionId("sysp_comp_1");
         run.setLlmRequestCount(0L);
@@ -294,7 +294,7 @@ class RunExecutorTest {
         approvedCall.setId("rtc_1");
         approvedCall.setRunId("run_1");
         approvedCall.setSessionId("ses_1");
-        approvedCall.setToolCallId("call_abc");
+        approvedCall.setProtocolToolCallId("call_abc");
         approvedCall.setFunctionName("kb_search");
         approvedCall.setCallMessageId("emsg_call");
         approvedCall.setStatus(RunToolCallStatus.APPROVED);
@@ -335,7 +335,7 @@ class RunExecutorTest {
         toolResultMsg.setRunId("run_1");
         toolResultMsg.setSequence(3L);
         toolResultMsg.setRole(ExecutionMessageRole.TOOL);
-        toolResultMsg.setToolCallId("call_abc");
+        toolResultMsg.setProtocolToolCallId("call_abc");
         toolResultMsg.setParts(MessagePart.textParts("检索到 3 条结果"));
         when(executionMessageMapper.selectList(any())).thenReturn(List.of(callMsg, toolResultMsg));
 
@@ -726,7 +726,7 @@ class RunExecutorTest {
         verify(runToolCallMapper).insert(callCaptor.capture());
         RunToolCallEntity saved = callCaptor.getValue();
         assertEquals(RunToolCallStatus.FAILED, saved.getStatus());
-        assertEquals("tool_arguments_invalid", saved.getSafeErrorCode());
+        assertEquals("tool_arguments_invalid", saved.getErrorCode());
         assertTrue(Boolean.TRUE.equals(saved.getRequiresApproval()));
         assertNotNull(saved.getResultMessageId());
 
@@ -810,11 +810,11 @@ class RunExecutorTest {
                 ArgumentCaptor.forClass(RunToolCallEntity.class);
         verify(runToolCallMapper, org.mockito.Mockito.times(2)).insert(callCaptor.capture());
         List<RunToolCallEntity> savedCalls = callCaptor.getAllValues();
-        assertEquals("tc_bad", savedCalls.get(0).getToolCallId());
+        assertEquals("tc_bad", savedCalls.get(0).getProtocolToolCallId());
         assertEquals(RunToolCallStatus.FAILED, savedCalls.get(0).getStatus());
-        assertEquals("tool_arguments_invalid", savedCalls.get(0).getSafeErrorCode());
+        assertEquals("tool_arguments_invalid", savedCalls.get(0).getErrorCode());
 
-        assertEquals("tc_good", savedCalls.get(1).getToolCallId());
+        assertEquals("tc_good", savedCalls.get(1).getProtocolToolCallId());
         assertEquals(RunToolCallStatus.PENDING_APPROVAL, savedCalls.get(1).getStatus());
 
         // 验证为失败的 tc_bad 写入了 role=tool 消息
@@ -826,7 +826,7 @@ class RunExecutorTest {
                         .anyMatch(
                                 m ->
                                         ExecutionMessageRole.TOOL == m.getRole()
-                                                && "tc_bad".equals(m.getToolCallId())));
+                                                && "tc_bad".equals(m.getProtocolToolCallId())));
 
         verify(runMapper).markWaitingForApprovalIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any());
         verify(eventPublisher)
@@ -902,7 +902,7 @@ class RunExecutorTest {
         call1.setId("rtc_1");
         call1.setRunId("run_1");
         call1.setSessionId("ses_1");
-        call1.setToolCallId("call_1");
+        call1.setProtocolToolCallId("call_1");
         call1.setFunctionName("crm__step1");
         call1.setStatus(RunToolCallStatus.APPROVED);
 
@@ -910,7 +910,7 @@ class RunExecutorTest {
         call2.setId("rtc_2");
         call2.setRunId("run_1");
         call2.setSessionId("ses_1");
-        call2.setToolCallId("call_2");
+        call2.setProtocolToolCallId("call_2");
         call2.setFunctionName("crm__step2");
         call2.setStatus(RunToolCallStatus.APPROVED);
 
@@ -1075,7 +1075,7 @@ class RunExecutorTest {
         verify(runToolCallMapper, org.mockito.Mockito.times(2)).insert(insertedCaptor.capture());
         verify(runToolCallMapper, never()).updateById(any(RunToolCallEntity.class));
         RunToolCallEntity deferredSub = insertedCaptor.getAllValues().get(1);
-        assertEquals("c_sub", deferredSub.getToolCallId());
+        assertEquals("c_sub", deferredSub.getProtocolToolCallId());
         assertEquals(RunToolCallStatus.APPROVED, deferredSub.getStatus());
     }
 
@@ -1084,7 +1084,7 @@ class RunExecutorTest {
         RunEntity subRun = sampleRun();
         subRun.setId("sub_1");
         subRun.setParentRunId("run_parent");
-        subRun.setParentToolCallId("call_sub_1");
+        subRun.setParentProtocolToolCallId("call_sub_1");
         subRun.setDepth(1);
         subRun.setSubagentSlug("analyst");
         subRun.setSubagentName("分析助手");
@@ -1145,7 +1145,7 @@ class RunExecutorTest {
         RunEntity subRun = sampleRun();
         subRun.setId("sub_app");
         subRun.setParentRunId("run_parent");
-        subRun.setParentToolCallId("call_sub_app");
+        subRun.setParentProtocolToolCallId("call_sub_app");
         subRun.setDepth(1);
         subRun.setSubagentSystemPrompt("sys");
 
@@ -1179,7 +1179,7 @@ class RunExecutorTest {
         RunEntity cancelledChild = sampleRun();
         cancelledChild.setId("sub_can");
         cancelledChild.setParentRunId("run_cancelled_parent");
-        cancelledChild.setParentToolCallId("call_sub_can");
+        cancelledChild.setParentProtocolToolCallId("call_sub_can");
         cancelledChild.setDepth(1);
         when(runMapper.selectStatusById("sub_can")).thenReturn(RunModels.STATUS_RUNNING);
         when(runMapper.selectStatusById("run_cancelled_parent"))
@@ -1202,7 +1202,7 @@ class RunExecutorTest {
         approvedMcp.setId("rtc_mcp");
         approvedMcp.setRunId("run_1");
         approvedMcp.setSessionId("ses_1");
-        approvedMcp.setToolCallId("c_mcp");
+        approvedMcp.setProtocolToolCallId("c_mcp");
         approvedMcp.setFunctionName("crm__create_ticket");
         approvedMcp.setCallMessageId("emsg_call");
         approvedMcp.setStatus(RunToolCallStatus.APPROVED);
@@ -1211,7 +1211,7 @@ class RunExecutorTest {
         approvedSub.setId("rtc_sub");
         approvedSub.setRunId("run_1");
         approvedSub.setSessionId("ses_1");
-        approvedSub.setToolCallId("c_sub");
+        approvedSub.setProtocolToolCallId("c_sub");
         approvedSub.setToolId("builtin_dispatch_subagents");
         approvedSub.setFunctionName("dispatch_subagents");
         approvedSub.setCallMessageId("emsg_call");
@@ -1303,7 +1303,7 @@ class RunExecutorTest {
         ArgumentCaptor<RunToolCallEntity> callCaptor =
                 ArgumentCaptor.forClass(RunToolCallEntity.class);
         verify(runToolCallMapper).insert(callCaptor.capture());
-        assertEquals(3L, callCaptor.getValue().getRound());
+        assertEquals(3L, callCaptor.getValue().getRoundNo());
 
         verify(runMapper)
                 .markCompletedIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any(), any(), any());
@@ -1320,7 +1320,7 @@ class RunExecutorTest {
         approvedCall.setId("rtc_1");
         approvedCall.setRunId("run_1");
         approvedCall.setSessionId("ses_1");
-        approvedCall.setToolCallId("call_1");
+        approvedCall.setProtocolToolCallId("call_1");
         approvedCall.setFunctionName("crm__step1");
         approvedCall.setStatus(RunToolCallStatus.APPROVED);
 
@@ -1356,7 +1356,7 @@ class RunExecutorTest {
                         argThat(
                                 payload ->
                                         RunModels.ERROR_MAX_LLM_REQUESTS_EXCEEDED.equals(
-                                                payload.get("safe_error_code"))));
+                                                payload.get("error_code"))));
     }
 
     @Test
@@ -1364,7 +1364,7 @@ class RunExecutorTest {
         RunEntity subRun = sampleRun();
         subRun.setId("sub_1");
         subRun.setParentRunId("run_parent");
-        subRun.setParentToolCallId("call_sub_1");
+        subRun.setParentProtocolToolCallId("call_sub_1");
         subRun.setDepth(1);
         subRun.setSubagentSlug("analyst");
         subRun.setSubagentName("分析助手");
@@ -1811,7 +1811,7 @@ class RunExecutorTest {
         approvedMcp.setId("rtc_mcp");
         approvedMcp.setRunId("run_1");
         approvedMcp.setSessionId("ses_1");
-        approvedMcp.setToolCallId("c_mcp");
+        approvedMcp.setProtocolToolCallId("c_mcp");
         approvedMcp.setFunctionName("crm__create_ticket");
         approvedMcp.setCallMessageId("emsg_call");
         approvedMcp.setStatus(RunToolCallStatus.APPROVED);
@@ -1820,7 +1820,7 @@ class RunExecutorTest {
         approvedSub.setId("rtc_sub");
         approvedSub.setRunId("run_1");
         approvedSub.setSessionId("ses_1");
-        approvedSub.setToolCallId("c_sub");
+        approvedSub.setProtocolToolCallId("c_sub");
         approvedSub.setToolId("builtin_dispatch_subagents");
         approvedSub.setFunctionName("dispatch_subagents");
         approvedSub.setCallMessageId("emsg_call");
@@ -2183,7 +2183,7 @@ class RunExecutorTest {
                 ArgumentCaptor.forClass(RunToolCallEntity.class);
         verify(runToolCallMapper).insert(callCaptor.capture());
         RunToolCallEntity saved = callCaptor.getValue();
-        assertEquals("c_sub_mock", saved.getToolCallId());
+        assertEquals("c_sub_mock", saved.getProtocolToolCallId());
         assertEquals(RunToolCallStatus.COMPLETED, saved.getStatus());
         assertEquals(Boolean.TRUE, saved.getMocked());
 
@@ -2274,12 +2274,12 @@ class RunExecutorTest {
                 ArgumentCaptor.forClass(RunToolCallEntity.class);
         verify(runToolCallMapper, org.mockito.Mockito.times(5)).insert(callCaptor.capture());
         List<RunToolCallEntity> inserted = callCaptor.getAllValues();
-        assertEquals("knowledge_search_unavailable", inserted.get(0).getSafeErrorCode());
-        assertEquals("knowledge_search_unavailable", inserted.get(1).getSafeErrorCode());
-        assertEquals("tool_retry_circuit_open", inserted.get(2).getSafeErrorCode());
+        assertEquals("knowledge_search_unavailable", inserted.get(0).getErrorCode());
+        assertEquals("knowledge_search_unavailable", inserted.get(1).getErrorCode());
+        assertEquals("tool_retry_circuit_open", inserted.get(2).getErrorCode());
         assertEquals(Boolean.TRUE, inserted.get(2).getOutcome().get("circuit_broken"));
-        assertEquals("knowledge_search_unavailable", inserted.get(3).getSafeErrorCode());
-        assertEquals("tool_retry_circuit_open", inserted.get(4).getSafeErrorCode());
+        assertEquals("knowledge_search_unavailable", inserted.get(3).getErrorCode());
+        assertEquals("tool_retry_circuit_open", inserted.get(4).getErrorCode());
         assertEquals(Boolean.TRUE, inserted.get(4).getOutcome().get("circuit_broken"));
 
         verify(eventPublisher).publish(eq("run_1"), eq("ses_1"), eq(RunEventType.RUN_COMPLETED), any());
@@ -2428,7 +2428,7 @@ class RunExecutorTest {
         call1.setId("rtc_1");
         call1.setRunId("run_1");
         call1.setSessionId("ses_1");
-        call1.setToolCallId("call_1");
+        call1.setProtocolToolCallId("call_1");
         call1.setFunctionName("crm__step1");
         call1.setStatus(RunToolCallStatus.APPROVED);
         call1.setOrdinal(1L);
@@ -2437,7 +2437,7 @@ class RunExecutorTest {
         call2.setId("rtc_2");
         call2.setRunId("run_1");
         call2.setSessionId("ses_1");
-        call2.setToolCallId("call_2");
+        call2.setProtocolToolCallId("call_2");
         call2.setFunctionName("crm__step2");
         call2.setStatus(RunToolCallStatus.APPROVED);
         call2.setOrdinal(2L);

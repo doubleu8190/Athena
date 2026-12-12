@@ -72,7 +72,7 @@ export function FailedRunCard({
               任务执行未完成
             </h2>
             <p className="text-xs leading-relaxed text-text-secondary">
-              {runFailureReason(run.safe_error_code)}
+              {runFailureReason(run.error_code)}
             </p>
           </div>
         </div>

@@ -24,7 +24,7 @@ public class EvalDatasetEntity {
     private Boolean draftDirty;
 
     @TableField(typeHandler = StringListJsonbTypeHandler.class)
-    private List<String> tagsJson;
+    private List<String> tags;
 
     private String createdBy;
     private Instant createdAt;
@@ -78,12 +78,12 @@ public class EvalDatasetEntity {
         this.draftDirty = draftDirty;
     }
 
-    public List<String> getTagsJson() {
-        return tagsJson;
+    public List<String> getTags() {
+        return tags;
     }
 
-    public void setTagsJson(List<String> tagsJson) {
-        this.tagsJson = tagsJson;
+    public void setTags(List<String> tags) {
+        this.tags = tags;
     }
 
     public String getCreatedBy() {

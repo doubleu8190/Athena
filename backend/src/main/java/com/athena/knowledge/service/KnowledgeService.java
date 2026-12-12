@@ -407,9 +407,9 @@ public class KnowledgeService {
         job.setOwnerId(ownerId);
         job.setKind(kind);
         job.setTargetId(targetId);
-        job.setState(KnowledgeJobState.QUEUED);
-        job.setAttempt(0);
-        job.setFencingToken(0);
+        job.setStatus(KnowledgeJobState.QUEUED);
+        job.setAttemptCount(0);
+        job.setExecutionEpoch(0);
         job.setNextAttemptAt(now);
         job.setCreatedAt(now);
         job.setUpdatedAt(now);

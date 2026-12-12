@@ -65,7 +65,7 @@ describe("知识库文档状态", () => {
         chunk_count: 12,
         document_id: "document-ready",
         id: "version-ready",
-        state: "ready",
+        status: "ready",
       }),
       title: "已就绪文档",
     });
@@ -77,7 +77,7 @@ describe("知识库文档状态", () => {
         completed_at: null,
         document_id: "document-pending",
         id: "version-queued",
-        state: "queued",
+        status: "queued",
       }),
       pending_version_id: "version-queued",
       title: "处理中文档",
@@ -159,7 +159,7 @@ describe("知识库文档状态", () => {
                     completed_at: null,
                     document_id: baseDocument.id,
                     id: "version-new",
-                    state: "queued",
+                    status: "queued",
                   }),
                 }
               : {
@@ -169,7 +169,7 @@ describe("知识库文档状态", () => {
                     chunk_count: 6,
                     document_id: baseDocument.id,
                     id: "version-new",
-                    state: "ready",
+                    status: "ready",
                   }),
                   pending_version_id: null,
                 };
@@ -204,7 +204,7 @@ describe("知识库文档状态", () => {
       document_id: "document-failed",
       error_code: "knowledge_document_text_empty",
       id: "version-failed",
-      state: "failed",
+      status: "failed",
     });
     const document = makeKnowledgeDocument({
       active_version_id: null,
@@ -230,7 +230,7 @@ describe("知识库文档状态", () => {
               {
                 ...document,
                 latest_version: retried
-                  ? { ...failedVersion, state: "queued" }
+                  ? { ...failedVersion, status: "queued" }
                   : failedVersion,
                 pending_version_id: retried ? failedVersion.id : null,
               },
@@ -248,7 +248,7 @@ describe("知识库文档状态", () => {
       ) {
         retried = true;
         return jsonResponse(
-          { ...failedVersion, state: "queued" },
+          { ...failedVersion, status: "queued" },
           202,
         );
       }
@@ -287,7 +287,7 @@ describe("知识库文档状态", () => {
           chunk_count: 14,
           document_id: "doc-1",
           id: "ver-ready",
-          state: "ready",
+          status: "ready",
           warnings: ["ocr_fallback_used"],
         }),
         pending_version_id: null,
@@ -301,7 +301,7 @@ describe("知识库文档状态", () => {
           completed_at: null,
           document_id: "doc-2",
           id: "ver-q-new",
-          state: "queued",
+          status: "queued",
         }),
         pending_version_id: "ver-q-new",
         title: "排队文档 B",
@@ -314,7 +314,7 @@ describe("知识库文档状态", () => {
           completed_at: null,
           document_id: "doc-3",
           id: "ver-p-new",
-          state: "processing",
+          status: "processing",
         }),
         pending_version_id: "ver-p-new",
         title: "处理中文档 C",
@@ -325,7 +325,7 @@ describe("知识库文档状态", () => {
         document_id: "doc-4",
         error_code: "knowledge_document_text_empty",
         id: "ver-failed",
-        state: "failed",
+        status: "failed",
       });
       const docFailed = makeKnowledgeDocument({
         active_version_id: null,
@@ -366,7 +366,7 @@ describe("知识库文档状态", () => {
                         chunk_count: 9,
                         document_id: "doc-2",
                         id: "ver-q-new",
-                        state: "ready",
+                        status: "ready",
                       }),
                       pending_version_id: null,
                     }
@@ -379,7 +379,7 @@ describe("知识库文档状态", () => {
                         chunk_count: 5,
                         document_id: "doc-3",
                         id: "ver-p-new",
-                        state: "ready",
+                        status: "ready",
                       }),
                       pending_version_id: null,
                     }
@@ -391,7 +391,7 @@ describe("知识库文档状态", () => {
                         ...failedVersion,
                         completed_at: null,
                         error_code: null,
-                        state: "queued",
+                        status: "queued",
                       },
                       pending_version_id: failedVersion.id,
                     }
@@ -410,7 +410,7 @@ describe("知识库文档状态", () => {
           init?.method === "POST"
         ) {
           retriedFailed = true;
-          return jsonResponse({ ...failedVersion, state: "queued" }, 202);
+          return jsonResponse({ ...failedVersion, status: "queued" }, 202);
         }
         if (url.pathname.includes("/versions")) {
           versionCalls += 1;
@@ -490,7 +490,7 @@ describe("知识库版本替换", () => {
         chunk_count: 3,
         document_id: document.id,
         id: "version-old",
-        state: "ready",
+        status: "ready",
       });
       const fetchMock = createFetchMock((url, init) => {
         if (
@@ -525,7 +525,7 @@ describe("知识库版本替换", () => {
                       completed_at: null,
                       document_id: document.id,
                       id: "version-new",
-                      state: "queued",
+                      status: "queued",
                     }),
                     pending_version_id: "version-new",
                   },
@@ -547,7 +547,7 @@ describe("知识库版本替换", () => {
                       completed_at: null,
                       document_id: document.id,
                       id: "version-new",
-                      state: "processing",
+                      status: "processing",
                     }),
                     pending_version_id: "version-new",
                   },
@@ -567,7 +567,7 @@ describe("知识库版本替换", () => {
                     chunk_count: 8,
                     document_id: document.id,
                     id: "version-new",
-                    state: "ready",
+                    status: "ready",
                   }),
                   pending_version_id: null,
                 },
@@ -587,7 +587,7 @@ describe("知识库版本替换", () => {
           return jsonResponse(
             {
               document_id: document.id,
-              state: "queued",
+              status: "queued",
               status_url: "/status",
               version_id: "version-new",
             },
@@ -667,7 +667,7 @@ describe("知识库版本替换", () => {
         document_id: document.id,
         error_code: "knowledge_parser_transient",
         id: "version-old",
-        state: "failed",
+        status: "failed",
       });
       const fetchMock = createFetchMock((url, init) => {
         if (
@@ -701,7 +701,7 @@ describe("知识库版本替换", () => {
                       completed_at: null,
                       document_id: document.id,
                       id: "version-new",
-                      state: "processing",
+                      status: "processing",
                     }),
                     pending_version_id: "version-new",
                   },
@@ -722,7 +722,7 @@ describe("知识库版本替换", () => {
                     document_id: document.id,
                     error_code: "knowledge_document_text_empty",
                     id: "version-new",
-                    state: "failed",
+                    status: "failed",
                   }),
                   pending_version_id: null,
                 },
@@ -742,7 +742,7 @@ describe("知识库版本替换", () => {
           return jsonResponse(
             {
               document_id: document.id,
-              state: "queued",
+              status: "queued",
               status_url: "/status",
               version_id: "version-new",
             },
@@ -837,7 +837,7 @@ describe("知识库资料导入", () => {
         return jsonResponse(
           {
             document_id: document.id,
-            state: "queued",
+            status: "queued",
             status_url: "/status",
             version_id: "version-new",
           },
@@ -851,7 +851,7 @@ describe("知识库资料导入", () => {
             completed_at: null,
             document_id: document.id,
             id: "version-new",
-            state: "queued",
+            status: "queued",
           }),
         ]);
       }
@@ -1042,7 +1042,7 @@ describe("知识库资料导入", () => {
       jsonResponse(
         {
           document_id: "document-uploaded",
-          state: "queued",
+          status: "queued",
           status_url: "/status",
           version_id: "version-uploaded",
         },
@@ -1217,7 +1217,7 @@ describe("知识库检索", () => {
         document_id: "doc-readonly-failed",
         error_code: "knowledge_document_text_empty",
         id: "ver-failed-1",
-        state: "failed",
+        status: "failed",
       }),
       pending_version_id: null,
       title: "只读失败文档",
@@ -1401,11 +1401,11 @@ describe("知识库检索", () => {
                 external_id: "ext-fin",
                 id: "dept-fin",
                 name: "财务部",
-                order_index: 1,
+                sort_order: 1,
                 parent_id: "dept-root",
                 path: "/dept-root/dept-fin/",
                 status: "active",
-                synced_at: "2026-11-24T00:00:00Z",
+                last_synced_at: "2026-11-24T00:00:00Z",
                 updated_at: "2026-11-24T00:00:00Z",
               },
               {
@@ -1413,11 +1413,11 @@ describe("知识库检索", () => {
                 external_id: "ext-rd",
                 id: "dept-rd",
                 name: "研发部",
-                order_index: 2,
+                sort_order: 2,
                 parent_id: "dept-root",
                 path: "/dept-root/dept-rd/",
                 status: "active",
-                synced_at: "2026-11-24T00:00:00Z",
+                last_synced_at: "2026-11-24T00:00:00Z",
                 updated_at: "2026-11-24T00:00:00Z",
               },
             ],

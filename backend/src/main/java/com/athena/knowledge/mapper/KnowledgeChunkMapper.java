@@ -139,7 +139,7 @@ public interface KnowledgeChunkMapper extends BaseMapper<KnowledgeChunkEntity> {
 
     @Select("""
             <script>
-            SELECT v.id AS version_id, v.profile_id
+            SELECT v.id AS version_id, v.embedding_profile_id
             FROM knowledge_document_versions v
             JOIN knowledge_documents d ON d.active_version_id = v.id AND d.id = v.document_id
             JOIN knowledge_bases kb ON kb.id = d.knowledge_base_id
@@ -151,7 +151,7 @@ public interface KnowledgeChunkMapper extends BaseMapper<KnowledgeChunkEntity> {
             """)
     List<VisibleVersion> visibleVersions(@Param("ownerId") String ownerId, @Param("baseIds") List<String> baseIds);
 
-    record VisibleVersion(String versionId, String profileId) {}
+    record VisibleVersion(String versionId, String embeddingProfileId) {}
 
     @Select("""
             <script>

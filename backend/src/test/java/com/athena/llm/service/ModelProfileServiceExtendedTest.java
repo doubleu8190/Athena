@@ -112,7 +112,7 @@ class ModelProfileServiceExtendedTest {
         e.setModel("gpt-4o");
         e.setApiKeyCiphertext(sealed.ciphertext());
         e.setApiKeyNonce(sealed.nonce());
-        e.setApiKeyKeyVersion(sealed.keyVersion());
+        e.setApiKeyEncryptionKeyVersion(sealed.keyVersion());
         e.setContextWindowTokens(128000);
         e.setTokenizerEncoding(TokenizerEncoding.O200K_BASE);
         e.setSupportsStream(true);
@@ -158,7 +158,7 @@ class ModelProfileServiceExtendedTest {
 
         // Guarded by default profile
         LlmDefaultModelProfileEntity defRow = new LlmDefaultModelProfileEntity();
-        defRow.setProfileId("llmprof_1");
+        defRow.setModelProfileId("llmprof_1");
         when(defaultMapper.selectForUpdate()).thenReturn(defRow);
         assertThatThrownBy(() -> service.setEnabled(adminActor, "llmprof_1", false))
                 .isInstanceOf(DomainException.class)

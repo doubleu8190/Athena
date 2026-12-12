@@ -98,8 +98,8 @@ class KnowledgeDocumentServiceTest {
         v.setId(id);
         v.setDocumentId(docId);
         v.setOwnerId("u1");
-        v.setState(DocumentState.fromValue(state));
-        v.setProfileId("prof_bge_m3");
+        v.setStatus(DocumentState.fromValue(state));
+        v.setEmbeddingProfileId("prof_bge_m3");
         v.setWarnings(List.of());
         v.setChunkCount(2);
         v.setCreatedAt(NOW);
@@ -115,7 +115,7 @@ class KnowledgeDocumentServiceTest {
         KnowledgeImportResponse resp = service.createTextDocument("u1", "kb_1", "My Doc", "Hello world", "req_1");
         assertThat(resp.documentId()).startsWith("kdoc_");
         assertThat(resp.versionId()).startsWith("kver_");
-        assertThat(resp.state()).isEqualTo(DocumentState.QUEUED);
+        assertThat(resp.status()).isEqualTo(DocumentState.QUEUED);
         verify(documentMapper).insert(any(KnowledgeDocumentEntity.class));
         verify(versionMapper).insert(any(KnowledgeDocumentVersionEntity.class));
         verify(jobMapper).insert(any(KnowledgeJobEntity.class));
@@ -125,7 +125,7 @@ class KnowledgeDocumentServiceTest {
         KnowledgeRequestEntity existing = new KnowledgeRequestEntity();
         existing.setDocumentId("kdoc_old");
         existing.setVersionId("kver_old");
-        existing.setRequestHash("different_hash");
+        existing.setRequestFingerprint("different_hash");
         when(requestMapper.findByKey("u1", KnowledgeRequestOperation.CREATE, "req_1")).thenReturn(existing);
         assertThatThrownBy(() -> service.createTextDocument("u1", "kb_1", "My Doc", "Hello world", "req_1"))
                 .isInstanceOf(DomainException.class)
@@ -243,12 +243,12 @@ class KnowledgeDocumentServiceTest {
         when(versionMapper.lockByIdAndDocumentId("kver_1", "kdoc_1")).thenReturn(v1);
         when(versionMapper.findLatestVersionId("kdoc_1")).thenReturn("kver_1");
         KnowledgeVersionResponse retried = service.retryVersion("u1", "kb_1", "kdoc_1", "kver_1");
-        assertThat(retried.state()).isEqualTo(DocumentState.QUEUED);
+        assertThat(retried.status()).isEqualTo(DocumentState.QUEUED);
         assertThat(d1.getPendingVersionId()).isEqualTo("kver_1");
 
         // retryVersion preserves chunkCount and warnings when chunks already exist
         d1.setPendingVersionId(null);
-        v1.setState(DocumentState.FAILED);
+        v1.setStatus(DocumentState.FAILED);
         v1.setChunkCount(2);
         v1.setWarnings(List.of("ocr_low_confidence"));
         KnowledgeVersionResponse retriedWithChunks =
@@ -258,7 +258,7 @@ class KnowledgeDocumentServiceTest {
 
         // retryVersion when superseded by a newer version -> not allowed
         d1.setPendingVersionId(null);
-        v1.setState(DocumentState.FAILED);
+        v1.setStatus(DocumentState.FAILED);
         when(versionMapper.findLatestVersionId("kdoc_1")).thenReturn("kver_2");
         assertThatThrownBy(() -> service.retryVersion("u1", "kb_1", "kdoc_1", "kver_1"))
                 .isInstanceOf(DomainException.class)
@@ -267,7 +267,7 @@ class KnowledgeDocumentServiceTest {
 
         // retryVersion when already ready -> not allowed
         d1.setPendingVersionId(null);
-        v1.setState(DocumentState.READY);
+        v1.setStatus(DocumentState.READY);
         assertThatThrownBy(() -> service.retryVersion("u1", "kb_1", "kdoc_1", "kver_1"))
                 .isInstanceOf(DomainException.class)
                 .hasMessage("version_retry_not_allowed");
@@ -301,9 +301,9 @@ class KnowledgeDocumentServiceTest {
         when(versionMapper.selectOne(any())).thenReturn(fileVer);
         KnowledgeSourceEntity src = new KnowledgeSourceEntity();
         src.setId("ksrc_1");
-        src.setStorageKey("knowledge/k1");
+        src.setObjectKey("knowledge/k1");
         src.setFilename("guide.pdf");
-        src.setMediaType("application/pdf");
+        src.setMimeType("application/pdf");
         when(sourceMapper.selectById("ksrc_1")).thenReturn(src);
         when(objectStorageService.getBytes("knowledge/k1", KnowledgeModels.MAX_ORIGINAL_BYTES))
                 .thenReturn("PDF".getBytes(StandardCharsets.UTF_8));

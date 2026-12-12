@@ -108,10 +108,10 @@ class SkillServiceTest {
         SkillEntity personal = new SkillEntity();
         personal.setId("skill_p1");
         personal.setSlug("my-note");
-        personal.setScope(VisibilityScope.PERSONAL);
+        personal.setVisibilityScope(VisibilityScope.PERSONAL);
         personal.setOwnerId("usr_owner");
         personal.setFormat(SkillFormat.MARKDOWN);
-        personal.setRevision(1);
+        personal.setVersion(1);
         when(skillMapper.selectById("skill_p1")).thenReturn(personal);
 
         DomainException ex =
@@ -136,9 +136,9 @@ class SkillServiceTest {
 
         SkillEntity personal = new SkillEntity();
         personal.setId("skill_p1");
-        personal.setScope(VisibilityScope.PERSONAL);
+        personal.setVisibilityScope(VisibilityScope.PERSONAL);
         personal.setOwnerId("usr_1");
-        personal.setRevision(3);
+        personal.setVersion(3);
         when(skillMapper.selectByIdForUpdate("skill_p1")).thenReturn(personal);
 
         DomainException ex =
@@ -214,7 +214,7 @@ class SkillServiceTest {
                         auth,
                         new SkillPersonalCreateRequest("代码审查", "辅助审查 PR", "# 审查清单\n1. 安全"),
                         "idem-create-1");
-        assertEquals(VisibilityScope.PERSONAL, res.scope());
+        assertEquals(VisibilityScope.PERSONAL, res.visibilityScope());
         assertEquals(SkillFormat.MARKDOWN, res.format());
         assertEquals("代码审查", res.name());
         verify(skillMapper).insert(any(SkillEntity.class));

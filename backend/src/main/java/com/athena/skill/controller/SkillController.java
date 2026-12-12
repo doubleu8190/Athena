@@ -136,9 +136,9 @@ public class SkillController {
     public ResponseEntity<Void> deletePersonalSkill(
             HttpServletRequest request,
             @PathVariable("skill_id") String skillId,
-            @RequestParam("expected_revision") @Min(1) int expectedRevision) {
+            @RequestParam("expected_version") @Min(1) int expectedVersion) {
         AuthContext auth = AuthPrecheckFilter.requireAuth(request);
-        personalSkillService.deletePersonal(auth, skillId, expectedRevision);
+        personalSkillService.deletePersonal(auth, skillId, expectedVersion);
         return ResponseEntity.noContent().build();
     }
 
@@ -160,7 +160,7 @@ public class SkillController {
             @RequestHeader("Idempotency-Key") @Size(min = 1, max = 128) String idempotencyKey,
             @RequestPart("package") MultipartFile packageFile,
             @RequestParam(name = "label", required = false) String label,
-            @RequestParam(name = "scope", defaultValue = "company") String scope,
+            @RequestParam(name = "visibility_scope", defaultValue = "company") String visibilityScope,
             @RequestParam(name = "owner_department_id", required = false) String ownerDepartmentId,
             @RequestParam(name = "visibility_grants", required = false) String visibilityGrantsJson) {
         AuthContext auth = AuthPrecheckFilter.requireAuth(request);
@@ -171,7 +171,7 @@ public class SkillController {
                         readUploadBytes(packageFile),
                         idempotencyKey,
                         label,
-                        scope,
+                        visibilityScope,
                         ownerDepartmentId,
                         grants);
         return ResponseEntity.status(HttpStatus.CREATED).body(created);
@@ -266,9 +266,9 @@ public class SkillController {
     public ResponseEntity<Void> deleteAdminSkill(
             HttpServletRequest request,
             @PathVariable("skill_id") String skillId,
-            @RequestParam("expected_revision") @Min(1) int expectedRevision) {
+            @RequestParam("expected_version") @Min(1) int expectedVersion) {
         AuthContext auth = AuthPrecheckFilter.requireAuth(request);
-        skillService.deleteAdminSkill(auth, skillId, expectedRevision);
+        skillService.deleteAdminSkill(auth, skillId, expectedVersion);
         return ResponseEntity.noContent().build();
     }
 

@@ -18,7 +18,7 @@ const COMPANY_SKILL = makeSkill({
   description: "按统一模板生成项目复盘。",
   id: "company-review",
   name: "项目复盘",
-  scope: "company",
+  visibility_scope: "company",
   script_requires_approval: true,
   slug: "project-review",
 });
@@ -29,7 +29,7 @@ const DEPARTMENT_SKILL = makeSkill({
   id: "dept-code-review",
   name: "研发代码审查",
   owner_department_id: "dept-rd",
-  scope: "department",
+  visibility_scope: "department",
   script_requires_approval: false,
   slug: "rd-code-review",
 });
@@ -40,7 +40,7 @@ const PERSONAL_SKILL = makeSkill({
   enabled: true,
   id: "personal-notes",
   name: "会议纪要",
-  scope: "personal",
+  visibility_scope: "personal",
   script_requires_approval: false,
   slug: "meeting-notes",
 });
@@ -226,7 +226,7 @@ describe("技能库一级页面", () => {
             makeSkillDetails({
               ...PERSONAL_SKILL,
               enabled: false,
-              revision: 2,
+              version: 2,
             }),
           );
         }
@@ -367,7 +367,7 @@ describe("技能库一级页面", () => {
       jsonResponse({
         ...PERSONAL_SKILL,
         enabled: false,
-        revision: 2,
+        version: 2,
       }),
     );
     await new Promise((resolve) => window.setTimeout(resolve, 0));

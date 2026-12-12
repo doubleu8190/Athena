@@ -16,7 +16,7 @@ public class SkillEntity {
     private String id;
 
     private String slug;
-    private VisibilityScope scope;
+    private VisibilityScope visibilityScope;
     private String ownerId;
     private String ownerDepartmentId;
     private Instant deletedAt;
@@ -26,7 +26,7 @@ public class SkillEntity {
     private SkillFormat format;
     private Boolean featured;
     private String starterPrompt;
-    private Integer revision;
+    private Integer version;
     private String createdBy;
     private Instant createdAt;
     private Instant updatedAt;
@@ -47,12 +47,12 @@ public class SkillEntity {
         this.slug = slug;
     }
 
-    public VisibilityScope getScope() {
-        return scope;
+    public VisibilityScope getVisibilityScope() {
+        return visibilityScope;
     }
 
-    public void setScope(VisibilityScope scope) {
-        this.scope = scope;
+    public void setVisibilityScope(VisibilityScope visibilityScope) {
+        this.visibilityScope = visibilityScope;
     }
 
     public String getOwnerId() {
@@ -127,12 +127,12 @@ public class SkillEntity {
         this.starterPrompt = starterPrompt;
     }
 
-    public Integer getRevision() {
-        return revision;
+    public Integer getVersion() {
+        return version;
     }
 
-    public void setRevision(Integer revision) {
-        this.revision = revision;
+    public void setVersion(Integer version) {
+        this.version = version;
     }
 
     public String getCreatedBy() {

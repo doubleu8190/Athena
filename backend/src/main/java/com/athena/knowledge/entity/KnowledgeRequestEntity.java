@@ -12,8 +12,8 @@ public class KnowledgeRequestEntity {
 
     private String ownerId;
     private KnowledgeRequestOperation operation;
-    private String requestKey;
-    private String requestHash;
+    private String idempotencyKey;
+    private String requestFingerprint;
     private String documentId;
     private String versionId;
     private Instant createdAt;
@@ -34,20 +34,20 @@ public class KnowledgeRequestEntity {
         this.operation = operation;
     }
 
-    public String getRequestKey() {
-        return requestKey;
+    public String getIdempotencyKey() {
+        return idempotencyKey;
     }
 
-    public void setRequestKey(String requestKey) {
-        this.requestKey = requestKey;
+    public void setIdempotencyKey(String idempotencyKey) {
+        this.idempotencyKey = idempotencyKey;
     }
 
-    public String getRequestHash() {
-        return requestHash;
+    public String getRequestFingerprint() {
+        return requestFingerprint;
     }
 
-    public void setRequestHash(String requestHash) {
-        this.requestHash = requestHash;
+    public void setRequestFingerprint(String requestFingerprint) {
+        this.requestFingerprint = requestFingerprint;
     }
 
     public String getDocumentId() {

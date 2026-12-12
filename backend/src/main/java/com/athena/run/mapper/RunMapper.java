@@ -134,7 +134,7 @@ public interface RunMapper extends BaseMapper<RunEntity> {
          */
         @Update("UPDATE runs SET "
                         + "status = 'failed', "
-                        + "safe_error_code = #{errorCode}, "
+                        + "error_code = #{errorCode}, "
                         + "finished_at = COALESCE(finished_at, #{now}), "
                         + "updated_at = #{now} "
                         + "WHERE eval_trial_id = #{evalTrialId} AND origin = 'eval' "
@@ -150,7 +150,7 @@ public interface RunMapper extends BaseMapper<RunEntity> {
          */
         @Update("UPDATE run_tool_calls tc SET "
                         + "status = 'failed', "
-                        + "safe_error_code = #{errorCode}, "
+                        + "error_code = #{errorCode}, "
                         + "finished_at = COALESCE(tc.finished_at, #{now}) "
                         + "FROM runs r "
                         + "WHERE tc.run_id = r.id "
@@ -181,7 +181,7 @@ public interface RunMapper extends BaseMapper<RunEntity> {
          */
         @Update("UPDATE runs r SET "
                         + "status = 'failed', "
-                        + "safe_error_code = #{errorCode}, "
+                        + "error_code = #{errorCode}, "
                         + "finished_at = COALESCE(r.finished_at, #{now}), "
                         + "updated_at = #{now} "
                         + "FROM eval_trials t "
@@ -198,7 +198,7 @@ public interface RunMapper extends BaseMapper<RunEntity> {
          */
         @Update("UPDATE run_tool_calls tc SET "
                         + "status = 'failed', "
-                        + "safe_error_code = #{errorCode}, "
+                        + "error_code = #{errorCode}, "
                         + "finished_at = COALESCE(tc.finished_at, #{now}) "
                         + "FROM runs r "
                         + "JOIN eval_trials t ON t.id = r.eval_trial_id "
@@ -256,7 +256,7 @@ public interface RunMapper extends BaseMapper<RunEntity> {
          */
         @Select("UPDATE runs SET "
                         + "status = 'failed', "
-                        + "safe_error_code = 'run_execution_timeout', "
+                        + "error_code = 'run_execution_timeout', "
                         + "worker_id = NULL, "
                         + "lease_expires_at = NULL, "
                         + "finished_at = #{now}, "
@@ -343,7 +343,7 @@ public interface RunMapper extends BaseMapper<RunEntity> {
         /**
          * 仅在仍持有当前租约且处于 running 状态时将 Run 置为 completed 终态。
          */
-        @Update("UPDATE runs SET status = 'completed', report_message_id = #{reportMessageId}, "
+        @Update("UPDATE runs SET status = 'completed', response_message_id = #{responseMessageId}, "
                         + "usage = #{usage, typeHandler=com.athena.run.typehandler.RunUsageTypeHandler}, "
                         + "worker_id = NULL, lease_expires_at = NULL, "
                         + "finished_at = #{now}, updated_at = #{now} "
@@ -353,7 +353,7 @@ public interface RunMapper extends BaseMapper<RunEntity> {
                         @Param("runId") String runId,
                         @Param("workerId") String workerId,
                         @Param("executionEpoch") long executionEpoch,
-                        @Param("reportMessageId") String reportMessageId,
+                        @Param("responseMessageId") String responseMessageId,
                         @Param("usage") RunUsage usage,
                         @Param("now") Instant now);
 
@@ -374,7 +374,7 @@ public interface RunMapper extends BaseMapper<RunEntity> {
         /**
          * 仅在仍持有当前租约时将 Run 置为 failed 终态。
          */
-        @Update("UPDATE runs SET status = 'failed', safe_error_code = #{safeErrorCode}, "
+        @Update("UPDATE runs SET status = 'failed', error_code = #{errorCode}, "
                         + "worker_id = NULL, lease_expires_at = NULL, "
                         + "finished_at = #{now}, updated_at = #{now} "
                         + "WHERE id = #{runId} AND worker_id = #{workerId} "
@@ -384,7 +384,7 @@ public interface RunMapper extends BaseMapper<RunEntity> {
                         @Param("runId") String runId,
                         @Param("workerId") String workerId,
                         @Param("executionEpoch") long executionEpoch,
-                        @Param("safeErrorCode") String safeErrorCode,
+                        @Param("errorCode") String errorCode,
                         @Param("now") Instant now);
 
         /**

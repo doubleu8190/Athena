@@ -263,7 +263,7 @@ class EvalSessionImportServiceTest {
 
         RunToolCallEntity tc = new RunToolCallEntity();
         tc.setId("rtc_1");
-        tc.setToolCallId("tc_1");
+        tc.setProtocolToolCallId("tc_1");
         tc.setToolKind(ToolKind.MCP);
         tc.setFunctionName("mcp__crm_get_order");
         tc.setStatus(RunToolCallStatus.COMPLETED);

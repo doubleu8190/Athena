@@ -556,7 +556,7 @@ public class McpService {
                     locked.setConfigVersion(locked.getConfigVersion() + 1);
                     locked.setSecretsCiphertext(null);
                     locked.setSecretsNonce(null);
-                    locked.setKeyVersion(null);
+                    locked.setSecretsKeyVersion(null);
                     serverMapper.updateById(locked);
                 });
     }
@@ -620,7 +620,7 @@ public class McpService {
             } else {
                 // 仅更新描述与输入 Schema，完整保留 id、function_name、requires_approval、side_effect_level 与中文审批元信息
                 existing.setDescription(tool.description());
-                existing.setInputSchemaJson(tool.inputSchema());
+                existing.setInputSchema(tool.inputSchema());
                 if (existing.getSideEffectLevel() == null) {
                     existing.setSideEffectLevel(ToolModels.SIDE_EFFECT_UNKNOWN);
                 }
@@ -672,13 +672,13 @@ public class McpService {
         entity.setRemoteName(tool.remoteName());
         entity.setFunctionName(tool.functionName());
         entity.setDescription(tool.description());
-        entity.setInputSchemaJson(tool.inputSchema());
+        entity.setInputSchema(tool.inputSchema());
         entity.setRequiresApproval(false);
         entity.setSideEffectLevel(ToolModels.normalizeSideEffectLevel(tool.sideEffectLevel()));
         entity.setDisplayName(null);
         entity.setApprovalSummaryTemplate(null);
-        entity.setParameterLabelsJson(Map.of());
-        entity.setResultLabelsJson(Map.of());
+        entity.setParameterLabels(Map.of());
+        entity.setResultLabels(Map.of());
         entity.setCreatedAt(createdAt);
         return entity;
     }
@@ -706,7 +706,7 @@ public class McpService {
         if (secrets == null || secrets.isEmpty()) {
             entity.setSecretsCiphertext(null);
             entity.setSecretsNonce(null);
-            entity.setKeyVersion(null);
+            entity.setSecretsKeyVersion(null);
             return;
         }
         if (secretCipher == null) {
@@ -717,7 +717,7 @@ public class McpService {
             SecretCipher.SealedSecrets sealed = secretCipher.seal(serverId, purpose, secrets);
             entity.setSecretsCiphertext(sealed.ciphertext());
             entity.setSecretsNonce(sealed.nonce());
-            entity.setKeyVersion(sealed.keyVersion());
+            entity.setSecretsKeyVersion(sealed.keyVersion());
         } catch (SecretCipherException e) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, e.getCode());
         }
@@ -746,7 +746,7 @@ public class McpService {
                     purpose,
                     row.getSecretsCiphertext(),
                     row.getSecretsNonce(),
-                    row.getKeyVersion());
+                    row.getSecretsKeyVersion());
         } catch (SecretCipherException e) {
             throw new DomainException(HttpStatus.INTERNAL_SERVER_ERROR, e.getCode());
         }
@@ -817,7 +817,7 @@ public class McpService {
                         new LambdaQueryWrapper<AuthSessionEntity>()
                                 .eq(AuthSessionEntity::getId, actor.sessionId())
                                 .eq(AuthSessionEntity::getUserId, actor.user().id())
-                                .isNull(AuthSessionEntity::getRevokedTime)
+                                .isNull(AuthSessionEntity::getRevokedAt)
                                 .gt(AuthSessionEntity::getExpiresAt, now));
         if (session == null) {
             throw new DomainException(HttpStatus.UNAUTHORIZED, "mcp_session_invalid");

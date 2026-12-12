@@ -161,7 +161,7 @@ describe("流式渲染期间非流式兄弟组件重渲染隔离", () => {
           messages: [],
           messages_before_sequence: null,
           messages_complete: true,
-          report_message_id: null,
+          response_message_id: null,
           status: "running",
         },
       });

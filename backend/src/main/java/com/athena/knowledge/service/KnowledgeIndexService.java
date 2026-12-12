@@ -47,7 +47,7 @@ public class KnowledgeIndexService {
         List<QdrantClient.IndexPoint> points = new ArrayList<>();
         for (int i = 0; i < rows.size(); i++) {
             var row = rows.get(i);
-            float[] vector = reusable ? vector(saved.get(i).vectorJson()) : vectors.isEmpty() ? null : vectors.get(i);
+            float[] vector = reusable ? vector(saved.get(i).vector()) : vectors.isEmpty() ? null : vectors.get(i);
             String text = tokenizer.buildSearchDocumentText(texts.get(i));
             points.add(new QdrantClient.IndexPoint(
                     row.getId(), baseId, row.getDocumentId(), versionId, profileId, text, vector));

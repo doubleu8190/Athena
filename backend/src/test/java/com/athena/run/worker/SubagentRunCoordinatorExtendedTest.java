@@ -75,7 +75,7 @@ class SubagentRunCoordinatorExtendedTest {
 
         RunEntity parent = new RunEntity();
         parent.setId("run_p"); parent.setSessionId("ses_1"); parent.setOwnerId("usr_1");
-        parent.setDepth(0); parent.setModelConfigVersionId("llmprof_1");
+        parent.setDepth(0); parent.setModelProfileId("llmprof_1");
         parent.setStatus(RunModels.STATUS_WAITING_FOR_SUBAGENTS);
 
         assertThat(coordinator.prepareSubagentDispatch(parent, "{}").failure().errorCode())
@@ -109,12 +109,12 @@ class SubagentRunCoordinatorExtendedTest {
         // 2. notifyParentSubagentStatusChanged & cancelPendingDispatches
         RunEntity sub = new RunEntity();
         sub.setId("sub_1"); sub.setParentRunId("run_p"); sub.setSessionId("ses_1");
-        sub.setParentToolCallId("call_1"); sub.setSubagentSlug("researcher"); sub.setSubagentName("Researcher");
+        sub.setParentProtocolToolCallId("call_1"); sub.setSubagentSlug("researcher"); sub.setSubagentName("Researcher");
         coordinator.notifyParentSubagentStatusChanged(sub, RunModels.STATUS_RUNNING);
         verify(publisher).publish(eq("run_p"), eq("ses_1"), eq(RunEventType.SUBAGENT_STATUS_CHANGED), any());
 
         RunToolCallEntity pendingCall = new RunToolCallEntity();
-        pendingCall.setId("tc_p"); pendingCall.setToolCallId("call_p"); pendingCall.setStatus(RunToolCallStatus.EXECUTING);
+        pendingCall.setId("tc_p"); pendingCall.setProtocolToolCallId("call_p"); pendingCall.setStatus(RunToolCallStatus.EXECUTING);
         coordinator.cancelPendingDispatches(List.of(new PendingSubagentDispatch(pendingCall, ok, true)));
         assertThat(pendingCall.getStatus()).isEqualTo(RunToolCallStatus.CANCELLED);
 
@@ -130,7 +130,7 @@ class SubagentRunCoordinatorExtendedTest {
                 new TerminalScenario(RunModels.STATUS_CANCELLED, "run_cancelled"),
                 new TerminalScenario(RunModels.STATUS_COMPLETED, null))) {
             RunToolCallEntity pCall = new RunToolCallEntity();
-            pCall.setId("tc_1"); pCall.setToolCallId("call_1"); pCall.setStatus(RunToolCallStatus.EXECUTING);
+            pCall.setId("tc_1"); pCall.setProtocolToolCallId("call_1"); pCall.setStatus(RunToolCallStatus.EXECUTING);
             when(tcMapper.selectByRunAndCallIdForUpdate("run_p", "ses_1", "call_1")).thenReturn(pCall);
             ExecutionMessageEntity lastAsst = new ExecutionMessageEntity();
             lastAsst.setParts(MessagePart.textParts("Final answer"));

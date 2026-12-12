@@ -1219,7 +1219,7 @@ describe("消息流原图灯箱、助手交付产物在线预览、文件抽屉�
       id: "call-report",
       function_name: "report_builder",
       ordinal: 1,
-      tool_call_id: "tc-report",
+      protocol_tool_call_id: "tc-report",
     });
 
     installSessionFetch({

@@ -15,7 +15,7 @@ export const SKILL_SLUG_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/;
 // 直连 OpenAPI 技能管理与个人技能契约。
 export type Skill = ApiSchemas["SkillSummaryResponse"];
 export type SkillFormat = Skill["format"];
-export type SkillScope = Skill["scope"];
+export type SkillScope = Skill["visibility_scope"];
 export type DependencyCheckStatus = ApiSchemas["DependencyCheckStatus"];
 export type DependencyCheckItem = ApiSchemas["SkillDependencyItemResponse"];
 export type DependencyCheck = ApiSchemas["SkillDependencyCheckResponse"];
@@ -92,9 +92,9 @@ export function versionLabel(version: SkillVersion): string {
 }
 
 export function skillScope(
-  skill: Pick<Skill, "scope">,
+  skill: Pick<Skill, "visibility_scope">,
 ): SkillScope {
-  return skill.scope;
+  return skill.visibility_scope;
 }
 
 export function skillFormat(
@@ -104,9 +104,9 @@ export function skillFormat(
 }
 
 export function skillExecutionLabel(
-  skill: Pick<Skill, "scope" | "script_requires_approval" | "format">,
+  skill: Pick<Skill, "visibility_scope" | "script_requires_approval" | "format">,
 ): string {
-  if (skill.scope === "personal" || skill.format === "markdown") {
+  if (skill.visibility_scope === "personal" || skill.format === "markdown") {
     return "纯文档";
   }
   return skill.script_requires_approval

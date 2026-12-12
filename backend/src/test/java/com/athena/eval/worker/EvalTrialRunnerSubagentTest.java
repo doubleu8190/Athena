@@ -617,7 +617,7 @@ class EvalTrialRunnerSubagentTest {
                                                 }
                                         } else if ("run_child".equals(r.getId())) {
                                                 r.setStatus(RunStatus.FAILED);
-                                                r.setSafeErrorCode("llm_timeout");
+                                                r.setErrorCode("llm_timeout");
                                                 // 子 Run 终结并回填结果后，父 Run 恢复为 queued
                                                 parentRun.setStatus(RunStatus.QUEUED);
                                         }

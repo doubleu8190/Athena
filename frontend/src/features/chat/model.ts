@@ -134,8 +134,8 @@ export type RunContextStopReason =
 
 export interface RunFailedEventPayload {
   type: "failed";
-  safe_error_code: string;
-  report_message_id?: string | null;
+  error_code: string;
+  response_message_id?: string | null;
   context_stop_reason?: RunContextStopReason | null;
 }
 
@@ -165,7 +165,7 @@ export interface RunSnapshotPayload {
   has_reasoning?: boolean;
   status: RunStatus;
   event_sequence: number;
-  report_message_id: string | null;
+  response_message_id: string | null;
   assistant_message_id: string | null;
   messages: RunStreamMessage[];
   events: RunEvent[];

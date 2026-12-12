@@ -332,7 +332,7 @@ public final class KnowledgeModels {
     public record KnowledgeVersionResponse(
             String id,
             String documentId,
-            DocumentState state,
+            DocumentState status,
             String errorCode,
             List<String> warnings,
             int chunkCount,
@@ -343,7 +343,7 @@ public final class KnowledgeModels {
             return new KnowledgeVersionResponse(
                     e.getId(),
                     e.getDocumentId(),
-                    e.getState(),
+                    e.getStatus(),
                     e.getErrorCode(),
                     e.getWarnings() != null ? e.getWarnings() : List.of(),
                     e.getChunkCount() != null ? e.getChunkCount() : 0,
@@ -391,7 +391,7 @@ public final class KnowledgeModels {
      * 文档异步导入受理响应（202 Accepted）。
      */
     public record KnowledgeImportResponse(
-            String documentId, String versionId, DocumentState state, String statusUrl) {}
+            String documentId, String versionId, DocumentState status, String statusUrl) {}
 
     /**
      * 知识库检索请求。

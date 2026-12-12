@@ -179,7 +179,7 @@ public class RunExecutor {
             var modelOptions = options.model();
             ToolOptions toolOptions = options.tools();
             RuntimeModelProfile modelProfile = modelProfileService
-                    .resolveRuntimeCredentials(run.getModelConfigVersionId());
+                    .resolveRuntimeCredentials(run.getModelProfileId());
             SessionEntity session = subagentRun ? null : sessionMapper.selectById(sessionId);
 
             List<RunToolCallEntity> approvedPending = runToolCallMapper.selectApprovedCalls(runId);
@@ -628,7 +628,7 @@ public class RunExecutor {
                         runId,
                         "status",
                         RunModels.STATUS_COMPLETED,
-                        "report_message_id",
+                        "response_message_id",
                         assistantMsgId)
                 : Map.of("run_id", runId, "status", RunModels.STATUS_COMPLETED);
         eventPublisher.publish(runId, sessionId, RunEventType.RUN_COMPLETED, completedPayload);
@@ -646,7 +646,7 @@ public class RunExecutor {
             if (triggerMsg != null) {
                 String userText = MessageModels.extractText(triggerMsg.getParts());
                 autoTitleService.scheduleAutoTitleIfEmpty(
-                        run.getOwnerId(), sessionId, run.getModelConfigVersionId(), userText);
+                        run.getOwnerId(), sessionId, run.getModelProfileId(), userText);
             }
         }
     }
@@ -701,7 +701,7 @@ public class RunExecutor {
                         run.getId(),
                         "status",
                         RunModels.STATUS_FAILED,
-                        "safe_error_code",
+                        "error_code",
                         safeCode));
         if (isSubagentRun(run)) {
             subagentRunCoordinator.onSubRunTerminal(run, RunModels.STATUS_FAILED, null, safeCode);

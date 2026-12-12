@@ -15,9 +15,9 @@ public class AuthSessionEntity {
     private String id;
 
     private String userId;
-    private String tokenHash;
+    private String tokenSha256;
     private Instant expiresAt;
-    private Instant revokedTime;
+    private Instant revokedAt;
     private Instant createdAt;
 
     public String getId() {
@@ -36,12 +36,12 @@ public class AuthSessionEntity {
         this.userId = userId;
     }
 
-    public String getTokenHash() {
-        return tokenHash;
+    public String getTokenSha256() {
+        return tokenSha256;
     }
 
-    public void setTokenHash(String tokenHash) {
-        this.tokenHash = tokenHash;
+    public void setTokenSha256(String tokenSha256) {
+        this.tokenSha256 = tokenSha256;
     }
 
     public Instant getExpiresAt() {
@@ -52,12 +52,12 @@ public class AuthSessionEntity {
         this.expiresAt = expiresAt;
     }
 
-    public Instant getRevokedTime() {
-        return revokedTime;
+    public Instant getRevokedAt() {
+        return revokedAt;
     }
 
-    public void setRevokedTime(Instant revokedTime) {
-        this.revokedTime = revokedTime;
+    public void setRevokedAt(Instant revokedAt) {
+        this.revokedAt = revokedAt;
     }
 
     public Instant getCreatedAt() {

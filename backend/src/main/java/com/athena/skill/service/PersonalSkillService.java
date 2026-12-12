@@ -13,6 +13,7 @@ import com.athena.skill.model.SkillModels;
 import com.athena.skill.model.SkillModels.SkillAdminDetailsResponse;
 import com.athena.skill.model.SkillModels.SkillDraft;
 import com.athena.skill.model.SkillModels.SkillListResponse;
+import com.athena.skill.model.SkillModels.SkillManifest;
 import com.athena.skill.model.SkillModels.SkillMarkdownParseResponse;
 import com.athena.skill.model.SkillModels.SkillPersonalCreateRequest;
 import com.athena.skill.model.SkillModels.SkillPersonalToggleRequest;
@@ -58,7 +59,7 @@ public class PersonalSkillService {
         List<SkillEntity> rows =
                 skillMapper.selectList(
                         new LambdaQueryWrapper<SkillEntity>()
-                                .eq(SkillEntity::getScope, VisibilityScope.PERSONAL)
+                                .eq(SkillEntity::getVisibilityScope, VisibilityScope.PERSONAL)
                                 .eq(SkillEntity::getOwnerId, actor.user().id())
                                 .isNull(SkillEntity::getDeletedAt)
                                 .orderByDesc(SkillEntity::getUpdatedAt)
@@ -108,13 +109,13 @@ public class PersonalSkillService {
         String versionId = Ids.newId("skillver");
         String guideSha256 =
                 MarkdownSkillParser.sha256Hex(draft.guide().getBytes(StandardCharsets.UTF_8));
-        Map<String, Object> manifest =
+        SkillManifest manifest =
                 markdownParser.buildMarkdownManifest(slug, draft, guideSha256);
 
         SkillEntity skill = new SkillEntity();
         skill.setId(skillId);
         skill.setSlug(slug);
-        skill.setScope(VisibilityScope.PERSONAL);
+        skill.setVisibilityScope(VisibilityScope.PERSONAL);
         skill.setOwnerId(userId);
         skill.setOwnerDepartmentId(null);
         skill.setDeletedAt(null);
@@ -124,7 +125,7 @@ public class PersonalSkillService {
         skill.setFormat(SkillFormat.MARKDOWN);
         skill.setFeatured(false);
         skill.setStarterPrompt(null);
-        skill.setRevision(1);
+        skill.setVersion(1);
         skill.setCreatedBy(userId);
         skill.setCreatedAt(now);
         skill.setUpdatedAt(now);
@@ -196,11 +197,11 @@ public class PersonalSkillService {
         SkillEntity skill = skillService.lockSkillForUpdate(skillId);
         if (skill == null
                 || skill.getDeletedAt() != null
-                || skill.getScope() != VisibilityScope.PERSONAL
+                || skill.getVisibilityScope() != VisibilityScope.PERSONAL
                 || !userId.equals(skill.getOwnerId())) {
             throw new DomainException(HttpStatus.NOT_FOUND, "skill_not_found");
         }
-        if (!Objects.equals(skill.getRevision(), req.expectedRevision())) {
+        if (!Objects.equals(skill.getVersion(), req.expectedVersion())) {
             throw new DomainException(HttpStatus.CONFLICT, "skill_revision_conflict");
         }
 
@@ -209,7 +210,7 @@ public class PersonalSkillService {
         String versionId = Ids.newId("skillver");
         String guideSha256 =
                 MarkdownSkillParser.sha256Hex(draft.guide().getBytes(StandardCharsets.UTF_8));
-        Map<String, Object> manifest =
+        SkillManifest manifest =
                 markdownParser.buildMarkdownManifest(skill.getSlug(), draft, guideSha256);
 
         skillService.insertMarkdownVersion(
@@ -228,14 +229,14 @@ public class PersonalSkillService {
                 now);
 
         skill.setCurrentVersionId(versionId);
-        skill.setRevision(skill.getRevision() + 1);
+        skill.setVersion(skill.getVersion() + 1);
         skill.setUpdatedAt(now);
         skillMapper.updateById(skill);
         return skillService.buildAdminDetails(skill);
     }
 
     /**
-     * 启停个人技能（带乐观锁 revision 校验）。
+     * 启停个人技能（带乐观锁 version 校验）。
      */
     @Transactional
     public SkillAdminDetailsResponse togglePersonal(
@@ -244,43 +245,43 @@ public class PersonalSkillService {
         SkillEntity skill = skillService.lockSkillForUpdate(skillId);
         if (skill == null
                 || skill.getDeletedAt() != null
-                || skill.getScope() != VisibilityScope.PERSONAL
+                || skill.getVisibilityScope() != VisibilityScope.PERSONAL
                 || !userId.equals(skill.getOwnerId())) {
             throw new DomainException(HttpStatus.NOT_FOUND, "skill_not_found");
         }
-        if (!Objects.equals(skill.getRevision(), req.expectedRevision())) {
+        if (!Objects.equals(skill.getVersion(), req.expectedVersion())) {
             throw new DomainException(HttpStatus.CONFLICT, "skill_revision_conflict");
         }
         skill.setEnabled(Boolean.TRUE.equals(req.enabled()));
-        skill.setRevision(skill.getRevision() + 1);
+        skill.setVersion(skill.getVersion() + 1);
         skill.setUpdatedAt(Instant.now());
         skillMapper.updateById(skill);
         return skillService.buildAdminDetails(skill);
     }
 
     /**
-     * 软删除个人技能（带乐观锁 revision 校验）。
+     * 软删除个人技能（带乐观锁 version 校验）。
      */
     @Transactional
-    public void deletePersonal(AuthContext actor, String skillId, int expectedRevision) {
-        if (expectedRevision < 1) {
+    public void deletePersonal(AuthContext actor, String skillId, int expectedVersion) {
+        if (expectedVersion < 1) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "skill_revision_invalid");
         }
         String userId = actor.user().id();
         SkillEntity skill = skillService.lockSkillForUpdate(skillId);
         if (skill == null
                 || skill.getDeletedAt() != null
-                || skill.getScope() != VisibilityScope.PERSONAL
+                || skill.getVisibilityScope() != VisibilityScope.PERSONAL
                 || !userId.equals(skill.getOwnerId())) {
             throw new DomainException(HttpStatus.NOT_FOUND, "skill_not_found");
         }
-        if (!Objects.equals(skill.getRevision(), expectedRevision)) {
+        if (!Objects.equals(skill.getVersion(), expectedVersion)) {
             throw new DomainException(HttpStatus.CONFLICT, "skill_revision_conflict");
         }
         Instant now = Instant.now();
         skill.setEnabled(false);
         skill.setDeletedAt(now);
-        skill.setRevision(skill.getRevision() + 1);
+        skill.setVersion(skill.getVersion() + 1);
         skill.setUpdatedAt(now);
         skillMapper.updateById(skill);
     }

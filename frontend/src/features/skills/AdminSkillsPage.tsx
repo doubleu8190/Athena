@@ -201,7 +201,7 @@ export function AdminSkillsPage() {
                           {skill.enabled ? "已启用" : "未启用"}
                         </Badge>
                         <Badge className="rounded-full" variant="neutral">
-                          revision {skill.revision}
+                          revision {skill.version}
                         </Badge>
                       </div>
                       <p className={ADMIN_CODE_LINE_CLASS}>
@@ -264,7 +264,7 @@ export function AdminSkillsPage() {
                     </div>
                     <div>
                       <dt>目录修订号</dt>
-                      <dd>{skill.revision}</dd>
+                      <dd>{skill.version}</dd>
                     </div>
                     <div>
                       <dt>更新时间</dt>

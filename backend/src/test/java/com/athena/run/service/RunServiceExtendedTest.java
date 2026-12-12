@@ -142,7 +142,7 @@ class RunServiceExtendedTest {
         r.setOwnerId("usr_1");
         r.setStatus(RunModels.STATUS_FAILED);
         r.setDepth(0);
-        r.setModelConfigVersionId("llmprof_1");
+        r.setModelProfileId("llmprof_1");
         r.setTriggerMessageId("msg_1");
         r.setContextCutoffSequence(1L);
         r.setMainPromptVersionId("sysp_1");
@@ -209,24 +209,24 @@ class RunServiceExtendedTest {
 
         RunToolCallEntity tc1 = new RunToolCallEntity();
         tc1.setId("tc_1");
-        tc1.setToolCallId("call_1");
+        tc1.setProtocolToolCallId("call_1");
         tc1.setRunId("run_1");
         tc1.setSessionId("ses_1");
         tc1.setOrdinal(1L);
         tc1.setFunctionName("search");
         tc1.setToolKind(ToolKind.BUILTIN);
         tc1.setStatus(RunToolCallStatus.COMPLETED);
-        tc1.setRequestedAt(NOW);
+        tc1.setApprovalRequestedAt(NOW);
         RunToolCallEntity tc2 = new RunToolCallEntity();
         tc2.setId("tc_2");
-        tc2.setToolCallId("call_2");
+        tc2.setProtocolToolCallId("call_2");
         tc2.setRunId("run_1");
         tc2.setSessionId("ses_1");
         tc2.setOrdinal(2L);
         tc2.setFunctionName("search");
         tc2.setToolKind(ToolKind.BUILTIN);
         tc2.setStatus(RunToolCallStatus.COMPLETED);
-        tc2.setRequestedAt(NOW);
+        tc2.setApprovalRequestedAt(NOW);
         when(runToolCallMapper.listAfterOrdinal("run_1", "ses_1", 0L, 2)).thenReturn(List.of(tc1, tc2));
 
         RunToolCallListResponse tcResp = service.listToolCalls("ses_1", "usr_1", "run_1", 0L, 1);
@@ -286,7 +286,7 @@ class RunServiceExtendedTest {
             created.setStatus(RunModels.STATUS_QUEUED);
             created.setRetryOfRunId("run_1");
             created.setTriggerMessageId("msg_1");
-            created.setModelConfigVersionId("llmprof_1");
+            created.setModelProfileId("llmprof_1");
             created.setQueuedAt(NOW);
             created.setCreatedAt(NOW);
             created.setUpdatedAt(NOW);

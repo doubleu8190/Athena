@@ -243,7 +243,7 @@ public class EvalReportService {
         StringBuilder casesXml = new StringBuilder();
         for (EvalTrialEntity t : trials) {
             EvalVersionCaseEntity vc = versionCaseMap.get(t.getVersionCaseId());
-            String caseKey = vc != null ? vc.getCaseKey() : t.getCaseId();
+            String caseKey = vc != null ? vc.getCaseKey() : t.getDraftCaseId();
             String testName = caseKey + " #" + t.getTrialIndex();
             long latencyMs = t.getLatencyMs() != null ? t.getLatencyMs() : 0L;
             totalLatencyMs += latencyMs;
@@ -427,7 +427,7 @@ public class EvalReportService {
             md.append("| --- | --- | --- | --- | --- | --- |\n");
             for (EvalTrialEntity t : failedTrials) {
                 EvalVersionCaseEntity vc = versionCaseMap.get(t.getVersionCaseId());
-                String caseKey = vc != null ? vc.getCaseKey() : t.getCaseId();
+                String caseKey = vc != null ? vc.getCaseKey() : t.getDraftCaseId();
                 String reason = resolveFailureReason(t, gradersByTrial.get(t.getId()));
                 String humanCol =
                         t.getHumanOverridePassed() != null

@@ -228,7 +228,7 @@ export function ProfilePage() {
                         className="h-3.5 w-3.5 text-text-tertiary"
                       />
                       <span>{department.name}</span>
-                      {department.is_primary ? (
+                      {department.primary_department ? (
                         <Badge variant="brand">主部门</Badge>
                       ) : null}
                     </li>

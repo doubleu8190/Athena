@@ -137,8 +137,8 @@ class KnowledgeLifecyclePgIntegrationTest {
 
                 assertDocumentPointers(jdbc, docId, v3, null);
                 Map<String, Object> v4Row = jdbc.queryForMap(
-                        "SELECT state, error_code, completed_at FROM knowledge_document_versions WHERE id = ?", v4);
-                assertThat(v4Row.get("state")).isEqualTo("failed");
+                        "SELECT status, error_code, completed_at FROM knowledge_document_versions WHERE id = ?", v4);
+                assertThat(v4Row.get("status")).isEqualTo("failed");
                 assertThat(v4Row.get("error_code")).isEqualTo("embedding_fatal");
                 assertThat(v4Row.get("completed_at")).isNotNull();
                 assertJobFieldsCleared(jdbc, v4, "failed", false);
@@ -152,8 +152,8 @@ class KnowledgeLifecyclePgIntegrationTest {
                 awaitJobState(jdbc, "ingest", v4, "done");
                 assertDocumentPointers(jdbc, docId, v4, null);
                 Map<String, Object> v4Ready = jdbc.queryForMap(
-                        "SELECT state, error_code, completed_at FROM knowledge_document_versions WHERE id = ?", v4);
-                assertThat(v4Ready.get("state")).isEqualTo("ready");
+                        "SELECT status, error_code, completed_at FROM knowledge_document_versions WHERE id = ?", v4);
+                assertThat(v4Ready.get("status")).isEqualTo("ready");
                 assertThat(v4Ready.get("error_code")).isNull();
                 assertThat(v4Ready.get("completed_at")).isNotNull();
 
@@ -221,9 +221,9 @@ class KnowledgeLifecyclePgIntegrationTest {
                 awaitJobState(jdbc, "index_cleanup", "ver:" + verId, "done");
 
                 Map<String, Object> readyVer = jdbc.queryForMap(
-                        "SELECT state, chunk_count, warnings::text AS warnings FROM knowledge_document_versions WHERE id = ?",
+                        "SELECT status, chunk_count, warnings::text AS warnings FROM knowledge_document_versions WHERE id = ?",
                         verId);
-                assertThat(readyVer.get("state")).isEqualTo("ready");
+                assertThat(readyVer.get("status")).isEqualTo("ready");
                 assertThat(((Number) readyVer.get("chunk_count")).intValue()).isEqualTo(1);
                 assertThat((String) readyVer.get("warnings")).contains("ocr_low_confidence");
             } finally {
@@ -268,7 +268,7 @@ class KnowledgeLifecyclePgIntegrationTest {
             String docId = createTextDoc(env.mvc(), "kb_1", "OomDoc", "OOM version content", "k-oom-1");
             String verId = latestVersionId(jdbc, docId);
             jdbc.update(
-                    "UPDATE knowledge_jobs SET state='processing', attempt=3, fencing_token=3, lease_until=now() - interval '1 minute' WHERE target_id=?",
+                    "UPDATE knowledge_jobs SET status='processing', attempt_count=3, execution_epoch=3, lease_expires_at=now() - interval '1 minute' WHERE target_id=?",
                     verId);
 
             // 2. 触发 claimNextJob：达到 MAX_ATTEMPTS 后不派发执行，而是直接终态失败 + 清空 pending_version_id + 登记 index_cleanup
@@ -276,18 +276,18 @@ class KnowledgeLifecyclePgIntegrationTest {
 
             assertDocumentPointers(jdbc, docId, null, null);
             Map<String, Object> jobRow = jdbc.queryForMap(
-                    "SELECT state, error_code, lease_until FROM knowledge_jobs WHERE kind='ingest' AND target_id=?", verId);
-            assertThat(jobRow.get("state")).isEqualTo("failed");
+                    "SELECT status, error_code, lease_expires_at FROM knowledge_jobs WHERE kind='ingest' AND target_id=?", verId);
+            assertThat(jobRow.get("status")).isEqualTo("failed");
             assertThat(jobRow.get("error_code")).isEqualTo("knowledge_lease_exhausted");
-            assertThat(jobRow.get("lease_until")).isNull();
+            assertThat(jobRow.get("lease_expires_at")).isNull();
 
             Map<String, Object> verRow = jdbc.queryForMap(
-                    "SELECT state, error_code FROM knowledge_document_versions WHERE id=?", verId);
-            assertThat(verRow.get("state")).isEqualTo("failed");
+                    "SELECT status, error_code FROM knowledge_document_versions WHERE id=?", verId);
+            assertThat(verRow.get("status")).isEqualTo("failed");
             assertThat(verRow.get("error_code")).isEqualTo("knowledge_lease_exhausted");
 
             Integer cleanupCount = jdbc.queryForObject(
-                    "SELECT count(*) FROM knowledge_jobs WHERE kind='index_cleanup' AND target_id=? AND state='queued'",
+                    "SELECT count(*) FROM knowledge_jobs WHERE kind='index_cleanup' AND target_id=? AND status='queued'",
                     Integer.class,
                     "ver:" + verId);
             assertThat(cleanupCount).isEqualTo(1);
@@ -303,7 +303,7 @@ class KnowledgeLifecyclePgIntegrationTest {
             // 4. 清理尚未完成期间，重试的 ingest 任务必须处于等待状态，不能被抢占或写入 Qdrant
             Thread.sleep(1200);
             String retryIngestState = jdbc.queryForObject(
-                    "SELECT state FROM knowledge_jobs WHERE kind='ingest' AND target_id=? ORDER BY created_at DESC LIMIT 1",
+                    "SELECT status FROM knowledge_jobs WHERE kind='ingest' AND target_id=? ORDER BY created_at DESC LIMIT 1",
                     String.class,
                     verId);
             assertThat(retryIngestState).isEqualTo("queued");
@@ -442,10 +442,10 @@ class KnowledgeLifecyclePgIntegrationTest {
     private static void assertJobFieldsCleared(
             JdbcTemplate jdbc, String targetId, String expectedState, boolean expectErrorNull) {
         Map<String, Object> row = jdbc.queryForMap(
-                "SELECT state, lease_until, error_code FROM knowledge_jobs WHERE kind='ingest' AND target_id=? ORDER BY created_at DESC LIMIT 1",
+                "SELECT status, lease_expires_at, error_code FROM knowledge_jobs WHERE kind='ingest' AND target_id=? ORDER BY created_at DESC LIMIT 1",
                 targetId);
-        assertThat(row.get("state")).isEqualTo(expectedState);
-        assertThat(row.get("lease_until")).isNull();
+        assertThat(row.get("status")).isEqualTo(expectedState);
+        assertThat(row.get("lease_expires_at")).isNull();
         if (expectErrorNull) {
             assertThat(row.get("error_code")).isNull();
         }
@@ -457,7 +457,7 @@ class KnowledgeLifecyclePgIntegrationTest {
         AtomicReference<String> last = new AtomicReference<>();
         while (System.nanoTime() < deadline) {
             List<String> states = jdbc.queryForList(
-                    "SELECT state FROM knowledge_jobs WHERE kind=? AND target_id=? ORDER BY created_at DESC LIMIT 1",
+                    "SELECT status FROM knowledge_jobs WHERE kind=? AND target_id=? ORDER BY created_at DESC LIMIT 1",
                     String.class,
                     kind,
                     targetId);

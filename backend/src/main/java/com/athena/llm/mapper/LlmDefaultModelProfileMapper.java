@@ -20,8 +20,8 @@ public interface LlmDefaultModelProfileMapper extends BaseMapper<LlmDefaultModel
      * 查询当前未软删除的默认模型配置 ID。
      */
     @Select(
-            "SELECT d.profile_id FROM llm_default_model_profile d "
-                    + "INNER JOIN llm_model_profile_versions p ON p.id = d.profile_id "
+            "SELECT d.model_profile_id FROM llm_default_model_profile d "
+                    + "INNER JOIN llm_model_profile_versions p ON p.id = d.model_profile_id "
                     + "WHERE d.singleton_id = 1 AND p.deleted_at IS NULL")
     String selectActiveDefaultProfileId();
 
@@ -29,8 +29,8 @@ public interface LlmDefaultModelProfileMapper extends BaseMapper<LlmDefaultModel
      * 原子写入或更新默认模型指针。
      */
     @Insert(
-            "INSERT INTO llm_default_model_profile (singleton_id, profile_id) "
-                    + "VALUES (1, #{profileId}) "
-                    + "ON CONFLICT (singleton_id) DO UPDATE SET profile_id = EXCLUDED.profile_id")
-    int upsertDefault(@Param("profileId") String profileId);
+            "INSERT INTO llm_default_model_profile (singleton_id, model_profile_id) "
+                    + "VALUES (1, #{modelProfileId}) "
+                    + "ON CONFLICT (singleton_id) DO UPDATE SET model_profile_id = EXCLUDED.model_profile_id")
+    int upsertDefault(@Param("modelProfileId") String modelProfileId);
 }

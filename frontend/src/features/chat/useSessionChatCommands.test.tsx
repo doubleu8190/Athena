@@ -334,7 +334,7 @@ describe("useSessionChatCommands 命令与审批子 Hook", () => {
       hidden_argument_count: 0,
       function_name: "expense_submit",
       ordinal: 1,
-      requested_at: "2026-11-10T03:00:00Z",
+      approval_requested_at: "2026-11-10T03:00:00Z",
       safe_skill_projection: null,
       tool_kind: "mcp",
     };
@@ -385,7 +385,7 @@ describe("useSessionChatCommands 命令与审批子 Hook", () => {
       hidden_argument_count: 0,
       function_name: "tool_a",
       ordinal: 1,
-      requested_at: "2026-11-10T03:00:00Z",
+      approval_requested_at: "2026-11-10T03:00:00Z",
       safe_skill_projection: null,
       sub_run_id: "sub-a",
       subagent_name: "子任务 A",

@@ -223,10 +223,10 @@ class AuthServiceTest {
         authService.logout(null);
         authService.logout("");
         authService.logout("x".repeat(513));
-        verify(authSessionMapper, never()).revokeByTokenHash(any(), any());
+        verify(authSessionMapper, never()).revokeByTokenSha256(any(), any());
 
         authService.logout("raw_tok");
-        verify(authSessionMapper).revokeByTokenHash(AuthModels.sha256Hex("raw_tok"), NOW);
+        verify(authSessionMapper).revokeByTokenSha256(AuthModels.sha256Hex("raw_tok"), NOW);
     }
 
     @Test

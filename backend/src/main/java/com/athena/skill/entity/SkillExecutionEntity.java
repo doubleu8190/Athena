@@ -24,7 +24,7 @@ public class SkillExecutionEntity {
 
     private String runId;
     private String sessionId;
-    private String toolCallRecordId;
+    private String toolCallId;
     private String skillId;
     private String skillVersionId;
     private String scriptPath;
@@ -75,12 +75,12 @@ public class SkillExecutionEntity {
         this.sessionId = sessionId;
     }
 
-    public String getToolCallRecordId() {
-        return toolCallRecordId;
+    public String getToolCallId() {
+        return toolCallId;
     }
 
-    public void setToolCallRecordId(String toolCallRecordId) {
-        this.toolCallRecordId = toolCallRecordId;
+    public void setToolCallId(String toolCallId) {
+        this.toolCallId = toolCallId;
     }
 
     public String getSkillId() {

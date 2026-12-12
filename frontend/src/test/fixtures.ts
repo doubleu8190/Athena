@@ -20,7 +20,7 @@ import type {
 
 export const DEFAULT_USER_DEPARTMENT: UserDepartment = {
   id: "dept-rd",
-  is_primary: true,
+  primary_department: true,
   name: "研发部",
   path: "/dept-root/dept-rd/",
 };
@@ -47,7 +47,7 @@ export function makeDeptAdmin(overrides: Partial<User> = {}): User {
     departments: [
       {
         id: "dept-fin",
-        is_primary: true,
+        primary_department: true,
         name: "财务部",
         path: "/dept-root/dept-fin/",
       },
@@ -69,7 +69,7 @@ export function makeSuperAdmin(overrides: Partial<User> = {}): User {
     departments: [
       {
         id: "dept-root",
-        is_primary: true,
+        primary_department: true,
         name: "集团总部",
         path: "/dept-root/",
       },
@@ -169,7 +169,7 @@ export function makeKnowledgeVersion(
     document_id,
     error_code: null,
     id,
-    state: "ready",
+    status: "ready",
     warnings: [],
     ...rest,
   };
@@ -282,7 +282,7 @@ export function makeRun(
     input_file_ids: [],
     input_interactions: [],
     knowledge_base_ids: null,
-    model_config_version_id: "model-config-1",
+    model_profile_id: "model-config-1",
     model_snapshot: {
       id: "model-config-1",
       model: "atlas-main",
@@ -292,7 +292,7 @@ export function makeRun(
       version: 1,
     },
     parent_run_id: null,
-    parent_tool_call_id: null,
+    parent_protocol_tool_call_id: null,
     pending_approvals: [],
     pending_input: null,
     pending_subagent_approvals: [],
@@ -301,9 +301,9 @@ export function makeRun(
     replayed: false,
     retry_of_run_id: null,
     retry_warning: null,
-    report_message_id: null,
+    response_message_id: null,
     root_run_id: null,
-    safe_error_code: null,
+    error_code: null,
     session_id,
     skill_snapshot: null,
     status,
@@ -328,9 +328,9 @@ export function makeRun(
 
 export function makeToolCall(
   overrides: Partial<RunToolCallSummary> &
-    Pick<RunToolCallSummary, "id" | "ordinal" | "tool_call_id">,
+    Pick<RunToolCallSummary, "id" | "ordinal" | "protocol_tool_call_id">,
 ): RunToolCallSummary {
-  const { id, ordinal, tool_call_id, ...rest } = overrides;
+  const { id, ordinal, protocol_tool_call_id, ...rest } = overrides;
   return {
     display_name: null,
     duration_ms: 120,
@@ -339,12 +339,12 @@ export function makeToolCall(
     function_name: "web_search",
     ordinal,
     round_no: 1,
-    safe_error_code: null,
+    error_code: null,
     started_at: "2026-11-10T03:00:00Z",
     status: "completed",
     tool_id: "tool-1",
     tool_kind: "mcp",
-    tool_call_id,
+    protocol_tool_call_id,
     truncated: false,
     ...rest,
   };
@@ -352,7 +352,7 @@ export function makeToolCall(
 
 export function makeToolCallDetail(
   overrides: Partial<RunToolCallDetail> &
-    Pick<RunToolCallDetail, "id" | "ordinal" | "tool_call_id">,
+    Pick<RunToolCallDetail, "id" | "ordinal" | "protocol_tool_call_id">,
 ): RunToolCallDetail {
   return {
     ...makeToolCall(overrides),

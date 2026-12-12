@@ -260,7 +260,7 @@ function makeSnapshot(
     messages: [],
     messages_before_sequence: null,
     messages_complete: true,
-    report_message_id: null,
+    response_message_id: null,
     status: "running",
     ...overrides,
   };

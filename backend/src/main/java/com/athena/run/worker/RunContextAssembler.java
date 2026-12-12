@@ -45,6 +45,7 @@ import com.athena.run.worker.RunExecutionOptions.PromptOptions;
 import com.athena.session.entity.SessionEntity;
 import com.athena.skill.entity.SkillEntity;
 import com.athena.skill.entity.SkillVersionEntity;
+import com.athena.skill.model.SkillModels.SkillManifest;
 import com.athena.skill.service.SkillService;
 import com.athena.systemprompt.entity.SystemPromptVersionEntity;
 import com.athena.systemprompt.enums.SystemPromptKind;
@@ -355,11 +356,11 @@ public class RunContextAssembler {
         }
 
         if (latestSummary != null
-                && latestSummary.getText() != null
-                && !latestSummary.getText().isBlank()) {
+                && latestSummary.getContent() != null
+                && !latestSummary.getContent().isBlank()) {
             String wrappedSummary = PromptBoundarySanitizer.wrapTag(
                     PromptBoundarySanitizer.CONVERSATION_SUMMARY_TAG,
-                    latestSummary.getText());
+                    latestSummary.getContent());
             if (!wrappedSummary.isEmpty()) {
                 blocks.add(wrappedSummary);
             }
@@ -470,7 +471,7 @@ public class RunContextAssembler {
             return null;
         }
         for (UserDepartmentItem item : membership.departments()) {
-            if (item != null && item.isPrimary() && item.name() != null && !item.name().isBlank()) {
+            if (item != null && item.primaryDepartment() && item.name() != null && !item.name().isBlank()) {
                 return item.name().trim();
             }
         }
@@ -509,11 +510,11 @@ public class RunContextAssembler {
                 SkillVersionEntity ver = s.getCurrentVersionId() != null
                         ? skillService.getVersionEntity(s.getCurrentVersionId())
                         : null;
-                Map<String, Object> manifest = ver != null && ver.getManifest() != null ? ver.getManifest() : Map.of();
-                String name = manifest.get("name") instanceof String n && !n.isBlank()
-                        ? n.trim()
+                SkillManifest manifest = ver != null ? ver.getManifest() : null;
+                String name = manifest != null && !manifest.name().isBlank()
+                        ? manifest.name().trim()
                         : s.getSlug();
-                String desc = manifest.get("description") instanceof String d ? d.trim() : "";
+                String desc = manifest != null ? manifest.description().trim() : "";
                 skills.add(new SkillSnapshotItem(s.getId(), s.getSlug(), name, desc, null, null, null, null));
             }
         }
@@ -979,13 +980,13 @@ public class RunContextAssembler {
         sb.append("<tool_call_index>\n");
         for (RunToolCallEntity call : calls) {
             sb.append("- ")
-                    .append(call.getToolCallId())
+                    .append(call.getProtocolToolCallId())
                     .append(" | ")
                     .append(resolveToolDisplayName(call))
                     .append(" | ")
                     .append(call.getStatus() != null ? call.getStatus().value() : null);
-            if (call.getSafeErrorCode() != null && !call.getSafeErrorCode().isBlank()) {
-                sb.append(" | error=").append(call.getSafeErrorCode());
+            if (call.getErrorCode() != null && !call.getErrorCode().isBlank()) {
+                sb.append(" | error=").append(call.getErrorCode());
             }
             sb.append("\n");
         }
@@ -1045,8 +1046,8 @@ public class RunContextAssembler {
                     callsByRunId);
 
             StringBuilder transcript = new StringBuilder();
-            if (parentSummary != null && parentSummary.getText() != null) {
-                transcript.append("【既有摘要】\n").append(parentSummary.getText()).append("\n\n");
+            if (parentSummary != null && parentSummary.getContent() != null) {
+                transcript.append("【既有摘要】\n").append(parentSummary.getContent()).append("\n\n");
             }
             for (ConversationMessageEntity m : toCompress) {
                 transcript
@@ -1102,13 +1103,13 @@ public class RunContextAssembler {
             summary.setOwnerId(run.getOwnerId());
             summary.setCoveredThroughSequence(coveredSeq);
             summary.setParentSummaryId(parentSummary != null ? parentSummary.getId() : null);
-            summary.setText(compResult.content().strip());
+            summary.setContent(compResult.content().strip());
             summary.setRunId(run.getId());
             summary.setExecutionEpoch(
                     run.getExecutionEpoch() != null ? run.getExecutionEpoch() : 1L);
-            summary.setOperationId(Ids.newId("cmpop"));
+            summary.setIdempotencyKey(Ids.newId("cmpop"));
             summary.setPolicyVersionId(policy.getId());
-            summary.setCompressionModelVersionId(policy.getCompressionModelProfileId());
+            summary.setCompressionModelProfileId(policy.getCompressionModelProfileId());
             summary.setCompressionPromptVersionId(run.getCompressionPromptVersionId());
             summary.setCreatedAt(clock.instant());
             summaryMapper.insert(summary);
@@ -1339,13 +1340,13 @@ public class RunContextAssembler {
             Map<String, ExecutionMessageEntity> execMsgById) {
         transcript
                 .append("  [tool_call] tool_call_id=")
-                .append(call.getToolCallId())
+                .append(call.getProtocolToolCallId())
                 .append(" | tool=")
                 .append(resolveToolDisplayName(call))
                 .append(" | status=")
                 .append(call.getStatus() != null ? call.getStatus().value() : null);
-        if (call.getSafeErrorCode() != null && !call.getSafeErrorCode().isBlank()) {
-            transcript.append(" | error=").append(call.getSafeErrorCode());
+        if (call.getErrorCode() != null && !call.getErrorCode().isBlank()) {
+            transcript.append(" | error=").append(call.getErrorCode());
         }
         transcript.append("\n");
 
@@ -1353,7 +1354,7 @@ public class RunContextAssembler {
             ExecutionMessageEntity callMsg = execMsgById.get(call.getCallMessageId());
             if (callMsg != null && callMsg.getParts() != null) {
                 String argsJson = MessageModels.findToolCallArgumentsJson(
-                        callMsg.getParts(), call.getToolCallId());
+                        callMsg.getParts(), call.getProtocolToolCallId());
                 if (argsJson != null && !argsJson.isBlank()) {
                     transcript
                             .append("    args: ")
@@ -1467,11 +1468,11 @@ public class RunContextAssembler {
                                         null,
                                         toolCalls.isEmpty() ? null : toolCalls));
                     }
-                } else if (row.getRole() == ExecutionMessageRole.TOOL && row.getToolCallId() != null) {
-                    seenToolResultIds.add(row.getToolCallId());
+                } else if (row.getRole() == ExecutionMessageRole.TOOL && row.getProtocolToolCallId() != null) {
+                    seenToolResultIds.add(row.getProtocolToolCallId());
                     messages.add(
                             ChatMessage.ofToolResult(
-                                    row.getToolCallId(),
+                                    row.getProtocolToolCallId(),
                                     MessageModels.extractText(row.getParts())));
                 }
             }
@@ -1479,7 +1480,7 @@ public class RunContextAssembler {
         List<RunToolCallEntity> rejectedWithoutResult = runToolCallMapper.selectCancelledCallsWithoutResult(runId);
         if (rejectedWithoutResult != null) {
             for (RunToolCallEntity rejected : rejectedWithoutResult) {
-                String tcId = rejected.getToolCallId();
+                String tcId = rejected.getProtocolToolCallId();
                 if (tcId != null && seenToolResultIds.add(tcId)) {
                     messages.add(ChatMessage.ofToolResult(tcId, "用户已拒绝执行该工具。"));
                 }
@@ -1498,7 +1499,7 @@ public class RunContextAssembler {
         if (callMsg == null || callMsg.getParts() == null) {
             return "{}";
         }
-        String argsJson = MessageModels.findToolCallArgumentsJson(callMsg.getParts(), entity.getToolCallId());
+        String argsJson = MessageModels.findToolCallArgumentsJson(callMsg.getParts(), entity.getProtocolToolCallId());
         return argsJson != null && !argsJson.isBlank() ? argsJson : "{}";
     }
 }

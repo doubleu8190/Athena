@@ -29,7 +29,7 @@ public class ExecutionMessageEntity {
     @TableField(typeHandler = MessagePartListTypeHandler.class)
     private List<MessagePart> parts;
 
-    private String toolCallId;
+    private String protocolToolCallId;
     private String sourceMessageId;
     private Instant createdAt;
 
@@ -92,12 +92,12 @@ public class ExecutionMessageEntity {
         this.parts = parts;
     }
 
-    public String getToolCallId() {
-        return toolCallId;
+    public String getProtocolToolCallId() {
+        return protocolToolCallId;
     }
 
-    public void setToolCallId(String toolCallId) {
-        this.toolCallId = toolCallId;
+    public void setProtocolToolCallId(String protocolToolCallId) {
+        this.protocolToolCallId = protocolToolCallId;
     }
 
     public String getSourceMessageId() {

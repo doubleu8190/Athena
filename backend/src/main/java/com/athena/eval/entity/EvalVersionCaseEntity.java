@@ -18,14 +18,14 @@ public class EvalVersionCaseEntity {
     private String id;
 
     private String datasetVersionId;
-    private String caseId;
+    private String draftCaseId;
     private String caseKey;
     private String title;
     private String category;
     private EvalCaseSeverity severity;
     private Integer sortOrder;
 
-    @TableField(value = "payload_json", typeHandler = EvalCasePayloadTypeHandler.class)
+    @TableField(typeHandler = EvalCasePayloadTypeHandler.class)
     private EvalCasePayload payload;
 
     public String getId() {
@@ -44,12 +44,12 @@ public class EvalVersionCaseEntity {
         this.datasetVersionId = datasetVersionId;
     }
 
-    public String getCaseId() {
-        return caseId;
+    public String getDraftCaseId() {
+        return draftCaseId;
     }
 
-    public void setCaseId(String caseId) {
-        this.caseId = caseId;
+    public void setDraftCaseId(String draftCaseId) {
+        this.draftCaseId = draftCaseId;
     }
 
     public String getCaseKey() {

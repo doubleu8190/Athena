@@ -92,7 +92,7 @@ describe("AdminEvalsPage", () => {
               dataset_id: "eds_1",
               dataset_version_id: "edv_1",
               baseline_run_id: null,
-              is_baseline: baselineEnabled,
+              baseline: baselineEnabled,
               execution_overrides: {},
               judge_config: {},
               trials_per_case: 1,
@@ -133,7 +133,7 @@ describe("AdminEvalsPage", () => {
       }
       if (url.pathname === "/api/v1/admin/evals/runs/erun_1/baseline" && method === "POST") {
         baselineEnabled = JSON.parse(String(init?.body)).enabled;
-        return jsonResponse({ id: "erun_1", is_baseline: baselineEnabled });
+        return jsonResponse({ id: "erun_1", baseline: baselineEnabled });
       }
       if (url.pathname === "/api/v1/admin/evals/runs/erun_1/diff") {
         expect(url.searchParams.get("baseline")).toBe("erun_2");
@@ -152,7 +152,7 @@ describe("AdminEvalsPage", () => {
             {
               id: "etrial_1",
               eval_run_id: "erun_1",
-              case_id: "ecase_1",
+              draft_case_id: "ecase_1",
               case_key: "kb_refund_01",
               case_title: "退货政策查询",
               version_case_id: "evc_1",
@@ -178,7 +178,7 @@ describe("AdminEvalsPage", () => {
             {
               id: "etrial_2",
               eval_run_id: "erun_1",
-              case_id: "ecase_1",
+              draft_case_id: "ecase_1",
               case_key: "kb_refund_01",
               case_title: "退货政策查询",
               version_case_id: "evc_1",
@@ -274,7 +274,7 @@ describe("AdminEvalsPage", () => {
               dataset_id: "eds_1",
               dataset_version_id: "edv_1",
               baseline_run_id: null,
-              is_baseline: false,
+              baseline: false,
               execution_overrides: {},
               judge_config: {},
               trials_per_case: 1,
@@ -300,7 +300,7 @@ describe("AdminEvalsPage", () => {
                 dataset_id: "eds_1",
                 dataset_version_id: "edv_1",
                 baseline_run_id: null,
-                is_baseline: true,
+                baseline: true,
                 execution_overrides: {},
                 judge_config: {},
                 trials_per_case: 1,

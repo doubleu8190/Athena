@@ -175,7 +175,7 @@ public class SessionFileService {
             SessionFileEntity existing =
                     sessionFileMapper.findUploadRequest(sessionId, ownerId, validKey);
             if (existing != null) {
-                if (!sha256.equals(existing.getSha256())
+                if (!sha256.equals(existing.getContentSha256())
                         || !safeFilename.equals(existing.getFilename())) {
                     throw new DomainException(HttpStatus.CONFLICT, "idempotency_conflict");
                 }
@@ -266,14 +266,14 @@ public class SessionFileService {
         entity.setLabel(null);
         entity.setMimeType(mimeType);
         entity.setSizeBytes(sizeBytes);
-        entity.setSha256(sha256);
+        entity.setContentSha256(sha256);
         entity.setObjectKey(objectKey);
-        entity.setSourceCallId(null);
+        entity.setSourceToolCallId(null);
         entity.setOutputIndex(null);
         entity.setIdempotencyKey(idempotencyKey);
         entity.setRequestFingerprint(fingerprint);
         entity.setExtractionStatus(FileExtractionStatus.NONE);
-        entity.setExtractedTextKey(null);
+        entity.setExtractedTextObjectKey(null);
         entity.setExtractedTextBytes(null);
         entity.setExtractionErrorCode(null);
         entity.setCreatedAt(clock.instant());
@@ -396,14 +396,14 @@ public class SessionFileService {
         entity.setLabel(null);
         entity.setMimeType(mimeType);
         entity.setSizeBytes(sizeBytes);
-        entity.setSha256(sha256);
+        entity.setContentSha256(sha256);
         entity.setObjectKey(objectKey);
-        entity.setSourceCallId(sourceCallId);
+        entity.setSourceToolCallId(sourceCallId);
         entity.setOutputIndex(outputIndex);
         entity.setIdempotencyKey(null);
         entity.setRequestFingerprint(null);
         entity.setExtractionStatus(FileExtractionStatus.NONE);
-        entity.setExtractedTextKey(null);
+        entity.setExtractedTextObjectKey(null);
         entity.setExtractedTextBytes(null);
         entity.setExtractionErrorCode(null);
         entity.setCreatedAt(clock.instant());
@@ -516,13 +516,13 @@ public class SessionFileService {
                 throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, code);
             }
             if (entity.getExtractionStatus() != FileExtractionStatus.READY
-                    || entity.getExtractedTextKey() == null
+                    || entity.getExtractedTextObjectKey() == null
                     || entity.getExtractedTextBytes() == null) {
                 throw new DomainException(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "file_not_text");
             }
             return readUtf8Slice(
                     fileDto,
-                    entity.getExtractedTextKey(),
+                    entity.getExtractedTextObjectKey(),
                     entity.getExtractedTextBytes(),
                     offset,
                     limitBytes,

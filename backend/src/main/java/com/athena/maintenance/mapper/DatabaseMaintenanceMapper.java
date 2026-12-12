@@ -19,7 +19,7 @@ public interface DatabaseMaintenanceMapper {
                     + "WHERE id IN ("
                     + "    SELECT id FROM auth_sessions "
                     + "    WHERE expires_at < #{cutoff} "
-                    + "       OR (revoked_time IS NOT NULL AND revoked_time < #{cutoff}) "
+                    + "       OR (revoked_at IS NOT NULL AND revoked_at < #{cutoff}) "
                     + "    LIMIT #{limit}"
                     + ")")
     int deleteExpiredAuthSessions(@Param("cutoff") Instant cutoff, @Param("limit") int limit);
@@ -82,10 +82,10 @@ public interface DatabaseMaintenanceMapper {
                     + "<foreach collection='sessionIds' item='sid' open='(' separator=',' close=')'>#{sid}</foreach> "
                     + "  AND object_key IS NOT NULL "
                     + "UNION "
-                    + "SELECT DISTINCT extracted_text_key FROM session_files "
+                    + "SELECT DISTINCT extracted_text_object_key FROM session_files "
                     + "WHERE session_id IN "
                     + "<foreach collection='sessionIds' item='sid' open='(' separator=',' close=')'>#{sid}</foreach> "
-                    + "  AND extracted_text_key IS NOT NULL "
+                    + "  AND extracted_text_object_key IS NOT NULL "
                     + "UNION "
                     + "SELECT DISTINCT log_object_key FROM skill_executions "
                     + "WHERE session_id IN "
@@ -154,7 +154,7 @@ public interface DatabaseMaintenanceMapper {
 
     @Update(
             "<script>"
-                    + "UPDATE runs SET retry_of_run_id = NULL, report_message_id = NULL WHERE session_id IN "
+                    + "UPDATE runs SET retry_of_run_id = NULL, response_message_id = NULL WHERE session_id IN "
                     + "<foreach collection='sessionIds' item='sid' open='(' separator=',' close=')'>#{sid}</foreach>"
                     + "</script>")
     int clearRunSelfAndReportLinksBySessionIds(@Param("sessionIds") List<String> sessionIds);

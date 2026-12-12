@@ -147,7 +147,7 @@ class KnowledgeControllerTest {
                                         """))
                 .andExpect(status().isAccepted())
                 .andExpect(jsonPath("$.document_id").value("kdoc_1"))
-                .andExpect(jsonPath("$.state").value("queued"));
+                .andExpect(jsonPath("$.status").value("queued"));
 
         when(searchService.search(
                         eq("usr_m1"),

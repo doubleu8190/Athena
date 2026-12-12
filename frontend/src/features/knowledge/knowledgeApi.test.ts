@@ -101,7 +101,7 @@ describe("知识库 API 契约", () => {
       jsonResponse(
         {
           document_id: "document-1",
-          state: "queued",
+          status: "queued",
           status_url:
             "/api/v1/knowledge-bases/knowledge-a/documents/document-1",
           version_id: "version-1",
@@ -147,7 +147,7 @@ describe("知识库 API 契约", () => {
       jsonResponse(
         {
           document_id: "document-1",
-          state: "queued",
+          status: "queued",
           status_url: "/status",
           version_id: "version-1",
         },

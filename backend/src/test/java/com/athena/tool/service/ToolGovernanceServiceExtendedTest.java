@@ -108,7 +108,7 @@ class ToolGovernanceServiceExtendedTest {
         t.setRemoteName("lookup");
         t.setFunctionName("mcp__" + id);
         t.setDescription("Lookup");
-        t.setInputSchemaJson(Map.of("type", "object"));
+        t.setInputSchema(Map.of("type", "object"));
         t.setRequiresApproval(false);
         t.setCreatedAt(NOW);
         return t;

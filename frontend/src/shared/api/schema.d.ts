@@ -223,7 +223,7 @@ export interface paths {
         };
         /**
          * List Departments
-         * @description 按 path、order_index 顺序返回组织部门树列表。
+         * @description 按 path、sort_order 顺序返回组织部门树列表。
          */
         get: operations["list_departments_api_v1_admin_org_departments_get"];
         put?: never;
@@ -1947,7 +1947,7 @@ export interface components {
              * @default company
              * @enum {string}
              */
-            scope?: "company" | "department";
+            visibility_scope?: "company" | "department";
             /** Slug */
             slug?: string | null;
             /** Starter Prompt */
@@ -1968,7 +1968,7 @@ export interface components {
             /** Description */
             description: string;
             /** Expected Revision */
-            expected_revision: number;
+            expected_version: number;
             /** Guide */
             guide: string;
             /** Label */
@@ -2118,7 +2118,7 @@ export interface components {
              * @default company
              * @enum {string}
              */
-            scope?: "company" | "department";
+            visibility_scope?: "company" | "department";
             /** Visibility Grants */
             visibility_grants?: string | null;
         };
@@ -2306,14 +2306,14 @@ export interface components {
             /** Name */
             name: string;
             /** Order Index */
-            order_index: number;
+            sort_order: number;
             /** Parent Id */
             parent_id: string | null;
             /** Path */
             path: string;
             status: components["schemas"]["DepartmentStatus"];
-            /** Synced At */
-            synced_at: string | null;
+            /** Last Synced At */
+            last_synced_at: string | null;
             /**
              * Updated At
              * Format: date-time
@@ -2583,7 +2583,7 @@ export interface components {
         KnowledgeImportResponse: {
             /** Document Id */
             document_id: string;
-            state: components["schemas"]["DocumentState"];
+            status: components["schemas"]["DocumentState"];
             /** Status Url */
             status_url: string;
             /** Version Id */
@@ -2650,7 +2650,7 @@ export interface components {
             error_code: string | null;
             /** Id */
             id: string;
-            state: components["schemas"]["DocumentState"];
+            status: components["schemas"]["DocumentState"];
             /** Warnings */
             warnings: string[];
         };
@@ -3098,7 +3098,7 @@ export interface components {
              * Requested At
              * Format: date-time
              */
-            requested_at: string;
+            approval_requested_at: string;
             safe_sandbox_projection?: components["schemas"]["SafeSandboxApprovalProjectionResponse"] | null;
             safe_skill_projection: components["schemas"]["SafeSkillApprovalProjectionResponse"] | null;
             /** Sub Run Id */
@@ -3372,7 +3372,7 @@ export interface components {
              * Requested At
              * Format: date-time
              */
-            requested_at: string;
+            approval_requested_at: string;
             safe_sandbox_projection?: components["schemas"]["SafeSandboxApprovalProjectionResponse"] | null;
             safe_skill_projection: components["schemas"]["SafeSkillApprovalProjectionResponse"] | null;
             tool_kind: components["schemas"]["ToolKind"] | null;
@@ -3418,12 +3418,12 @@ export interface components {
             /** Knowledge Base Ids */
             knowledge_base_ids: string[] | null;
             /** Model Config Version Id */
-            model_config_version_id: string;
+            model_profile_id: string;
             model_snapshot: components["schemas"]["RunModelSnapshotResponse"];
             /** Parent Run Id */
             parent_run_id: string | null;
-            /** Parent Tool Call Id */
-            parent_tool_call_id: string | null;
+            /** Parent Protocol Tool Call Id */
+            parent_protocol_tool_call_id: string | null;
             /** Pending Approvals */
             pending_approvals: components["schemas"]["RunPendingToolApprovalResponse"][];
             pending_input: components["schemas"]["RunInputRequestResponse"] | null;
@@ -3439,15 +3439,15 @@ export interface components {
             /** Replayed */
             replayed: boolean;
             /** Report Message Id */
-            report_message_id: string | null;
+            response_message_id: string | null;
             /** Retry Of Run Id */
             retry_of_run_id: string | null;
             /** Retry Warning */
             retry_warning: string | null;
             /** Root Run Id */
             root_run_id: string | null;
-            /** Safe Error Code */
-            safe_error_code: string | null;
+            /** Error Code */
+            error_code: string | null;
             /** Session Id */
             session_id: string;
             skill_snapshot: components["schemas"]["RunSkillSnapshotResponse"] | null;
@@ -3590,14 +3590,14 @@ export interface components {
             round_no?: number;
             outcome: components["schemas"]["RunToolOutcomeResponse"] | null;
             /** Safe Error Code */
-            safe_error_code: string | null;
+            error_code: string | null;
             safe_sandbox_projection?: components["schemas"]["SafeSandboxApprovalProjectionResponse"] | null;
             safe_skill_projection: components["schemas"]["SafeSkillApprovalProjectionResponse"] | null;
             /** Started At */
             started_at: string | null;
             status: components["schemas"]["ToolCallStatus"];
-            /** Tool Call Id */
-            tool_call_id: string;
+            /** Protocol Tool Call Id */
+            protocol_tool_call_id: string;
             /** Tool Id */
             tool_id: string | null;
             tool_kind: components["schemas"]["ToolKind"] | null;
@@ -3628,12 +3628,12 @@ export interface components {
             /** Round No */
             round_no?: number;
             /** Safe Error Code */
-            safe_error_code: string | null;
+            error_code: string | null;
             /** Started At */
             started_at: string | null;
             status: components["schemas"]["ToolCallStatus"];
-            /** Tool Call Id */
-            tool_call_id: string;
+            /** Protocol Tool Call Id */
+            protocol_tool_call_id: string;
             /** Tool Id */
             tool_id: string | null;
             tool_kind: components["schemas"]["ToolKind"] | null;
@@ -3852,12 +3852,12 @@ export interface components {
             /** Owner Department Id */
             owner_department_id: string | null;
             /** Revision */
-            revision: number;
+            version: number;
             /**
-             * Scope
+             * Visibility Scope
              * @enum {string}
              */
-            scope: "company" | "department" | "personal";
+            visibility_scope: "company" | "department" | "personal";
             /** Script Requires Approval */
             script_requires_approval: boolean;
             /** Slug */
@@ -3886,7 +3886,7 @@ export interface components {
             /** Enabled */
             enabled: boolean;
             /** Expected Revision */
-            expected_revision: number;
+            expected_version: number;
             /** Featured */
             featured?: boolean | null;
             /** Script Requires Approval */
@@ -4025,14 +4025,14 @@ export interface components {
             /** Enabled */
             enabled: boolean;
             /** Expected Revision */
-            expected_revision: number;
+            expected_version: number;
         };
         /** SkillPersonalVersionRequest */
         SkillPersonalVersionRequest: {
             /** Description */
             description: string;
             /** Expected Revision */
-            expected_revision: number;
+            expected_version: number;
             /** Guide */
             guide: string;
             /** Name */
@@ -4078,12 +4078,12 @@ export interface components {
             /** Owner Department Id */
             owner_department_id: string | null;
             /** Revision */
-            revision: number;
+            version: number;
             /**
-             * Scope
+             * Visibility Scope
              * @enum {string}
              */
-            scope: "company" | "department" | "personal";
+            visibility_scope: "company" | "department" | "personal";
             /** Script Requires Approval */
             script_requires_approval: boolean;
             /** Slug */
@@ -4338,9 +4338,9 @@ export interface components {
             /** First Started At */
             first_started_at: string | null;
             /** Parent Tool Call Id */
-            parent_tool_call_id: string;
-            /** Safe Error Code */
-            safe_error_code: string | null;
+            parent_protocol_tool_call_id: string;
+            /** Error Code */
+            error_code: string | null;
             status: components["schemas"]["RunStatus"];
             /** Sub Run Id */
             sub_run_id: string;
@@ -4643,7 +4643,7 @@ export interface components {
             /** Id */
             id: string;
             /** Is Primary */
-            is_primary: boolean;
+            primary_department: boolean;
             /** Name */
             name: string;
             /** Path */
@@ -5680,7 +5680,7 @@ export interface operations {
     delete_skill_api_v1_admin_skills__skill_id__delete: {
         parameters: {
             query: {
-                expected_revision: number;
+                expected_version: number;
             };
             header?: never;
             path: {
@@ -7646,7 +7646,7 @@ export interface operations {
     delete_personal_skill_api_v1_me_skills__skill_id__delete: {
         parameters: {
             query: {
-                expected_revision: number;
+                expected_version: number;
             };
             header?: never;
             path: {

@@ -35,19 +35,19 @@ public class EvalCaseDraftEntity {
     private EvalCaseSeverity severity;
     private Boolean enabled;
 
-    @TableField(value = "context_setup_json", typeHandler = ContextSetupTypeHandler.class)
+    @TableField(typeHandler = ContextSetupTypeHandler.class)
     private ContextSetup contextSetup;
 
-    @TableField(value = "turns_json", typeHandler = EvalTurnListTypeHandler.class)
+    @TableField(typeHandler = EvalTurnListTypeHandler.class)
     private List<EvalTurn> turns;
 
-    @TableField(value = "tool_mocks_json", typeHandler = ToolMockRuleListTypeHandler.class)
+    @TableField(typeHandler = ToolMockRuleListTypeHandler.class)
     private List<ToolMockRule> toolMocks;
 
-    @TableField(value = "approval_policy_json", typeHandler = ApprovalPolicyTypeHandler.class)
+    @TableField(typeHandler = ApprovalPolicyTypeHandler.class)
     private ApprovalPolicy approvalPolicy;
 
-    @TableField(value = "graders_json", typeHandler = GraderSpecListTypeHandler.class)
+    @TableField(typeHandler = GraderSpecListTypeHandler.class)
     private List<GraderSpec> graders;
 
     private String sourceSessionId;

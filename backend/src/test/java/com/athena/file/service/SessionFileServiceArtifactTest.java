@@ -78,7 +78,7 @@ class SessionFileServiceArtifactTest {
         ArgumentCaptor<SessionFileEntity> entityCaptor =
                 ArgumentCaptor.forClass(SessionFileEntity.class);
         verify(sessionFileMapper).insert(entityCaptor.capture());
-        assertEquals("rtcall_1", entityCaptor.getValue().getSourceCallId());
+        assertEquals("rtcall_1", entityCaptor.getValue().getSourceToolCallId());
         assertEquals(0, entityCaptor.getValue().getOutputIndex());
         assertNull(entityCaptor.getValue().getIdempotencyKey());
         verify(objectStorageService)

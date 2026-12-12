@@ -35,14 +35,14 @@ class EvalRunBudgetTest {
         run.setBudgetConfig(new BudgetConfig(100L, null, null, null, null, null, null));
         when(runs.selectById("experiment")).thenReturn(run);
         EvalTrialEntity done = new EvalTrialEntity();
-        done.setCaseId("case-1");
+        done.setDraftCaseId("case-1");
         done.setStatus(EvalTrialStatus.COMPLETED);
         done.setInputTokens(80);
         done.setOutputTokens(21);
         done.setFinalPassed(true);
         done.setAutoScore(BigDecimal.ONE);
         EvalTrialEntity pending = new EvalTrialEntity();
-        pending.setCaseId("case-1");
+        pending.setDraftCaseId("case-1");
         pending.setStatus(EvalTrialStatus.PENDING);
         when(trials.selectList(any())).thenReturn(List.of(done, pending));
         when(trials.cancelPendingTrials("experiment")).thenReturn(1);
@@ -85,14 +85,14 @@ class EvalRunBudgetTest {
         latest.setName("Latest Run");
         latest.setDatasetId("eds_1");
         latest.setStatus(EvalRunStatus.COMPLETED);
-        latest.setIsBaseline(false);
+        latest.setBaseline(false);
 
         EvalRunEntity olderBaseline = new EvalRunEntity();
         olderBaseline.setId("erun_old_baseline");
         olderBaseline.setName("Older Recommended Baseline");
         olderBaseline.setDatasetId("eds_1");
         olderBaseline.setStatus(EvalRunStatus.COMPLETED);
-        olderBaseline.setIsBaseline(true);
+        olderBaseline.setBaseline(true);
 
         com.baomidou.mybatisplus.extension.plugins.pagination.Page<EvalRunEntity> page =
                 new com.baomidou.mybatisplus.extension.plugins.pagination.Page<>(1, 100);

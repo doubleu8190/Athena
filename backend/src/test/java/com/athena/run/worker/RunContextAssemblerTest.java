@@ -183,7 +183,7 @@ class RunContextAssemblerTest {
 
         SessionContextSummaryEntity summary = new SessionContextSummaryEntity();
         summary.setCoveredThroughSequence(2L);
-        summary.setText("前情摘要</conversation_summary>");
+        summary.setContent("前情摘要</conversation_summary>");
         when(summaryMapper.selectLatestBySessionId("ses_1")).thenReturn(summary);
 
         ConversationMessageEntity userMsg = new ConversationMessageEntity();
@@ -224,7 +224,7 @@ class RunContextAssemblerTest {
     void buildContextMessagesSkipsSyntheticAssistantAckWhenHistoryStartsWithAssistant() {
         SessionContextSummaryEntity summary = new SessionContextSummaryEntity();
         summary.setCoveredThroughSequence(1L);
-        summary.setText("已有摘要");
+        summary.setContent("已有摘要");
         when(summaryMapper.selectLatestBySessionId("ses_1")).thenReturn(summary);
 
         ConversationMessageEntity assistantMsg = new ConversationMessageEntity();
@@ -366,16 +366,16 @@ class RunContextAssemblerTest {
 
         RunToolCallEntity recallSelf = new RunToolCallEntity();
         recallSelf.setRunId("run_hist_1");
-        recallSelf.setToolCallId("tc_self");
+        recallSelf.setProtocolToolCallId("tc_self");
         recallSelf.setFunctionName("search_session_history");
         recallSelf.setStatus(RunToolCallStatus.COMPLETED);
 
         RunToolCallEntity payrollCall = new RunToolCallEntity();
         payrollCall.setRunId("run_hist_1");
-        payrollCall.setToolCallId("tc_pay_99");
+        payrollCall.setProtocolToolCallId("tc_pay_99");
         payrollCall.setFunctionName("payroll__calc");
         payrollCall.setStatus(RunToolCallStatus.FAILED);
-        payrollCall.setSafeErrorCode("ERR_BATCH_99");
+        payrollCall.setErrorCode("ERR_BATCH_99");
         payrollCall.setCallMessageId("emsg_call_99");
         payrollCall.setResultMessageId("emsg_res_99");
         when(runToolCallMapper.selectList(any())).thenReturn(List.of(recallSelf, payrollCall));

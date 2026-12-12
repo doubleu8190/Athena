@@ -30,7 +30,7 @@ const SKILL_FIN = makeSkill({
   enabled: true,
   id: "skill-fin",
   name: "财务分析助手",
-  scope: "company",
+  visibility_scope: "company",
   slug: "fin-helper",
 });
 
@@ -39,7 +39,7 @@ const SKILL_LEGAL = makeSkill({
   enabled: true,
   id: "skill-legal",
   name: "法务审阅",
-  scope: "department",
+  visibility_scope: "department",
   slug: "legal-review",
 });
 

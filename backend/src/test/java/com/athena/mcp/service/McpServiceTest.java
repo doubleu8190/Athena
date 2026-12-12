@@ -263,7 +263,7 @@ class McpServiceTest {
                         SecretPurpose.HTTP_HEADERS,
                         stored.getSecretsCiphertext(),
                         stored.getSecretsNonce(),
-                        stored.getKeyVersion());
+                        stored.getSecretsKeyVersion());
         assertEquals("Bearer top-secret", decrypted.get("Authorization"));
         assertEquals("t1", decrypted.get("X-Tenant"));
 
@@ -297,7 +297,7 @@ class McpServiceTest {
                         SecretPurpose.HTTP_HEADERS,
                         stored.getSecretsCiphertext(),
                         stored.getSecretsNonce(),
-                        stored.getKeyVersion());
+                        stored.getSecretsKeyVersion());
         assertEquals(
                 Map.of("Authorization", "Bearer top-secret", "X-Api-Key", "new-key"),
                 afterPatchDecrypted);
@@ -317,7 +317,7 @@ class McpServiceTest {
                         Map.of("HR_TOKEN", "sec-1"));
         server.setSecretsCiphertext(sealed.ciphertext());
         server.setSecretsNonce(sealed.nonce());
-        server.setKeyVersion(sealed.keyVersion());
+        server.setSecretsKeyVersion(sealed.keyVersion());
         server.setConfigVersion(3);
         server.setEnabled(true);
         server.setVisibilityScope(VisibilityScope.COMPANY);
@@ -328,12 +328,12 @@ class McpServiceTest {
         survivingTool.setRemoteName("approve_leave");
         survivingTool.setFunctionName("mcp__11111111111111111111111111111111");
         survivingTool.setDescription("旧描述");
-        survivingTool.setInputSchemaJson(Map.of("type", "object"));
+        survivingTool.setInputSchema(Map.of("type", "object"));
         survivingTool.setRequiresApproval(true);
         survivingTool.setDisplayName("审批请假");
         survivingTool.setApprovalSummaryTemplate("批准 {employee} 的请假申请");
-        survivingTool.setParameterLabelsJson(Map.of("employee", "员工"));
-        survivingTool.setResultLabelsJson(Map.of("ticket_id", "工单号"));
+        survivingTool.setParameterLabels(Map.of("employee", "员工"));
+        survivingTool.setResultLabels(Map.of("ticket_id", "工单号"));
 
         McpToolEntity removedTool = new McpToolEntity();
         removedTool.setId("tool_22222222222222222222222222222222");
@@ -371,8 +371,8 @@ class McpServiceTest {
         assertTrue(updated.getRequiresApproval());
         assertEquals("审批请假", updated.getDisplayName());
         assertEquals("批准 {employee} 的请假申请", updated.getApprovalSummaryTemplate());
-        assertEquals(Map.of("employee", "员工"), updated.getParameterLabelsJson());
-        assertEquals(Map.of("ticket_id", "工单号"), updated.getResultLabelsJson());
+        assertEquals(Map.of("employee", "员工"), updated.getParameterLabels());
+        assertEquals(Map.of("ticket_id", "工单号"), updated.getResultLabels());
         assertEquals("新描述：审批员工请假", updated.getDescription());
 
         // 新增工具插入新行
@@ -391,7 +391,7 @@ class McpServiceTest {
         active.setConfig(new StreamableHttpConfig("https://mcp.example.com/rpc"));
         active.setSecretsCiphertext(new byte[] {1, 2});
         active.setSecretsNonce(new byte[12]);
-        active.setKeyVersion(1);
+        active.setSecretsKeyVersion(1);
         active.setConfigVersion(1);
         active.setEnabled(true);
         active.setVisibilityScope(VisibilityScope.COMPANY);
@@ -403,7 +403,7 @@ class McpServiceTest {
         assertFalse(active.getEnabled());
         assertNull(active.getSecretsCiphertext());
         assertNull(active.getSecretsNonce());
-        assertNull(active.getKeyVersion());
+        assertNull(active.getSecretsKeyVersion());
         verify(accessPolicyService).deleteResourceGrants(ResourceType.MCP_SERVER, "mcp_01");
         verify(toolMapper).delete(any());
 
@@ -465,7 +465,7 @@ class McpServiceTest {
     @Test
     void nullableColumnsClearedViaUpdateByIdUseAlwaysStrategy() throws Exception {
         for (String fieldName :
-                List.of("ownerDepartmentId", "secretsCiphertext", "secretsNonce", "keyVersion")) {
+                List.of("ownerDepartmentId", "secretsCiphertext", "secretsNonce", "secretsKeyVersion")) {
             TableField annotation =
                     McpServerEntity.class.getDeclaredField(fieldName).getAnnotation(TableField.class);
             assertNotNull(annotation, fieldName);
@@ -499,7 +499,7 @@ class McpServiceTest {
                         stored.getId(), SecretPurpose.STDIO_ENVIRONMENT, Map.of("TOKEN", "abc"));
         stored.setSecretsCiphertext(sealed.ciphertext());
         stored.setSecretsNonce(sealed.nonce());
-        stored.setKeyVersion(sealed.keyVersion());
+        stored.setSecretsKeyVersion(sealed.keyVersion());
         stored.setConfigVersion(1);
         stored.setEnabled(true);
         stored.setVisibilityScope(VisibilityScope.DEPARTMENT);
@@ -539,7 +539,7 @@ class McpServiceTest {
         assertNull(stored.getOwnerDepartmentId());
         assertNull(stored.getSecretsCiphertext());
         assertNull(stored.getSecretsNonce());
-        assertNull(stored.getKeyVersion());
+        assertNull(stored.getSecretsKeyVersion());
     }
 
     @Test
@@ -612,8 +612,8 @@ class McpServiceTest {
         assertEquals("https://mcp.example.com/rpc", httpWritten.get("url").asText());
 
         ResultSet httpRs = mock(ResultSet.class);
-        when(httpRs.getString("config_json")).thenReturn(httpPgObject.getValue());
-        assertEquals(httpConfig, handler.getNullableResult(httpRs, "config_json"));
+        when(httpRs.getString("config")).thenReturn(httpPgObject.getValue());
+        assertEquals(httpConfig, handler.getNullableResult(httpRs, "config"));
 
         // 2. StdioConfig 写入与读回往返
         PreparedStatement stdioPs = mock(PreparedStatement.class);
@@ -632,11 +632,11 @@ class McpServiceTest {
         assertEquals("/app/mcp", stdioWritten.get("cwd").asText());
 
         ResultSet stdioRs = mock(ResultSet.class);
-        when(stdioRs.getString("config_json")).thenReturn(stdioPgObject.getValue());
-        assertEquals(stdioConfig, handler.getNullableResult(stdioRs, "config_json"));
+        when(stdioRs.getString("config")).thenReturn(stdioPgObject.getValue());
+        assertEquals(stdioConfig, handler.getNullableResult(stdioRs, "config"));
 
-        when(stdioRs.getString("config_json")).thenReturn(null);
-        assertNull(handler.getNullableResult(stdioRs, "config_json"));
+        when(stdioRs.getString("config")).thenReturn(null);
+        assertNull(handler.getNullableResult(stdioRs, "config"));
     }
 
     @Test
@@ -655,14 +655,14 @@ class McpServiceTest {
         assertEquals(selectById.getResultMaps().get(0).getId(), forUpdateMap.getId());
 
         ResultMapping configMapping = forUpdateMap.getResultMappings().stream()
-                .filter(m -> "config_json".equals(m.getColumn()) && "config".equals(m.getProperty()))
+                .filter(m -> "config".equals(m.getColumn()) && "config".equals(m.getProperty()))
                 .findFirst()
                 .orElseThrow();
         assertTrue(configMapping.getTypeHandler() instanceof McpServerConfigTypeHandler);
 
         ResultSet rs = mock(ResultSet.class);
-        when(rs.getString("config_json")).thenReturn("{\"url\":\"https://mcp.example.com/rpc\"}");
-        Object mapped = configMapping.getTypeHandler().getResult(rs, "config_json");
+        when(rs.getString("config")).thenReturn("{\"url\":\"https://mcp.example.com/rpc\"}");
+        Object mapped = configMapping.getTypeHandler().getResult(rs, "config");
         assertEquals(new StreamableHttpConfig("https://mcp.example.com/rpc"), mapped);
     }
 }

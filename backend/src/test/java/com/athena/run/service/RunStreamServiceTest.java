@@ -184,7 +184,7 @@ class RunStreamServiceTest {
         child.setId("sub_1");
         child.setSessionId("ses_1");
         child.setParentRunId("run_parent");
-        child.setParentToolCallId("call_1");
+        child.setParentProtocolToolCallId("call_1");
         child.setSubagentSlug("researcher");
         child.setSubagentName("调研助手");
         child.setStatus(RunModels.STATUS_WAITING_FOR_APPROVAL);
@@ -192,12 +192,12 @@ class RunStreamServiceTest {
         child.setCreatedAt(now);
 
         RunToolCallEntity pendingCall = new RunToolCallEntity();
-        pendingCall.setToolCallId("call_sub_mcp");
+        pendingCall.setProtocolToolCallId("call_sub_mcp");
         pendingCall.setCallMessageId("emsg_1");
         pendingCall.setOrdinal(1L);
         pendingCall.setFunctionName("crm__search");
         pendingCall.setToolKind(ToolKind.MCP);
-        pendingCall.setRequestedAt(now);
+        pendingCall.setApprovalRequestedAt(now);
 
         when(runMapper.selectByIdSessionOwner("run_parent", "ses_1", "usr_1"))
                 .thenReturn(waitingParent, waitingParent, updatedParent, completedParent);
@@ -227,7 +227,7 @@ class RunStreamServiceTest {
         assertTrue(root.get("cache_complete").asBoolean());
         assertEquals(1, root.get("saved_reasoning_rounds").get(0).asInt());
         assertEquals("sub_1", root.get("subagent_tasks").get(0).get("sub_run_id").asText());
-        assertEquals("call_1", root.get("subagent_tasks").get(0).get("parent_tool_call_id").asText());
+        assertEquals("call_1", root.get("subagent_tasks").get(0).get("parent_protocol_tool_call_id").asText());
         assertEquals(
                 "call_sub_mcp",
                 root.get("pending_subagent_approvals").get(0).get("call_id").asText());

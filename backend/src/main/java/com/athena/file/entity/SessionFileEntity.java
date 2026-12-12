@@ -22,14 +22,14 @@ public class SessionFileEntity {
     private String label;
     private String mimeType;
     private Long sizeBytes;
-    private String sha256;
+    private String contentSha256;
     private String objectKey;
-    private String sourceCallId;
+    private String sourceToolCallId;
     private Integer outputIndex;
     private String idempotencyKey;
     private String requestFingerprint;
     private FileExtractionStatus extractionStatus;
-    private String extractedTextKey;
+    private String extractedTextObjectKey;
     private Long extractedTextBytes;
     private String extractionErrorCode;
     private Instant createdAt;
@@ -98,12 +98,12 @@ public class SessionFileEntity {
         this.sizeBytes = sizeBytes;
     }
 
-    public String getSha256() {
-        return sha256;
+    public String getContentSha256() {
+        return contentSha256;
     }
 
-    public void setSha256(String sha256) {
-        this.sha256 = sha256;
+    public void setContentSha256(String contentSha256) {
+        this.contentSha256 = contentSha256;
     }
 
     public String getObjectKey() {
@@ -114,12 +114,12 @@ public class SessionFileEntity {
         this.objectKey = objectKey;
     }
 
-    public String getSourceCallId() {
-        return sourceCallId;
+    public String getSourceToolCallId() {
+        return sourceToolCallId;
     }
 
-    public void setSourceCallId(String sourceCallId) {
-        this.sourceCallId = sourceCallId;
+    public void setSourceToolCallId(String sourceToolCallId) {
+        this.sourceToolCallId = sourceToolCallId;
     }
 
     public Integer getOutputIndex() {
@@ -154,12 +154,12 @@ public class SessionFileEntity {
         this.extractionStatus = extractionStatus;
     }
 
-    public String getExtractedTextKey() {
-        return extractedTextKey;
+    public String getExtractedTextObjectKey() {
+        return extractedTextObjectKey;
     }
 
-    public void setExtractedTextKey(String extractedTextKey) {
-        this.extractedTextKey = extractedTextKey;
+    public void setExtractedTextObjectKey(String extractedTextObjectKey) {
+        this.extractedTextObjectKey = extractedTextObjectKey;
     }
 
     public Long getExtractedTextBytes() {

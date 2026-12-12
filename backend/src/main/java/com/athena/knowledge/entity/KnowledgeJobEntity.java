@@ -19,10 +19,10 @@ public class KnowledgeJobEntity {
     private String ownerId;
     private KnowledgeJobKind kind;
     private String targetId;
-    private KnowledgeJobState state;
-    private Integer attempt;
-    private Instant leaseUntil;
-    private Integer fencingToken;
+    private KnowledgeJobState status;
+    private Integer attemptCount;
+    private Instant leaseExpiresAt;
+    private Integer executionEpoch;
     private Instant nextAttemptAt;
     private String errorCode;
     private Instant createdAt;
@@ -60,36 +60,36 @@ public class KnowledgeJobEntity {
         this.targetId = targetId;
     }
 
-    public KnowledgeJobState getState() {
-        return state;
+    public KnowledgeJobState getStatus() {
+        return status;
     }
 
-    public void setState(KnowledgeJobState state) {
-        this.state = state;
+    public void setStatus(KnowledgeJobState status) {
+        this.status = status;
     }
 
-    public Integer getAttempt() {
-        return attempt;
+    public Integer getAttemptCount() {
+        return attemptCount;
     }
 
-    public void setAttempt(Integer attempt) {
-        this.attempt = attempt;
+    public void setAttemptCount(Integer attemptCount) {
+        this.attemptCount = attemptCount;
     }
 
-    public Instant getLeaseUntil() {
-        return leaseUntil;
+    public Instant getLeaseExpiresAt() {
+        return leaseExpiresAt;
     }
 
-    public void setLeaseUntil(Instant leaseUntil) {
-        this.leaseUntil = leaseUntil;
+    public void setLeaseExpiresAt(Instant leaseExpiresAt) {
+        this.leaseExpiresAt = leaseExpiresAt;
     }
 
-    public Integer getFencingToken() {
-        return fencingToken;
+    public Integer getExecutionEpoch() {
+        return executionEpoch;
     }
 
-    public void setFencingToken(Integer fencingToken) {
-        this.fencingToken = fencingToken;
+    public void setExecutionEpoch(Integer executionEpoch) {
+        this.executionEpoch = executionEpoch;
     }
 
     public Instant getNextAttemptAt() {

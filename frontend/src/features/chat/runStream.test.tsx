@@ -99,7 +99,7 @@ function snapshot(
       : [],
     messages_before_sequence: null,
     messages_complete: true,
-    report_message_id: reportMessageId,
+    response_message_id: reportMessageId,
     status,
   };
 }
@@ -258,8 +258,8 @@ describe("Run 状态投影", () => {
       { ...INITIAL_RUN_STREAM_STATE, runId: "run-1" },
       {
         event: event("failed", 5, {
-          report_message_id: "msg-report-event",
-          safe_error_code: "run_context_safety_stop",
+          response_message_id: "msg-report-event",
+          error_code: "run_context_safety_stop",
         }),
         type: "run_event",
       },
@@ -441,7 +441,7 @@ describe("自包含终态快照解析与内联收敛", () => {
 
     expect(parsed).not.toBeNull();
     expect(parsed?.assistant_message_id).toBe("msg-final-1");
-    expect(parsed?.report_message_id).toBeNull();
+    expect(parsed?.response_message_id).toBeNull();
     expect(parsed?.messages_before_sequence).toBeNull();
     expect(parsed?.events_after_sequence).toBeNull();
     expect(parsed?.has_unparseable_messages).toBe(true);
@@ -501,7 +501,7 @@ describe("自包含终态快照解析与内联收敛", () => {
           call_id: "call-skill-1",
           function_name: "skill__run_script",
           ordinal: 1,
-          requested_at: "2026-11-10T03:00:03Z",
+          approval_requested_at: "2026-11-10T03:00:03Z",
           safe_skill_projection: {
             call_id: "call-skill-1",
             can_approve: true,
@@ -535,7 +535,7 @@ describe("自包含终态快照解析与内联收敛", () => {
           ],
           function_name: "mcp__kb_search",
           ordinal: 2,
-          requested_at: "2026-11-10T03:00:04Z",
+          approval_requested_at: "2026-11-10T03:00:04Z",
           sub_run_id: "sub-run-2",
           subagent_name: "制度顾问",
           subagent_slug: "policy-advisor",
@@ -560,7 +560,7 @@ describe("自包含终态快照解析与内联收敛", () => {
       subagent_tasks: [
         {
           created_at: "2026-11-10T03:00:01Z",
-          parent_tool_call_id: "call-parent-1",
+          parent_protocol_tool_call_id: "call-parent-1",
           status: "queued",
           sub_run_id: "sub-run-1",
           subagent_name: "财务分析助手",
@@ -577,8 +577,8 @@ describe("自包含终态快照解析与内联收敛", () => {
         created_at: "2026-11-10T03:00:01Z",
         finished_at: null,
         first_started_at: null,
-        parent_tool_call_id: "call-parent-1",
-        safe_error_code: null,
+        parent_protocol_tool_call_id: "call-parent-1",
+        error_code: null,
         status: "queued",
         sub_run_id: "sub-run-1",
         subagent_name: "财务分析助手",
@@ -607,7 +607,7 @@ describe("自包含终态快照解析与内联收敛", () => {
       hidden_argument_count: 0,
       function_name: "skill__run_script",
       ordinal: 1,
-      requested_at: "2026-11-10T03:00:03Z",
+      approval_requested_at: "2026-11-10T03:00:03Z",
       safe_sandbox_projection: null,
       safe_skill_projection: {
         call_id: "call-skill-1",
@@ -664,7 +664,7 @@ describe("自包含终态快照解析与内联收敛", () => {
       hidden_argument_count: 0,
       function_name: "mcp__kb_search",
       ordinal: 2,
-      requested_at: "2026-11-10T03:00:04Z",
+      approval_requested_at: "2026-11-10T03:00:04Z",
       safe_sandbox_projection: null,
       safe_skill_projection: null,
       sub_run_id: "sub-run-2",
@@ -690,7 +690,7 @@ describe("自包含终态快照解析与内联收敛", () => {
           hidden_argument_count: 4,
           function_name: "mcp__erp_create",
           ordinal: 1,
-          requested_at: "2026-11-10T03:00:05Z",
+          approval_requested_at: "2026-11-10T03:00:05Z",
           sub_run_id: "sub-run-3",
           subagent_name: "ERP 助手",
           subagent_slug: "erp-helper",
@@ -856,7 +856,7 @@ describe("自包含终态快照解析与内联收敛", () => {
     );
     expect(resolved?.targetMessage.id).toBe("msg-report");
 
-    // 无 report_message_id 的普通失败不得收敛清理未完成文本。
+    // 无 response_message_id 的普通失败不得收敛清理未完成文本。
     expect(
       resolveSelfContainedTerminalSnapshot(
         {
@@ -2109,8 +2109,8 @@ describe("fetch + eventsource-parser Run SSE hook", () => {
             created_at: "2026-12-08T00:00:02Z",
             finished_at: null,
             first_started_at: "2026-12-08T00:00:02Z",
-            parent_tool_call_id: "call_1",
-            safe_error_code: null,
+            parent_protocol_tool_call_id: "call_1",
+            error_code: null,
             status: "running",
             sub_run_id: "sub_1",
             subagent_name: "调研助手",

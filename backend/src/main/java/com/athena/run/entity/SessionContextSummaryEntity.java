@@ -17,12 +17,12 @@ public class SessionContextSummaryEntity {
     private String ownerId;
     private Long coveredThroughSequence;
     private String parentSummaryId;
-    private String text;
+    private String content;
     private String runId;
     private Long executionEpoch;
-    private String operationId;
+    private String idempotencyKey;
     private String policyVersionId;
-    private String compressionModelVersionId;
+    private String compressionModelProfileId;
     private String compressionPromptVersionId;
     private Instant createdAt;
 
@@ -66,12 +66,12 @@ public class SessionContextSummaryEntity {
         this.parentSummaryId = parentSummaryId;
     }
 
-    public String getText() {
-        return text;
+    public String getContent() {
+        return content;
     }
 
-    public void setText(String text) {
-        this.text = text;
+    public void setContent(String content) {
+        this.content = content;
     }
 
     public String getRunId() {
@@ -90,12 +90,12 @@ public class SessionContextSummaryEntity {
         this.executionEpoch = executionEpoch;
     }
 
-    public String getOperationId() {
-        return operationId;
+    public String getIdempotencyKey() {
+        return idempotencyKey;
     }
 
-    public void setOperationId(String operationId) {
-        this.operationId = operationId;
+    public void setIdempotencyKey(String idempotencyKey) {
+        this.idempotencyKey = idempotencyKey;
     }
 
     public String getPolicyVersionId() {
@@ -106,12 +106,12 @@ public class SessionContextSummaryEntity {
         this.policyVersionId = policyVersionId;
     }
 
-    public String getCompressionModelVersionId() {
-        return compressionModelVersionId;
+    public String getCompressionModelProfileId() {
+        return compressionModelProfileId;
     }
 
-    public void setCompressionModelVersionId(String compressionModelVersionId) {
-        this.compressionModelVersionId = compressionModelVersionId;
+    public void setCompressionModelProfileId(String compressionModelProfileId) {
+        this.compressionModelProfileId = compressionModelProfileId;
     }
 
     public String getCompressionPromptVersionId() {

@@ -25,9 +25,9 @@ public interface SessionFileMapper extends BaseMapper<SessionFileEntity> {
 
     @Select(
             "SELECT * FROM session_files "
-                    + "WHERE source_call_id = #{sourceCallId} AND output_index = #{outputIndex}")
+                    + "WHERE source_tool_call_id = #{sourceToolCallId} AND output_index = #{outputIndex}")
     SessionFileEntity findByArtifactOrigin(
-            @Param("sourceCallId") String sourceCallId,
+            @Param("sourceToolCallId") String sourceToolCallId,
             @Param("outputIndex") int outputIndex);
 
     @Select(
@@ -69,7 +69,7 @@ public interface SessionFileMapper extends BaseMapper<SessionFileEntity> {
                     + "SELECT object_key FROM session_files WHERE object_key IN "
                     + "<foreach collection='keys' item='k' open='(' separator=',' close=')'>#{k}</foreach> "
                     + "UNION "
-                    + "SELECT extracted_text_key FROM session_files WHERE extracted_text_key IN "
+                    + "SELECT extracted_text_object_key FROM session_files WHERE extracted_text_object_key IN "
                     + "<foreach collection='keys' item='k' open='(' separator=',' close=')'>#{k}</foreach> "
                     + "UNION "
                     + "SELECT object_key FROM skill_versions WHERE object_key IN "
@@ -78,7 +78,7 @@ public interface SessionFileMapper extends BaseMapper<SessionFileEntity> {
                     + "SELECT log_object_key FROM skill_executions WHERE log_object_key IN "
                     + "<foreach collection='keys' item='k' open='(' separator=',' close=')'>#{k}</foreach> "
                     + "UNION "
-                    + "SELECT storage_key FROM knowledge_sources WHERE storage_key IN "
+                    + "SELECT object_key FROM knowledge_sources WHERE object_key IN "
                     + "<foreach collection='keys' item='k' open='(' separator=',' close=')'>#{k}</foreach>"
                     + "</script>")
     List<String> findReferencedObjectKeys(@Param("keys") List<String> keys);

@@ -44,6 +44,7 @@ import com.athena.session.entity.SessionEntity;
 import com.athena.session.mapper.SessionMapper;
 import com.athena.skill.entity.SkillEntity;
 import com.athena.skill.entity.SkillVersionEntity;
+import com.athena.skill.model.SkillModels.SkillManifest;
 import com.athena.skill.service.SkillService;
 import com.athena.systemprompt.entity.SystemPromptSettingEntity;
 import com.athena.systemprompt.mapper.SystemPromptSettingMapper;
@@ -423,7 +424,7 @@ public class RunService {
             throw new DomainException(HttpStatus.CONFLICT, "tool_retry_confirmation_required");
         }
 
-        ModelSnapshot modelSnapshot = modelProfileService.buildModelSnapshot(source.getModelConfigVersionId());
+        ModelSnapshot modelSnapshot = modelProfileService.buildModelSnapshot(source.getModelProfileId());
         Instant now = clock.instant();
         String newRunId = Ids.newId("run");
 
@@ -693,7 +694,7 @@ public class RunService {
         call.setStatus(approved ? RunToolCallStatus.APPROVED : RunToolCallStatus.CANCELLED);
         if (!approved) {
             call.setFinishedAt(now);
-            call.setSafeErrorCode("tool_approval_rejected");
+            call.setErrorCode("tool_approval_rejected");
             // 统一工具 outcome.status 枚举为前端可识别的 cancelled（数据库 run_tool_calls.status 仍为
             // cancelled）
             call.setOutcome(
@@ -766,7 +767,7 @@ public class RunService {
         if (existingReq == null) {
             return null;
         }
-        if (!fingerprint.equals(existingReq.getFingerprint())) {
+        if (!fingerprint.equals(existingReq.getRequestFingerprint())) {
             throw new DomainException(HttpStatus.CONFLICT, "run_request_conflict");
         }
         String targetRunId = fallbackRunId != null
@@ -794,8 +795,8 @@ public class RunService {
         reqRecord.setOwnerId(ownerId);
         reqRecord.setSessionId(sessionId);
         reqRecord.setOperation(operation);
-        reqRecord.setRequestId(requestId);
-        reqRecord.setFingerprint(fingerprint);
+        reqRecord.setIdempotencyKey(requestId);
+        reqRecord.setRequestFingerprint(fingerprint);
         reqRecord.setResult(result);
         reqRecord.setCreatedAt(now);
         runRequestMapper.insert(reqRecord);
@@ -909,11 +910,11 @@ public class RunService {
             SkillVersionEntity ver = s.getCurrentVersionId() != null
                     ? skillService.getVersionEntity(s.getCurrentVersionId())
                     : null;
-            Map<String, Object> manifest = ver != null && ver.getManifest() != null ? ver.getManifest() : Map.of();
-            String name = manifest.get("name") instanceof String n && !n.isBlank()
-                    ? n.trim()
+            SkillManifest manifest = ver != null ? ver.getManifest() : null;
+            String name = manifest != null && !manifest.name().isBlank()
+                    ? manifest.name().trim()
                     : s.getSlug();
-            String description = manifest.get("description") instanceof String d ? d.trim() : "";
+            String description = manifest != null ? manifest.description().trim() : "";
             String versionId = ver != null
                     ? ver.getId()
                     : (s.getCurrentVersionId() != null ? s.getCurrentVersionId() : "");
@@ -928,7 +929,7 @@ public class RunService {
                             s.getSlug(),
                             name,
                             description,
-                            s.getScope(),
+                            s.getVisibilityScope(),
                             versionId,
                             versionLabel,
                             Boolean.TRUE.equals(s.getScriptRequiresApproval())));

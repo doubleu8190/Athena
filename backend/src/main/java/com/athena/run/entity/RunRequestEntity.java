@@ -20,8 +20,8 @@ public class RunRequestEntity {
     private String ownerId;
     private String sessionId;
     private RunRequestOperation operation;
-    private String requestId;
-    private String fingerprint;
+    private String idempotencyKey;
+    private String requestFingerprint;
 
     @TableField(typeHandler = JsonbMapTypeHandler.class)
     private Map<String, Object> result;
@@ -60,20 +60,20 @@ public class RunRequestEntity {
         this.operation = operation;
     }
 
-    public String getRequestId() {
-        return requestId;
+    public String getIdempotencyKey() {
+        return idempotencyKey;
     }
 
-    public void setRequestId(String requestId) {
-        this.requestId = requestId;
+    public void setIdempotencyKey(String idempotencyKey) {
+        this.idempotencyKey = idempotencyKey;
     }
 
-    public String getFingerprint() {
-        return fingerprint;
+    public String getRequestFingerprint() {
+        return requestFingerprint;
     }
 
-    public void setFingerprint(String fingerprint) {
-        this.fingerprint = fingerprint;
+    public void setRequestFingerprint(String requestFingerprint) {
+        this.requestFingerprint = requestFingerprint;
     }
 
     public Map<String, Object> getResult() {

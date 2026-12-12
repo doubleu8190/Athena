@@ -54,7 +54,7 @@ public class ExecutionMessageWriter {
         entity.setThreadId(runId);
         entity.setRole(role);
         entity.setParts(parts != null ? parts : List.of());
-        entity.setToolCallId(toolCallId);
+        entity.setProtocolToolCallId(toolCallId);
         entity.setSourceMessageId(sourceMessageId);
         entity.setCreatedAt(now != null ? now : Instant.now());
         entity.setMetadata(Map.of());

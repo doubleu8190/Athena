@@ -239,3 +239,4 @@ flowchart LR
 | **BR-1** | `F-02`, `F-03` | 将 `V1`–`V11` Squash 为单一 `V1__initial_schema.sql`，彻底移除 `pgvector` 扩展依赖及历史列变更包袱 | 中（需重置库） | **已完成（`V1__initial_schema.sql` 重建）** |
 | **BR-2** | `F-09`, `F-11` | 统一全库软删除字段命名（`deleted_time` → `deleted_at`）及 `eval_*` 状态枚举小写风格 | 高（改 Entity/SQL/前端） | **已完成（全仓同步更新）** |
 | **BR-3** | `F-05` | 将 `runs` 表拆分为核心执行表 + `run_snapshots`（只读快照表），减轻主表行宽与 MVCC 压力 | 高（改 Entity/Service） | **已完成（`run_snapshots` 垂直拆分）** |
+| **BR-4** | `F-09` 延伸 | 全库 64 处字段命名全栈规范化（外键、JSONB、时间戳、状态、对象键、SHA-256、工具调用 ID、错误码、布尔/序数/围栏）并合并两个 V2 迁移脚本至 `V1__initial_schema.sql`（详见 [database-naming-refactor-plan.md](./database-naming-refactor-plan.md)） | 高（全栈同步） | **已完成（DB 基线 + 后端 + 前端 + 文档全栈同步）** |

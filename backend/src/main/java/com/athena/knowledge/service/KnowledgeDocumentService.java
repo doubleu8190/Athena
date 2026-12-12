@@ -105,7 +105,7 @@ public class KnowledgeDocumentService {
         KnowledgeRequestEntity existing =
                 requestMapper.findByKey(owner, KnowledgeRequestOperation.CREATE, key);
         if (existing != null) {
-            if (!requestHash.equals(existing.getRequestHash())) {
+            if (!requestHash.equals(existing.getRequestFingerprint())) {
                 throw new DomainException(HttpStatus.CONFLICT, "idempotency_conflict");
             }
             return new KnowledgeImportResponse(
@@ -168,7 +168,7 @@ public class KnowledgeDocumentService {
         KnowledgeRequestEntity existing =
                 requestMapper.findByKey(owner, KnowledgeRequestOperation.CREATE, key);
         if (existing != null) {
-            if (!requestHash.equals(existing.getRequestHash())) {
+            if (!requestHash.equals(existing.getRequestFingerprint())) {
                 throw new DomainException(HttpStatus.CONFLICT, "idempotency_conflict");
             }
             return new KnowledgeImportResponse(
@@ -189,11 +189,11 @@ public class KnowledgeDocumentService {
         KnowledgeSourceEntity src = new KnowledgeSourceEntity();
         src.setId(sourceId);
         src.setOwnerId(owner);
-        src.setStorageKey(storageKey);
+        src.setObjectKey(storageKey);
         src.setFilename(safeFilename);
-        src.setMediaType(mediaType);
+        src.setMimeType(mediaType);
         src.setSizeBytes(content.length);
-        src.setSha256(sha256);
+        src.setContentSha256(sha256);
         src.setCreatedAt(now);
         sourceMapper.insert(src);
 
@@ -234,7 +234,7 @@ public class KnowledgeDocumentService {
         KnowledgeRequestEntity existing =
                 requestMapper.findByKey(owner, KnowledgeRequestOperation.REPLACE, key);
         if (existing != null) {
-            if (!requestHash.equals(existing.getRequestHash())) {
+            if (!requestHash.equals(existing.getRequestFingerprint())) {
                 throw new DomainException(HttpStatus.CONFLICT, "idempotency_conflict");
             }
             return new KnowledgeImportResponse(
@@ -288,7 +288,7 @@ public class KnowledgeDocumentService {
         KnowledgeRequestEntity existing =
                 requestMapper.findByKey(owner, KnowledgeRequestOperation.REPLACE, key);
         if (existing != null) {
-            if (!requestHash.equals(existing.getRequestHash())) {
+            if (!requestHash.equals(existing.getRequestFingerprint())) {
                 throw new DomainException(HttpStatus.CONFLICT, "idempotency_conflict");
             }
             return new KnowledgeImportResponse(
@@ -311,11 +311,11 @@ public class KnowledgeDocumentService {
         KnowledgeSourceEntity src = new KnowledgeSourceEntity();
         src.setId(sourceId);
         src.setOwnerId(owner);
-        src.setStorageKey(storageKey);
+        src.setObjectKey(storageKey);
         src.setFilename(safeFilename);
-        src.setMediaType(mediaType);
+        src.setMimeType(mediaType);
         src.setSizeBytes(content.length);
-        src.setSha256(sha256);
+        src.setContentSha256(sha256);
         src.setCreatedAt(now);
         sourceMapper.insert(src);
 
@@ -404,7 +404,7 @@ public class KnowledgeDocumentService {
             throw new DomainException(HttpStatus.NOT_FOUND, "version_not_found");
         }
         String latestVersionId = versionMapper.findLatestVersionId(documentId);
-        if (version.getState() != DocumentState.FAILED
+        if (version.getStatus() != DocumentState.FAILED
                 || !versionId.equals(latestVersionId)) {
             throw new DomainException(
                     HttpStatus.UNPROCESSABLE_ENTITY, "version_retry_not_allowed");
@@ -414,14 +414,14 @@ public class KnowledgeDocumentService {
         String profileId = embeddingClient.profileId();
         boolean hasPersistedChunks =
                 version.getChunkCount() != null && version.getChunkCount() > 0;
-        version.setState(DocumentState.QUEUED);
+        version.setStatus(DocumentState.QUEUED);
         version.setErrorCode(null);
         if (!hasPersistedChunks) {
             version.setWarnings(List.of());
             version.setChunkCount(0);
         }
         version.setCompletedAt(null);
-        version.setProfileId(profileId);
+        version.setEmbeddingProfileId(profileId);
         versionMapper.resetForRetry(version.getId(), documentId, profileId);
 
         doc.setPendingVersionId(version.getId());
@@ -504,13 +504,13 @@ public class KnowledgeDocumentService {
             throw new DomainException(HttpStatus.NOT_FOUND, "source_not_found");
         }
         KnowledgeSourceEntity src = sourceMapper.selectById(version.getSourceId());
-        if (src == null || src.getStorageKey() == null) {
+        if (src == null || src.getObjectKey() == null) {
             throw new DomainException(HttpStatus.NOT_FOUND, "source_not_found");
         }
         byte[] bytes =
                 objectStorageService.getBytes(
-                        src.getStorageKey(), KnowledgeModels.MAX_ORIGINAL_BYTES);
-        return new DownloadedSource(src.getFilename(), src.getMediaType(), bytes);
+                        src.getObjectKey(), KnowledgeModels.MAX_ORIGINAL_BYTES);
+        return new DownloadedSource(src.getFilename(), src.getMimeType(), bytes);
     }
 
     public record DownloadedSource(String filename, String mediaType, byte[] content) {}
@@ -604,9 +604,9 @@ public class KnowledgeDocumentService {
         version.setOwnerId(owner);
         version.setSourceId(sourceId);
         version.setSourceText(sourceText);
-        version.setContentHash(contentHash);
-        version.setProfileId(embeddingClient.profileId());
-        version.setState(DocumentState.QUEUED);
+        version.setContentSha256(contentHash);
+        version.setEmbeddingProfileId(embeddingClient.profileId());
+        version.setStatus(DocumentState.QUEUED);
         version.setErrorCode(null);
         version.setWarnings(List.of());
         version.setChunkCount(0);
@@ -621,9 +621,9 @@ public class KnowledgeDocumentService {
         job.setOwnerId(ownerId);
         job.setKind(KnowledgeJobKind.INGEST);
         job.setTargetId(versionId);
-        job.setState(KnowledgeJobState.QUEUED);
-        job.setAttempt(0);
-        job.setFencingToken(0);
+        job.setStatus(KnowledgeJobState.QUEUED);
+        job.setAttemptCount(0);
+        job.setExecutionEpoch(0);
         job.setNextAttemptAt(now);
         job.setCreatedAt(now);
         job.setUpdatedAt(now);
@@ -641,8 +641,8 @@ public class KnowledgeDocumentService {
         KnowledgeRequestEntity req = new KnowledgeRequestEntity();
         req.setOwnerId(owner);
         req.setOperation(operation);
-        req.setRequestKey(requestKey);
-        req.setRequestHash(requestHash);
+        req.setIdempotencyKey(requestKey);
+        req.setRequestFingerprint(requestHash);
         req.setDocumentId(docId);
         req.setVersionId(verId);
         req.setCreatedAt(now);
@@ -720,9 +720,9 @@ public class KnowledgeDocumentService {
             String sourceKind,
             String contentHash) {
         Map<String, Object> payload = new LinkedHashMap<>();
-        payload.put("content_hash", contentHash);
+        payload.put("content_sha256", contentHash);
         payload.put("filename", filename);
-        payload.put("media_type", mediaType);
+        payload.put("mime_type", mediaType);
         payload.put("operation", operation);
         payload.put("source_kind", sourceKind);
         payload.put("target_id", targetId);

@@ -746,7 +746,7 @@ export function ProjectConfigPanel({ project }: ProjectConfigPanelProps) {
                                   <SkillScopeBadge
                                     compact
                                     departmentName={deptName}
-                                    scope={skill.scope}
+                                    scope={skill.visibility_scope}
                                   />
                                 </span>
                                 <span className="block truncate text-[11px] text-text-tertiary">

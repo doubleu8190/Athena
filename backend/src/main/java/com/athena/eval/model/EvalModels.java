@@ -65,7 +65,7 @@ public final class EvalModels {
                                         entity.getDescription(),
                                         entity.getLatestVersionNo(),
                                         entity.getDraftDirty(),
-                                        entity.getTagsJson() != null ? entity.getTagsJson() : List.of(),
+                                        entity.getTags() != null ? entity.getTags() : List.of(),
                                         entity.getCreatedBy(),
                                         entity.getCreatedAt(),
                                         entity.getUpdatedAt());
@@ -83,7 +83,7 @@ public final class EvalModels {
                         String id,
                         String datasetId,
                         Integer versionNo,
-                        String snapshotHash,
+                        String snapshotSha256,
                         Integer caseCount,
                         String changelog,
                         String createdBy,
@@ -93,7 +93,7 @@ public final class EvalModels {
                                         entity.getId(),
                                         entity.getDatasetId(),
                                         entity.getVersionNo(),
-                                        entity.getSnapshotHash(),
+                                        entity.getSnapshotSha256(),
                                         entity.getCaseCount(),
                                         entity.getChangelog(),
                                         entity.getCreatedBy(),
@@ -206,7 +206,7 @@ public final class EvalModels {
                         String datasetId,
                         String datasetVersionId,
                         String baselineRunId,
-                        Boolean isBaseline,
+                        Boolean baseline,
                         ExecutionOverrides executionOverrides,
                         JudgeConfig judgeConfig,
                         Integer trialsPerCase,
@@ -227,7 +227,7 @@ public final class EvalModels {
                                         entity.getDatasetId(),
                                         entity.getDatasetVersionId(),
                                         entity.getBaselineRunId(),
-                                        entity.getIsBaseline(),
+                                        entity.getBaseline(),
                                         entity.getExecutionOverrides() != null
                                                         ? entity.getExecutionOverrides()
                                                         : ExecutionOverrides.EMPTY,
@@ -274,7 +274,7 @@ public final class EvalModels {
                         Boolean passed,
                         String reasoning,
                         GraderEvidence evidence,
-                        String judgeModelId,
+                        String judgeModelProfileId,
                         String reviewerId,
                         Instant createdAt) {
                 public static GraderResultResponse fromEntity(EvalGraderResultEntity entity) {
@@ -288,7 +288,7 @@ public final class EvalModels {
                                         entity.getPassed(),
                                         entity.getReasoning(),
                                         entity.getEvidence() != null ? entity.getEvidence() : GraderEvidence.EMPTY,
-                                        entity.getJudgeModelId(),
+                                        entity.getJudgeModelProfileId(),
                                         entity.getReviewerId(),
                                         entity.getCreatedAt());
                 }
@@ -297,7 +297,7 @@ public final class EvalModels {
         public record EvalTrialResponse(
                         String id,
                         String evalRunId,
-                        String caseId,
+                        String draftCaseId,
                         String caseKey,
                         String caseTitle,
                         String versionCaseId,
@@ -324,13 +324,13 @@ public final class EvalModels {
                         return new EvalTrialResponse(
                                         entity.getId(),
                                         entity.getEvalRunId(),
-                                        entity.getCaseId(),
+                                        entity.getDraftCaseId(),
                                         caseKey,
                                         caseTitle,
                                         entity.getVersionCaseId(),
                                         entity.getTrialIndex(),
                                         entity.getSessionId(),
-                                        entity.getRunIdsJson() != null ? entity.getRunIdsJson() : List.of(),
+                                        entity.getRunIds() != null ? entity.getRunIds() : List.of(),
                                         entity.getStatus(),
                                         entity.getLatencyMs(),
                                         entity.getGradingLatencyMs(),

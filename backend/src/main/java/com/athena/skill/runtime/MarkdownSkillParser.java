@@ -2,6 +2,8 @@ package com.athena.skill.runtime;
 
 import com.athena.common.Hashes;
 import com.athena.skill.model.SkillModels.SkillDraft;
+import com.athena.skill.model.SkillModels.SkillManifest;
+import com.athena.skill.model.SkillModels.SkillPackageResourceResponse;
 import com.athena.web.DomainException;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
@@ -204,26 +206,21 @@ public class MarkdownSkillParser {
     }
 
     /**
-     * 将已校验 Markdown 正文构建为纯数据库持久化的清单 Map 与 UTF-8 SHA-256 摘要。
+     * 将已校验 Markdown 正文构建为纯数据库持久化的强类型清单模型。
      */
-    public Map<String, Object> buildMarkdownManifest(String slug, SkillDraft draft, String sha256) {
+    public SkillManifest buildMarkdownManifest(String slug, SkillDraft draft, String sha256) {
         byte[] guideBytes = draft.guide().getBytes(StandardCharsets.UTF_8);
-        Map<String, Object> skillMdFile = new LinkedHashMap<>();
-        skillMdFile.put("path", "SKILL.md");
-        skillMdFile.put("size_bytes", guideBytes.length);
-        skillMdFile.put("sha256", sha256);
-        skillMdFile.put("text", true);
-
-        Map<String, Object> manifest = new LinkedHashMap<>();
-        manifest.put("version", 1);
-        manifest.put("slug", slug);
-        manifest.put("name", draft.name());
-        manifest.put("description", draft.description());
-        manifest.put("dependencies", List.of());
-        manifest.put("guide", draft.guide());
-        manifest.put("scripts", List.of());
-        manifest.put("files", List.of(skillMdFile));
-        return manifest;
+        SkillPackageResourceResponse skillMdFile =
+                new SkillPackageResourceResponse("SKILL.md", guideBytes.length, sha256, true);
+        return new SkillManifest(
+                1,
+                slug,
+                draft.name(),
+                draft.description(),
+                List.of(),
+                draft.guide(),
+                List.of(),
+                List.of(skillMdFile));
     }
 
     public static String sha256Hex(byte[] bytes) {

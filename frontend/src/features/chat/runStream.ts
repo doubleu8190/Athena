@@ -156,10 +156,10 @@ export function failedEventReportMessageId(
     if (
       event.run_id === runId &&
       event.type === "failed" &&
-      typeof event.payload.report_message_id === "string" &&
-      event.payload.report_message_id
+      typeof event.payload.response_message_id === "string" &&
+      event.payload.response_message_id
     ) {
-      return event.payload.report_message_id;
+      return event.payload.response_message_id;
     }
   }
   return null;
@@ -340,7 +340,7 @@ export function runStreamReducer(
           ? completedEventAssistantMessageId(action.payload.events, state.runId)
           : null);
       const snapshotReportMessageId =
-        action.payload.report_message_id ??
+        action.payload.response_message_id ??
         (state.runId
           ? failedEventReportMessageId(action.payload.events, state.runId)
           : null);
@@ -544,7 +544,7 @@ export function resolveSelfContainedTerminalSnapshot(
 
   // failed 终态仅当显式携带安全停止报告 ID 且快照内含完整报告消息时才直接收敛。
   const reportMessageId =
-    snapshot.report_message_id ??
+    snapshot.response_message_id ??
     failedEventReportMessageId(snapshot.events, runId);
   if (!reportMessageId) {
     return null;

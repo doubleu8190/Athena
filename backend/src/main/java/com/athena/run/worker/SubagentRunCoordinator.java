@@ -239,7 +239,7 @@ public class SubagentRunCoordinator {
         String profileId =
                 subagent.getModelProfileId() != null && !subagent.getModelProfileId().isBlank()
                         ? subagent.getModelProfileId()
-                        : parentRun.getModelConfigVersionId();
+                        : parentRun.getModelProfileId();
         ModelSnapshot modelSnapshot;
         try {
             modelSnapshot = modelProfileService.buildModelSnapshot(profileId);
@@ -444,17 +444,17 @@ public class SubagentRunCoordinator {
                         null,
                         parentRun.getSessionId(),
                         parentRun.getId(),
-                        call.getToolCallId(),
+                        call.getProtocolToolCallId(),
                         failure.outputText(),
                         now);
         call.setStartedAt(now);
         call.setFinishedAt(now);
         call.setResultMessageId(resultMsgId);
         call.setStatus(RunToolCallStatus.FAILED);
-        call.setSafeErrorCode(failure.errorCode());
+        call.setErrorCode(failure.errorCode());
         call.setOutcome(failure.outcome());
         persistToolCall(call, item.persistedBeforeDispatch());
-        return new RejectedDispatchMessage(call.getToolCallId(), failure.outputText());
+        return new RejectedDispatchMessage(call.getProtocolToolCallId(), failure.outputText());
     }
 
     private void persistToolCall(RunToolCallEntity call, boolean alreadyPersisted) {
@@ -476,7 +476,7 @@ public class SubagentRunCoordinator {
                 subRun.getParentRunId(),
                 subRun.getSessionId(),
                 subRun.getId(),
-                subRun.getParentToolCallId(),
+                subRun.getParentProtocolToolCallId(),
                 subRun.getSubagentSlug(),
                 subRun.getSubagentName(),
                 newStatus,
@@ -514,7 +514,7 @@ public class SubagentRunCoordinator {
         }
         String parentRunId = subRun.getParentRunId();
         String subRunId = subRun.getId();
-        String parentToolCallId = subRun.getParentToolCallId();
+        String parentToolCallId = subRun.getParentProtocolToolCallId();
         inTransactionVoid(
                 () -> {
                     RunEntity parent = runMapper.selectByIdForUpdate(parentRunId);
@@ -670,7 +670,7 @@ public class SubagentRunCoordinator {
                         parentDepth + 1,
                         now);
         subRun.setParentRunId(parentRun.getId());
-        subRun.setParentToolCallId(item.toolCall().getToolCallId());
+        subRun.setParentProtocolToolCallId(item.toolCall().getProtocolToolCallId());
         if (parentRun.getOrigin() != null) {
             subRun.setOrigin(parentRun.getOrigin());
         }
@@ -712,18 +712,18 @@ public class SubagentRunCoordinator {
             Map<String, RunEntity> byParentCallId = new LinkedHashMap<>();
             if (children != null) {
                 for (RunEntity child : children) {
-                    if (child.getParentToolCallId() != null) {
-                        byParentCallId.put(child.getParentToolCallId(), child);
+                    if (child.getParentProtocolToolCallId() != null) {
+                        byParentCallId.put(child.getParentProtocolToolCallId(), child);
                     }
                 }
             }
             for (RunToolCallEntity call : residualCalls) {
-                RunEntity child = byParentCallId.get(call.getToolCallId());
+                RunEntity child = byParentCallId.get(call.getProtocolToolCallId());
                 RunStatus terminalStatus =
                         child != null && child.getStatus() != null
                                 ? child.getStatus()
                                 : RunStatus.FAILED;
-                String errCode = child != null ? child.getSafeErrorCode() : "subagent_missing";
+                String errCode = child != null ? child.getErrorCode() : "subagent_missing";
                 backfillParentToolCall(
                         parent, call, child, terminalStatus, null, errCode, now);
             }
@@ -773,8 +773,8 @@ public class SubagentRunCoordinator {
             String err =
                     safeErrorCode != null
                             ? safeErrorCode
-                            : (subRun != null && subRun.getSafeErrorCode() != null
-                                    ? subRun.getSafeErrorCode()
+                            : (subRun != null && subRun.getErrorCode() != null
+                                    ? subRun.getErrorCode()
                                     : "subagent_execution_failed");
             if ("run_execution_timeout".equals(err)) {
                 resolvedText = "子智能体执行超时。";
@@ -811,7 +811,7 @@ public class SubagentRunCoordinator {
                             null,
                             parent.getSessionId(),
                             parent.getId(),
-                            parentCall.getToolCallId(),
+                            parentCall.getProtocolToolCallId(),
                             resolvedText,
                             now);
             parentCall.setResultMessageId(resultMsgId);
@@ -819,7 +819,7 @@ public class SubagentRunCoordinator {
 
         parentCall.setFinishedAt(now);
         parentCall.setStatus(callStatus);
-        parentCall.setSafeErrorCode(callErrCode);
+        parentCall.setErrorCode(callErrCode);
         parentCall.setOutcome(outcome);
         runToolCallMapper.updateById(parentCall);
     }
@@ -838,7 +838,7 @@ public class SubagentRunCoordinator {
             payload.put("sub_run_id", subRunId);
         }
         if (parentToolCallId != null) {
-            payload.put("parent_tool_call_id", parentToolCallId);
+            payload.put("parent_protocol_tool_call_id", parentToolCallId);
         }
         if (subagentSlug != null) {
             payload.put("subagent_slug", subagentSlug);
@@ -848,7 +848,7 @@ public class SubagentRunCoordinator {
         }
         payload.put("status", status != null ? status.value() : null);
         if (safeErrorCode != null && !safeErrorCode.isBlank()) {
-            payload.put("safe_error_code", safeErrorCode);
+            payload.put("error_code", safeErrorCode);
         }
         eventPublisher.publish(parentRunId, sessionId, RunEventType.SUBAGENT_STATUS_CHANGED, payload);
     }
@@ -875,7 +875,7 @@ public class SubagentRunCoordinator {
         for (RunToolCallEntity call : calls) {
             call.setStatus(RunToolCallStatus.CANCELLED);
             call.setFinishedAt(now);
-            call.setSafeErrorCode("run_cancelled");
+            call.setErrorCode("run_cancelled");
             call.setOutcome(
                     Map.of(
                             "status",

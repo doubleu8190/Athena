@@ -35,6 +35,9 @@ import com.athena.sandbox.SandboxToolExecutor;
 import com.athena.session.mapper.SessionMapper;
 import com.athena.skill.entity.SkillEntity;
 import com.athena.skill.entity.SkillVersionEntity;
+import com.athena.skill.model.SkillModels.SkillManifest;
+import com.athena.skill.model.SkillModels.SkillPackageResourceResponse;
+import com.athena.skill.model.SkillModels.SkillScriptResponse;
 import com.athena.skill.runtime.SkillScriptExecutor;
 import com.athena.skill.runtime.SkillScriptExecutor.ScriptExecutionOutcome;
 import com.athena.skill.service.SkillService;
@@ -166,19 +169,24 @@ class AthenaToolExecutionBridgeExtendedTest {
         SkillVersionEntity ver = new SkillVersionEntity();
         ver.setId("sv_1");
         ver.setOrdinal(1);
-        ver.setManifest(Map.of(
-                "name", "Finance Calc",
-                "files", List.of(
-                        Map.of("path", "SKILL.md", "text", true),
-                        Map.of("path", "refs/rules.md", "text", true),
-                        Map.of("path", "refs/bin.dat", "text", false)),
-                "scripts", List.of(Map.of(
-                        "path", "scripts/calc.py", "label", "Calc", "purpose", "Run calc",
-                        "parameters", Map.of(
+        ver.setManifest(new SkillManifest(
+                1,
+                "finance-calc",
+                "Finance Calc",
+                "",
+                List.of(),
+                "",
+                List.of(new SkillScriptResponse(
+                        "scripts/calc.py", "Calc", "Run calc",
+                        Map.of(
                                 "type", "object",
                                 "properties", Map.of(
                                         "items", Map.of("title", "Items", "type", "array"),
-                                        "meta", Map.of("description", "Meta info", "type", "object")))))));
+                                        "meta", Map.of("description", "Meta info", "type", "object"))))),
+                List.of(
+                        new SkillPackageResourceResponse("SKILL.md", 0L, "", true),
+                        new SkillPackageResourceResponse("refs/rules.md", 0L, "", true),
+                        new SkillPackageResourceResponse("refs/bin.dat", 0L, "", false))));
         when(skillService.listEnabledSkillsForUser("u1")).thenReturn(List.of(skill));
         when(skillService.getVersionEntity("sv_1")).thenReturn(ver);
 

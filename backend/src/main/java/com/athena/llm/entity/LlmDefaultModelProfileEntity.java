@@ -12,7 +12,7 @@ public class LlmDefaultModelProfileEntity {
     @TableId
     private Integer singletonId;
 
-    private String profileId;
+    private String modelProfileId;
 
     public Integer getSingletonId() {
         return singletonId;
@@ -22,11 +22,11 @@ public class LlmDefaultModelProfileEntity {
         this.singletonId = singletonId;
     }
 
-    public String getProfileId() {
-        return profileId;
+    public String getModelProfileId() {
+        return modelProfileId;
     }
 
-    public void setProfileId(String profileId) {
-        this.profileId = profileId;
+    public void setModelProfileId(String modelProfileId) {
+        this.modelProfileId = modelProfileId;
     }
 }

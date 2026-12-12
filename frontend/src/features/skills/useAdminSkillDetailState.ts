@@ -165,7 +165,7 @@ export function useAdminSkillDetailState({
     const nextForm = formFromSkill(skill, superAdmin);
     setBaseline({
       form: nextForm,
-      revision: skill.revision,
+      revision: skill.version,
       skillId: skill.id,
     });
     setForm(nextForm);
@@ -245,7 +245,7 @@ export function useAdminSkillDetailState({
     baseline &&
       detail.data &&
       baseline.skillId === detail.data.id &&
-      baseline.revision !== detail.data.revision,
+      baseline.revision !== detail.data.version,
   );
   const hasRevisionConflict =
     serverRevisionChanged || revisionConflict;
@@ -258,7 +258,7 @@ export function useAdminSkillDetailState({
     const nextForm = formFromSkill(skill, superAdmin);
     setBaseline({
       form: nextForm,
-      revision: skill.revision,
+      revision: skill.version,
       skillId: skill.id,
     });
     setForm(nextForm);
@@ -323,7 +323,7 @@ export function useAdminSkillDetailState({
     const payload: SkillConfigurationInput = {
       current_version_id: currentForm.currentVersionId,
       enabled: currentForm.enabled,
-      expected_revision: currentBaseline.revision,
+      expected_version: currentBaseline.revision,
       featured: currentForm.featured,
       script_requires_approval: currentForm.scriptRequiresApproval,
       starter_prompt: nextStarterPrompt,

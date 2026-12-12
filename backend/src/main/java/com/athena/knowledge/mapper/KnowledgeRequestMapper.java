@@ -20,21 +20,21 @@ public interface KnowledgeRequestMapper {
             SELECT * FROM knowledge_requests
             WHERE owner_id = #{ownerId}
               AND operation = #{operation}
-              AND request_key = #{requestKey}
+              AND idempotency_key = #{idempotencyKey}
             """)
     KnowledgeRequestEntity findByKey(
             @Param("ownerId") String ownerId,
             @Param("operation") KnowledgeRequestOperation operation,
-            @Param("requestKey") String requestKey);
+            @Param("idempotencyKey") String idempotencyKey);
 
     /**
      * 写入幂等请求记录。
      */
     @Insert("""
             INSERT INTO knowledge_requests (
-                owner_id, operation, request_key, request_hash, document_id, version_id, created_at
+                owner_id, operation, idempotency_key, request_fingerprint, document_id, version_id, created_at
             ) VALUES (
-                #{ownerId}, #{operation}, #{requestKey}, #{requestHash}, #{documentId}, #{versionId}, #{createdAt}
+                #{ownerId}, #{operation}, #{idempotencyKey}, #{requestFingerprint}, #{documentId}, #{versionId}, #{createdAt}
             )
             """)
     int insertRequest(KnowledgeRequestEntity entity);

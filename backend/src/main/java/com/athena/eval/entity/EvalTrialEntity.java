@@ -22,13 +22,13 @@ public class EvalTrialEntity {
     private String id;
 
     private String evalRunId;
-    private String caseId;
+    private String draftCaseId;
     private String versionCaseId;
     private Integer trialIndex;
     private String sessionId;
 
     @TableField(typeHandler = StringListJsonbTypeHandler.class)
-    private List<String> runIdsJson;
+    private List<String> runIds;
 
     private EvalTrialStatus status;
     private Long latencyMs;
@@ -37,7 +37,7 @@ public class EvalTrialEntity {
     private Integer outputTokens;
     private BigDecimal totalCostUsd;
 
-    @TableField(value = "trajectory_summary_json", typeHandler = TrajectorySummaryTypeHandler.class)
+    @TableField(typeHandler = TrajectorySummaryTypeHandler.class)
     private TrajectorySummary trajectorySummary;
 
     private BigDecimal autoScore;
@@ -65,12 +65,12 @@ public class EvalTrialEntity {
         this.evalRunId = evalRunId;
     }
 
-    public String getCaseId() {
-        return caseId;
+    public String getDraftCaseId() {
+        return draftCaseId;
     }
 
-    public void setCaseId(String caseId) {
-        this.caseId = caseId;
+    public void setDraftCaseId(String draftCaseId) {
+        this.draftCaseId = draftCaseId;
     }
 
     public String getVersionCaseId() {
@@ -97,12 +97,12 @@ public class EvalTrialEntity {
         this.sessionId = sessionId;
     }
 
-    public List<String> getRunIdsJson() {
-        return runIdsJson;
+    public List<String> getRunIds() {
+        return runIds;
     }
 
-    public void setRunIdsJson(List<String> runIdsJson) {
-        this.runIdsJson = runIdsJson;
+    public void setRunIds(List<String> runIds) {
+        this.runIds = runIds;
     }
 
     public EvalTrialStatus getStatus() {

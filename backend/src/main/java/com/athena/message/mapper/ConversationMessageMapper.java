@@ -17,7 +17,7 @@ public interface ConversationMessageMapper extends BaseMapper<ConversationMessag
     @Select(
             "<script>"
                     + "SELECT cm.*, cm.role = 'assistant' AND r.status = 'completed' "
-                    + "AND r.report_message_id = cm.id AND EXISTS (SELECT 1 FROM run_reasoning_rounds rr WHERE rr.run_id = cm.run_id) AS has_reasoning "
+                    + "AND r.response_message_id = cm.id AND EXISTS (SELECT 1 FROM run_reasoning_rounds rr WHERE rr.run_id = cm.run_id) AS has_reasoning "
                     + "FROM conversation_messages cm "
                     + "INNER JOIN runs r ON r.id = cm.run_id "
                     + "WHERE cm.session_id = #{sessionId} "

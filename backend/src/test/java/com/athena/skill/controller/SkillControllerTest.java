@@ -160,7 +160,7 @@ class SkillControllerTest {
 
         mvc.perform(
                         delete("/api/v1/me/skills/skill_p1")
-                                .param("expected_revision", "1")
+                                .param("expected_version", "1")
                                 .requestAttr(AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR, userAuth))
                 .andExpect(status().isNoContent());
         verify(personalSkillService).deletePersonal(any(), eq("skill_p1"), eq(1));
@@ -213,14 +213,14 @@ class SkillControllerTest {
                                 .content(
                                         """
                                         {
-                                          "expected_revision": 1,
+                                          "expected_version": 1,
                                           "current_version_id": "ver_1",
                                           "enabled": true,
                                           "script_requires_approval": true
                                         }
                                         """))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.revision").value(2))
+                .andExpect(jsonPath("$.version").value(2))
                 .andExpect(jsonPath("$.script_requires_approval").value(true));
 
         mvc.perform(
@@ -250,7 +250,7 @@ class SkillControllerTest {
                 new SkillAdminDetailsResponse(
                         "skill_pkg_1",
                         "e2e-calc-skill",
-                        VisibilityScope.COMPANY,
+                        VisibilityScope.DEPARTMENT,
                         "计算技能",
                         "描述",
                         "ver_1",
@@ -267,7 +267,7 @@ class SkillControllerTest {
                         false,
                         null,
                         List.of());
-        when(skillService.importPackage(any(), any(), eq("idem-import"), isNull(), eq("company"), isNull(), isNull()))
+        when(skillService.importPackage(any(), any(), eq("idem-import"), isNull(), eq("department"), isNull(), isNull()))
                 .thenReturn(details);
         when(skillService.addAdminVersion(any(), eq("skill_pkg_1"), any(), eq("idem-ver"), eq("v2"), eq(true)))
                 .thenReturn(details);
@@ -277,14 +277,15 @@ class SkillControllerTest {
         mvc.perform(
                         MockMvcRequestBuilders.multipart("/api/v1/admin/skills/import")
                                 .file(importZip)
-                                .param("scope", "company")
+                                .param("visibility_scope", "department")
                                 .header("Idempotency-Key", "idem-import")
                                 .requestAttr(AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR, adminAuth))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.id").value("skill_pkg_1"))
-                .andExpect(jsonPath("$.slug").value("e2e-calc-skill"));
+                .andExpect(jsonPath("$.slug").value("e2e-calc-skill"))
+                .andExpect(jsonPath("$.visibility_scope").value("department"));
         verify(skillService)
-                .importPackage(any(), any(), eq("idem-import"), isNull(), eq("company"), isNull(), isNull());
+                .importPackage(any(), any(), eq("idem-import"), isNull(), eq("department"), isNull(), isNull());
 
         MockMultipartFile versionZip =
                 new MockMultipartFile("package", "calc-v2.zip", "application/zip", new byte[] {80, 75, 3, 4});

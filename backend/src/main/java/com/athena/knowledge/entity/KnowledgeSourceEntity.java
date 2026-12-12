@@ -15,11 +15,11 @@ public class KnowledgeSourceEntity {
     private String id;
 
     private String ownerId;
-    private String storageKey;
+    private String objectKey;
     private String filename;
-    private String mediaType;
+    private String mimeType;
     private Integer sizeBytes;
-    private String sha256;
+    private String contentSha256;
     private Instant createdAt;
 
     public String getId() {
@@ -38,12 +38,12 @@ public class KnowledgeSourceEntity {
         this.ownerId = ownerId;
     }
 
-    public String getStorageKey() {
-        return storageKey;
+    public String getObjectKey() {
+        return objectKey;
     }
 
-    public void setStorageKey(String storageKey) {
-        this.storageKey = storageKey;
+    public void setObjectKey(String objectKey) {
+        this.objectKey = objectKey;
     }
 
     public String getFilename() {
@@ -54,12 +54,12 @@ public class KnowledgeSourceEntity {
         this.filename = filename;
     }
 
-    public String getMediaType() {
-        return mediaType;
+    public String getMimeType() {
+        return mimeType;
     }
 
-    public void setMediaType(String mediaType) {
-        this.mediaType = mediaType;
+    public void setMimeType(String mimeType) {
+        this.mimeType = mimeType;
     }
 
     public Integer getSizeBytes() {
@@ -70,12 +70,12 @@ public class KnowledgeSourceEntity {
         this.sizeBytes = sizeBytes;
     }
 
-    public String getSha256() {
-        return sha256;
+    public String getContentSha256() {
+        return contentSha256;
     }
 
-    public void setSha256(String sha256) {
-        this.sha256 = sha256;
+    public void setContentSha256(String contentSha256) {
+        this.contentSha256 = contentSha256;
     }
 
     public Instant getCreatedAt() {

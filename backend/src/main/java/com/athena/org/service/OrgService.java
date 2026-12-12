@@ -95,7 +95,7 @@ public class OrgService {
         requireActiveSuperAdmin(actor);
         LambdaQueryWrapper<DepartmentEntity> query = new LambdaQueryWrapper<DepartmentEntity>()
                 .orderByAsc(DepartmentEntity::getPath)
-                .orderByAsc(DepartmentEntity::getOrderIndex)
+                .orderByAsc(DepartmentEntity::getSortOrder)
                 .orderByAsc(DepartmentEntity::getId);
         if (!includeArchived) {
             query.eq(DepartmentEntity::getStatus, DepartmentStatus.ACTIVE);
@@ -110,10 +110,10 @@ public class OrgService {
                         row.getParentId(),
                         row.getName(),
                         row.getPath(),
-                        row.getOrderIndex() != null ? row.getOrderIndex() : 0,
+                        row.getSortOrder() != null ? row.getSortOrder() : 0,
                         row.getStatus(),
                         userCountMap.getOrDefault(row.getId(), 0L),
-                        row.getSyncedAt(),
+                        row.getLastSyncedAt(),
                         row.getCreatedAt(),
                         row.getUpdatedAt()))
                 .toList();
@@ -402,9 +402,9 @@ public class OrgService {
             department.setParentId(parent == null ? null : parent.getId());
             department.setPath(path);
             department.setName(remote.name());
-            department.setOrderIndex(remote.orderIndex());
+            department.setSortOrder(remote.orderIndex());
             department.setStatus(DepartmentStatus.ACTIVE);
-            department.setSyncedAt(now);
+            department.setLastSyncedAt(now);
             department.setUpdatedAt(now);
             if (isNew) {
                 departmentMapper.insert(department);
@@ -554,7 +554,7 @@ public class OrgService {
                 UserDepartmentEntity membership = new UserDepartmentEntity();
                 membership.setUserId(userId);
                 membership.setDepartmentId(department.getId());
-                membership.setIsPrimary(assigned.size() == 1);
+                membership.setPrimaryDepartment(assigned.size() == 1);
                 userDepartmentMapper.insert(membership);
             }
         }
@@ -670,7 +670,7 @@ public class OrgService {
                 new LambdaQueryWrapper<AuthSessionEntity>()
                         .eq(AuthSessionEntity::getId, actor.sessionId())
                         .eq(AuthSessionEntity::getUserId, actor.user().id())
-                        .isNull(AuthSessionEntity::getRevokedTime)
+                        .isNull(AuthSessionEntity::getRevokedAt)
                         .gt(AuthSessionEntity::getExpiresAt, now));
         if (session == null) {
             throw new DomainException(HttpStatus.FORBIDDEN, "admin_required");
@@ -726,7 +726,7 @@ public class OrgService {
                 new LambdaQueryWrapper<DepartmentEntity>()
                         .eq(DepartmentEntity::getStatus, DepartmentStatus.ACTIVE)
                         .orderByAsc(DepartmentEntity::getPath)
-                        .orderByAsc(DepartmentEntity::getOrderIndex)
+                        .orderByAsc(DepartmentEntity::getSortOrder)
                         .orderByAsc(DepartmentEntity::getId));
         Map<String, DepartmentEntity> deptMap = new LinkedHashMap<>();
         for (DepartmentEntity d : activeDepts) {
@@ -736,7 +736,7 @@ public class OrgService {
         List<UserDepartmentEntity> memberships = userDepartmentMapper.selectList(
                 new LambdaQueryWrapper<UserDepartmentEntity>()
                         .in(UserDepartmentEntity::getUserId, userIds)
-                        .orderByDesc(UserDepartmentEntity::getIsPrimary));
+                        .orderByDesc(UserDepartmentEntity::getPrimaryDepartment));
         Map<String, List<UserDepartmentItem>> deptGrouped = new HashMap<>();
         for (UserDepartmentEntity m : memberships) {
             DepartmentEntity dept = deptMap.get(m.getDepartmentId());
@@ -746,7 +746,7 @@ public class OrgService {
                                 dept.getId(),
                                 dept.getName(),
                                 dept.getPath(),
-                                Boolean.TRUE.equals(m.getIsPrimary())));
+                                Boolean.TRUE.equals(m.getPrimaryDepartment())));
             }
         }
 

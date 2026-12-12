@@ -359,15 +359,15 @@ public class EvalSessionImportService {
             if (toolName == null || toolName.isBlank()) {
                 continue;
             }
-            ToolResultPart tr = tc.getToolCallId() != null
-                    ? resultPartsByToolCallId.get(tc.getToolCallId())
+            ToolResultPart tr = tc.getProtocolToolCallId() != null
+                    ? resultPartsByToolCallId.get(tc.getProtocolToolCallId())
                     : null;
             boolean hasOutcomeSummary = tc.getOutcome() != null && tc.getOutcome().get("summary") != null;
-            if (tr == null && !hasOutcomeSummary && tc.getSafeErrorCode() == null) {
+            if (tr == null && !hasOutcomeSummary && tc.getErrorCode() == null) {
                 continue;
             }
-            ToolCallPart callPart = tc.getToolCallId() != null
-                    ? callPartsByToolCallId.get(tc.getToolCallId())
+            ToolCallPart callPart = tc.getProtocolToolCallId() != null
+                    ? callPartsByToolCallId.get(tc.getProtocolToolCallId())
                     : null;
             Map<String, Object> redactedArgs = redactMap(
                     callPart != null ? callPart.arguments() : null, collectedHits);
@@ -379,7 +379,7 @@ public class EvalSessionImportService {
             boolean isError = tr != null
                     ? (tr.status() == ToolResultStatus.ERROR || tr.status() == ToolResultStatus.FAILED)
                     : (tc.getStatus() == RunToolCallStatus.FAILED
-                            || tc.getSafeErrorCode() != null);
+                            || tc.getErrorCode() != null);
             String rawOutput = tr != null
                     ? (tr.output() != null ? tr.output() : "")
                     : (hasOutcomeSummary ? String.valueOf(tc.getOutcome().get("summary")) : "");
@@ -394,8 +394,8 @@ public class EvalSessionImportService {
             Map<String, Object> response = new LinkedHashMap<>();
             response.put("status", isError ? "error" : "success");
             response.put("output", outRedacted.redactedText());
-            if (isError && tc.getSafeErrorCode() != null && !tc.getSafeErrorCode().isBlank()) {
-                response.put("error_code", tc.getSafeErrorCode());
+            if (isError && tc.getErrorCode() != null && !tc.getErrorCode().isBlank()) {
+                response.put("error_code", tc.getErrorCode());
             }
             rule.put("response", response);
             mocks.add(rule);

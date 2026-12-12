@@ -56,7 +56,7 @@ const MOCK_USERS_FIXTURE: MockUser[] = [
     departments: [
       {
         id: "dept-root",
-        is_primary: true,
+        primary_department: true,
         name: "集团总部",
         path: "/dept-root/",
       },
@@ -74,13 +74,13 @@ const MOCK_USERS_FIXTURE: MockUser[] = [
     departments: [
       {
         id: "dept-other",
-        is_primary: false,
+        primary_department: false,
         name: "审计组",
         path: "/dept-root/dept-audit/",
       },
       {
         id: "dept-fin",
-        is_primary: true,
+        primary_department: true,
         name: "财务部",
         path: "/dept-root/dept-fin/",
       },
@@ -98,7 +98,7 @@ const MOCK_USERS_FIXTURE: MockUser[] = [
     departments: [
       {
         id: "dept-rd",
-        is_primary: false,
+        primary_department: false,
         name: "研发部",
         path: "/dept-root/dept-rd/",
       },
@@ -1588,13 +1588,13 @@ describe("认证流程与本地应急登录", () => {
       departments: [
         {
           id: "dept-fin",
-          is_primary: true,
+          primary_department: true,
           name: "财务部",
           path: "/dept-root/dept-fin/",
         },
         {
           id: "dept-audit",
-          is_primary: false,
+          primary_department: false,
           name: "内审组",
           path: "/dept-root/dept-audit/",
         },
@@ -1908,7 +1908,7 @@ describe("全站三级角色与分级路由守卫", () => {
         body: {
           current_version_id: "ver-1",
           enabled: true,
-          expected_revision: 1,
+          expected_version: 1,
           script_requires_approval: false,
         },
         params: { path: { skill_id: "company-skill-1" } },

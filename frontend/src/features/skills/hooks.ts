@@ -317,7 +317,7 @@ export function useSavePersonalSkillVersionMutation(skillId: string) {
     }) =>
       savePersonalSkillVersion(
         skillId,
-        { ...input, expected_revision: expectedRevision },
+        { ...input, expected_version: expectedRevision },
         requestId,
       ),
     onSuccess: async (details) => {

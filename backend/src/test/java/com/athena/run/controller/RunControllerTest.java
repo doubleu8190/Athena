@@ -263,7 +263,7 @@ class RunControllerTest {
                         get("/api/v1/sessions/ses_1/runs/run_1/tool-calls")
                                 .requestAttr(AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR, ctx))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.items[0].tool_call_id").value("call_1"))
+                .andExpect(jsonPath("$.items[0].protocol_tool_call_id").value("call_1"))
                 .andExpect(jsonPath("$.items[0].round_no").value(1));
 
         // 9. GET /api/v1/sessions/{session_id}/runs/{run_id}/tool-calls/{call_id}
@@ -295,7 +295,7 @@ class RunControllerTest {
                         get("/api/v1/sessions/ses_1/runs/run_1/tool-calls/call_1")
                                 .requestAttr(AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR, ctx))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.tool_call_id").value("call_1"))
+                .andExpect(jsonPath("$.protocol_tool_call_id").value("call_1"))
                 .andExpect(jsonPath("$.round_no").value(1));
 
         // 10. POST /api/v1/sessions/{session_id}/runs/{run_id}/tool-calls/{call_id}/approval

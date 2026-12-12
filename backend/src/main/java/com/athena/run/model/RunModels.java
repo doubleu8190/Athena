@@ -161,7 +161,7 @@ public final class RunModels {
             long ordinal,
             String functionName,
             ToolKind toolKind,
-            Instant requestedAt,
+            Instant approvalRequestedAt,
             Map<String, Object> safeSkillProjection,
             Map<String, Object> safeSandboxProjection,
             String displayName,
@@ -181,12 +181,12 @@ public final class RunModels {
             int hiddenCount = projection != null ? projection.hiddenArgumentCount() : 0;
             Map<String, Object> safeSandbox = projection != null ? projection.safeSandboxProjection() : null;
             return new RunPendingToolApprovalResponse(
-                    entity.getToolCallId(),
+                    entity.getProtocolToolCallId(),
                     entity.getCallMessageId(),
                     entity.getOrdinal() != null ? entity.getOrdinal() : 0L,
                     entity.getFunctionName(),
                     entity.getToolKind(),
-                    entity.getRequestedAt() != null ? entity.getRequestedAt() : Instant.EPOCH,
+                    entity.getApprovalRequestedAt() != null ? entity.getApprovalRequestedAt() : Instant.EPOCH,
                     entity.getSafeSkillProjection(),
                     safeSandbox,
                     displayName,
@@ -198,14 +198,14 @@ public final class RunModels {
 
     public record SubagentTaskResponse(
             String subRunId,
-            String parentToolCallId,
+            String parentProtocolToolCallId,
             String subagentProfileId,
             String subagentSlug,
             String subagentName,
             int taskIndex,
             String taskSummary,
             RunStatus status,
-            String safeErrorCode,
+            String errorCode,
             Instant createdAt,
             Instant firstStartedAt,
             Instant finishedAt) {
@@ -238,7 +238,7 @@ public final class RunModels {
             List<Map<String, Object>> formattedArguments,
             int hiddenArgumentCount,
             ToolKind toolKind,
-            Instant requestedAt,
+            Instant approvalRequestedAt,
             Map<String, Object> safeSkillProjection,
             Map<String, Object> safeSandboxProjection) {
     }
@@ -259,7 +259,7 @@ public final class RunModels {
             String triggerMessageId,
             long contextCutoffSequence,
             String retryOfRunId,
-            String modelConfigVersionId,
+            String modelProfileId,
             RunModelSnapshotResponse modelSnapshot,
             long eventSequence,
             long executionEpoch,
@@ -269,8 +269,8 @@ public final class RunModels {
             Instant createdAt,
             Instant updatedAt,
             Instant cancelRequestedAt,
-            String safeErrorCode,
-            String reportMessageId,
+            String errorCode,
+            String responseMessageId,
             String assistantMessageId,
             RunUsageResponse usage,
             RunSkillSnapshot skillSnapshot,
@@ -280,7 +280,7 @@ public final class RunModels {
             List<RunPendingToolApprovalResponse> pendingApprovals,
             String parentRunId,
             String rootRunId,
-            String parentToolCallId,
+            String parentProtocolToolCallId,
             int depth,
             String subagentProfileId,
             String subagentSlug,
@@ -309,7 +309,7 @@ public final class RunModels {
                     row.getTriggerMessageId(),
                     row.getContextCutoffSequence() != null ? row.getContextCutoffSequence() : 0L,
                     row.getRetryOfRunId(),
-                    row.getModelConfigVersionId(),
+                    row.getModelProfileId(),
                     RunModelSnapshotResponse.fromSnapshot(row.getModelSnapshot()),
                     row.getEventSequence() != null ? row.getEventSequence() : 0L,
                     row.getExecutionEpoch() != null ? row.getExecutionEpoch() : 0L,
@@ -319,9 +319,9 @@ public final class RunModels {
                     row.getCreatedAt(),
                     row.getUpdatedAt(),
                     row.getCancelRequestedAt(),
-                    row.getSafeErrorCode(),
-                    row.getReportMessageId(),
-                    row.getReportMessageId(),
+                    row.getErrorCode(),
+                    row.getResponseMessageId(),
+                    row.getResponseMessageId(),
                     RunUsageResponse.fromUsage(
                             row.getUsage(),
                             row.getStatus() != null && !ACTIVE_STATUSES.contains(row.getStatus())),
@@ -332,7 +332,7 @@ public final class RunModels {
                     pendingApprovals != null ? pendingApprovals : List.of(),
                     row.getParentRunId(),
                     row.getRootRunId(),
-                    row.getParentToolCallId(),
+                    row.getParentProtocolToolCallId(),
                     row.getDepth() != null ? row.getDepth() : 0,
                     row.getSubagentProfileId(),
                     row.getSubagentSlug(),
@@ -369,7 +369,7 @@ public final class RunModels {
 
     public record RunToolCallSummaryResponse(
             String id,
-            String toolCallId,
+            String protocolToolCallId,
             long ordinal,
             int roundNo,
             String toolId,
@@ -380,7 +380,7 @@ public final class RunModels {
             Instant startedAt,
             Instant finishedAt,
             Long durationMs,
-            String safeErrorCode,
+            String errorCode,
             boolean truncated) {
 
         public static RunToolCallSummaryResponse fromEntity(RunToolCallEntity row) {
@@ -389,10 +389,10 @@ public final class RunModels {
                 durationMs = Math.max(0L, row.getFinishedAt().toEpochMilli() - row.getStartedAt().toEpochMilli());
             }
             boolean truncated = row.getOutcome() != null && Boolean.TRUE.equals(row.getOutcome().get("truncated"));
-            int roundNo = (row.getRound() != null && row.getRound() >= 0 ? row.getRound().intValue() : 0) + 1;
+            int roundNo = (row.getRoundNo() != null && row.getRoundNo() >= 0 ? row.getRoundNo().intValue() : 0) + 1;
             return new RunToolCallSummaryResponse(
                     row.getId(),
-                    row.getToolCallId(),
+                    row.getProtocolToolCallId(),
                     row.getOrdinal() != null ? row.getOrdinal() : 0L,
                     roundNo,
                     row.getToolId(),
@@ -403,14 +403,14 @@ public final class RunModels {
                     row.getStartedAt(),
                     row.getFinishedAt(),
                     durationMs,
-                    row.getSafeErrorCode(),
+                    row.getErrorCode(),
                     truncated);
         }
     }
 
     public record RunToolCallDetailResponse(
             String id,
-            String toolCallId,
+            String protocolToolCallId,
             long ordinal,
             int roundNo,
             String toolId,
@@ -421,7 +421,7 @@ public final class RunModels {
             Instant startedAt,
             Instant finishedAt,
             Long durationMs,
-            String safeErrorCode,
+            String errorCode,
             boolean truncated,
             String businessSummary,
             List<Map<String, Object>> formattedArguments,
@@ -442,7 +442,7 @@ public final class RunModels {
                     : base.displayName();
             return new RunToolCallDetailResponse(
                     base.id(),
-                    base.toolCallId(),
+                    base.protocolToolCallId(),
                     base.ordinal(),
                     base.roundNo(),
                     base.toolId(),
@@ -453,7 +453,7 @@ public final class RunModels {
                     base.startedAt(),
                     base.finishedAt(),
                     base.durationMs(),
-                    base.safeErrorCode(),
+                    base.errorCode(),
                     base.truncated(),
                     card != null ? card.approvalSummary() : null,
                     formattedArgs != null ? formattedArgs : List.of(),

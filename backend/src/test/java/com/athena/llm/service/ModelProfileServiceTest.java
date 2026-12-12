@@ -156,7 +156,7 @@ class ModelProfileServiceTest {
 
         assertNotNull(saved.getApiKeyCiphertext());
         assertNotNull(saved.getApiKeyNonce());
-        assertEquals(1, saved.getApiKeyKeyVersion());
+        assertEquals(1, saved.getApiKeyEncryptionKeyVersion());
 
         when(profileMapper.selectById(saved.getId())).thenReturn(saved);
         RuntimeModelProfile runtime = service.resolveRuntimeCredentials(saved.getId());
@@ -186,7 +186,7 @@ class ModelProfileServiceTest {
         byte[] origNonce = sealed.nonce().clone();
         existing.setApiKeyCiphertext(sealed.ciphertext());
         existing.setApiKeyNonce(sealed.nonce());
-        existing.setApiKeyKeyVersion(1);
+        existing.setApiKeyEncryptionKeyVersion(1);
         existing.setContextWindowTokens(128_000);
         existing.setTokenizerEncoding(TokenizerEncoding.O200K_BASE);
         existing.setSupportsStream(true);
@@ -247,7 +247,7 @@ class ModelProfileServiceTest {
 
         LlmDefaultModelProfileEntity def = new LlmDefaultModelProfileEntity();
         def.setSingletonId(1);
-        def.setProfileId("llmprof_def");
+        def.setModelProfileId("llmprof_def");
         when(defaultMapper.selectForUpdate()).thenReturn(def);
 
         DomainException ex =

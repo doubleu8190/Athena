@@ -47,7 +47,7 @@ class ToolCallProjectionHelperTest {
         call1.setToolId("builtin_sandbox_execute");
         call1.setToolKind(ToolKind.BUILTIN);
         call1.setFunctionName("sandbox_execute");
-        call1.setToolCallId("tc_1");
+        call1.setProtocolToolCallId("tc_1");
         call1.setCallMessageId("msg_1");
 
         ApprovalCardProjection card1 = helper.buildToolCardProjection(call1, null);
@@ -100,7 +100,7 @@ class ToolCallProjectionHelperTest {
         callLong.setToolId("builtin_sandbox_execute");
         callLong.setToolKind(ToolKind.BUILTIN);
         callLong.setFunctionName("sandbox_execute");
-        callLong.setToolCallId("tc_long");
+        callLong.setProtocolToolCallId("tc_long");
         callLong.setCallMessageId("msg_long");
 
         ApprovalCardProjection cardLong =
@@ -129,7 +129,7 @@ class ToolCallProjectionHelperTest {
         call2.setToolId("builtin_sandbox_execute");
         call2.setToolKind(ToolKind.BUILTIN);
         call2.setFunctionName("sandbox_execute");
-        call2.setToolCallId("tc_2");
+        call2.setProtocolToolCallId("tc_2");
         call2.setCallMessageId("msg_2");
 
         ApprovalCardProjection card2 = helper.buildToolCardProjection(call2, null);

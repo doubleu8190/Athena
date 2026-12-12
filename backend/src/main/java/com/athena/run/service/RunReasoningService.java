@@ -67,7 +67,7 @@ public class RunReasoningService {
         }
         List<RoundRow> rows = reasoningMapper.listPage(runId, afterRound, limit);
         RoundRow last = rows.isEmpty() ? null : rows.getLast();
-        return new ReasoningPage(rows.stream().map(row -> new ReasoningRound(row.roundNo(), row.text())).toList(),
+        return new ReasoningPage(rows.stream().map(row -> new ReasoningRound(row.roundNo(), row.content())).toList(),
                 last != null && last.hasMore() ? last.roundNo() : null);
     }
 

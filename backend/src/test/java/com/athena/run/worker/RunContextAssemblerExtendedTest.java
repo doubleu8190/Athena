@@ -37,6 +37,7 @@ import com.athena.run.mapper.SessionContextSummaryMapper;
 import com.athena.session.entity.SessionEntity;
 import com.athena.skill.entity.SkillEntity;
 import com.athena.skill.entity.SkillVersionEntity;
+import com.athena.skill.model.SkillModels.SkillManifest;
 import com.athena.skill.service.SkillService;
 import com.athena.systemprompt.mapper.SystemPromptVersionMapper;
 import java.time.Clock;
@@ -91,9 +92,9 @@ class RunContextAssemblerExtendedTest {
         sk2.setSlug("tax-helper");
         sk2.setCurrentVersionId("sv_2");
         SkillVersionEntity sv1 = new SkillVersionEntity();
-        sv1.setManifest(Map.of("name", "发薪检查", "description", "检查发薪异常"));
+        sv1.setManifest(new SkillManifest(1, "payroll-check", "发薪检查", "检查发薪异常", List.of(), "", List.of(), List.of()));
         SkillVersionEntity sv2 = new SkillVersionEntity();
-        sv2.setManifest(Map.of("name", "税务助手", "description", "个税计算"));
+        sv2.setManifest(new SkillManifest(1, "tax-helper", "税务助手", "个税计算", List.of(), "", List.of(), List.of()));
         when(skillService.listEnabledSkillsForUser("usr_1")).thenReturn(List.of(sk1, sk2));
         when(skillService.getVersionEntity("sv_1")).thenReturn(sv1);
         when(skillService.getVersionEntity("sv_2")).thenReturn(sv2);
@@ -142,7 +143,7 @@ class RunContextAssemblerExtendedTest {
         // 4. resolveCallArgumentsJson
         RunToolCallEntity tc = new RunToolCallEntity();
         tc.setCallMessageId("em_1");
-        tc.setToolCallId("call_1");
+        tc.setProtocolToolCallId("call_1");
         ExecutionMessageEntity em = new ExecutionMessageEntity();
         em.setParts(List.of(MessagePart.toolCalls(List.of(
                 OpenAiToolCall.function("call_1", "fn", "{\"k\":1}")))));

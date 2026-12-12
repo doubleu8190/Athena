@@ -8,7 +8,7 @@ interface MockUserFixture {
   created_at: string;
   departments: Array<{
     id: string;
-    is_primary: boolean;
+    primary_department: boolean;
     name: string;
   }>;
   display_name: string;
@@ -27,7 +27,7 @@ const MOCK_MEMBER: MockUserFixture = {
   departments: [
     {
       id: "dept-finance",
-      is_primary: true,
+      primary_department: true,
       name: "财务分析部",
     },
   ],
@@ -47,7 +47,7 @@ const MOCK_SUPER_ADMIN: MockUserFixture = {
   departments: [
     {
       id: "dept-platform",
-      is_primary: true,
+      primary_department: true,
       name: "平台工程部",
     },
   ],
@@ -203,7 +203,7 @@ async function installWorkbenchFixtures(
           | string[]
           | null
           | undefined) ?? null,
-      model_config_version_id: "model-analysis",
+      model_profile_id: "model-analysis",
       model_snapshot: {
         id: "model-analysis",
         model: "athena-pro-analysis",
@@ -213,7 +213,7 @@ async function installWorkbenchFixtures(
         version: 1,
       },
       parent_run_id: null,
-      parent_tool_call_id: null,
+      parent_protocol_tool_call_id: null,
       pending_approvals: approved
         ? []
         : [
@@ -230,7 +230,7 @@ async function installWorkbenchFixtures(
               hidden_argument_count: 0,
               function_name: "mcp__oa_create_travel_request",
               ordinal: 1,
-              requested_at: NOW,
+              approval_requested_at: NOW,
               safe_skill_projection: null,
               tool_kind: "mcp",
             },
@@ -240,11 +240,11 @@ async function installWorkbenchFixtures(
       pending_subagent_inputs: [],
       queued_at: NOW,
       replayed: false,
-      report_message_id: approved ? "msg-assistant-final" : null,
+      response_message_id: approved ? "msg-assistant-final" : null,
       retry_of_run_id: null,
       retry_warning: null,
       root_run_id: null,
-      safe_error_code: null,
+      error_code: null,
       session_id: sessionId,
       skill_snapshot: null,
       status: approved ? "completed" : "waiting_for_approval",
@@ -637,12 +637,12 @@ async function installWorkbenchFixtures(
             id: "call-travel-1",
             function_name: "mcp__oa_create_travel_request",
             ordinal: 1,
-            safe_error_code: null,
+            error_code: null,
             started_at: NOW,
             status: state.activeRunApproved
               ? "completed"
               : "waiting_for_approval",
-            tool_call_id: "call-travel-1",
+            protocol_tool_call_id: "call-travel-1",
             tool_id: "tool-oa-travel",
             tool_kind: "mcp",
             truncated: false,
@@ -677,7 +677,7 @@ async function installWorkbenchFixtures(
             messages_complete: true,
             pending_subagent_approvals: [],
             pending_subagent_inputs: [],
-            report_message_id: run.report_message_id,
+            response_message_id: run.response_message_id,
             status: run.status,
             subagent_tasks: [],
           },
@@ -966,12 +966,12 @@ const MOCK_DEPT_ADMIN: MockUserFixture = {
   departments: [
     {
       id: "dept-finance",
-      is_primary: true,
+      primary_department: true,
       name: "财务分析部",
     },
     {
       id: "dept-audit",
-      is_primary: false,
+      primary_department: false,
       name: "预算审计部",
     },
   ],
@@ -1024,8 +1024,8 @@ interface Phase3AdminSkillFixture {
   id: string;
   name: string;
   owner_department_id: string | null;
-  revision: number;
-  scope: "company" | "department";
+  version: number;
+  visibility_scope: "company" | "department";
   script_requires_approval: boolean;
   slug: string;
   starter_prompt: string | null;
@@ -1083,7 +1083,7 @@ interface Phase3KnowledgeDocumentFixture {
     document_id: string;
     error_code: string | null;
     id: string;
-    state: "queued" | "processing" | "ready" | "failed";
+    status: "queued" | "processing" | "ready" | "failed";
     warnings: string[];
   } | null;
   pending_version_id: string | null;
@@ -1152,11 +1152,11 @@ async function installPhase3Fixtures(
       external_id: "ext-root",
       id: "dept-root",
       name: "集团总部",
-      order_index: 1,
+      sort_order: 1,
       parent_id: null,
       path: "/dept-root/",
       status: "active",
-      synced_at: NOW,
+      last_synced_at: NOW,
       updated_at: NOW,
     },
     {
@@ -1164,11 +1164,11 @@ async function installPhase3Fixtures(
       external_id: "ext-finance",
       id: "dept-finance",
       name: "财务分析部",
-      order_index: 2,
+      sort_order: 2,
       parent_id: "dept-root",
       path: "/dept-root/dept-finance/",
       status: "active",
-      synced_at: NOW,
+      last_synced_at: NOW,
       updated_at: NOW,
     },
     {
@@ -1176,11 +1176,11 @@ async function installPhase3Fixtures(
       external_id: "ext-platform",
       id: "dept-platform",
       name: "平台工程部",
-      order_index: 3,
+      sort_order: 3,
       parent_id: "dept-root",
       path: "/dept-root/dept-platform/",
       status: "active",
-      synced_at: NOW,
+      last_synced_at: NOW,
       updated_at: NOW,
     },
     {
@@ -1188,11 +1188,11 @@ async function installPhase3Fixtures(
       external_id: "ext-audit",
       id: "dept-audit",
       name: "预算审计部",
-      order_index: 4,
+      sort_order: 4,
       parent_id: "dept-root",
       path: "/dept-root/dept-audit/",
       status: "active",
-      synced_at: NOW,
+      last_synced_at: NOW,
       updated_at: NOW,
     },
   ];
@@ -1213,7 +1213,7 @@ async function installPhase3Fixtures(
       .map((file) => file.id),
     input_interactions: [],
     knowledge_base_ids: null,
-    model_config_version_id: "model-analysis",
+    model_profile_id: "model-analysis",
     model_snapshot: {
       id: "model-analysis",
       model: "athena-pro-analysis",
@@ -1223,18 +1223,18 @@ async function installPhase3Fixtures(
       version: 1,
     },
     parent_run_id: null,
-    parent_tool_call_id: null,
+    parent_protocol_tool_call_id: null,
     pending_approvals: [],
     pending_input: null,
     pending_subagent_approvals: [],
     pending_subagent_inputs: [],
     queued_at: NOW,
     replayed: false,
-    report_message_id: "msg-assistant-mm-1",
+    response_message_id: "msg-assistant-mm-1",
     retry_of_run_id: null,
     retry_warning: null,
     root_run_id: null,
-    safe_error_code: null,
+    error_code: null,
     session_id: sessionId,
     skill_snapshot: null,
     status: "completed",
@@ -1359,9 +1359,9 @@ async function installPhase3Fixtures(
         id: skillId,
         name,
         owner_department_id: ownerDepartmentId,
-        revision: 1,
-        scope:
-          body.scope === "department" ? "department" : "company",
+        version: 1,
+        visibility_scope:
+          body.visibility_scope === "department" ? "department" : "company",
         script_requires_approval: false,
         slug,
         starter_prompt:
@@ -1490,7 +1490,7 @@ async function installPhase3Fixtures(
           document_id: docId,
           error_code: null,
           id: versionId,
-          state: "ready",
+          status: "ready",
           warnings: [],
         },
         pending_version_id: null,
@@ -1502,7 +1502,7 @@ async function installPhase3Fixtures(
         route,
         {
           document_id: docId,
-          state: "queued",
+          status: "queued",
           status_url: `/api/v1/knowledge-bases/${encodeURIComponent(baseId)}/documents/${encodeURIComponent(docId)}`,
           version_id: versionId,
         },
@@ -1787,7 +1787,7 @@ async function installPhase3Fixtures(
             messages_complete: true,
             pending_subagent_approvals: [],
             pending_subagent_inputs: [],
-            report_message_id: run.report_message_id,
+            response_message_id: run.response_message_id,
             status: run.status,
             subagent_tasks: [],
           },
@@ -2000,7 +2000,7 @@ test.describe("Athena v2 第三期多模态、技能双形态与知识库共享�
       featured: true,
       name: "财务报销合规审核助手",
       owner_department_id: "dept-finance",
-      scope: "department",
+      visibility_scope: "department",
       starter_prompt: starterPromptText,
       visibility_grants: [
         {

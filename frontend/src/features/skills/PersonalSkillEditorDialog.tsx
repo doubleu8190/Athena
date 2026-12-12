@@ -150,7 +150,7 @@ export function PersonalSkillEditorDialog({
       guide: currentVersion?.guide ?? "",
       name: detail.data.name,
     });
-    setBaselineRevision(detail.data.revision);
+    setBaselineRevision(detail.data.version);
     initializedRef.current = true;
   }, [detail.data, mode, open]);
 
@@ -252,7 +252,7 @@ export function PersonalSkillEditorDialog({
       guide: currentVersion?.guide ?? "",
       name: result.data.name,
     });
-    setBaselineRevision(result.data.revision);
+    setBaselineRevision(result.data.version);
     setFieldErrors({});
     setRequestError(null);
     setRevisionConflict(false);

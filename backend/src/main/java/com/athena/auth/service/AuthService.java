@@ -120,8 +120,8 @@ public class AuthService implements Authenticator {
         String tokenHash = AuthModels.sha256Hex(token);
         AuthSessionEntity session = authSessionMapper.selectOne(
                 new LambdaQueryWrapper<AuthSessionEntity>()
-                        .eq(AuthSessionEntity::getTokenHash, tokenHash)
-                        .isNull(AuthSessionEntity::getRevokedTime)
+                        .eq(AuthSessionEntity::getTokenSha256, tokenHash)
+                        .isNull(AuthSessionEntity::getRevokedAt)
                         .gt(AuthSessionEntity::getExpiresAt, now));
         if (session == null) {
             return null;
@@ -157,7 +157,7 @@ public class AuthService implements Authenticator {
                 new LambdaQueryWrapper<AuthSessionEntity>()
                         .eq(AuthSessionEntity::getId, sessionId)
                         .eq(AuthSessionEntity::getUserId, userId)
-                        .isNull(AuthSessionEntity::getRevokedTime)
+                        .isNull(AuthSessionEntity::getRevokedAt)
                         .gt(AuthSessionEntity::getExpiresAt, now));
         if (session == null) {
             return null;
@@ -226,7 +226,7 @@ public class AuthService implements Authenticator {
         if (token == null || token.isEmpty() || token.length() > MAX_TOKEN_LENGTH) {
             return;
         }
-        authSessionMapper.revokeByTokenHash(AuthModels.sha256Hex(token), clock.instant());
+        authSessionMapper.revokeByTokenSha256(AuthModels.sha256Hex(token), clock.instant());
     }
 
     /**
@@ -564,9 +564,9 @@ public class AuthService implements Authenticator {
         AuthSessionEntity session = new AuthSessionEntity();
         session.setId(Ids.newId("ses"));
         session.setUserId(userId);
-        session.setTokenHash(tokenHash);
+        session.setTokenSha256(tokenHash);
         session.setExpiresAt(expiresAt);
-        session.setRevokedTime(null);
+        session.setRevokedAt(null);
         session.setCreatedAt(now);
         authSessionMapper.insert(session);
     }

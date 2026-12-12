@@ -31,7 +31,7 @@ export interface EvalDatasetVersion {
   id: string;
   dataset_id: string;
   version_no: number;
-  snapshot_hash: string;
+  snapshot_sha256: string;
   case_count: number;
   changelog: string | null;
   created_by: string;
@@ -113,7 +113,7 @@ export interface EvalRun {
   dataset_id: string;
   dataset_version_id: string;
   baseline_run_id: string | null;
-  is_baseline: boolean;
+  baseline: boolean;
   execution_overrides: Record<string, unknown>;
   judge_config: Record<string, unknown>;
   trials_per_case: number;
@@ -149,7 +149,7 @@ export interface EvalRunCreateInput {
 export interface EvalTrial {
   id: string;
   eval_run_id: string;
-  case_id: string;
+  draft_case_id: string;
   case_key: string;
   case_title: string;
   version_case_id: string;
@@ -190,7 +190,7 @@ export interface EvalGraderResult {
   passed: boolean;
   reasoning: string | null;
   evidence: Record<string, unknown>;
-  judge_model_id: string | null;
+  judge_model_profile_id: string | null;
   reviewer_id: string | null;
   created_at: string;
 }

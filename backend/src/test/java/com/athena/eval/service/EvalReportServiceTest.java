@@ -212,7 +212,7 @@ class EvalReportServiceTest {
         EvalTrialEntity t = new EvalTrialEntity();
         t.setId(id);
         t.setEvalRunId("erun_1");
-        t.setCaseId(vcId);
+        t.setDraftCaseId(vcId);
         t.setVersionCaseId(vcId);
         t.setTrialIndex(idx);
         t.setStatus(status);

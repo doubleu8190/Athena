@@ -3,7 +3,10 @@ package com.athena.skill.runtime;
 import com.athena.common.Hashes;
 import com.athena.sandbox.SandboxModels;
 import com.athena.skill.model.SkillModels.PackageResource;
+import com.athena.skill.model.SkillModels.SkillManifest;
+import com.athena.skill.model.SkillModels.SkillPackageResourceResponse;
 import com.athena.skill.model.SkillModels.SkillScriptDefinition;
+import com.athena.skill.model.SkillModels.SkillScriptResponse;
 import com.athena.skill.model.SkillModels.ValidatedSkillPackage;
 import com.athena.storage.ObjectStorageService;
 import com.athena.web.DomainException;
@@ -245,34 +248,25 @@ public class SkillPackageService {
             }
         }
 
-        List<Map<String, Object>> scriptMaps = new ArrayList<>();
-        for (SkillScriptDefinition s : scripts) {
-            Map<String, Object> m = new LinkedHashMap<>();
-            m.put("path", s.path());
-            m.put("label", s.label());
-            m.put("purpose", s.purpose());
-            m.put("parameters", s.parameters());
-            scriptMaps.add(m);
-        }
-        List<Map<String, Object>> fileMaps = new ArrayList<>();
-        for (PackageResource r : resources) {
-            Map<String, Object> m = new LinkedHashMap<>();
-            m.put("path", r.path());
-            m.put("size_bytes", r.sizeBytes());
-            m.put("sha256", r.sha256());
-            m.put("text", r.text());
-            fileMaps.add(m);
-        }
+        List<SkillScriptResponse> scriptResponses =
+                scripts.stream()
+                        .map(s -> new SkillScriptResponse(s.path(), s.label(), s.purpose(), s.parameters()))
+                        .toList();
+        List<SkillPackageResourceResponse> fileResponses =
+                resources.stream()
+                        .map(r -> new SkillPackageResourceResponse(r.path(), r.sizeBytes(), r.sha256(), r.text()))
+                        .toList();
 
-        Map<String, Object> manifestMap = new LinkedHashMap<>();
-        manifestMap.put("version", 1);
-        manifestMap.put("slug", slug);
-        manifestMap.put("name", name);
-        manifestMap.put("description", description);
-        manifestMap.put("dependencies", dependencies);
-        manifestMap.put("guide", guide);
-        manifestMap.put("scripts", scriptMaps);
-        manifestMap.put("files", fileMaps);
+        SkillManifest manifest =
+                new SkillManifest(
+                        1,
+                        slug,
+                        name,
+                        description,
+                        dependencies,
+                        guide,
+                        scriptResponses,
+                        fileResponses);
 
         return new ValidatedSkillPackage(
                 slug,
@@ -282,7 +276,7 @@ public class SkillPackageService {
                 List.copyOf(dependencies),
                 List.copyOf(scripts),
                 List.copyOf(resources),
-                manifestMap,
+                manifest,
                 packageSha256,
                 zipSize,
                 uncompressedSize);

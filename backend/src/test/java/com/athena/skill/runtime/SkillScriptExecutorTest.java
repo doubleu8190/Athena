@@ -43,8 +43,12 @@ import com.athena.skill.mapper.SkillExecutionMapper;
 import com.athena.skill.enums.SkillDependencyCheckStatus;
 import com.athena.skill.model.SkillModels.SkillDependencyCheckResponse;
 import com.athena.skill.model.SkillModels.SkillDependencyItemResponse;
+import com.athena.skill.model.SkillModels.SkillManifest;
+import com.athena.skill.model.SkillModels.SkillPackageResourceResponse;
+import com.athena.skill.model.SkillModels.SkillScriptResponse;
 import com.athena.skill.typehandler.SavedArtifactListTypeHandler;
 import com.athena.skill.typehandler.SkillDependencyCheckTypeHandler;
+import com.athena.skill.typehandler.SkillManifestTypeHandler;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.sql.PreparedStatement;
@@ -103,18 +107,20 @@ class SkillScriptExecutorTest {
         version.setSkillId("skill_1");
         version.setObjectKey("skills/skill_1/ver_1.zip");
         version.setManifest(
-                Map.of(
-                        "scripts",
+                new SkillManifest(
+                        1,
+                        "test",
+                        "test",
+                        "d",
+                        List.of(),
+                        "",
                         List.of(
-                                Map.of(
-                                        "path",
+                                new SkillScriptResponse(
                                         "scripts/hang.py",
-                                        "label",
                                         "挂起测试",
-                                        "purpose",
                                         "测试超时",
-                                        "parameters",
-                                        Map.of("type", "object")))));
+                                        Map.of("type", "object"))),
+                        List.of()));
 
         long startMs = System.currentTimeMillis();
         ScriptExecutionOutcome outcome =
@@ -159,17 +165,18 @@ class SkillScriptExecutorTest {
         version.setSkillId("skill_1");
         version.setObjectKey("skills/skill_1/ver_1.zip");
         version.setManifest(
-                Map.of(
-                        "scripts",
+                new SkillManifest(
+                        1,
+                        "test",
+                        "test",
+                        "d",
+                        List.of(),
+                        "",
                         List.of(
-                                Map.of(
-                                        "path",
+                                new SkillScriptResponse(
                                         "scripts/hang.py",
-                                        "label",
                                         "参数校验测试",
-                                        "purpose",
                                         "测试脚本参数拦截",
-                                        "parameters",
                                         Map.of(
                                                 "type",
                                                 "object",
@@ -178,7 +185,8 @@ class SkillScriptExecutorTest {
                                                         "month",
                                                         Map.of("type", "string", "minLength", 7)),
                                                 "required",
-                                                List.of("month"))))));
+                                                List.of("month")))),
+                        List.of()));
 
         DomainException ex =
                 assertThrows(
@@ -261,18 +269,20 @@ class SkillScriptExecutorTest {
         version.setSkillId("skill_sh");
         version.setObjectKey("skills/skill_sh/ver_1.zip");
         version.setManifest(
-                Map.of(
-                        "scripts",
+                new SkillManifest(
+                        1,
+                        "bash-skill",
+                        "bash-skill",
+                        "d",
+                        List.of(),
+                        "",
                         List.of(
-                                Map.of(
-                                        "path",
+                                new SkillScriptResponse(
                                         "scripts/build.sh",
-                                        "label",
                                         "生成报告",
-                                        "purpose",
                                         "Bash 报告生成",
-                                        "parameters",
-                                        Map.of("type", "object")))));
+                                        Map.of("type", "object"))),
+                        List.of()));
 
         ScriptExecutionOutcome outcome =
                 executor.executeScript(
@@ -354,5 +364,50 @@ class SkillScriptExecutorTest {
         assertEquals("unknown", legacy.pythonVersion());
         assertEquals("CPython", legacy.pythonImplementation());
         assertEquals(List.of(), legacy.items());
+
+        // 3. SkillManifestTypeHandler
+        SkillManifestTypeHandler manifestHandler = new SkillManifestTypeHandler();
+        PreparedStatement manPs = mock(PreparedStatement.class);
+        SkillManifest manifest =
+                new SkillManifest(
+                        1,
+                        "hr-audit",
+                        "HR合规审计",
+                        "扫描异常",
+                        List.of("pandas>=2.0"),
+                        "# Guide",
+                        List.of(
+                                new SkillScriptResponse(
+                                        "scripts/audit.py",
+                                        "月度审计",
+                                        "扫描考勤异常",
+                                        Map.of("type", "object", "required", List.of("month")))),
+                        List.of(
+                                new SkillPackageResourceResponse(
+                                        "SKILL.md", 128L, "abc123", true)));
+        manifestHandler.setNonNullParameter(manPs, 1, manifest, JdbcType.OTHER);
+        ArgumentCaptor<Object> manCaptor = ArgumentCaptor.forClass(Object.class);
+        verify(manPs).setObject(org.mockito.ArgumentMatchers.eq(1), manCaptor.capture());
+        PGobject manPg = (PGobject) manCaptor.getValue();
+        assertEquals("jsonb", manPg.getType());
+        JsonNode manTree = mapper.readTree(manPg.getValue());
+        assertEquals(1, manTree.get("version").asInt());
+        assertEquals("hr-audit", manTree.get("slug").asText());
+        assertEquals(128L, manTree.get("files").get(0).get("size_bytes").asLong());
+        assertEquals("scripts/audit.py", manTree.get("scripts").get(0).get("path").asText());
+
+        ResultSet manRs = mock(ResultSet.class);
+        when(manRs.getString("manifest")).thenReturn(manPg.getValue());
+        assertEquals(manifest, manifestHandler.getNullableResult(manRs, "manifest"));
+
+        // 兼容历史含未知字段和精简字段的 manifest JSONB
+        when(manRs.getString("manifest"))
+                .thenReturn("{\"name\":\"Legacy Skill\",\"extra_field\":true}");
+        SkillManifest legacyManifest = manifestHandler.getNullableResult(manRs, "manifest");
+        assertEquals(1, legacyManifest.version());
+        assertEquals("Legacy Skill", legacyManifest.name());
+        assertEquals("", legacyManifest.description());
+        assertEquals(List.of(), legacyManifest.scripts());
+        assertEquals(List.of(), legacyManifest.files());
     }
 }

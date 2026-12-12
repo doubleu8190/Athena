@@ -10,7 +10,7 @@ public class UserDepartmentEntity {
 
     private String userId;
     private String departmentId;
-    private Boolean isPrimary;
+    private Boolean primaryDepartment;
 
     public String getUserId() {
         return userId;
@@ -28,11 +28,11 @@ public class UserDepartmentEntity {
         this.departmentId = departmentId;
     }
 
-    public Boolean getIsPrimary() {
-        return isPrimary;
+    public Boolean getPrimaryDepartment() {
+        return primaryDepartment;
     }
 
-    public void setIsPrimary(Boolean isPrimary) {
-        this.isPrimary = isPrimary;
+    public void setPrimaryDepartment(Boolean primaryDepartment) {
+        this.primaryDepartment = primaryDepartment;
     }
 }

@@ -200,7 +200,7 @@ export function AdminSkillDetailDialog({
                     departmentName={
                       isDepartmentSkill ? currentDepartmentName : null
                     }
-                    scope={detail.data.scope}
+                    scope={detail.data.visibility_scope}
                   />
                   <Badge variant={isMarkdownSkill ? "info" : "neutral"}>
                     {isMarkdownSkill ? "在线模板" : "脚本包"}
@@ -213,7 +213,7 @@ export function AdminSkillDetailDialog({
                   ) : null}
                 </div>
                 <p>
-                  revision {detail.data.revision} · slug{" "}
+                  revision {detail.data.version} · slug{" "}
                   <code>{detail.data.slug}</code>
                 </p>
               </div>
@@ -235,7 +235,7 @@ export function AdminSkillDetailDialog({
               >
                 <p>
                   {conflictMessage ??
-                    `服务端配置已更新到 revision ${detail.data.revision}，当前${isDirty ? "草稿" : "编辑基线"}仍保留在 revision ${baseline?.revision ?? "未知"}，保存已锁定。`}
+                    `服务端配置已更新到 revision ${detail.data.version}，当前${isDirty ? "草稿" : "编辑基线"}仍保留在 revision ${baseline?.revision ?? "未知"}，保存已锁定。`}
                 </p>
                 <Button
                   disabled={pending}

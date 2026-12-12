@@ -401,7 +401,7 @@ export function useSessionChatController({
               pending_subagent_approvals:
                 snapshot.pending_subagent_approvals ?? [],
               pending_subagent_inputs: snapshot.pending_subagent_inputs ?? [],
-              report_message_id: snapshot.report_message_id,
+              response_message_id: snapshot.response_message_id,
               status: snapshot.status,
               subagent_tasks: snapshot.subagent_tasks ?? [],
             }
@@ -473,7 +473,7 @@ export function useSessionChatController({
         const needsFailedMessageFallback = Boolean(
           snapshot.has_unparseable_messages &&
             snapshot.status === "failed" &&
-            !snapshot.report_message_id &&
+            !snapshot.response_message_id &&
             !failedEventReportMessageId(snapshot.events, currentRunId),
         );
         // 仅刷新 Run 详情与工具调用元数据（usage / finished_at / toolCalls），避免重复触发 /messages 查询。
@@ -846,7 +846,7 @@ export function useSessionChatController({
     }
     const projectedReportMessageId =
       terminalStatus === "failed"
-        ? (run?.report_message_id ??
+        ? (run?.response_message_id ??
           streamReportMessageId ??
           failedEventReportMessageId(streamEvents, terminalRunId))
         : null;
@@ -1017,7 +1017,7 @@ export function useSessionChatController({
     messagesPending,
     queryClient,
     run?.assistant_message_id,
-    run?.report_message_id,
+    run?.response_message_id,
     run?.trigger_message_id,
     sessionId,
     settleStreamTerminal,

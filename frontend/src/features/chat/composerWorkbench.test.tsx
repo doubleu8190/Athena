@@ -487,28 +487,28 @@ describe("M2.4 对话首页与一体化吸底输入器", () => {
       enabled: true,
       id: "skill-dept-1",
       name: "研发周报助手",
-      scope: "department",
+      visibility_scope: "department",
     });
     const deptSkill2 = makeSkill({
       description: "架构设计评审清单",
       enabled: true,
       id: "skill-dept-2",
       name: "架构评审官",
-      scope: "department",
+      visibility_scope: "department",
     });
     const companySkill1 = makeSkill({
       description: "公司制度智能问答",
       enabled: true,
       id: "skill-company-1",
       name: "集团制度百科",
-      scope: "company",
+      visibility_scope: "company",
     });
     const personalSkill = makeSkill({
       description: "仅自己可见的私有笔记",
       enabled: true,
       id: "skill-personal-1",
       name: "私人备忘技能",
-      scope: "personal",
+      visibility_scope: "personal",
     });
 
     installWorkbenchFetch({
@@ -1069,7 +1069,7 @@ describe("M2.4 对话首页与一体化吸底输入器", () => {
       format: "markdown",
       id: "skill-featured-company",
       name: "合同审查推荐助手",
-      scope: "company",
+      visibility_scope: "company",
       starter_prompt: "请粘贴合同正文或上传 PDF，我将逐条标注核心风险。",
     });
     const featuredDept = makeSkill({
@@ -1079,7 +1079,7 @@ describe("M2.4 对话首页与一体化吸底输入器", () => {
       format: "markdown",
       id: "skill-featured-dept",
       name: "报销审核推荐助手",
-      scope: "department",
+      visibility_scope: "department",
       starter_prompt: "请上传差旅或费用报销单截图，我将按最新制度核对。",
     });
     const ordinaryDept = makeSkill({
@@ -1089,7 +1089,7 @@ describe("M2.4 对话首页与一体化吸底输入器", () => {
       format: "package",
       id: "skill-ordinary-dept",
       name: "普通部门技能",
-      scope: "department",
+      visibility_scope: "department",
       starter_prompt: "普通技能引导语",
     });
 

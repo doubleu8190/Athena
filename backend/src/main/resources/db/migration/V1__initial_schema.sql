@@ -1,4 +1,4 @@
--- Athena PostgreSQL 基线 Schema（49 张业务表，由原 V1–V11 合并重构）与系统提示词种子数据。
+-- Athena PostgreSQL 基线 Schema（49 张业务表，由原 V1–V11 合并重构并完成全库字段命名规范化）与系统提示词种子数据。
 
 -- 1. 组织架构、用户认证与权限基础表。
 
@@ -8,9 +8,9 @@ CREATE TABLE departments (
     parent_id VARCHAR(64) REFERENCES departments(id) ON DELETE SET NULL,
     name VARCHAR(120) NOT NULL,
     path VARCHAR(2048) NOT NULL,
-    order_index INTEGER NOT NULL DEFAULT 0,
+    sort_order INTEGER NOT NULL DEFAULT 0,
     status VARCHAR(16) NOT NULL DEFAULT 'active',
-    synced_at TIMESTAMPTZ,
+    last_synced_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL,
     updated_at TIMESTAMPTZ NOT NULL,
     CONSTRAINT uq_departments_external_id UNIQUE (external_id),
@@ -27,7 +27,7 @@ CREATE TABLE llm_model_profile_versions (
     model VARCHAR(200) NOT NULL,
     api_key_ciphertext BYTEA NOT NULL,
     api_key_nonce BYTEA NOT NULL,
-    api_key_key_version INTEGER NOT NULL,
+    api_key_encryption_key_version INTEGER NOT NULL,
     context_window_tokens INTEGER NOT NULL,
     tokenizer_encoding VARCHAR(32) NOT NULL,
     supports_stream BOOLEAN NOT NULL DEFAULT true,
@@ -120,13 +120,13 @@ CREATE UNIQUE INDEX uq_users_external_open_id ON users (external_open_id) WHERE 
 CREATE TABLE auth_sessions (
     id VARCHAR(64) PRIMARY KEY,
     user_id VARCHAR(128) NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    token_hash VARCHAR(64) NOT NULL,
+    token_sha256 VARCHAR(64) NOT NULL,
     expires_at TIMESTAMPTZ NOT NULL,
-    revoked_time TIMESTAMPTZ,
+    revoked_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL,
-    CONSTRAINT uq_auth_sessions_token_hash UNIQUE (token_hash)
+    CONSTRAINT uq_auth_sessions_token_sha256 UNIQUE (token_sha256)
 );
-CREATE INDEX ix_auth_sessions_user_state ON auth_sessions (user_id, revoked_time, expires_at);
+CREATE INDEX ix_auth_sessions_user_state ON auth_sessions (user_id, revoked_at, expires_at);
 CREATE INDEX ix_auth_sessions_expires_at ON auth_sessions (expires_at);
 
 CREATE TABLE dept_admin_scopes (
@@ -142,7 +142,7 @@ CREATE INDEX ix_dept_admin_scopes_dept ON dept_admin_scopes (department_id);
 CREATE TABLE user_departments (
     user_id VARCHAR(128) NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     department_id VARCHAR(64) NOT NULL REFERENCES departments(id) ON DELETE CASCADE,
-    is_primary BOOLEAN NOT NULL DEFAULT false,
+    primary_department BOOLEAN NOT NULL DEFAULT false,
     PRIMARY KEY (user_id, department_id)
 );
 CREATE INDEX ix_user_departments_department ON user_departments (department_id, user_id);
@@ -158,7 +158,7 @@ CREATE TABLE user_work_profiles (
 
 CREATE TABLE llm_default_model_profile (
     singleton_id INTEGER PRIMARY KEY,
-    profile_id VARCHAR(64) NOT NULL REFERENCES llm_model_profile_versions(id) ON DELETE RESTRICT,
+    model_profile_id VARCHAR(64) NOT NULL REFERENCES llm_model_profile_versions(id) ON DELETE RESTRICT,
     CONSTRAINT ck_llm_default_singleton CHECK (singleton_id = 1)
 );
 
@@ -166,12 +166,14 @@ CREATE TABLE llm_compression_policy_versions (
     id VARCHAR(64) PRIMARY KEY,
     compression_model_profile_id VARCHAR(64) NOT NULL,
     trigger_tokens BIGINT NOT NULL,
+    trigger_ratio DOUBLE PRECISION NOT NULL DEFAULT 0.75,
     recent_ratio DOUBLE PRECISION NOT NULL,
     recent_token_cap BIGINT NOT NULL,
     summary_ratio DOUBLE PRECISION NOT NULL,
     summary_token_cap BIGINT NOT NULL,
     created_at TIMESTAMPTZ NOT NULL,
     CONSTRAINT ck_compression_trigger_tokens CHECK (trigger_tokens > 0),
+    CONSTRAINT ck_compression_trigger_ratio CHECK (trigger_ratio > 0 AND trigger_ratio < 1),
     CONSTRAINT ck_compression_recent CHECK (recent_ratio > 0 AND recent_ratio < 1),
     CONSTRAINT ck_compression_recent_token_cap CHECK (recent_token_cap > 0),
     CONSTRAINT ck_compression_summary CHECK (summary_ratio > 0 AND summary_ratio < 1),
@@ -208,10 +210,10 @@ CREATE TABLE mcp_servers (
     id VARCHAR(64) PRIMARY KEY,
     name VARCHAR(120) NOT NULL,
     transport VARCHAR(32) NOT NULL,
-    config_json JSONB NOT NULL,
+    config JSONB NOT NULL,
     secrets_ciphertext BYTEA,
     secrets_nonce BYTEA,
-    key_version INTEGER,
+    secrets_key_version INTEGER,
     config_version INTEGER NOT NULL DEFAULT 1,
     enabled BOOLEAN NOT NULL DEFAULT true,
     visibility_scope VARCHAR(16) NOT NULL DEFAULT 'company',
@@ -223,10 +225,10 @@ CREATE TABLE mcp_servers (
     tools_discovered_at TIMESTAMPTZ,
     CONSTRAINT ck_mcp_servers_transport CHECK (transport IN ('streamable_http', 'stdio')),
     CONSTRAINT ck_mcp_servers_config_version CHECK (config_version >= 1),
-    CONSTRAINT ck_mcp_servers_key_version CHECK (key_version IS NULL OR key_version >= 1),
+    CONSTRAINT ck_mcp_servers_secrets_key_version CHECK (secrets_key_version IS NULL OR secrets_key_version >= 1),
     CONSTRAINT ck_mcp_servers_secret_bundle CHECK (
-        (secrets_ciphertext IS NULL AND secrets_nonce IS NULL AND key_version IS NULL)
-        OR (secrets_ciphertext IS NOT NULL AND secrets_nonce IS NOT NULL AND key_version IS NOT NULL)
+        (secrets_ciphertext IS NULL AND secrets_nonce IS NULL AND secrets_key_version IS NULL)
+        OR (secrets_ciphertext IS NOT NULL AND secrets_nonce IS NOT NULL AND secrets_key_version IS NOT NULL)
     ),
     CONSTRAINT ck_mcp_servers_visibility_scope CHECK (visibility_scope IN ('company', 'department')),
     CONSTRAINT ck_mcp_servers_owner_department_scope CHECK (
@@ -243,13 +245,13 @@ CREATE TABLE mcp_tools (
     remote_name VARCHAR(256) NOT NULL,
     function_name VARCHAR(128) NOT NULL,
     description VARCHAR(8192) NOT NULL,
-    input_schema_json JSONB NOT NULL,
+    input_schema JSONB NOT NULL,
     requires_approval BOOLEAN NOT NULL DEFAULT false,
     side_effect_level VARCHAR(16) NOT NULL DEFAULT 'UNKNOWN',
     display_name VARCHAR(120),
     approval_summary_template VARCHAR(500),
-    parameter_labels_json JSONB NOT NULL DEFAULT '{}'::jsonb,
-    result_labels_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    parameter_labels JSONB NOT NULL DEFAULT '{}'::jsonb,
+    result_labels JSONB NOT NULL DEFAULT '{}'::jsonb,
     created_at TIMESTAMPTZ NOT NULL,
     CONSTRAINT uq_mcp_tools_server_remote UNIQUE (server_id, remote_name),
     CONSTRAINT uq_mcp_tools_function_name UNIQUE (function_name),
@@ -291,7 +293,7 @@ CREATE INDEX ix_subagents_visibility_dept ON subagents (visibility_scope, owner_
 CREATE TABLE skills (
     id VARCHAR(128) PRIMARY KEY,
     slug VARCHAR(64) NOT NULL,
-    scope VARCHAR(16) NOT NULL DEFAULT 'company',
+    visibility_scope VARCHAR(16) NOT NULL DEFAULT 'company',
     owner_id VARCHAR(128),
     owner_department_id VARCHAR(64),
     deleted_at TIMESTAMPTZ,
@@ -301,30 +303,30 @@ CREATE TABLE skills (
     format VARCHAR(16) NOT NULL DEFAULT 'package',
     featured BOOLEAN NOT NULL DEFAULT false,
     starter_prompt VARCHAR(500),
-    revision INTEGER NOT NULL DEFAULT 1,
+    version INTEGER NOT NULL DEFAULT 1,
     created_by VARCHAR(128),
     created_at TIMESTAMPTZ NOT NULL,
     updated_at TIMESTAMPTZ NOT NULL,
-    CONSTRAINT ck_skills_revision CHECK (revision >= 1),
-    CONSTRAINT ck_skills_scope CHECK (scope IN ('company', 'department', 'personal')),
+    CONSTRAINT ck_skills_version CHECK (version >= 1),
+    CONSTRAINT ck_skills_visibility_scope CHECK (visibility_scope IN ('company', 'department', 'personal')),
     CONSTRAINT ck_skills_owner_scope CHECK (
-        (scope = 'company' AND owner_id IS NULL AND owner_department_id IS NULL AND deleted_at IS NULL)
-        OR (scope = 'department' AND owner_id IS NULL AND owner_department_id IS NOT NULL)
-        OR (scope = 'personal' AND owner_id IS NOT NULL AND owner_department_id IS NULL)
+        (visibility_scope = 'company' AND owner_id IS NULL AND owner_department_id IS NULL AND deleted_at IS NULL)
+        OR (visibility_scope = 'department' AND owner_id IS NULL AND owner_department_id IS NOT NULL)
+        OR (visibility_scope = 'personal' AND owner_id IS NOT NULL AND owner_department_id IS NULL)
     ),
     CONSTRAINT ck_skills_format CHECK (format IN ('markdown', 'package')),
     CONSTRAINT ck_skills_personal_format_and_featured CHECK (
-        (scope != 'personal') OR (format = 'markdown' AND NOT featured)
+        (visibility_scope != 'personal') OR (format = 'markdown' AND NOT featured)
     ),
     CONSTRAINT fk_skills_owner FOREIGN KEY (owner_id) REFERENCES users (id) ON DELETE RESTRICT,
     CONSTRAINT fk_skills_owner_department FOREIGN KEY (owner_department_id) REFERENCES departments (id) ON DELETE RESTRICT
 );
-CREATE UNIQUE INDEX uq_skills_company_slug ON skills (slug) WHERE scope = 'company';
-CREATE UNIQUE INDEX uq_skills_department_slug ON skills (owner_department_id, slug) WHERE scope = 'department' AND deleted_at IS NULL;
-CREATE UNIQUE INDEX uq_skills_personal_owner_slug ON skills (owner_id, slug) WHERE scope = 'personal' AND deleted_at IS NULL;
+CREATE UNIQUE INDEX uq_skills_company_slug ON skills (slug) WHERE visibility_scope = 'company';
+CREATE UNIQUE INDEX uq_skills_department_slug ON skills (owner_department_id, slug) WHERE visibility_scope = 'department' AND deleted_at IS NULL;
+CREATE UNIQUE INDEX uq_skills_personal_owner_slug ON skills (owner_id, slug) WHERE visibility_scope = 'personal' AND deleted_at IS NULL;
 CREATE INDEX ix_skills_public_order ON skills (enabled, slug, id);
-CREATE INDEX ix_skills_owner_scope_enabled ON skills (owner_id, scope, enabled, deleted_at);
-CREATE INDEX ix_skills_department_scope ON skills (owner_department_id, scope, enabled, deleted_at);
+CREATE INDEX ix_skills_owner_scope_enabled ON skills (owner_id, visibility_scope, enabled, deleted_at);
+CREATE INDEX ix_skills_department_scope ON skills (owner_department_id, visibility_scope, enabled, deleted_at);
 
 CREATE TABLE skill_versions (
     id VARCHAR(128) PRIMARY KEY,
@@ -438,12 +440,13 @@ CREATE INDEX ix_knowledge_bases_visibility_dept ON knowledge_bases (visibility_s
 CREATE TABLE knowledge_sources (
     id VARCHAR(64) PRIMARY KEY,
     owner_id VARCHAR(128) NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    storage_key VARCHAR(256) NOT NULL UNIQUE,
+    object_key VARCHAR(256) NOT NULL,
     filename VARCHAR(255) NOT NULL,
-    media_type VARCHAR(128) NOT NULL,
+    mime_type VARCHAR(128) NOT NULL,
     size_bytes INTEGER NOT NULL,
-    sha256 VARCHAR(64) NOT NULL,
-    created_at TIMESTAMPTZ NOT NULL
+    content_sha256 VARCHAR(64) NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL,
+    CONSTRAINT uq_knowledge_sources_object_key UNIQUE (object_key)
 );
 CREATE INDEX ix_knowledge_sources_owner_id ON knowledge_sources (owner_id);
 
@@ -470,9 +473,9 @@ CREATE TABLE knowledge_document_versions (
     owner_id VARCHAR(128) NOT NULL,
     source_id VARCHAR(64),
     source_text TEXT,
-    content_hash VARCHAR(64) NOT NULL,
-    profile_id VARCHAR(128) NOT NULL,
-    state VARCHAR(16) NOT NULL,
+    content_sha256 VARCHAR(64) NOT NULL,
+    embedding_profile_id VARCHAR(128) NOT NULL,
+    status VARCHAR(16) NOT NULL,
     error_code VARCHAR(64),
     warnings JSONB NOT NULL,
     chunk_count INTEGER NOT NULL,
@@ -482,7 +485,7 @@ CREATE TABLE knowledge_document_versions (
     CONSTRAINT fk_knowledge_versions_document FOREIGN KEY (document_id) REFERENCES knowledge_documents (id) ON DELETE CASCADE,
     CONSTRAINT fk_knowledge_versions_source FOREIGN KEY (source_id) REFERENCES knowledge_sources (id),
     CONSTRAINT ck_knowledge_version_source CHECK ((source_id IS NULL) != (source_text IS NULL)),
-    CONSTRAINT ck_knowledge_version_state CHECK (state IN ('queued', 'processing', 'ready', 'failed'))
+    CONSTRAINT ck_knowledge_versions_status CHECK (status IN ('queued', 'processing', 'ready', 'failed'))
 );
 CREATE INDEX ix_knowledge_versions_doc_created ON knowledge_document_versions (document_id, created_at DESC, id DESC);
 CREATE INDEX ix_knowledge_versions_source_id ON knowledge_document_versions (source_id) WHERE source_id IS NOT NULL;
@@ -504,7 +507,7 @@ CREATE TABLE knowledge_chunks (
 
 CREATE TABLE knowledge_index_staging (
     chunk_id VARCHAR(64) PRIMARY KEY REFERENCES knowledge_chunks(id) ON DELETE CASCADE,
-    vector_json JSONB,
+    vector JSONB,
     indexed_title VARCHAR(255) NOT NULL
 );
 
@@ -513,37 +516,37 @@ CREATE TABLE knowledge_jobs (
     owner_id VARCHAR(128) NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     kind VARCHAR(16) NOT NULL,
     target_id VARCHAR(64) NOT NULL,
-    state VARCHAR(16) NOT NULL,
-    attempt INTEGER NOT NULL,
-    lease_until TIMESTAMPTZ,
-    fencing_token INTEGER NOT NULL,
+    status VARCHAR(16) NOT NULL,
+    attempt_count INTEGER NOT NULL,
+    lease_expires_at TIMESTAMPTZ,
+    execution_epoch INTEGER NOT NULL,
     next_attempt_at TIMESTAMPTZ NOT NULL,
     error_code VARCHAR(64),
     created_at TIMESTAMPTZ NOT NULL,
     updated_at TIMESTAMPTZ NOT NULL,
     CONSTRAINT ck_knowledge_jobs_kind CHECK (kind IN ('ingest', 'reindex', 'cleanup', 'index_cleanup')),
-    CONSTRAINT ck_knowledge_jobs_state CHECK (state IN ('queued', 'processing', 'retry', 'done', 'failed'))
+    CONSTRAINT ck_knowledge_jobs_status CHECK (status IN ('queued', 'processing', 'retry', 'done', 'failed'))
 );
-CREATE INDEX ix_knowledge_jobs_ready ON knowledge_jobs (state, next_attempt_at);
-CREATE INDEX ix_knowledge_jobs_lease ON knowledge_jobs (state, lease_until);
+CREATE INDEX ix_knowledge_jobs_ready ON knowledge_jobs (status, next_attempt_at);
+CREATE INDEX ix_knowledge_jobs_lease ON knowledge_jobs (status, lease_expires_at);
 CREATE UNIQUE INDEX uq_knowledge_reindex_pending
     ON knowledge_jobs (target_id)
-    WHERE kind = 'reindex' AND state IN ('queued', 'retry', 'processing');
+    WHERE kind = 'reindex' AND status IN ('queued', 'retry', 'processing');
 CREATE INDEX ix_knowledge_jobs_active_kind_target
     ON knowledge_jobs (kind, target_id)
-    WHERE state IN ('queued', 'retry', 'processing');
+    WHERE status IN ('queued', 'retry', 'processing');
 CREATE INDEX ix_knowledge_jobs_owner_processing_lease
-    ON knowledge_jobs (owner_id, state, lease_until);
+    ON knowledge_jobs (owner_id, status, lease_expires_at);
 
 CREATE TABLE knowledge_requests (
     owner_id VARCHAR(128) NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     operation VARCHAR(16) NOT NULL,
-    request_key VARCHAR(128) NOT NULL,
-    request_hash VARCHAR(64) NOT NULL,
+    idempotency_key VARCHAR(128) NOT NULL,
+    request_fingerprint VARCHAR(64) NOT NULL,
     document_id VARCHAR(64) NOT NULL,
     version_id VARCHAR(64) NOT NULL,
     created_at TIMESTAMPTZ NOT NULL,
-    PRIMARY KEY (owner_id, operation, request_key)
+    PRIMARY KEY (owner_id, operation, idempotency_key)
 );
 CREATE INDEX ix_knowledge_requests_created_at ON knowledge_requests (created_at);
 
@@ -636,18 +639,18 @@ CREATE TABLE execution_messages (
     sequence BIGINT NOT NULL,
     role VARCHAR(32) NOT NULL,
     parts JSONB NOT NULL,
-    tool_call_id VARCHAR(128),
+    protocol_tool_call_id VARCHAR(128),
     source_message_id VARCHAR(64) REFERENCES conversation_messages(id) ON DELETE SET NULL,
     created_at TIMESTAMPTZ NOT NULL,
     metadata JSONB NOT NULL,
     CONSTRAINT ck_execution_messages_role CHECK (role IN ('system', 'user', 'assistant', 'tool')),
     CONSTRAINT ck_execution_messages_tool_call CHECK (
-        (role = 'tool' AND tool_call_id IS NOT NULL)
-        OR (role <> 'tool' AND tool_call_id IS NULL)
+        (role = 'tool' AND protocol_tool_call_id IS NOT NULL)
+        OR (role <> 'tool' AND protocol_tool_call_id IS NULL)
     ),
     CONSTRAINT uq_execution_messages_session_sequence UNIQUE (session_id, sequence),
     CONSTRAINT uq_execution_messages_id_session UNIQUE (id, session_id),
-    CONSTRAINT uq_execution_messages_scope_tool UNIQUE (session_id, run_id, thread_id, tool_call_id)
+    CONSTRAINT uq_execution_messages_scope_tool UNIQUE (session_id, run_id, thread_id, protocol_tool_call_id)
 );
 CREATE INDEX ix_execution_messages_thread_sequence ON execution_messages (thread_id, sequence);
 CREATE INDEX ix_execution_messages_run_sequence ON execution_messages (run_id, sequence);
@@ -657,12 +660,12 @@ CREATE TABLE run_requests (
     owner_id VARCHAR(128) NOT NULL,
     session_id VARCHAR(64) NOT NULL,
     operation VARCHAR(32) NOT NULL,
-    request_id VARCHAR(128) NOT NULL,
-    fingerprint VARCHAR(64) NOT NULL,
+    idempotency_key VARCHAR(128) NOT NULL,
+    request_fingerprint VARCHAR(64) NOT NULL,
     result JSONB NOT NULL,
     created_at TIMESTAMPTZ NOT NULL,
     CONSTRAINT ck_run_requests_op CHECK (operation IN ('submit', 'answer', 'retry', 'decide_tool_approval')),
-    CONSTRAINT uq_run_requests_scope_key UNIQUE (owner_id, session_id, operation, request_id),
+    CONSTRAINT uq_run_requests_scope_key UNIQUE (owner_id, session_id, operation, idempotency_key),
     CONSTRAINT fk_run_requests_session_owner
         FOREIGN KEY (session_id, owner_id)
         REFERENCES sessions (id, owner_id)
@@ -679,7 +682,7 @@ CREATE TABLE runs (
     trigger_message_id VARCHAR(64) NOT NULL,
     context_cutoff_sequence BIGINT NOT NULL,
     retry_of_run_id VARCHAR(128),
-    model_config_version_id VARCHAR(64) NOT NULL,
+    model_profile_id VARCHAR(64) NOT NULL,
     main_prompt_version_id VARCHAR(128) NOT NULL,
     compression_prompt_version_id VARCHAR(128) NOT NULL,
     compression_policy_version_id VARCHAR(64),
@@ -697,12 +700,12 @@ CREATE TABLE runs (
     created_at TIMESTAMPTZ NOT NULL,
     updated_at TIMESTAMPTZ NOT NULL,
     cancel_requested_at TIMESTAMPTZ,
-    safe_error_code VARCHAR(128),
-    report_message_id VARCHAR(64),
+    error_code VARCHAR(128),
+    response_message_id VARCHAR(64),
     usage JSONB NOT NULL DEFAULT '{}'::jsonb,
     parent_run_id VARCHAR(128),
     root_run_id VARCHAR(128),
-    parent_tool_call_id VARCHAR(256),
+    parent_protocol_tool_call_id VARCHAR(256),
     depth INTEGER NOT NULL DEFAULT 0,
     subagent_profile_id VARCHAR(64),
     subagent_slug VARCHAR(64),
@@ -727,13 +730,13 @@ CREATE TABLE runs (
         REFERENCES conversation_messages (id, session_id)
         ON DELETE RESTRICT
         DEFERRABLE INITIALLY DEFERRED,
-    CONSTRAINT fk_runs_report_message_session
-        FOREIGN KEY (report_message_id, session_id)
+    CONSTRAINT fk_runs_response_message_session
+        FOREIGN KEY (response_message_id, session_id)
         REFERENCES conversation_messages (id, session_id)
         ON DELETE RESTRICT
         DEFERRABLE INITIALLY DEFERRED,
     CONSTRAINT fk_runs_retry_session FOREIGN KEY (retry_of_run_id, session_id) REFERENCES runs (id, session_id) ON DELETE RESTRICT,
-    CONSTRAINT fk_runs_model_profile FOREIGN KEY (model_config_version_id) REFERENCES llm_model_profile_versions (id) ON DELETE RESTRICT,
+    CONSTRAINT fk_runs_model_profile FOREIGN KEY (model_profile_id) REFERENCES llm_model_profile_versions (id) ON DELETE RESTRICT,
     CONSTRAINT fk_runs_main_prompt_version FOREIGN KEY (main_prompt_version_id) REFERENCES system_prompt_versions (id) ON DELETE RESTRICT,
     CONSTRAINT fk_runs_compression_prompt_version FOREIGN KEY (compression_prompt_version_id) REFERENCES system_prompt_versions (id) ON DELETE RESTRICT,
     CONSTRAINT fk_runs_compression_policy FOREIGN KEY (compression_policy_version_id) REFERENCES llm_compression_policy_versions (id) ON DELETE RESTRICT
@@ -752,7 +755,7 @@ CREATE INDEX ix_runs_eval_trial ON runs (eval_trial_id) WHERE eval_trial_id IS N
 
 CREATE TABLE run_snapshots (
     run_id VARCHAR(128) PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
-    model_snapshot_json JSONB NOT NULL,
+    model_snapshot JSONB NOT NULL,
     skill_snapshot JSONB,
     tool_snapshot JSONB,
     input_file_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
@@ -790,7 +793,7 @@ CREATE TABLE run_events (
 CREATE TABLE run_reasoning_rounds (
     run_id VARCHAR(128) NOT NULL REFERENCES runs (id) ON DELETE CASCADE,
     round_no INTEGER NOT NULL CHECK (round_no > 0),
-    text TEXT NOT NULL,
+    content TEXT NOT NULL,
     created_at TIMESTAMPTZ NOT NULL,
     PRIMARY KEY (run_id, round_no)
 );
@@ -817,7 +820,7 @@ CREATE TABLE run_tool_calls (
     id VARCHAR(128) PRIMARY KEY,
     run_id VARCHAR(128) NOT NULL,
     session_id VARCHAR(64) NOT NULL,
-    tool_call_id VARCHAR(256) NOT NULL,
+    protocol_tool_call_id VARCHAR(256) NOT NULL,
     ordinal BIGINT NOT NULL,
     tool_id VARCHAR(64),
     tool_kind VARCHAR(16),
@@ -827,23 +830,23 @@ CREATE TABLE run_tool_calls (
     call_message_id VARCHAR(64) NOT NULL,
     result_message_id VARCHAR(64),
     requires_approval BOOLEAN NOT NULL DEFAULT false,
-    requested_at TIMESTAMPTZ,
+    approval_requested_at TIMESTAMPTZ,
     approval_decision VARCHAR(8),
     approval_decided_at TIMESTAMPTZ,
     approved_payload_sha256 VARCHAR(64),
     started_at TIMESTAMPTZ,
     finished_at TIMESTAMPTZ,
-    safe_error_code VARCHAR(128),
+    error_code VARCHAR(128),
     outcome JSONB,
     safe_skill_projection JSONB,
-    round BIGINT NOT NULL DEFAULT 0,
+    round_no BIGINT NOT NULL DEFAULT 0,
     mocked BOOLEAN NOT NULL DEFAULT false,
     CONSTRAINT ck_run_tool_calls_ordinal CHECK (ordinal > 0),
     CONSTRAINT ck_run_tool_calls_epoch CHECK (execution_epoch > 0),
     CONSTRAINT ck_run_tool_calls_status CHECK (status IN ('pending_approval', 'approved', 'executing', 'completed', 'failed', 'cancelled', 'unknown')),
     CONSTRAINT ck_run_tool_calls_kind CHECK (tool_kind IS NULL OR tool_kind IN ('builtin', 'mcp')),
     CONSTRAINT ck_run_tool_calls_approval_decision CHECK (approval_decision IS NULL OR approval_decision IN ('approve', 'reject')),
-    CONSTRAINT uq_run_tool_calls_protocol_id UNIQUE (run_id, tool_call_id),
+    CONSTRAINT uq_run_tool_calls_protocol_id UNIQUE (run_id, protocol_tool_call_id),
     CONSTRAINT uq_run_tool_calls_ordinal UNIQUE (run_id, ordinal),
     CONSTRAINT uq_run_tool_calls_result_message UNIQUE (result_message_id),
     CONSTRAINT fk_run_tool_calls_run_session FOREIGN KEY (run_id, session_id) REFERENCES runs (id, session_id) ON DELETE CASCADE,
@@ -859,23 +862,23 @@ CREATE TABLE session_context_summaries (
     owner_id VARCHAR(128) NOT NULL,
     covered_through_sequence BIGINT NOT NULL,
     parent_summary_id VARCHAR(128),
-    text TEXT NOT NULL,
+    content TEXT NOT NULL,
     run_id VARCHAR(128) NOT NULL,
     execution_epoch BIGINT NOT NULL,
-    operation_id VARCHAR(128) NOT NULL,
+    idempotency_key VARCHAR(128) NOT NULL,
     policy_version_id VARCHAR(64) NOT NULL,
-    compression_model_version_id VARCHAR(64) NOT NULL,
+    compression_model_profile_id VARCHAR(64) NOT NULL,
     compression_prompt_version_id VARCHAR(128) NOT NULL,
     created_at TIMESTAMPTZ NOT NULL,
     CONSTRAINT ck_context_summary_coverage CHECK (covered_through_sequence > 0),
     CONSTRAINT ck_context_summary_epoch CHECK (execution_epoch > 0),
     CONSTRAINT uq_context_summaries_id_session UNIQUE (id, session_id),
-    CONSTRAINT uq_context_summary_run_operation UNIQUE (run_id, operation_id),
+    CONSTRAINT uq_context_summary_run_idempotency UNIQUE (run_id, idempotency_key),
     CONSTRAINT fk_context_summaries_session_owner FOREIGN KEY (session_id, owner_id) REFERENCES sessions (id, owner_id) ON DELETE CASCADE,
     CONSTRAINT fk_context_summaries_parent_session FOREIGN KEY (parent_summary_id, session_id) REFERENCES session_context_summaries (id, session_id) ON DELETE RESTRICT,
     CONSTRAINT fk_context_summaries_run_session FOREIGN KEY (run_id, session_id) REFERENCES runs (id, session_id) ON DELETE CASCADE,
     CONSTRAINT fk_context_summaries_policy FOREIGN KEY (policy_version_id) REFERENCES llm_compression_policy_versions (id) ON DELETE RESTRICT,
-    CONSTRAINT fk_context_summaries_model FOREIGN KEY (compression_model_version_id) REFERENCES llm_model_profile_versions (id) ON DELETE RESTRICT,
+    CONSTRAINT fk_context_summaries_model FOREIGN KEY (compression_model_profile_id) REFERENCES llm_model_profile_versions (id) ON DELETE RESTRICT,
     CONSTRAINT fk_context_summaries_compression_prompt FOREIGN KEY (compression_prompt_version_id) REFERENCES system_prompt_versions (id) ON DELETE RESTRICT
 );
 CREATE INDEX ix_context_summaries_session_coverage
@@ -890,22 +893,22 @@ CREATE TABLE session_files (
     label VARCHAR(255),
     mime_type VARCHAR(255) NOT NULL,
     size_bytes BIGINT NOT NULL,
-    sha256 VARCHAR(64) NOT NULL,
+    content_sha256 VARCHAR(64) NOT NULL,
     object_key VARCHAR(1024) NOT NULL,
-    source_call_id VARCHAR(128),
+    source_tool_call_id VARCHAR(128),
     output_index INTEGER,
     idempotency_key VARCHAR(128),
     request_fingerprint VARCHAR(64),
     extraction_status VARCHAR(16) NOT NULL DEFAULT 'none',
-    extracted_text_key VARCHAR(1024),
+    extracted_text_object_key VARCHAR(1024),
     extracted_text_bytes BIGINT,
     extraction_error_code VARCHAR(64),
     created_at TIMESTAMPTZ NOT NULL,
     CONSTRAINT ck_session_files_source CHECK (source IN ('upload', 'artifact')),
     CONSTRAINT ck_session_files_size CHECK (size_bytes >= 0),
     CONSTRAINT ck_session_files_origin CHECK (
-        (source = 'upload' AND source_call_id IS NULL AND output_index IS NULL)
-        OR (source = 'artifact' AND source_call_id IS NOT NULL AND output_index >= 0)
+        (source = 'upload' AND source_tool_call_id IS NULL AND output_index IS NULL)
+        OR (source = 'artifact' AND source_tool_call_id IS NOT NULL AND output_index >= 0)
     ),
     CONSTRAINT ck_session_files_idempotency CHECK (
         (source = 'upload' AND idempotency_key IS NOT NULL AND request_fingerprint IS NOT NULL)
@@ -914,25 +917,25 @@ CREATE TABLE session_files (
     CONSTRAINT ck_session_files_extraction_status CHECK (extraction_status IN ('none', 'ready', 'failed')),
     CONSTRAINT ck_session_files_extracted_text_bytes CHECK (extracted_text_bytes IS NULL OR extracted_text_bytes >= 0),
     CONSTRAINT ck_session_files_extraction_consistency CHECK (
-        (extraction_status = 'none' AND extracted_text_key IS NULL AND extracted_text_bytes IS NULL AND extraction_error_code IS NULL)
-        OR (extraction_status = 'ready' AND extracted_text_key IS NOT NULL AND extracted_text_bytes IS NOT NULL AND extraction_error_code IS NULL)
-        OR (extraction_status = 'failed' AND extracted_text_key IS NULL AND extracted_text_bytes IS NULL AND extraction_error_code IS NOT NULL)
+        (extraction_status = 'none' AND extracted_text_object_key IS NULL AND extracted_text_bytes IS NULL AND extraction_error_code IS NULL)
+        OR (extraction_status = 'ready' AND extracted_text_object_key IS NOT NULL AND extracted_text_bytes IS NOT NULL AND extraction_error_code IS NULL)
+        OR (extraction_status = 'failed' AND extracted_text_object_key IS NULL AND extracted_text_bytes IS NULL AND extraction_error_code IS NOT NULL)
     ),
     CONSTRAINT uq_session_files_session_id UNIQUE (session_id, id),
     CONSTRAINT uq_session_files_object_key UNIQUE (object_key),
-    CONSTRAINT uq_session_files_artifact_origin UNIQUE (source_call_id, output_index),
+    CONSTRAINT uq_session_files_artifact_origin UNIQUE (source_tool_call_id, output_index),
     CONSTRAINT uq_session_files_upload_request UNIQUE (session_id, owner_id, source, idempotency_key),
     CONSTRAINT fk_session_files_session_owner FOREIGN KEY (session_id, owner_id) REFERENCES sessions (id, owner_id) ON DELETE CASCADE,
-    CONSTRAINT fk_session_files_source_call FOREIGN KEY (source_call_id) REFERENCES run_tool_calls (id) ON DELETE RESTRICT
+    CONSTRAINT fk_session_files_source_tool_call FOREIGN KEY (source_tool_call_id) REFERENCES run_tool_calls (id) ON DELETE RESTRICT
 );
 CREATE INDEX ix_session_files_session_created ON session_files (session_id, created_at, id);
-CREATE UNIQUE INDEX uq_session_files_extracted_text_key ON session_files (extracted_text_key);
+CREATE UNIQUE INDEX uq_session_files_extracted_text_object_key ON session_files (extracted_text_object_key);
 
 CREATE TABLE skill_executions (
     id VARCHAR(128) PRIMARY KEY,
     run_id VARCHAR(128) NOT NULL,
     session_id VARCHAR(64) NOT NULL,
-    tool_call_record_id VARCHAR(128) NOT NULL,
+    tool_call_id VARCHAR(128) NOT NULL,
     skill_id VARCHAR(128) NOT NULL,
     skill_version_id VARCHAR(128) NOT NULL,
     script_path VARCHAR(512) NOT NULL,
@@ -950,9 +953,9 @@ CREATE TABLE skill_executions (
     created_at TIMESTAMPTZ NOT NULL,
     finished_at TIMESTAMPTZ,
     CONSTRAINT ck_skill_executions_status CHECK (status IN ('running', 'succeeded', 'failed', 'unknown')),
-    CONSTRAINT uq_skill_executions_tool_call UNIQUE (tool_call_record_id),
+    CONSTRAINT uq_skill_executions_tool_call UNIQUE (tool_call_id),
     CONSTRAINT fk_skill_executions_run_session FOREIGN KEY (run_id, session_id) REFERENCES runs (id, session_id) ON DELETE CASCADE,
-    CONSTRAINT fk_skill_executions_tool_call_record FOREIGN KEY (tool_call_record_id) REFERENCES run_tool_calls (id) ON DELETE RESTRICT,
+    CONSTRAINT fk_skill_executions_tool_call FOREIGN KEY (tool_call_id) REFERENCES run_tool_calls (id) ON DELETE RESTRICT,
     CONSTRAINT fk_skill_executions_skill FOREIGN KEY (skill_id) REFERENCES skills (id) ON DELETE RESTRICT,
     CONSTRAINT fk_skill_executions_version FOREIGN KEY (skill_version_id) REFERENCES skill_versions (id) ON DELETE RESTRICT
 );
@@ -967,7 +970,7 @@ CREATE TABLE eval_datasets (
     description TEXT NULL,
     latest_version_no INTEGER NOT NULL DEFAULT 0,
     draft_dirty BOOLEAN NOT NULL DEFAULT false,
-    tags_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    tags JSONB NOT NULL DEFAULT '[]'::jsonb,
     created_by VARCHAR(128) NOT NULL REFERENCES users(id),
     created_at TIMESTAMPTZ NOT NULL,
     updated_at TIMESTAMPTZ NOT NULL
@@ -982,11 +985,11 @@ CREATE TABLE eval_case_drafts (
     category VARCHAR(64) NULL,
     severity VARCHAR(16) NOT NULL DEFAULT 'normal',
     enabled BOOLEAN NOT NULL DEFAULT true,
-    context_setup_json JSONB NOT NULL DEFAULT '{}'::jsonb,
-    turns_json JSONB NOT NULL DEFAULT '[]'::jsonb,
-    tool_mocks_json JSONB NOT NULL DEFAULT '[]'::jsonb,
-    approval_policy_json JSONB NOT NULL DEFAULT '{}'::jsonb,
-    graders_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    context_setup JSONB NOT NULL DEFAULT '{}'::jsonb,
+    turns JSONB NOT NULL DEFAULT '[]'::jsonb,
+    tool_mocks JSONB NOT NULL DEFAULT '[]'::jsonb,
+    approval_policy JSONB NOT NULL DEFAULT '{}'::jsonb,
+    graders JSONB NOT NULL DEFAULT '[]'::jsonb,
     source_session_id VARCHAR(64) NULL,
     sort_order INTEGER NOT NULL DEFAULT 0,
     created_at TIMESTAMPTZ NOT NULL,
@@ -1000,7 +1003,7 @@ CREATE TABLE eval_dataset_versions (
     id VARCHAR(64) PRIMARY KEY,
     dataset_id VARCHAR(64) NOT NULL REFERENCES eval_datasets(id) ON DELETE CASCADE,
     version_no INTEGER NOT NULL,
-    snapshot_hash VARCHAR(64) NOT NULL,
+    snapshot_sha256 VARCHAR(64) NOT NULL,
     case_count INTEGER NOT NULL DEFAULT 0,
     changelog TEXT NULL,
     created_by VARCHAR(128) NOT NULL REFERENCES users(id),
@@ -1012,16 +1015,16 @@ CREATE INDEX ix_eval_dataset_versions_dataset ON eval_dataset_versions (dataset_
 CREATE TABLE eval_version_cases (
     id VARCHAR(64) PRIMARY KEY,
     dataset_version_id VARCHAR(64) NOT NULL REFERENCES eval_dataset_versions(id) ON DELETE CASCADE,
-    case_id VARCHAR(64) NOT NULL,
+    draft_case_id VARCHAR(64) NOT NULL,
     case_key VARCHAR(128) NOT NULL,
     title VARCHAR(255) NOT NULL,
     category VARCHAR(64) NULL,
     severity VARCHAR(16) NOT NULL DEFAULT 'normal',
     sort_order INTEGER NOT NULL DEFAULT 0,
-    payload_json JSONB NOT NULL,
+    payload JSONB NOT NULL,
     CONSTRAINT ck_eval_version_cases_severity CHECK (severity IN ('critical', 'normal', 'smoke'))
 );
-CREATE INDEX ix_eval_version_cases_ver_case ON eval_version_cases (dataset_version_id, case_id);
+CREATE INDEX ix_eval_version_cases_ver_case ON eval_version_cases (dataset_version_id, draft_case_id);
 CREATE INDEX ix_eval_version_cases_ver_sort ON eval_version_cases (dataset_version_id, sort_order ASC, id ASC);
 
 CREATE TABLE eval_runs (
@@ -1030,13 +1033,13 @@ CREATE TABLE eval_runs (
     dataset_id VARCHAR(64) NOT NULL REFERENCES eval_datasets(id) ON DELETE CASCADE,
     dataset_version_id VARCHAR(64) NOT NULL REFERENCES eval_dataset_versions(id) ON DELETE RESTRICT,
     baseline_run_id VARCHAR(64) NULL,
-    is_baseline BOOLEAN NOT NULL DEFAULT false,
-    execution_overrides_json JSONB NOT NULL DEFAULT '{}'::jsonb,
-    judge_config_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    baseline BOOLEAN NOT NULL DEFAULT false,
+    execution_overrides JSONB NOT NULL DEFAULT '{}'::jsonb,
+    judge_config JSONB NOT NULL DEFAULT '{}'::jsonb,
     trials_per_case INTEGER NOT NULL DEFAULT 1,
-    budget_config_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    budget_config JSONB NOT NULL DEFAULT '{}'::jsonb,
     status VARCHAR(24) NOT NULL,
-    summary_metrics_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    summary_metrics JSONB NOT NULL DEFAULT '{}'::jsonb,
     trigger_source VARCHAR(16) NOT NULL DEFAULT 'web',
     git_commit VARCHAR(64) NULL,
     triggered_by VARCHAR(128) NOT NULL REFERENCES users(id),
@@ -1054,17 +1057,18 @@ CREATE INDEX ix_eval_runs_status ON eval_runs (status, created_at ASC);
 CREATE TABLE eval_trials (
     id VARCHAR(64) PRIMARY KEY,
     eval_run_id VARCHAR(64) NOT NULL REFERENCES eval_runs(id) ON DELETE CASCADE,
-    case_id VARCHAR(64) NOT NULL,
+    draft_case_id VARCHAR(64) NOT NULL,
     version_case_id VARCHAR(64) NOT NULL REFERENCES eval_version_cases(id) ON DELETE RESTRICT,
     trial_index INTEGER NOT NULL,
     session_id VARCHAR(64) NULL,
-    run_ids_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    run_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
     status VARCHAR(24) NOT NULL,
     latency_ms BIGINT NULL,
+    grading_latency_ms BIGINT NULL,
     input_tokens INTEGER NOT NULL DEFAULT 0,
     output_tokens INTEGER NOT NULL DEFAULT 0,
     total_cost_usd NUMERIC(12, 6) NOT NULL DEFAULT 0,
-    trajectory_summary_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    trajectory_summary JSONB NOT NULL DEFAULT '{}'::jsonb,
     auto_score NUMERIC(5, 4) NULL,
     auto_passed BOOLEAN NULL,
     human_override_score NUMERIC(5, 4) NULL,
@@ -1073,10 +1077,10 @@ CREATE TABLE eval_trials (
     error_message TEXT NULL,
     created_at TIMESTAMPTZ NOT NULL,
     finished_at TIMESTAMPTZ NULL,
-    CONSTRAINT ck_eval_trials_status CHECK (status IN ('pending', 'running', 'completed', 'failed', 'timeout', 'cancelled'))
+    CONSTRAINT ck_eval_trials_status CHECK (status IN ('pending', 'running', 'awaiting_grading', 'grading', 'completed', 'failed', 'timeout', 'cancelled'))
 );
 CREATE INDEX ix_eval_trials_run_status ON eval_trials (eval_run_id, status, created_at ASC, id ASC);
-CREATE INDEX ix_eval_trials_run_case ON eval_trials (eval_run_id, case_id, trial_index ASC);
+CREATE INDEX ix_eval_trials_run_case ON eval_trials (eval_run_id, draft_case_id, trial_index ASC);
 
 CREATE TABLE eval_grader_results (
     id VARCHAR(64) PRIMARY KEY,
@@ -1087,8 +1091,8 @@ CREATE TABLE eval_grader_results (
     max_score NUMERIC(6, 4) NOT NULL DEFAULT 1.0,
     passed BOOLEAN NOT NULL,
     reasoning TEXT NULL,
-    evidence_json JSONB NOT NULL DEFAULT '{}'::jsonb,
-    judge_model_id VARCHAR(64) NULL,
+    evidence JSONB NOT NULL DEFAULT '{}'::jsonb,
+    judge_model_profile_id VARCHAR(64) NULL,
     reviewer_id VARCHAR(128) NULL,
     created_at TIMESTAMPTZ NOT NULL,
     CONSTRAINT ck_eval_grader_results_type CHECK (grader_type IN ('rule', 'llm_judge', 'human'))

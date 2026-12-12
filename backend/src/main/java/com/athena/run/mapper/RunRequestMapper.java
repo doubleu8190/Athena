@@ -13,11 +13,11 @@ public interface RunRequestMapper extends BaseMapper<RunRequestEntity> {
     @Select(
             "SELECT * FROM run_requests "
                     + "WHERE owner_id = #{ownerId} AND session_id = #{sessionId} "
-                    + "AND operation = #{operation} AND request_id = #{requestId}")
+                    + "AND operation = #{operation} AND idempotency_key = #{idempotencyKey}")
     @ResultMap("mybatis-plus_RunRequestEntity")
     RunRequestEntity selectByScopeKey(
             @Param("ownerId") String ownerId,
             @Param("sessionId") String sessionId,
             @Param("operation") String operation,
-            @Param("requestId") String requestId);
+            @Param("idempotencyKey") String idempotencyKey);
 }

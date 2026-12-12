@@ -711,12 +711,12 @@ function VersionRow({
               : "尚未完成"}
           </span>
         </div>
-        <KnowledgeStateBadge state={version.state} />
+        <KnowledgeStateBadge state={version.status} />
       </div>
       <dl className="mt-2.5 flex gap-6 [&_dt]:font-mono [&_dt]:text-xs [&_dt]:tracking-[0.06em] [&_dt]:text-text-tertiary [&_dt]:uppercase [&_dd]:mt-[3px] [&_dd]:font-mono [&_dd]:text-xs [&_dd]:text-text-secondary">
         <div>
           <dt>检索片段</dt>
-          <dd>{version.state === "ready" ? version.chunk_count : "—"}</dd>
+          <dd>{version.status === "ready" ? version.chunk_count : "—"}</dd>
         </div>
         <div>
           <dt>警告</dt>
@@ -745,7 +745,7 @@ function VersionRow({
           documentId={documentId}
           versionId={version.id}
         />
-        {canRetry && version.state === "failed" ? (
+        {canRetry && version.status === "failed" ? (
           <Button
             onClick={() => retry(version.id)}
             size="sm"
@@ -777,7 +777,7 @@ export function VersionHistoryDialog({
   const canRetry =
     canManage &&
     document.pending_version_id === null &&
-    latest?.state === "failed";
+    latest?.status === "failed";
 
   return (
     <Modal

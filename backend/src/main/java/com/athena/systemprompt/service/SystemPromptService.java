@@ -222,7 +222,7 @@ public class SystemPromptService {
                 new LambdaQueryWrapper<AuthSessionEntity>()
                         .eq(AuthSessionEntity::getId, actor.sessionId())
                         .eq(AuthSessionEntity::getUserId, actor.user().id())
-                        .isNull(AuthSessionEntity::getRevokedTime)
+                        .isNull(AuthSessionEntity::getRevokedAt)
                         .gt(AuthSessionEntity::getExpiresAt, now));
         if (session == null) {
             throw new DomainException(HttpStatus.FORBIDDEN, "admin_required");

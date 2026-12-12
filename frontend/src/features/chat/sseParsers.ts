@@ -282,14 +282,14 @@ function parseSubagentTaskSummary(value: unknown): SubagentTaskSummary | null {
   if (!isRecord(value)) return null;
   const base = parseSubagentBase(value);
   const status = readEnum(value.status, RUN_STATUSES);
-  const fields = reqStrings(value, ["created_at", "parent_tool_call_id"]);
+  const fields = reqStrings(value, ["created_at", "parent_protocol_tool_call_id"]);
   if (!base || !status || !fields) return null;
   return {
     ...base,
     ...fields,
     finished_at: str(value, "finished_at"),
     first_started_at: str(value, "first_started_at"),
-    safe_error_code: str(value, "safe_error_code"),
+    error_code: str(value, "error_code"),
     status,
     subagent_profile_id: str(value, "subagent_profile_id"),
   };
@@ -305,7 +305,7 @@ function parsePendingSubagentInput(value: unknown): PendingSubagentInput | null 
 function parsePendingSubagentApproval(value: unknown): PendingSubagentApproval | null {
   if (!isRecord(value)) return null;
   const base = parseSubagentBase(value);
-  const fields = reqStrings(value, ["batch_message_id", "call_id", "function_name", "requested_at"]);
+  const fields = reqStrings(value, ["batch_message_id", "call_id", "function_name", "approval_requested_at"]);
   const ordinal = num(value, "ordinal");
   if (!base || !fields || ordinal === null) return null;
   // 规范化待审批卡片的可空字段与默认空数组，保证审批卡片强契约不被击穿。
@@ -378,7 +378,7 @@ export function parseSnapshotPayload(value: unknown): RunSnapshotPayload | null 
     messages_complete: hasUnparseableMessages ? false : Boolean(value.messages_complete),
     pending_subagent_approvals: parseFilteredArray(value.pending_subagent_approvals, parsePendingSubagentApproval),
     pending_subagent_inputs: parseFilteredArray(value.pending_subagent_inputs, parsePendingSubagentInput),
-    report_message_id: nonEmptyStr(value, "report_message_id"),
+    response_message_id: nonEmptyStr(value, "response_message_id"),
     status,
     subagent_tasks: parseFilteredArray(value.subagent_tasks, parseSubagentTaskSummary),
   };

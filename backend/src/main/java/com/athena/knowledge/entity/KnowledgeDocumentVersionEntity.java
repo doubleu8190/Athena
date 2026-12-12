@@ -22,9 +22,9 @@ public class KnowledgeDocumentVersionEntity {
     private String ownerId;
     private String sourceId;
     private String sourceText;
-    private String contentHash;
-    private String profileId;
-    private DocumentState state;
+    private String contentSha256;
+    private String embeddingProfileId;
+    private DocumentState status;
     private String errorCode;
 
     @TableField(typeHandler = StringListJsonbTypeHandler.class)
@@ -74,28 +74,28 @@ public class KnowledgeDocumentVersionEntity {
         this.sourceText = sourceText;
     }
 
-    public String getContentHash() {
-        return contentHash;
+    public String getContentSha256() {
+        return contentSha256;
     }
 
-    public void setContentHash(String contentHash) {
-        this.contentHash = contentHash;
+    public void setContentSha256(String contentSha256) {
+        this.contentSha256 = contentSha256;
     }
 
-    public String getProfileId() {
-        return profileId;
+    public String getEmbeddingProfileId() {
+        return embeddingProfileId;
     }
 
-    public void setProfileId(String profileId) {
-        this.profileId = profileId;
+    public void setEmbeddingProfileId(String embeddingProfileId) {
+        this.embeddingProfileId = embeddingProfileId;
     }
 
-    public DocumentState getState() {
-        return state;
+    public DocumentState getStatus() {
+        return status;
     }
 
-    public void setState(DocumentState state) {
-        this.state = state;
+    public void setStatus(DocumentState status) {
+        this.status = status;
     }
 
     public String getErrorCode() {

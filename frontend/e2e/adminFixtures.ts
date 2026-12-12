@@ -10,7 +10,7 @@ const ADMIN = {
   departments: [
     {
       id: "dept-platform",
-      is_primary: true,
+      primary_department: true,
       name: "平台工程部",
     },
   ],
@@ -248,11 +248,11 @@ export async function installAdminFixtures(
             external_id: "feishu-dept-platform",
             id: "dept-platform",
             name: "平台工程部",
-            order_index: 1,
+            sort_order: 1,
             parent_id: null,
             path: "/dept-platform",
             status: "active",
-            synced_at: NOW,
+            last_synced_at: NOW,
             updated_at: NOW,
           },
         ],

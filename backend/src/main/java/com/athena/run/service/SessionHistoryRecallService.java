@@ -184,10 +184,10 @@ public class SessionHistoryRecallService {
                                 .eq(RunToolCallEntity::getSessionId, sessionId)
                                 .and(
                                         w ->
-                                                w.eq(RunToolCallEntity::getToolCallId, trimmedCallId)
+                                                w.eq(RunToolCallEntity::getProtocolToolCallId, trimmedCallId)
                                                         .or()
                                                         .eq(RunToolCallEntity::getId, trimmedCallId))
-                                .orderByDesc(RunToolCallEntity::getRequestedAt)
+                                .orderByDesc(RunToolCallEntity::getApprovalRequestedAt)
                                 .orderByDesc(RunToolCallEntity::getOrdinal));
         if (calls == null || calls.isEmpty()) {
             throw new DomainException(HttpStatus.NOT_FOUND, "tool_call_not_found");
@@ -201,11 +201,11 @@ public class SessionHistoryRecallService {
         }
 
         Map<String, Object> data = new LinkedHashMap<>();
-        data.put("tool_call_id", call.getToolCallId());
+        data.put("protocol_tool_call_id", call.getProtocolToolCallId());
         data.put("run_id", call.getRunId());
         data.put("tool_name", resolveToolName(call));
         data.put("status", call.getStatus());
-        data.put("safe_error_code", call.getSafeErrorCode());
+        data.put("error_code", call.getErrorCode());
         data.put("subagent", isSubagent);
         data.put("part", normalizedPart);
 
@@ -335,7 +335,7 @@ public class SessionHistoryRecallService {
                 runToolCallMapper.selectList(
                         new LambdaQueryWrapper<RunToolCallEntity>()
                                 .eq(RunToolCallEntity::getSessionId, sessionId)
-                                .orderByDesc(RunToolCallEntity::getRequestedAt)
+                                .orderByDesc(RunToolCallEntity::getApprovalRequestedAt)
                                 .orderByDesc(RunToolCallEntity::getOrdinal));
         if (raw == null || raw.isEmpty()) {
             return List.of();
@@ -397,7 +397,7 @@ public class SessionHistoryRecallService {
             return "{}";
         }
         String argsJson =
-                MessageModels.findToolCallArgumentsJson(callMsg.getParts(), call.getToolCallId());
+                MessageModels.findToolCallArgumentsJson(callMsg.getParts(), call.getProtocolToolCallId());
         return argsJson != null && !argsJson.isBlank() ? argsJson : "{}";
     }
 
@@ -406,13 +406,13 @@ public class SessionHistoryRecallService {
             Map<String, ExecutionMessageEntity> execMsgById,
             String lowerQuery) {
         String toolName = resolveToolName(call);
-        if (containsIgnoreCase(call.getToolCallId(), lowerQuery)
+        if (containsIgnoreCase(call.getProtocolToolCallId(), lowerQuery)
                 || containsIgnoreCase(toolName, lowerQuery)
                 || containsIgnoreCase(call.getToolId(), lowerQuery)
-                || containsIgnoreCase(call.getSafeErrorCode(), lowerQuery)) {
+                || containsIgnoreCase(call.getErrorCode(), lowerQuery)) {
             String metaSummary =
                     "tool=" + toolName + ", status=" + call.getStatus()
-                            + (call.getSafeErrorCode() != null ? ", error=" + call.getSafeErrorCode() : "");
+                            + (call.getErrorCode() != null ? ", error=" + call.getErrorCode() : "");
             return new ToolCallMatch("meta", metaSummary);
         }
 
@@ -434,7 +434,7 @@ public class SessionHistoryRecallService {
             if (callMsg != null) {
                 String argsJson =
                         MessageModels.findToolCallArgumentsJson(
-                                callMsg.getParts(), call.getToolCallId());
+                                callMsg.getParts(), call.getProtocolToolCallId());
                 if (argsJson != null) {
                     int idx = indexOfIgnoreCase(argsJson, lowerQuery);
                     if (idx >= 0) {
@@ -461,13 +461,13 @@ public class SessionHistoryRecallService {
     private static Map<String, Object> toToolCallListItem(RunToolCallEntity call, boolean subagent) {
         Map<String, Object> item = new LinkedHashMap<>();
         item.put("kind", "tool_call");
-        item.put("tool_call_id", call.getToolCallId());
+        item.put("protocol_tool_call_id", call.getProtocolToolCallId());
         item.put("run_id", call.getRunId());
         item.put("tool_name", resolveToolName(call));
         item.put("status", call.getStatus());
-        item.put("safe_error_code", call.getSafeErrorCode());
+        item.put("error_code", call.getErrorCode());
         item.put("subagent", subagent);
-        item.put("requested_at", call.getRequestedAt() != null ? call.getRequestedAt().toString() : null);
+        item.put("approval_requested_at", call.getApprovalRequestedAt() != null ? call.getApprovalRequestedAt().toString() : null);
         item.put("finished_at", call.getFinishedAt() != null ? call.getFinishedAt().toString() : null);
         return item;
     }

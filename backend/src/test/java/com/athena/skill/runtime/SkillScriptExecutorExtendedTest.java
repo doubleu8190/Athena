@@ -19,6 +19,9 @@ import com.athena.skill.entity.SkillEntity;
 import com.athena.skill.entity.SkillExecutionEntity;
 import com.athena.skill.entity.SkillVersionEntity;
 import com.athena.skill.mapper.SkillExecutionMapper;
+import com.athena.skill.model.SkillModels.SkillManifest;
+import com.athena.skill.model.SkillModels.SkillPackageResourceResponse;
+import com.athena.skill.model.SkillModels.SkillScriptResponse;
 import com.athena.skill.runtime.SkillScriptExecutor.ScriptExecutionOutcome;
 import com.athena.storage.ObjectStorageService;
 import com.athena.tool.runtime.ToolArgumentsValidator;
@@ -75,13 +78,20 @@ class SkillScriptExecutorExtendedTest {
         ver.setId("sv_1");
         ver.setGuide("# Guide");
         ver.setObjectKey("skills/sk_1/pkg.zip");
-        ver.setManifest(Map.of(
-                "files", List.of(
-                        Map.of("path", "docs/readme.txt", "size_bytes", 5, "sha256", "a", "text", true),
-                        Map.of("path", "bin/data.bin", "size_bytes", 5, "sha256", "b", "text", false)),
-                "scripts", List.of(
-                        Map.of("path", "scripts/run.py", "label", "Run", "purpose", "p",
-                                "parameters", Map.of("type", "object", "required", List.of("x"))))));
+        ver.setManifest(new SkillManifest(
+                1,
+                "sk-1",
+                "Skill",
+                "",
+                List.of(),
+                "# Guide",
+                List.of(
+                        new SkillScriptResponse(
+                                "scripts/run.py", "Run", "p",
+                                Map.of("type", "object", "required", List.of("x")))),
+                List.of(
+                        new SkillPackageResourceResponse("docs/readme.txt", 5L, "a", true),
+                        new SkillPackageResourceResponse("bin/data.bin", 5L, "b", false))));
         assertThat(executor.loadSkillGuide(skill, ver)).isEqualTo("# Guide");
 
         // readSkillResource: SKILL.md, text resource, non-text, not found, missing objectKey, storage error

@@ -20,10 +20,10 @@ public interface KnowledgeSourceMapper extends BaseMapper<KnowledgeSourceEntity>
     long sumBytesByOwnerId(@Param("ownerId") String ownerId);
 
     /**
-     * 查询仅被指定文档引用、未被其他文档复用的原件 storage_key（供清理任务回收 MinIO 对象）。
+     * 查询仅被指定文档引用、未被其他文档复用的原件 object_key（供清理任务回收 MinIO 对象）。
      */
     @Select("""
-            SELECT DISTINCT ks.storage_key
+            SELECT DISTINCT ks.object_key
             FROM knowledge_sources ks
             JOIN knowledge_document_versions v ON v.source_id = ks.id
             JOIN knowledge_documents d ON d.id = v.document_id
@@ -38,10 +38,10 @@ public interface KnowledgeSourceMapper extends BaseMapper<KnowledgeSourceEntity>
     List<String> findExclusiveStorageKeysByDocument(@Param("documentId") String documentId);
 
     /**
-     * 查询仅被指定知识库引用、未被其他知识库复用的原件 storage_key。
+     * 查询仅被指定知识库引用、未被其他知识库复用的原件 object_key。
      */
     @Select("""
-            SELECT DISTINCT ks.storage_key
+            SELECT DISTINCT ks.object_key
             FROM knowledge_sources ks
             JOIN knowledge_document_versions v ON v.source_id = ks.id
             JOIN knowledge_documents d ON d.id = v.document_id

@@ -259,10 +259,10 @@ public class ToolGovernanceService {
                         locked.setApprovalSummaryTemplate(normalizedTemplate);
                     }
                     if (patch.parameterLabelsSet()) {
-                        locked.setParameterLabelsJson(normalizedParamLabels);
+                        locked.setParameterLabels(normalizedParamLabels);
                     }
                     if (patch.resultLabelsSet()) {
-                        locked.setResultLabelsJson(normalizedResultLabels);
+                        locked.setResultLabels(normalizedResultLabels);
                     }
                     toolMapper.updateById(locked);
                     return ToolModels.toAdminResponse(locked);
@@ -350,7 +350,7 @@ public class ToolGovernanceService {
                         new LambdaQueryWrapper<AuthSessionEntity>()
                                 .eq(AuthSessionEntity::getId, actor.sessionId())
                                 .eq(AuthSessionEntity::getUserId, actor.user().id())
-                                .isNull(AuthSessionEntity::getRevokedTime)
+                                .isNull(AuthSessionEntity::getRevokedAt)
                                 .gt(AuthSessionEntity::getExpiresAt, now));
         if (session == null) {
             throw new DomainException(HttpStatus.UNAUTHORIZED, "mcp_session_invalid");

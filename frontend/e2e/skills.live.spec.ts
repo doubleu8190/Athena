@@ -34,7 +34,7 @@ interface Run {
     selected_skill_ids: string[];
     skills: Array<{ skill_id: string; version_label: string }>;
   } | null;
-  safe_error_code: string | null;
+  error_code: string | null;
   status: string;
 }
 
@@ -47,7 +47,7 @@ interface ToolCallListResponse {
     id: string;
     function_name: string;
     status: string;
-    tool_call_id: string;
+    protocol_tool_call_id: string;
     tool_id: string | null;
   }>;
 }
@@ -310,7 +310,7 @@ async function waitForApproval(
             "Run 在审批前进入 " +
               run.status +
               "：" +
-              (run.safe_error_code ?? "no_safe_error_code"),
+              (run.error_code ?? "no_error_code"),
           );
         }
         return (await approval.isVisible()) ? "approval" : run.status;
@@ -1129,7 +1129,7 @@ test.describe.serial("Skills 真实浏览器闭环", () => {
       );
       const startEvidence = await waitForSkillScriptStart(
         state.skillTempRoot,
-        [executingCall.id, executingCall.tool_call_id],
+        [executingCall.id, executingCall.protocol_tool_call_id],
       );
       await expect(
         page.locator(".run-summary .run-status").first(),

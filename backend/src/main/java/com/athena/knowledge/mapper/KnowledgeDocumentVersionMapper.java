@@ -42,7 +42,7 @@ public interface KnowledgeDocumentVersionMapper extends BaseMapper<KnowledgeDocu
      */
     @Update("""
             UPDATE knowledge_document_versions
-            SET state = 'ready',
+            SET status = 'ready',
                 error_code = NULL,
                 completed_at = #{completedAt}
             WHERE id = #{versionId}
@@ -58,7 +58,7 @@ public interface KnowledgeDocumentVersionMapper extends BaseMapper<KnowledgeDocu
      */
     @Update("""
             UPDATE knowledge_document_versions
-            SET state = 'failed',
+            SET status = 'failed',
                 error_code = #{errorCode},
                 completed_at = #{completedAt}
             WHERE id = #{versionId}
@@ -75,7 +75,7 @@ public interface KnowledgeDocumentVersionMapper extends BaseMapper<KnowledgeDocu
      */
     @Update("""
             UPDATE knowledge_document_versions
-            SET state = 'queued',
+            SET status = 'queued',
                 error_code = NULL,
                 warnings = CASE
                     WHEN EXISTS (SELECT 1 FROM knowledge_chunks WHERE version_id = #{versionId})
@@ -88,12 +88,12 @@ public interface KnowledgeDocumentVersionMapper extends BaseMapper<KnowledgeDocu
                     ELSE 0
                 END,
                 completed_at = NULL,
-                profile_id = #{profileId}
+                embedding_profile_id = #{embeddingProfileId}
             WHERE id = #{versionId}
               AND document_id = #{documentId}
             """)
     int resetForRetry(
             @Param("versionId") String versionId,
             @Param("documentId") String documentId,
-            @Param("profileId") String profileId);
+            @Param("embeddingProfileId") String embeddingProfileId);
 }

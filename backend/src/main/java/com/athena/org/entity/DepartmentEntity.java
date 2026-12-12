@@ -19,9 +19,9 @@ public class DepartmentEntity {
     private String parentId;
     private String name;
     private String path;
-    private Integer orderIndex;
+    private Integer sortOrder;
     private DepartmentStatus status;
-    private Instant syncedAt;
+    private Instant lastSyncedAt;
     private Instant createdAt;
     private Instant updatedAt;
 
@@ -65,12 +65,12 @@ public class DepartmentEntity {
         this.path = path;
     }
 
-    public Integer getOrderIndex() {
-        return orderIndex;
+    public Integer getSortOrder() {
+        return sortOrder;
     }
 
-    public void setOrderIndex(Integer orderIndex) {
-        this.orderIndex = orderIndex;
+    public void setSortOrder(Integer sortOrder) {
+        this.sortOrder = sortOrder;
     }
 
     public DepartmentStatus getStatus() {
@@ -81,12 +81,12 @@ public class DepartmentEntity {
         this.status = status;
     }
 
-    public Instant getSyncedAt() {
-        return syncedAt;
+    public Instant getLastSyncedAt() {
+        return lastSyncedAt;
     }
 
-    public void setSyncedAt(Instant syncedAt) {
-        this.syncedAt = syncedAt;
+    public void setLastSyncedAt(Instant lastSyncedAt) {
+        this.lastSyncedAt = lastSyncedAt;
     }
 
     public Instant getCreatedAt() {

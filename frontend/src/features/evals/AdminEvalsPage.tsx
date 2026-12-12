@@ -367,7 +367,7 @@ export function AdminEvalsPage() {
                           <span className="font-medium text-text-primary">{run.name}</span>
                           <Badge variant={badge.variant}>{badge.label}</Badge>
                           <Badge variant="neutral">x{run.trials_per_case}</Badge>
-                          {run.is_baseline && <Badge variant="neutral">推荐基线</Badge>}
+                          {run.baseline && <Badge variant="neutral">推荐基线</Badge>}
                         </div>
                         <div className={ADMIN_CARD_ACTIONS_CLASS}>
                           {run.status === "queued" || run.status === "running" ? (
@@ -1058,14 +1058,14 @@ function RunComparisonPanel({ run, runs }: { run: EvalRun; runs: EvalRun[] }) {
     recommendedBaseline.dataset_id === run.dataset_id &&
     recommendedBaseline.status === "completed"
       ? recommendedBaseline.id
-      : candidates.find((candidate) => candidate.is_baseline)?.id;
+      : candidates.find((candidate) => candidate.baseline)?.id;
   const baseline =
     selectedBaseline ??
     run.baseline_run_id ??
     defaultRecommendedId ??
     "";
   const baselineMutation = useMutation({
-    mutationFn: () => setEvalBaseline(run.id, !run.is_baseline),
+    mutationFn: () => setEvalBaseline(run.id, !run.baseline),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["admin", "evals", "runs"] }),
   });
   const comparison = useQuery({
@@ -1087,7 +1087,7 @@ function RunComparisonPanel({ run, runs }: { run: EvalRun; runs: EvalRun[] }) {
           disabled={baselineMutation.isPending}
           onClick={() => baselineMutation.mutate()}
         >
-          {run.is_baseline ? "取消推荐基线" : "设为推荐基线"}
+          {run.baseline ? "取消推荐基线" : "设为推荐基线"}
         </Button>
       </div>
       {baselineMutation.isError ? (

@@ -68,7 +68,7 @@ public class LlmJudgeGrader {
         result.setGraderName(graderName);
         result.setGraderType(EvalGraderType.LLM_JUDGE);
         result.setMaxScore(BigDecimal.ONE);
-        result.setJudgeModelId(judgeModelId);
+        result.setJudgeModelProfileId(judgeModelId);
         result.setCreatedAt(now);
 
         Integer inputTokens = null;
@@ -84,7 +84,7 @@ public class LlmJudgeGrader {
             }
             RuntimeModelProfile runtime = modelProfileService.resolveRuntimeCredentials(judgeModelId);
             if (runtime != null) {
-                result.setJudgeModelId(runtime.id());
+                result.setJudgeModelProfileId(runtime.id());
             }
             ChatCompletionRequest req =
                     new ChatCompletionRequest(

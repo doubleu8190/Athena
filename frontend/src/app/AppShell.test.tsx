@@ -710,7 +710,7 @@ describe("单层可折叠主应用壳层（AppShell）", () => {
         departments: [
           {
             id: "dept-hq",
-            is_primary: true,
+            primary_department: true,
             name: "集团总部",
             path: "/dept-hq/",
           },

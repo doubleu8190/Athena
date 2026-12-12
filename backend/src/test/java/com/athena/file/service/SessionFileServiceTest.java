@@ -163,7 +163,7 @@ class SessionFileServiceTest {
 
         when(sessionMapper.selectOne(any())).thenReturn(visibleSession());
         SessionFileEntity existing = fileEntity("file_old", "note.txt", "text/plain", 5L);
-        existing.setSha256(sha);
+        existing.setContentSha256(sha);
         when(sessionFileMapper.findUploadRequest("sess_1", "u1", "k_dup")).thenReturn(existing);
         assertThat(service.upload("sess_1", "u1", "k_dup", file).id()).isEqualTo("file_old");
 
@@ -281,7 +281,7 @@ class SessionFileServiceTest {
                 .hasMessage("file_not_text");
 
         pdf.setExtractionStatus(FileExtractionStatus.READY);
-        pdf.setExtractedTextKey("session-files-extracted/ab/f_pdf");
+        pdf.setExtractedTextObjectKey("session-files-extracted/ab/f_pdf");
         pdf.setExtractedTextBytes(5L);
         when(objectStorageService.getRange("session-files-extracted/ab/f_pdf", 0L, 100L))
                 .thenReturn("hello".getBytes(StandardCharsets.UTF_8));

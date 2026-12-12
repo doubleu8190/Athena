@@ -71,7 +71,7 @@ class EvalInterruptHandler {
             ApprovalDecision decision = approvalDecision(safePolicy, call.getFunctionName());
             if (decision.action() != EvalApprovalAction.APPROVE
                     && decision.action() != EvalApprovalAction.REJECT) {
-                decisions.add(InterruptDecision.approvalFailed(run.getId(), call.getToolCallId()));
+                decisions.add(InterruptDecision.approvalFailed(run.getId(), call.getProtocolToolCallId()));
                 return false;
             }
             resolvedDecisions.add(decision);
@@ -87,7 +87,7 @@ class EvalInterruptHandler {
                     run.getSessionId(),
                     run.getOwnerId(),
                     run.getId(),
-                    call.getToolCallId(),
+                    call.getProtocolToolCallId(),
                     new RunToolApprovalRequest(
                             Ids.newId("ereq"),
                             com.athena.run.enums.ApprovalDecision.fromValue(decision.action().value()),
@@ -95,7 +95,7 @@ class EvalInterruptHandler {
             decisions.add(
                     InterruptDecision.toolApproval(
                             run.getId(),
-                            call.getToolCallId(),
+                            call.getProtocolToolCallId(),
                             decision.action().value(),
                             decision.comment()));
         }

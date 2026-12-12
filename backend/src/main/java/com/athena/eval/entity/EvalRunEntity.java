@@ -30,22 +30,22 @@ public class EvalRunEntity {
     private String datasetId;
     private String datasetVersionId;
     private String baselineRunId;
-    private Boolean isBaseline;
+    private Boolean baseline;
 
-    @TableField(value = "execution_overrides_json", typeHandler = ExecutionOverridesTypeHandler.class)
+    @TableField(typeHandler = ExecutionOverridesTypeHandler.class)
     private ExecutionOverrides executionOverrides;
 
-    @TableField(value = "judge_config_json", typeHandler = JudgeConfigTypeHandler.class)
+    @TableField(typeHandler = JudgeConfigTypeHandler.class)
     private JudgeConfig judgeConfig;
 
     private Integer trialsPerCase;
 
-    @TableField(value = "budget_config_json", typeHandler = BudgetConfigTypeHandler.class)
+    @TableField(typeHandler = BudgetConfigTypeHandler.class)
     private BudgetConfig budgetConfig;
 
     private EvalRunStatus status;
 
-    @TableField(value = "summary_metrics_json", typeHandler = RunSummaryMetricsTypeHandler.class)
+    @TableField(typeHandler = RunSummaryMetricsTypeHandler.class)
     private RunSummaryMetrics summaryMetrics;
 
     private EvalTriggerSource triggerSource;
@@ -96,12 +96,12 @@ public class EvalRunEntity {
         this.baselineRunId = baselineRunId;
     }
 
-    public Boolean getIsBaseline() {
-        return isBaseline;
+    public Boolean getBaseline() {
+        return baseline;
     }
 
-    public void setIsBaseline(Boolean isBaseline) {
-        this.isBaseline = isBaseline;
+    public void setBaseline(Boolean baseline) {
+        this.baseline = baseline;
     }
 
     public ExecutionOverrides getExecutionOverrides() {

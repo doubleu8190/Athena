@@ -44,7 +44,7 @@
 
 ## 2. 业务域划分与 ER 图
 
-全库 48 张表按业务内聚性划分为 **7 个业务域**：
+全库 49 张表按业务内聚性划分为 **7 个业务域**：
 
 ### 域 1：组织架构与认证授权（6 张表）
 `departments`、`users`、`auth_sessions`、`dept_admin_scopes`、`user_departments`、`resource_visibility_grants`
@@ -77,9 +77,9 @@ erDiagram
     auth_sessions {
         varchar id PK
         varchar user_id FK
-        varchar token_hash UK
+        varchar token_sha256 UK
         timestamptz expires_at
-        timestamptz revoked_time
+        timestamptz revoked_at
     }
     dept_admin_scopes {
         varchar user_id PK,FK
@@ -90,7 +90,7 @@ erDiagram
     user_departments {
         varchar user_id PK,FK
         varchar department_id PK,FK
-        boolean is_primary
+        boolean primary_department
     }
     resource_visibility_grants {
         varchar id PK
@@ -136,7 +136,7 @@ erDiagram
 
 ```mermaid
 erDiagram
-    llm_model_profile_versions ||--o| llm_default_model_profile : "profile_id"
+    llm_model_profile_versions ||--o| llm_default_model_profile : "model_profile_id"
     llm_model_profile_versions ||--o{ llm_compression_policy_versions : "compression_model_profile_id"
     llm_compression_policy_versions ||--o| llm_current_compression_policy : "policy_version_id"
     system_prompt_versions ||--o| system_prompt_versions : "restored_from_version_id"
@@ -153,12 +153,13 @@ erDiagram
     }
     llm_default_model_profile {
         integer singleton_id PK
-        varchar profile_id FK
+        varchar model_profile_id FK
     }
     llm_compression_policy_versions {
         varchar id PK
         varchar compression_model_profile_id FK
         bigint trigger_tokens
+        double trigger_ratio
         double recent_ratio
         double summary_ratio
     }
@@ -196,7 +197,7 @@ erDiagram
         varchar id PK
         varchar name
         varchar transport
-        jsonb config_json
+        jsonb config
         varchar visibility_scope
         varchar owner_department_id FK
         timestamptz deleted_at
@@ -221,7 +222,7 @@ erDiagram
     skills {
         varchar id PK
         varchar slug
-        varchar scope
+        varchar visibility_scope
         varchar owner_id FK
         varchar owner_department_id FK
         varchar current_version_id FK
@@ -276,8 +277,8 @@ erDiagram
     }
     knowledge_sources {
         varchar id PK
-        varchar storage_key UK
-        varchar sha256
+        varchar object_key UK
+        varchar content_sha256
     }
     knowledge_documents {
         varchar id PK
@@ -290,7 +291,7 @@ erDiagram
         varchar id PK
         varchar document_id FK
         varchar source_id FK
-        varchar state
+        varchar status
         integer chunk_count
     }
     knowledge_chunks {
@@ -302,7 +303,7 @@ erDiagram
     }
     knowledge_index_staging {
         varchar chunk_id PK,FK
-        jsonb vector_json
+        jsonb vector
         varchar indexed_title
     }
     knowledge_jobs {
@@ -310,19 +311,19 @@ erDiagram
         varchar owner_id FK
         varchar kind
         varchar target_id
-        varchar state
+        varchar status
     }
     knowledge_requests {
         varchar owner_id PK,FK
         varchar operation PK
-        varchar request_key PK
+        varchar idempotency_key PK
         varchar document_id
         varchar version_id
     }
 ```
 
 ### 域 6：会话与 Agent 执行链路（13 张表）
-`sessions`、`conversation_messages`、`execution_messages`、`run_requests`、`runs`、`run_events`、`run_input_requests`、`run_tool_calls`、`run_reasoning_rounds`、`session_context_summaries`、`session_files`、`skill_executions`
+`sessions`、`conversation_messages`、`execution_messages`、`run_requests`、`runs`、`run_snapshots`、`run_events`、`run_input_requests`、`run_tool_calls`、`run_reasoning_rounds`、`session_context_summaries`、`session_files`、`skill_executions`
 
 ```mermaid
 erDiagram
@@ -331,6 +332,7 @@ erDiagram
     sessions ||--o{ execution_messages : "session_id"
     sessions ||--o{ run_requests : "session_id"
     sessions ||--o{ runs : "session_id"
+    runs ||--o| run_snapshots : "run_id"
     runs ||--o{ conversation_messages : "run_id"
     runs ||--o{ execution_messages : "run_id"
     runs ||--o{ runs : "retry_of_run_id"
@@ -340,8 +342,8 @@ erDiagram
     runs ||--o{ run_reasoning_rounds : "run_id"
     runs ||--o{ session_context_summaries : "run_id"
     sessions ||--o{ session_files : "session_id"
-    run_tool_calls ||--o{ session_files : "source_call_id"
-    run_tool_calls ||--o| skill_executions : "tool_call_record_id"
+    run_tool_calls ||--o{ session_files : "source_tool_call_id"
+    run_tool_calls ||--o| skill_executions : "tool_call_id"
     runs ||--o{ skill_executions : "run_id"
 
     sessions {
@@ -368,23 +370,29 @@ erDiagram
         varchar thread_id
         bigint sequence
         varchar role
-        varchar tool_call_id
+        varchar protocol_tool_call_id
     }
     run_requests {
         varchar id PK
         varchar owner_id FK
         varchar session_id FK
         varchar operation
-        varchar request_id
+        varchar idempotency_key
     }
     runs {
         varchar id PK
         varchar session_id FK
         varchar status
         varchar trigger_message_id FK
-        varchar report_message_id FK
+        varchar response_message_id FK
         integer depth
         varchar origin
+    }
+    run_snapshots {
+        varchar run_id PK,FK
+        jsonb model_snapshot
+        jsonb skill_snapshot
+        jsonb tool_snapshot
     }
     run_events {
         varchar id PK
@@ -402,7 +410,7 @@ erDiagram
     run_tool_calls {
         varchar id PK
         varchar run_id FK
-        varchar tool_call_id
+        varchar protocol_tool_call_id
         varchar status
         varchar call_message_id FK
         varchar result_message_id FK
@@ -411,7 +419,7 @@ erDiagram
     run_reasoning_rounds {
         varchar run_id PK,FK
         integer round_no PK
-        text text
+        text content
     }
     session_context_summaries {
         varchar id PK
@@ -424,12 +432,12 @@ erDiagram
         varchar session_id FK
         varchar source
         varchar object_key UK
-        varchar source_call_id FK
+        varchar source_tool_call_id FK
     }
     skill_executions {
         varchar id PK
         varchar run_id FK
-        varchar tool_call_record_id FK
+        varchar tool_call_id FK
         varchar skill_id FK
         varchar status
     }
@@ -467,13 +475,13 @@ erDiagram
         varchar id PK
         varchar dataset_id FK
         integer version_no
-        varchar snapshot_hash
+        varchar snapshot_sha256
     }
     eval_version_cases {
         varchar id PK
         varchar dataset_version_id FK
-        varchar case_id
-        jsonb payload_json
+        varchar draft_case_id
+        jsonb payload
     }
     eval_runs {
         varchar id PK
@@ -517,9 +525,9 @@ erDiagram
 | `parent_id` | `VARCHAR(64)` | YES | - | 父部门 ID（自引用 `departments(id) ON DELETE SET NULL`） |
 | `name` | `VARCHAR(120)` | NO | - | 部门名称 |
 | `path` | `VARCHAR(2048)` | NO | - | 物化路径（如 `/root/dept_a/`） |
-| `order_index` | `INTEGER` | NO | `0` | 排序权重 |
+| `sort_order` | `INTEGER` | NO | `0` | 排序权重 |
 | `status` | `VARCHAR(16)` | NO | `'active'` | 状态：`active` / `archived` |
-| `synced_at` | `TIMESTAMPTZ` | YES | - | 最近同步时间 |
+| `last_synced_at` | `TIMESTAMPTZ` | YES | - | 最近同步时间 |
 | `created_at` | `TIMESTAMPTZ` | NO | - | 创建时间 |
 | `updated_at` | `TIMESTAMPTZ` | NO | - | 更新时间 |
 
@@ -560,13 +568,13 @@ erDiagram
 | --- | --- | --- | --- | --- |
 | `id` | `VARCHAR(64)` | NO | - | 主键 |
 | `user_id` | `VARCHAR(128)` | NO | - | FK → `users(id) ON DELETE CASCADE` |
-| `token_hash` | `VARCHAR(64)` | NO | - | 会话 Token SHA-256 哈希 |
+| `token_sha256` | `VARCHAR(64)` | NO | - | 会话 Token SHA-256 哈希 |
 | `expires_at` | `TIMESTAMPTZ` | NO | - | 过期时间 |
-| `revoked_time` | `TIMESTAMPTZ` | YES | - | 吊销时间 |
+| `revoked_at` | `TIMESTAMPTZ` | YES | - | 吊销时间 |
 | `created_at` | `TIMESTAMPTZ` | NO | - | 创建时间 |
 
-- **约束**：`PRIMARY KEY (id)`；`uq_auth_sessions_token_hash UNIQUE (token_hash)`
-- **索引**：`ix_auth_sessions_user_state (user_id, revoked_time, expires_at)`；`[V11] ix_auth_sessions_expires_at (expires_at)`
+- **约束**：`PRIMARY KEY (id)`；`uq_auth_sessions_token_sha256 UNIQUE (token_sha256)`
+- **索引**：`ix_auth_sessions_user_state (user_id, revoked_at, expires_at)`；`[V11] ix_auth_sessions_expires_at (expires_at)`
 
 #### 1.4 `dept_admin_scopes`
 - **业务职责**：部门管理员的管理范围授权表。
@@ -591,7 +599,7 @@ erDiagram
 | --- | --- | --- | --- | --- |
 | `user_id` | `VARCHAR(128)` | NO | - | 复合主键，FK → `users(id) ON DELETE CASCADE` |
 | `department_id` | `VARCHAR(64)` | NO | - | 复合主键，FK → `departments(id) ON DELETE CASCADE` |
-| `is_primary` | `BOOLEAN` | NO | `false` | 是否为主部门 |
+| `primary_department` | `BOOLEAN` | NO | `false` | 是否为主部门 |
 
 - **约束**：`PRIMARY KEY (user_id, department_id)`
 - **索引**：`ix_user_departments_department (department_id, user_id)`
@@ -667,7 +675,7 @@ erDiagram
 | `model` | `VARCHAR(200)` | NO | - | 模型标识符 |
 | `api_key_ciphertext` | `BYTEA` | NO | - | API Key 密文 |
 | `api_key_nonce` | `BYTEA` | NO | - | 加密 Nonce |
-| `api_key_key_version` | `INTEGER` | NO | - | 密钥版本号 |
+| `api_key_encryption_key_version` | `INTEGER` | NO | - | 密钥版本号 |
 | `context_window_tokens` | `INTEGER` | NO | - | 上下文窗口大小（>0） |
 | `tokenizer_encoding` | `VARCHAR(32)` | NO | - | 分词编码：`cl100k_base` / `o200k_base` |
 | `supports_stream` | `BOOLEAN` | NO | `true` | 是否支持流式输出 |
@@ -695,7 +703,7 @@ erDiagram
 | 字段 | 类型 | 可空 | 默认值 | 说明 |
 | --- | --- | --- | --- | --- |
 | `singleton_id` | `INTEGER` | NO | - | 主键，`CHECK (singleton_id = 1)` |
-| `profile_id` | `VARCHAR(64)` | NO | - | FK → `llm_model_profile_versions(id) ON DELETE RESTRICT` |
+| `model_profile_id` | `VARCHAR(64)` | NO | - | FK → `llm_model_profile_versions(id) ON DELETE RESTRICT` |
 
 #### 3.3 `llm_compression_policy_versions`
 - **业务职责**：上下文压缩策略版本记录。
@@ -706,6 +714,7 @@ erDiagram
 | `id` | `VARCHAR(64)` | NO | - | 主键 |
 | `compression_model_profile_id` | `VARCHAR(64)` | NO | - | FK → `llm_model_profile_versions(id) ON DELETE RESTRICT` |
 | `trigger_tokens` | `BIGINT` | NO | - | 触发压缩 Token 阈值（>0） |
+| `trigger_ratio` | `DOUBLE PRECISION` | NO | `0.75` | 触发压缩窗口比例（0 < x < 1，原 V2 合并） |
 | `recent_ratio` | `DOUBLE PRECISION` | NO | - | 保留近期消息比例（0 < x < 1） |
 | `recent_token_cap` | `BIGINT` | NO | - | 保留近期消息 Token 上限（>0） |
 | `summary_ratio` | `DOUBLE PRECISION` | NO | - | 摘要预算比例（0 < x < 1） |
@@ -758,10 +767,10 @@ erDiagram
 | `id` | `VARCHAR(64)` | NO | - | 主键 |
 | `name` | `VARCHAR(120)` | NO | - | 服务名称（活跃唯一） |
 | `transport` | `VARCHAR(32)` | NO | - | 传输方式：`streamable_http` / `stdio` |
-| `config_json` | `JSONB` | NO | - | 非敏感配置 JSON |
-| `secrets_ciphertext` | `BYTEA` | YES | - | 凭据密文（与 nonce、key_version 同空或同非空） |
+| `config` | `JSONB` | NO | - | 非敏感配置 JSON |
+| `secrets_ciphertext` | `BYTEA` | YES | - | 凭据密文（与 nonce、secrets_key_version 同空或同非空） |
 | `secrets_nonce` | `BYTEA` | YES | - | 凭据 Nonce |
-| `key_version` | `INTEGER` | YES | - | 密钥版本（>=1） |
+| `secrets_key_version` | `INTEGER` | YES | - | 密钥版本（>=1） |
 | `config_version` | `INTEGER` | NO | `1` | 配置版本号 |
 | `enabled` | `BOOLEAN` | NO | `true` | 是否启用 |
 | `visibility_scope` | `VARCHAR(16)` | NO | `'company'` | 可见范围：`company` / `department` |
@@ -785,13 +794,13 @@ erDiagram
 | `remote_name` | `VARCHAR(256)` | NO | - | 远端工具名 |
 | `function_name` | `VARCHAR(128)` | NO | - | 暴露给模型的全局唯一工具名 |
 | `description` | `VARCHAR(8192)` | NO | - | 工具描述 |
-| `input_schema_json` | `JSONB` | NO | - | JSON Schema |
+| `input_schema` | `JSONB` | NO | - | JSON Schema |
 | `requires_approval` | `BOOLEAN` | NO | `false` | 是否需要人工审批 |
 | `side_effect_level` | `VARCHAR(16)` | NO | `'UNKNOWN'` | 副作用等级：`READ_ONLY` / `WRITE` / `UNKNOWN` |
 | `display_name` | `VARCHAR(120)` | YES | - | 前端展示名 |
 | `approval_summary_template` | `VARCHAR(500)` | YES | - | 审批摘要模板 |
-| `parameter_labels_json` | `JSONB` | NO | `'{}'` | 参数标签映射 |
-| `result_labels_json` | `JSONB` | NO | `'{}'` | 结果标签映射 |
+| `parameter_labels` | `JSONB` | NO | `'{}'` | 参数标签映射 |
+| `result_labels` | `JSONB` | NO | `'{}'` | 结果标签映射 |
 | `created_at` | `TIMESTAMPTZ` | NO | - | 创建时间 |
 
 - **约束**：`uq_mcp_tools_server_remote UNIQUE (server_id, remote_name)`；`uq_mcp_tools_function_name UNIQUE (function_name)`
@@ -830,7 +839,7 @@ erDiagram
 | --- | --- | --- | --- | --- |
 | `id` | `VARCHAR(128)` | NO | - | 主键 |
 | `slug` | `VARCHAR(64)` | NO | - | Skill 标识 |
-| `scope` | `VARCHAR(16)` | NO | `'company'` | `company` / `department` / `personal` |
+| `visibility_scope` | `VARCHAR(16)` | NO | `'company'` | `company` / `department` / `personal` |
 | `owner_id` | `VARCHAR(128)` | YES | - | FK → `users(id) ON DELETE RESTRICT` |
 | `owner_department_id` | `VARCHAR(64)` | YES | - | FK → `departments(id) ON DELETE RESTRICT` |
 | `deleted_at` | `TIMESTAMPTZ` | YES | - | 软删除时间（`company` 作用域禁止软删） |
@@ -840,7 +849,7 @@ erDiagram
 | `format` | `VARCHAR(16)` | NO | `'package'` | `markdown` / `package`（个人技能仅限 `markdown`） |
 | `featured` | `BOOLEAN` | NO | `false` | 是否精选推荐 |
 | `starter_prompt` | `VARCHAR(500)` | YES | - | 启动引导语 |
-| `revision` | `INTEGER` | NO | `1` | 修订号 |
+| `version` | `INTEGER` | NO | `1` | 乐观锁/版本号 |
 | `created_by` | `VARCHAR(128)` | YES | - | 创建人（无外键） |
 | `created_at` | `TIMESTAMPTZ` | NO | - | 创建时间 |
 | `updated_at` | `TIMESTAMPTZ` | NO | - | 更新时间 |
@@ -931,11 +940,11 @@ erDiagram
 | --- | --- | --- | --- | --- |
 | `id` | `VARCHAR(64)` | NO | - | 主键 |
 | `owner_id` | `VARCHAR(128)` | NO | - | FK → `users(id) ON DELETE CASCADE` |
-| `storage_key` | `VARCHAR(256)` | NO | - | MinIO 对象键（唯一） |
+| `object_key` | `VARCHAR(256)` | NO | - | MinIO 对象键（唯一） |
 | `filename` | `VARCHAR(255)` | NO | - | 原始文件名 |
-| `media_type` | `VARCHAR(128)` | NO | - | MIME 类型 |
+| `mime_type` | `VARCHAR(128)` | NO | - | MIME 类型 |
 | `size_bytes` | `INTEGER` | NO | - | 文件大小（字节） |
-| `sha256` | `VARCHAR(64)` | NO | - | 文件 SHA-256 |
+| `content_sha256` | `VARCHAR(64)` | NO | - | 文件 SHA-256 |
 | `created_at` | `TIMESTAMPTZ` | NO | - | 创建时间 |
 
 - **索引**：`ix_knowledge_sources_owner_id (owner_id)`
@@ -969,9 +978,9 @@ erDiagram
 | `owner_id` | `VARCHAR(128)` | NO | - | 归属用户 |
 | `source_id` | `VARCHAR(64)` | YES | - | FK → `knowledge_sources(id)`（与 `source_text` 互斥必填） |
 | `source_text` | `TEXT` | YES | - | 纯文本入库内容 |
-| `content_hash` | `VARCHAR(64)` | NO | - | 内容哈希 |
-| `profile_id` | `VARCHAR(128)` | NO | - | Embedding 配置标识 |
-| `state` | `VARCHAR(16)` | NO | - | 状态：`queued` / `processing` / `ready` / `failed` |
+| `content_sha256` | `VARCHAR(64)` | NO | - | 内容哈希 |
+| `embedding_profile_id` | `VARCHAR(128)` | NO | - | Embedding 配置标识 |
+| `status` | `VARCHAR(16)` | NO | - | 状态：`queued` / `processing` / `ready` / `failed` |
 | `error_code` | `VARCHAR(64)` | YES | - | 失败错误码 |
 | `warnings` | `JSONB` | NO | - | 解析告警 JSON |
 | `chunk_count` | `INTEGER` | NO | - | 分片总数 |
@@ -1003,11 +1012,11 @@ erDiagram
 | 字段 | 类型 | 可空 | 默认值 | 说明 |
 | --- | --- | --- | --- | --- |
 | `chunk_id` | `VARCHAR(64)` | NO | - | 主键，FK → `knowledge_chunks(id) ON DELETE CASCADE` |
-| `vector_json` | `JSONB` | YES | - | 稠密向量 JSON 数组（V6 已删除 `index_text`） |
+| `vector` | `JSONB` | YES | - | 稠密向量 JSON 数组（V6 已删除 `index_text`） |
 | `indexed_title` | `VARCHAR(255)` | NO | - | 生成向量时的文档标题 |
 
 #### 5.9 `knowledge_jobs`
-- **业务职责**：知识库异步后台任务队列（入库 `ingest`、重索引 `reindex`、索引与对象清理 `index_cleanup`），基于 `FOR UPDATE SKIP LOCKED` 与 `fencing_token` 抢占执行。
+- **业务职责**：知识库异步后台任务队列（入库 `ingest`、重索引 `reindex`、索引与对象清理 `index_cleanup`），基于 `FOR UPDATE SKIP LOCKED` 与 `execution_epoch` 抢占执行。
 - **Java 映射**：`KnowledgeJobEntity` / `KnowledgeJobMapper`
 
 | 字段 | 类型 | 可空 | 默认值 | 说明 |
@@ -1016,16 +1025,16 @@ erDiagram
 | `owner_id` | `VARCHAR(128)` | NO | - | FK → `users(id) ON DELETE CASCADE` |
 | `kind` | `VARCHAR(16)` | NO | - | 任务类型：`ingest` / `reindex` / `cleanup` / `index_cleanup`（`[V10]` 增加 CHECK 约束） |
 | `target_id` | `VARCHAR(64)` | NO | - | 目标 ID（如 `ver:xxx` / `doc:xxx` / `baseId`） |
-| `state` | `VARCHAR(16)` | NO | - | 状态：`queued` / `processing` / `retry` / `done` / `failed` |
-| `attempt` | `INTEGER` | NO | - | 重试次数 |
-| `lease_until` | `TIMESTAMPTZ` | YES | - | 租约到期时间 |
-| `fencing_token` | `INTEGER` | NO | - | 围栏令牌 |
+| `status` | `VARCHAR(16)` | NO | - | 状态：`queued` / `processing` / `retry` / `done` / `failed` |
+| `attempt_count` | `INTEGER` | NO | - | 重试次数 |
+| `lease_expires_at` | `TIMESTAMPTZ` | YES | - | 租约到期时间 |
+| `execution_epoch` | `INTEGER` | NO | - | 执行代次/围栏计数 |
 | `next_attempt_at` | `TIMESTAMPTZ` | NO | - | 下次可执行时间 |
 | `error_code` | `VARCHAR(64)` | YES | - | 错误码 |
 | `created_at` | `TIMESTAMPTZ` | NO | - | 创建时间 |
 | `updated_at` | `TIMESTAMPTZ` | NO | - | 更新时间 |
 
-- **约束 & 索引**：`ck_knowledge_jobs_state`；`[V10] ck_knowledge_jobs_kind`；`ix_knowledge_jobs_ready (state, next_attempt_at)`；`ix_knowledge_jobs_lease (state, lease_until)`；`[V4] uq_knowledge_reindex_pending (target_id) WHERE kind='reindex' AND state IN ('queued','retry','processing')`；`[V10] ix_knowledge_jobs_active_kind_target (kind, target_id) WHERE state IN ('queued','retry','processing')`；`[V10] ix_knowledge_jobs_owner_processing_lease (owner_id, state, lease_until)`
+- **约束 & 索引**：`ck_knowledge_jobs_status`；`[V10] ck_knowledge_jobs_kind`；`ix_knowledge_jobs_ready (status, next_attempt_at)`；`ix_knowledge_jobs_lease (status, lease_expires_at)`；`[V4] uq_knowledge_reindex_pending (target_id) WHERE kind='reindex' AND status IN ('queued','retry','processing')`；`[V10] ix_knowledge_jobs_active_kind_target (kind, target_id) WHERE status IN ('queued','retry','processing')`；`[V10] ix_knowledge_jobs_owner_processing_lease (owner_id, status, lease_expires_at)`
 
 #### 5.10 `knowledge_requests`
 - **业务职责**：知识库文档写入操作幂等键去重表。
@@ -1035,8 +1044,8 @@ erDiagram
 | --- | --- | --- | --- | --- |
 | `owner_id` | `VARCHAR(128)` | NO | - | 复合主键，FK → `users(id) ON DELETE CASCADE` |
 | `operation` | `VARCHAR(16)` | NO | - | 复合主键：操作类型 |
-| `request_key` | `VARCHAR(128)` | NO | - | 复合主键：客户端幂等键 |
-| `request_hash` | `VARCHAR(64)` | NO | - | 请求摘要 |
+| `idempotency_key` | `VARCHAR(128)` | NO | - | 复合主键：客户端幂等键 |
+| `request_fingerprint` | `VARCHAR(64)` | NO | - | 请求摘要 |
 | `document_id` | `VARCHAR(64)` | NO | - | 关联文档 ID |
 | `version_id` | `VARCHAR(64)` | NO | - | 关联版本 ID |
 | `created_at` | `TIMESTAMPTZ` | NO | - | 创建时间 |
@@ -1100,12 +1109,12 @@ erDiagram
 | `sequence` | `BIGINT` | NO | - | 会话内严格递增序号（写时通过 `pg_advisory_xact_lock` 串行分配） |
 | `role` | `VARCHAR(32)` | NO | - | `system` / `user` / `assistant` / `tool` |
 | `parts` | `JSONB` | NO | - | 消息体/tool_calls/tool_result |
-| `tool_call_id` | `VARCHAR(128)` | YES | - | 仅 `role='tool'` 时非空 |
+| `protocol_tool_call_id` | `VARCHAR(128)` | YES | - | 仅 `role='tool'` 时非空 |
 | `source_message_id` | `VARCHAR(64)` | YES | - | FK → `conversation_messages(id) ON DELETE SET NULL` |
 | `created_at` | `TIMESTAMPTZ` | NO | - | 创建时间 |
 | `metadata` | `JSONB` | NO | - | 元数据 |
 
-- **约束 & 索引**：`uq_execution_messages_session_sequence (session_id, sequence)`；`uq_execution_messages_id_session (id, session_id)`；`uq_execution_messages_scope_tool (session_id, run_id, thread_id, tool_call_id)`；`ix_execution_messages_thread_sequence (thread_id, sequence)`；`ix_execution_messages_run_sequence (run_id, sequence)`
+- **约束 & 索引**：`uq_execution_messages_session_sequence (session_id, sequence)`；`uq_execution_messages_id_session (id, session_id)`；`uq_execution_messages_scope_tool (session_id, run_id, thread_id, protocol_tool_call_id)`；`ix_execution_messages_thread_sequence (thread_id, sequence)`；`ix_execution_messages_run_sequence (run_id, sequence)`
 
 #### 6.4 `run_requests`
 - **业务职责**：Run 写操作接口（提交、回答、重试、工具审批）的请求幂等记录表。
@@ -1117,12 +1126,12 @@ erDiagram
 | `owner_id` | `VARCHAR(128)` | NO | - | 复合 FK `(session_id, owner_id)` → `sessions` `ON DELETE CASCADE` |
 | `session_id` | `VARCHAR(64)` | NO | - | 会话 ID |
 | `operation` | `VARCHAR(32)` | NO | - | `submit` / `answer` / `retry` / `decide_tool_approval` |
-| `request_id` | `VARCHAR(128)` | NO | - | 客户端幂等请求 ID |
-| `fingerprint` | `VARCHAR(64)` | NO | - | 请求参数指纹 |
+| `idempotency_key` | `VARCHAR(128)` | NO | - | 客户端幂等键 |
+| `request_fingerprint` | `VARCHAR(64)` | NO | - | 请求参数指纹 |
 | `result` | `JSONB` | NO | - | 缓存响应体 |
 | `created_at` | `TIMESTAMPTZ` | NO | - | 创建时间 |
 
-- **约束 & 索引**：`uq_run_requests_scope_key (owner_id, session_id, operation, request_id)`；`ix_run_requests_session_created (session_id, created_at)`；`[V11] ix_run_requests_created_at (created_at)`
+- **约束 & 索引**：`uq_run_requests_scope_key (owner_id, session_id, operation, idempotency_key)`；`ix_run_requests_session_created (session_id, created_at)`；`[V11] ix_run_requests_created_at (created_at)`
 
 #### 6.5 `runs`
 - **业务职责**：Agent 执行任务核心状态机、配置快照、Worker 租约队列及 Subagent 父子树表（已将 6 个不可变大快照列垂直拆分至 `run_snapshots`）。
@@ -1137,7 +1146,7 @@ erDiagram
 | `trigger_message_id` | `VARCHAR(64)` | NO | - | 延迟复合 FK → `conversation_messages` |
 | `context_cutoff_sequence` | `BIGINT` | NO | - | 上下文截断序号（>=0） |
 | `retry_of_run_id` | `VARCHAR(128)` | YES | - | 复合 FK `(retry_of_run_id, session_id)` → `runs` `ON DELETE RESTRICT` |
-| `model_config_version_id` | `VARCHAR(64)` | NO | - | FK → `llm_model_profile_versions(id) ON DELETE RESTRICT` |
+| `model_profile_id` | `VARCHAR(64)` | NO | - | FK → `llm_model_profile_versions(id) ON DELETE RESTRICT` |
 | `main_prompt_version_id` | `VARCHAR(128)` | NO | - | FK → `system_prompt_versions(id) ON DELETE RESTRICT` |
 | `compression_prompt_version_id` | `VARCHAR(128)` | NO | - | FK → `system_prompt_versions(id) ON DELETE RESTRICT` |
 | `compression_policy_version_id` | `VARCHAR(64)` | YES | - | FK → `llm_compression_policy_versions(id) ON DELETE RESTRICT` |
@@ -1155,12 +1164,12 @@ erDiagram
 | `created_at` | `TIMESTAMPTZ` | NO | - | 创建时间 |
 | `updated_at` | `TIMESTAMPTZ` | NO | - | 更新时间 |
 | `cancel_requested_at` | `TIMESTAMPTZ` | YES | - | 取消请求时间 |
-| `safe_error_code` | `VARCHAR(128)` | YES | - | 脱敏错误码 |
-| `report_message_id` | `VARCHAR(64)` | YES | - | 延迟复合 FK → `conversation_messages`（最终答复消息） |
+| `error_code` | `VARCHAR(128)` | YES | - | 脱敏错误码 |
+| `response_message_id` | `VARCHAR(64)` | YES | - | 延迟复合 FK → `conversation_messages`（最终答复消息） |
 | `usage` | `JSONB` | NO | `'{}'` | 累计 Token 用量 |
 | `parent_run_id` | `VARCHAR(128)` | YES | - | 父 Run ID（无外键） |
 | `root_run_id` | `VARCHAR(128)` | YES | - | 根 Run ID（无外键） |
-| `parent_tool_call_id` | `VARCHAR(256)` | YES | - | 触发子 Run 的父工具调用 ID |
+| `parent_protocol_tool_call_id` | `VARCHAR(256)` | YES | - | 触发子 Run 的父工具调用协议 ID |
 | `depth` | `INTEGER` | NO | `0` | 层级深度（0 为主 Run） |
 | `subagent_profile_id` | `VARCHAR(64)` | YES | - | 子智能体档案 ID |
 | `subagent_slug` | `VARCHAR(64)` | YES | - | 子智能体 Slug |
@@ -1180,7 +1189,7 @@ erDiagram
 | 字段 | 类型 | 可空 | 默认值 | 说明 |
 | --- | --- | --- | --- | --- |
 | `run_id` | `VARCHAR(128)` | NO | - | 主键，FK → `runs(id) ON DELETE CASCADE` |
-| `model_snapshot_json` | `JSONB` | NO | - | 运行时模型配置快照 |
+| `model_snapshot` | `JSONB` | NO | - | 运行时模型配置快照 |
 | `skill_snapshot` | `JSONB` | YES | - | Skill 版本快照 |
 | `tool_snapshot` | `JSONB` | YES | - | 可用工具快照 |
 | `input_file_ids` | `JSONB` | NO | `'[]'` | 输入文件 ID 列表 |
@@ -1230,7 +1239,7 @@ erDiagram
 | `id` | `VARCHAR(128)` | NO | - | 主键 |
 | `run_id` | `VARCHAR(128)` | NO | - | 复合 FK `(run_id, session_id)` → `runs` `ON DELETE CASCADE` |
 | `session_id` | `VARCHAR(64)` | NO | - | 会话 ID |
-| `tool_call_id` | `VARCHAR(256)` | NO | - | 模型协议返回的 `tool_call_id` |
+| `protocol_tool_call_id` | `VARCHAR(256)` | NO | - | 模型协议返回的 `tool_call_id` |
 | `ordinal` | `BIGINT` | NO | - | Run 内调用序号（>0） |
 | `tool_id` | `VARCHAR(64)` | YES | - | 内部工具 ID（`builtin_*` 或 MCP 工具 ID） |
 | `tool_kind` | `VARCHAR(16)` | YES | - | `builtin` / `mcp` |
@@ -1240,19 +1249,19 @@ erDiagram
 | `call_message_id` | `VARCHAR(64)` | NO | - | 复合 FK → `execution_messages` `ON DELETE RESTRICT` |
 | `result_message_id` | `VARCHAR(64)` | YES | - | 复合 FK → `execution_messages` `ON DELETE RESTRICT`（唯一） |
 | `requires_approval` | `BOOLEAN` | NO | `false` | 是否需人工审批 |
-| `requested_at` | `TIMESTAMPTZ` | YES | - | 发起审批时间 |
+| `approval_requested_at` | `TIMESTAMPTZ` | YES | - | 发起审批时间 |
 | `approval_decision` | `VARCHAR(8)` | YES | - | `approve` / `reject` |
 | `approval_decided_at` | `TIMESTAMPTZ` | YES | - | 审批决策时间 |
 | `approved_payload_sha256` | `VARCHAR(64)` | YES | - | `[V2]` 审批通过时的参数 SHA-256 |
 | `started_at` | `TIMESTAMPTZ` | YES | - | 开始执行时间 |
 | `finished_at` | `TIMESTAMPTZ` | YES | - | 结束时间 |
-| `safe_error_code` | `VARCHAR(128)` | YES | - | 脱敏错误码 |
+| `error_code` | `VARCHAR(128)` | YES | - | 脱敏错误码 |
 | `outcome` | `JSONB` | YES | - | 执行结果结构化摘要 |
 | `safe_skill_projection` | `JSONB` | YES | - | 脱敏后的 Skill 执行投影 |
-| `round` | `BIGINT` | NO | `0` | 所属 LLM 轮次 |
+| `round_no` | `BIGINT` | NO | `0` | 所属 LLM 轮次 |
 | `mocked` | `BOOLEAN` | NO | `false` | `[V9]` 是否由评测 Mock 返回 |
 
-- **约束 & 索引**：`uq_run_tool_calls_protocol_id (run_id, tool_call_id)`；`uq_run_tool_calls_ordinal (run_id, ordinal)`；`uq_run_tool_calls_result_message (result_message_id)`；`ix_run_tool_calls_call_message (call_message_id)`；`ix_run_tool_calls_run_status (run_id, status)`（表存储参数 `[V10] fillfactor=80`）
+- **约束 & 索引**：`uq_run_tool_calls_protocol_id (run_id, protocol_tool_call_id)`；`uq_run_tool_calls_ordinal (run_id, ordinal)`；`uq_run_tool_calls_result_message (result_message_id)`；`ix_run_tool_calls_call_message (call_message_id)`；`ix_run_tool_calls_run_status (run_id, status)`（表存储参数 `[V10] fillfactor=80`）
 
 #### 6.9 `run_reasoning_rounds`
 - **业务职责**：`[V3 新增]` 持久化每轮模型调用的思考（Reasoning）摘要文本。
@@ -1262,7 +1271,7 @@ erDiagram
 | --- | --- | --- | --- | --- |
 | `run_id` | `VARCHAR(128)` | NO | - | 复合主键，FK → `runs(id) ON DELETE CASCADE` |
 | `round_no` | `INTEGER` | NO | - | 复合主键，轮次序号（>0） |
-| `text` | `TEXT` | NO | - | 思考内容 |
+| `content` | `TEXT` | NO | - | 思考内容 |
 | `created_at` | `TIMESTAMPTZ` | NO | - | 创建时间 |
 
 #### 6.10 `session_context_summaries`
@@ -1276,16 +1285,16 @@ erDiagram
 | `owner_id` | `VARCHAR(128)` | NO | - | 所有者 ID |
 | `covered_through_sequence` | `BIGINT` | NO | - | 摘要覆盖的最大消息序号（>0） |
 | `parent_summary_id` | `VARCHAR(128)` | YES | - | 复合 FK `(parent_summary_id, session_id)` → 自表 `ON DELETE RESTRICT` |
-| `text` | `TEXT` | NO | - | 压缩摘要正文 |
+| `content` | `TEXT` | NO | - | 压缩摘要正文 |
 | `run_id` | `VARCHAR(128)` | NO | - | 复合 FK `(run_id, session_id)` → `runs` `ON DELETE CASCADE` |
 | `execution_epoch` | `BIGINT` | NO | - | 执行代次（>0） |
-| `operation_id` | `VARCHAR(128)` | NO | - | 幂等操作 ID |
+| `idempotency_key` | `VARCHAR(128)` | NO | - | 幂等操作键 |
 | `policy_version_id` | `VARCHAR(64)` | NO | - | FK → `llm_compression_policy_versions(id) ON DELETE RESTRICT` |
-| `compression_model_version_id` | `VARCHAR(64)` | NO | - | FK → `llm_model_profile_versions(id) ON DELETE RESTRICT` |
+| `compression_model_profile_id` | `VARCHAR(64)` | NO | - | FK → `llm_model_profile_versions(id) ON DELETE RESTRICT` |
 | `compression_prompt_version_id` | `VARCHAR(128)` | NO | - | FK → `system_prompt_versions(id) ON DELETE RESTRICT` |
 | `created_at` | `TIMESTAMPTZ` | NO | - | 创建时间 |
 
-- **约束 & 索引**：`uq_context_summaries_id_session (id, session_id)`；`uq_context_summary_run_operation (run_id, operation_id)`；`[V10 重建] ix_context_summaries_session_coverage (session_id, covered_through_sequence DESC, created_at DESC)`
+- **约束 & 索引**：`uq_context_summaries_id_session (id, session_id)`；`uq_context_summary_run_idempotency (run_id, idempotency_key)`；`[V10 重建] ix_context_summaries_session_coverage (session_id, covered_through_sequence DESC, created_at DESC)`
 
 #### 6.11 `session_files`
 - **业务职责**：会话内用户上传附件与沙盒/工具输出产物文件元数据表（实体二进制与抽取文本存于 MinIO）。
@@ -1301,19 +1310,19 @@ erDiagram
 | `label` | `VARCHAR(255)` | YES | - | 展示标签 |
 | `mime_type` | `VARCHAR(255)` | NO | - | MIME 类型 |
 | `size_bytes` | `BIGINT` | NO | - | 文件大小（>=0） |
-| `sha256` | `VARCHAR(64)` | NO | - | 文件内容 SHA-256 |
+| `content_sha256` | `VARCHAR(64)` | NO | - | 文件内容 SHA-256 |
 | `object_key` | `VARCHAR(1024)` | NO | - | MinIO 对象键（唯一） |
-| `source_call_id` | `VARCHAR(128)` | YES | - | 产物来源工具调用 FK → `run_tool_calls(id) ON DELETE RESTRICT` |
+| `source_tool_call_id` | `VARCHAR(128)` | YES | - | 产物来源工具调用 FK → `run_tool_calls(id) ON DELETE RESTRICT` |
 | `output_index` | `INTEGER` | YES | - | 同一次调用的产物序号（>=0） |
 | `idempotency_key` | `VARCHAR(128)` | YES | - | 上传幂等键 |
 | `request_fingerprint` | `VARCHAR(64)` | YES | - | 上传请求指纹 |
 | `extraction_status` | `VARCHAR(16)` | NO | `'none'` | 文本抽取状态：`none` / `ready` / `failed` |
-| `extracted_text_key` | `VARCHAR(1024)` | YES | - | 抽取文本 MinIO 对象键（唯一） |
+| `extracted_text_object_key` | `VARCHAR(1024)` | YES | - | 抽取文本 MinIO 对象键（唯一） |
 | `extracted_text_bytes` | `BIGINT` | YES | - | 抽取文本字节数 |
 | `extraction_error_code` | `VARCHAR(64)` | YES | - | 抽取失败错误码 |
 | `created_at` | `TIMESTAMPTZ` | NO | - | 创建时间 |
 
-- **索引**：`ix_session_files_session_created (session_id, created_at, id)`；`uq_session_files_extracted_text_key (extracted_text_key)`
+- **索引**：`ix_session_files_session_created (session_id, created_at, id)`；`uq_session_files_extracted_text_object_key (extracted_text_object_key)`
 
 #### 6.12 `skill_executions`
 - **业务职责**：Skill 脚本在沙盒/本地 Python 进程执行的详细审计表（日志存 MinIO）。
@@ -1324,7 +1333,7 @@ erDiagram
 | `id` | `VARCHAR(128)` | NO | - | 主键 |
 | `run_id` | `VARCHAR(128)` | NO | - | 复合 FK `(run_id, session_id)` → `runs` `ON DELETE CASCADE` |
 | `session_id` | `VARCHAR(64)` | NO | - | 会话 ID |
-| `tool_call_record_id` | `VARCHAR(128)` | NO | - | 唯一 FK → `run_tool_calls(id) ON DELETE RESTRICT` |
+| `tool_call_id` | `VARCHAR(128)` | NO | - | 唯一 FK → `run_tool_calls(id) ON DELETE RESTRICT` |
 | `skill_id` | `VARCHAR(128)` | NO | - | FK → `skills(id) ON DELETE RESTRICT` |
 | `skill_version_id` | `VARCHAR(128)` | NO | - | FK → `skill_versions(id) ON DELETE RESTRICT` |
 | `script_path` | `VARCHAR(512)` | NO | - | 执行脚本相对路径 |
@@ -1360,7 +1369,7 @@ erDiagram
 | `description` | `TEXT` | YES | - | 描述 |
 | `latest_version_no` | `INTEGER` | NO | `0` | 最新已发布版本号 |
 | `draft_dirty` | `BOOLEAN` | NO | `false` | 草稿是否有未发布修改 |
-| `tags_json` | `JSONB` | NO | `'[]'` | 标签 JSON |
+| `tags` | `JSONB` | NO | `'[]'` | 标签 JSON |
 | `created_by` | `VARCHAR(128)` | NO | - | FK → `users(id)` |
 | `created_at` | `TIMESTAMPTZ` | NO | - | 创建时间 |
 | `updated_at` | `TIMESTAMPTZ` | NO | - | 更新时间 |
@@ -1380,11 +1389,11 @@ erDiagram
 | `category` | `VARCHAR(64)` | YES | - | 分类 |
 | `severity` | `VARCHAR(16)` | NO | `'normal'` | `critical` / `normal` / `smoke` |
 | `enabled` | `BOOLEAN` | NO | `true` | 是否启用 |
-| `context_setup_json` | `JSONB` | NO | `'{}'` | 初始上下文/记忆配置 |
-| `turns_json` | `JSONB` | NO | `'[]'` | 对话轮次脚本 |
-| `tool_mocks_json` | `JSONB` | NO | `'[]'` | 工具 Mock 规则 |
-| `approval_policy_json` | `JSONB` | NO | `'{}'` | 自动审批/澄清策略 |
-| `graders_json` | `JSONB` | NO | `'[]'` | 评分器配置 |
+| `context_setup` | `JSONB` | NO | `'{}'` | 初始上下文/记忆配置 |
+| `turns` | `JSONB` | NO | `'[]'` | 对话轮次脚本 |
+| `tool_mocks` | `JSONB` | NO | `'[]'` | 工具 Mock 规则 |
+| `approval_policy` | `JSONB` | NO | `'{}'` | 自动审批/澄清策略 |
+| `graders` | `JSONB` | NO | `'[]'` | 评分器配置 |
 | `source_session_id` | `VARCHAR(64)` | YES | - | 脱敏导入来源会话（弱引用） |
 | `sort_order` | `INTEGER` | NO | `0` | 排序权重 |
 | `created_at` | `TIMESTAMPTZ` | NO | - | 创建时间 |
@@ -1401,7 +1410,7 @@ erDiagram
 | `id` | `VARCHAR(64)` | NO | - | 主键 |
 | `dataset_id` | `VARCHAR(64)` | NO | - | FK → `eval_datasets(id) ON DELETE CASCADE` |
 | `version_no` | `INTEGER` | NO | - | 版本号 |
-| `snapshot_hash` | `VARCHAR(64)` | NO | - | 快照内容哈希 |
+| `snapshot_sha256` | `VARCHAR(64)` | NO | - | 快照内容哈希 |
 | `case_count` | `INTEGER` | NO | `0` | 用例数 |
 | `changelog` | `TEXT` | YES | - | 变更说明 |
 | `created_by` | `VARCHAR(128)` | NO | - | FK → `users(id)` |
@@ -1417,15 +1426,15 @@ erDiagram
 | --- | --- | --- | --- | --- |
 | `id` | `VARCHAR(64)` | NO | - | 主键 |
 | `dataset_version_id` | `VARCHAR(64)` | NO | - | FK → `eval_dataset_versions(id) ON DELETE CASCADE` |
-| `case_id` | `VARCHAR(64)` | NO | - | 对应草稿用例 ID |
+| `draft_case_id` | `VARCHAR(64)` | NO | - | 对应草稿用例 ID |
 | `case_key` | `VARCHAR(128)` | NO | - | 用例键 |
 | `title` | `VARCHAR(255)` | NO | - | 用例标题 |
 | `category` | `VARCHAR(64)` | YES | - | 分类 |
 | `severity` | `VARCHAR(16)` | NO | `'normal'` | 严重级别 |
 | `sort_order` | `INTEGER` | NO | `0` | 排序权重 |
-| `payload_json` | `JSONB` | NO | - | 冻结完整用例载荷 |
+| `payload` | `JSONB` | NO | - | 冻结完整用例载荷 |
 
-- **约束 & 索引**：`[V10] ck_eval_version_cases_severity CHECK (severity IN ('critical', 'normal', 'smoke'))`；`ix_eval_version_cases_ver_case (dataset_version_id, case_id)`；`ix_eval_version_cases_ver_sort (dataset_version_id, sort_order ASC, id ASC)`
+- **约束 & 索引**：`[V10] ck_eval_version_cases_severity CHECK (severity IN ('critical', 'normal', 'smoke'))`；`ix_eval_version_cases_ver_case (dataset_version_id, draft_case_id)`；`ix_eval_version_cases_ver_sort (dataset_version_id, sort_order ASC, id ASC)`
 
 #### 7.5 `eval_runs`
 - **业务职责**：评测实验/回归任务主表。
@@ -1438,13 +1447,13 @@ erDiagram
 | `dataset_id` | `VARCHAR(64)` | NO | - | FK → `eval_datasets(id) ON DELETE CASCADE` |
 | `dataset_version_id` | `VARCHAR(64)` | NO | - | FK → `eval_dataset_versions(id) ON DELETE RESTRICT` |
 | `baseline_run_id` | `VARCHAR(64)` | YES | - | 对比基线 Run ID（无外键） |
-| `is_baseline` | `BOOLEAN` | NO | `false` | 是否设为 Baseline |
-| `execution_overrides_json` | `JSONB` | NO | `'{}'` | 被测模型/Prompt/参数覆写配置 |
-| `judge_config_json` | `JSONB` | NO | `'{}'` | Judge 模型配置 |
+| `baseline` | `BOOLEAN` | NO | `false` | 是否设为 Baseline |
+| `execution_overrides` | `JSONB` | NO | `'{}'` | 被测模型/Prompt/参数覆写配置 |
+| `judge_config` | `JSONB` | NO | `'{}'` | Judge 模型配置 |
 | `trials_per_case` | `INTEGER` | NO | `1` | 每用例采样次数（1–10） |
-| `budget_config_json` | `JSONB` | NO | `'{}'` | 预算熔断配置 |
+| `budget_config` | `JSONB` | NO | `'{}'` | 预算熔断配置 |
 | `status` | `VARCHAR(24)` | NO | - | `queued` / `running` / `completed` / `failed` / `cancelled` / `budget_exceeded` |
-| `summary_metrics_json` | `JSONB` | NO | `'{}'` | 汇总指标 JSON |
+| `summary_metrics` | `JSONB` | NO | `'{}'` | 汇总指标 JSON |
 | `trigger_source` | `VARCHAR(16)` | NO | `'web'` | `web` / `api` / `ci` |
 | `git_commit` | `VARCHAR(64)` | YES | - | 触发时的 Git Commit |
 | `triggered_by` | `VARCHAR(128)` | NO | - | FK → `users(id)` |
@@ -1463,17 +1472,18 @@ erDiagram
 | --- | --- | --- | --- | --- |
 | `id` | `VARCHAR(64)` | NO | - | 主键 |
 | `eval_run_id` | `VARCHAR(64)` | NO | - | FK → `eval_runs(id) ON DELETE CASCADE` |
-| `case_id` | `VARCHAR(64)` | NO | - | 用例 ID |
+| `draft_case_id` | `VARCHAR(64)` | NO | - | 对应草稿用例 ID |
 | `version_case_id` | `VARCHAR(64)` | NO | - | FK → `eval_version_cases(id) ON DELETE RESTRICT` |
 | `trial_index` | `INTEGER` | NO | - | 采样序号 |
 | `session_id` | `VARCHAR(64)` | YES | - | 关联沙盒评测会话 ID（弱引用） |
-| `run_ids_json` | `JSONB` | NO | `'[]'` | 产生的 `runs.id` 列表 |
-| `status` | `VARCHAR(24)` | NO | - | `pending` / `running` / `completed` / `failed` / `timeout` / `cancelled` |
+| `run_ids` | `JSONB` | NO | `'[]'` | 产生的 `runs.id` 列表 |
+| `status` | `VARCHAR(24)` | NO | - | `pending` / `running` / `awaiting_grading` / `grading` / `completed` / `failed` / `timeout` / `cancelled` |
 | `latency_ms` | `BIGINT` | YES | - | 端到端耗时（ms） |
+| `grading_latency_ms` | `BIGINT` | YES | - | 评分阶段耗时（ms，原 V2 合并） |
 | `input_tokens` | `INTEGER` | NO | `0` | 输入 Token |
 | `output_tokens` | `INTEGER` | NO | `0` | 输出 Token |
 | `total_cost_usd` | `NUMERIC(12,6)` | NO | `0` | 估算费用（USD） |
-| `trajectory_summary_json` | `JSONB` | NO | `'{}'` | 执行轨迹摘要 |
+| `trajectory_summary` | `JSONB` | NO | `'{}'` | 执行轨迹摘要 |
 | `auto_score` | `NUMERIC(5,4)` | YES | - | 自动综合得分 |
 | `auto_passed` | `BOOLEAN` | YES | - | 自动判定是否通过 |
 | `human_override_score` | `NUMERIC(5,4)` | YES | - | 人工复核覆盖得分 |
@@ -1483,7 +1493,7 @@ erDiagram
 | `created_at` | `TIMESTAMPTZ` | NO | - | 创建时间 |
 | `finished_at` | `TIMESTAMPTZ` | YES | - | 结束时间 |
 
-- **索引**：`ix_eval_trials_run_status (eval_run_id, status, created_at ASC, id ASC)`；`ix_eval_trials_run_case (eval_run_id, case_id, trial_index ASC)`
+- **索引**：`ix_eval_trials_run_status (eval_run_id, status, created_at ASC, id ASC)`；`ix_eval_trials_run_case (eval_run_id, draft_case_id, trial_index ASC)`
 
 #### 7.7 `eval_grader_results`
 - **业务职责**：单次 Trial 的各评分器明细表。
@@ -1499,8 +1509,8 @@ erDiagram
 | `max_score` | `NUMERIC(6,4)` | NO | `1.0` | 满分 |
 | `passed` | `BOOLEAN` | NO | - | 是否通过 |
 | `reasoning` | `TEXT` | YES | - | 评分理由/人工备注 |
-| `evidence_json` | `JSONB` | NO | `'{}'` | 证据 JSON |
-| `judge_model_id` | `VARCHAR(64)` | YES | - | Judge 模型 ID |
+| `evidence` | `JSONB` | NO | `'{}'` | 证据 JSON |
+| `judge_model_profile_id` | `VARCHAR(64)` | YES | - | Judge 模型档案 ID |
 | `reviewer_id` | `VARCHAR(128)` | YES | - | 人工复核员 ID |
 | `created_at` | `TIMESTAMPTZ` | NO | - | 创建时间 |
 

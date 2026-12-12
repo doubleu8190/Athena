@@ -17,9 +17,9 @@ import com.athena.knowledge.entity.KnowledgeJobEntity;
 public interface KnowledgeJobMapper extends BaseMapper<KnowledgeJobEntity> {
 
     @Insert("""
-            INSERT INTO knowledge_jobs(id,owner_id,kind,target_id,state,attempt,fencing_token,next_attempt_at,created_at,updated_at)
+            INSERT INTO knowledge_jobs(id,owner_id,kind,target_id,status,attempt_count,execution_epoch,next_attempt_at,created_at,updated_at)
             VALUES(#{id},#{ownerId},'reindex',#{targetId},'queued',0,0,#{nextAttemptAt},#{createdAt},#{updatedAt})
-            ON CONFLICT(target_id) WHERE kind='reindex' AND state IN ('queued','retry','processing') DO NOTHING
+            ON CONFLICT(target_id) WHERE kind='reindex' AND status IN ('queued','retry','processing') DO NOTHING
             """)
     int enqueueReindex(KnowledgeJobEntity job);
 
@@ -30,8 +30,8 @@ public interface KnowledgeJobMapper extends BaseMapper<KnowledgeJobEntity> {
             SELECT j.owner_id
             FROM knowledge_jobs j
             WHERE (
-                (j.state IN ('queued', 'retry') AND j.next_attempt_at <= clock_timestamp())
-                OR (j.state = 'processing' AND j.lease_until <= clock_timestamp())
+                (j.status IN ('queued', 'retry') AND j.next_attempt_at <= clock_timestamp())
+                OR (j.status = 'processing' AND j.lease_expires_at <= clock_timestamp())
             )
               AND NOT (
                   j.kind IN ('ingest', 'reindex')
@@ -40,7 +40,7 @@ public interface KnowledgeJobMapper extends BaseMapper<KnowledgeJobEntity> {
                       FROM knowledge_jobs c
                       WHERE c.kind = 'index_cleanup'
                         AND c.target_id = 'ver:' || j.target_id
-                        AND c.state IN ('queued', 'retry', 'processing')
+                        AND c.status IN ('queued', 'retry', 'processing')
                   )
               )
             ORDER BY j.next_attempt_at ASC, j.created_at ASC
@@ -55,8 +55,8 @@ public interface KnowledgeJobMapper extends BaseMapper<KnowledgeJobEntity> {
             SELECT COUNT(*)
             FROM knowledge_jobs
             WHERE owner_id = #{ownerId}
-              AND state = 'processing'
-              AND lease_until > clock_timestamp()
+              AND status = 'processing'
+              AND lease_expires_at > clock_timestamp()
             """)
     long countActiveProcessingByOwner(@Param("ownerId") String ownerId);
 
@@ -68,8 +68,8 @@ public interface KnowledgeJobMapper extends BaseMapper<KnowledgeJobEntity> {
             FROM knowledge_jobs j
             WHERE j.owner_id = #{ownerId}
               AND (
-                  (j.state IN ('queued', 'retry') AND j.next_attempt_at <= clock_timestamp())
-                  OR (j.state = 'processing' AND j.lease_until <= clock_timestamp())
+                  (j.status IN ('queued', 'retry') AND j.next_attempt_at <= clock_timestamp())
+                  OR (j.status = 'processing' AND j.lease_expires_at <= clock_timestamp())
               )
               AND NOT (
                   j.kind IN ('ingest', 'reindex')
@@ -78,7 +78,7 @@ public interface KnowledgeJobMapper extends BaseMapper<KnowledgeJobEntity> {
                       FROM knowledge_jobs c
                       WHERE c.kind = 'index_cleanup'
                         AND c.target_id = 'ver:' || j.target_id
-                        AND c.state IN ('queued', 'retry', 'processing')
+                        AND c.status IN ('queued', 'retry', 'processing')
                   )
               )
             ORDER BY j.next_attempt_at ASC, j.created_at ASC
@@ -96,7 +96,7 @@ public interface KnowledgeJobMapper extends BaseMapper<KnowledgeJobEntity> {
                 FROM knowledge_jobs
                 WHERE kind = 'index_cleanup'
                   AND target_id = 'ver:' || #{versionId}
-                  AND state IN ('queued', 'retry', 'processing')
+                  AND status IN ('queued', 'retry', 'processing')
             )
             """)
     boolean hasActiveVersionCleanup(@Param("versionId") String versionId);
@@ -108,29 +108,29 @@ public interface KnowledgeJobMapper extends BaseMapper<KnowledgeJobEntity> {
     KnowledgeJobEntity lockById(@Param("id") String id);
 
     /**
-     * 基于 fencing_token 原子续租，防止失租 Worker 覆盖新持有者租约。
+     * 基于 execution_epoch 原子续租，防止失租 Worker 覆盖新持有者租约。
      */
     @Update("""
             UPDATE knowledge_jobs
-            SET lease_until = clock_timestamp() + (#{leaseSeconds} * INTERVAL '1 second'),
+            SET lease_expires_at = clock_timestamp() + (#{leaseSeconds} * INTERVAL '1 second'),
                 updated_at = clock_timestamp()
             WHERE id = #{jobId}
-              AND state = 'processing'
-              AND fencing_token = #{fencingToken}
-              AND lease_until > clock_timestamp()
+              AND status = 'processing'
+              AND execution_epoch = #{executionEpoch}
+              AND lease_expires_at > clock_timestamp()
             """)
     int renewLease(
             @Param("jobId") String jobId,
-            @Param("fencingToken") int fencingToken,
+            @Param("executionEpoch") int executionEpoch,
             @Param("leaseSeconds") int leaseSeconds);
 
     /**
-     * 显式将任务置为 done 并清空 lease_until 与 error_code。
+     * 显式将任务置为 done 并清空 lease_expires_at 与 error_code。
      */
     @Update("""
             UPDATE knowledge_jobs
-            SET state = 'done',
-                lease_until = NULL,
+            SET status = 'done',
+                lease_expires_at = NULL,
                 error_code = NULL,
                 updated_at = #{updatedAt}
             WHERE id = #{id}
@@ -138,12 +138,12 @@ public interface KnowledgeJobMapper extends BaseMapper<KnowledgeJobEntity> {
     int markDone(@Param("id") String id, @Param("updatedAt") Instant updatedAt);
 
     /**
-     * 显式将任务置为 retry 并清空 lease_until。
+     * 显式将任务置为 retry 并清空 lease_expires_at。
      */
     @Update("""
             UPDATE knowledge_jobs
-            SET state = 'retry',
-                lease_until = NULL,
+            SET status = 'retry',
+                lease_expires_at = NULL,
                 next_attempt_at = #{nextAttemptAt},
                 error_code = #{errorCode},
                 updated_at = #{updatedAt}
@@ -156,12 +156,12 @@ public interface KnowledgeJobMapper extends BaseMapper<KnowledgeJobEntity> {
             @Param("updatedAt") Instant updatedAt);
 
     /**
-     * 显式将任务置为 failed 并清空 lease_until。
+     * 显式将任务置为 failed 并清空 lease_expires_at。
      */
     @Update("""
             UPDATE knowledge_jobs
-            SET state = 'failed',
-                lease_until = NULL,
+            SET status = 'failed',
+                lease_expires_at = NULL,
                 error_code = #{errorCode},
                 updated_at = #{updatedAt}
             WHERE id = #{id}
@@ -172,13 +172,13 @@ public interface KnowledgeJobMapper extends BaseMapper<KnowledgeJobEntity> {
             @Param("updatedAt") Instant updatedAt);
 
     /**
-     * 显式重新入队任务（如标题变更触发重索引）并清空 lease_until。
+     * 显式重新入队任务（如标题变更触发重索引）并清空 lease_expires_at。
      */
     @Update("""
             UPDATE knowledge_jobs
-            SET state = 'queued',
-                attempt = #{attempt},
-                lease_until = NULL,
+            SET status = 'queued',
+                attempt_count = #{attemptCount},
+                lease_expires_at = NULL,
                 next_attempt_at = #{nextAttemptAt},
                 error_code = #{errorCode},
                 updated_at = #{updatedAt}
@@ -186,7 +186,7 @@ public interface KnowledgeJobMapper extends BaseMapper<KnowledgeJobEntity> {
             """)
     int requeueJob(
             @Param("id") String id,
-            @Param("attempt") int attempt,
+            @Param("attemptCount") int attemptCount,
             @Param("nextAttemptAt") Instant nextAttemptAt,
             @Param("errorCode") String errorCode,
             @Param("updatedAt") Instant updatedAt);

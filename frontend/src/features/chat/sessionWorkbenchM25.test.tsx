@@ -554,7 +554,7 @@ describe("M2.5 吸底沉浸式对话工作台（下）", () => {
         function_name: "knowledge_search",
         ordinal: 1,
         status: "executing",
-        tool_call_id: "call-kb",
+        protocol_tool_call_id: "call-kb",
         tool_id: "builtin_knowledge_search",
       }),
     ];
@@ -614,7 +614,7 @@ describe("M2.5 吸底沉浸式对话工作台（下）", () => {
         function_name: "knowledge_search",
         ordinal: 1,
         status: "completed",
-        tool_call_id: "call-kb",
+        protocol_tool_call_id: "call-kb",
         tool_id: "builtin_knowledge_search",
       }),
       makeToolCall({
@@ -624,7 +624,7 @@ describe("M2.5 吸底沉浸式对话工作台（下）", () => {
         function_name: "erp_expense_mcp__submit_expense",
         ordinal: 2,
         status: "completed",
-        tool_call_id: "call-erp",
+        protocol_tool_call_id: "call-erp",
         tool_id: "tool-erp",
       }),
     ];
@@ -694,7 +694,7 @@ describe("M2.5 吸底沉浸式对话工作台（下）", () => {
           hidden_argument_count: 0,
           function_name: "erp_expense_mcp__submit_expense",
           ordinal: 1,
-          requested_at: "2026-11-20T09:20:00Z",
+          approval_requested_at: "2026-11-20T09:20:00Z",
           safe_skill_projection: null,
           tool_kind: "mcp",
         },
@@ -707,7 +707,7 @@ describe("M2.5 吸底沉浸式对话工作台（下）", () => {
           hidden_argument_count: 0,
           function_name: "skill_execute",
           ordinal: 2,
-          requested_at: "2026-11-20T09:20:01Z",
+          approval_requested_at: "2026-11-20T09:20:01Z",
           safe_skill_projection: blockedSkillProjection,
           tool_kind: "builtin",
         },
@@ -724,7 +724,7 @@ describe("M2.5 吸底沉浸式对话工作台（下）", () => {
           hidden_argument_count: 0,
           function_name: "feishu_mcp__send_notice",
           ordinal: 1,
-          requested_at: "2026-11-20T09:20:02Z",
+          approval_requested_at: "2026-11-20T09:20:02Z",
           safe_skill_projection: null,
           sub_run_id: "sub-run-compliance",
           subagent_name: "财务合规专员",
@@ -767,7 +767,7 @@ describe("M2.5 吸底沉浸式对话工作台（下）", () => {
           hidden_argument_count: 1,
           id: callId,
           ordinal: 1,
-          tool_call_id: callId,
+          protocol_tool_call_id: callId,
         }),
     });
     const user = userEvent.setup();
@@ -999,7 +999,7 @@ describe("M2.5 吸底沉浸式对话工作台（下）", () => {
     const failedRun = makeRun({
       execution_epoch: 3,
       id: "run-failed-secret-id",
-      safe_error_code: "tool_execution_failed",
+      error_code: "tool_execution_failed",
       session_id: "session-m25",
       status: "failed",
     });
@@ -1109,7 +1109,7 @@ describe("M2.5 吸底沉浸式对话工作台（下）", () => {
           hidden_argument_count: 0,
           function_name: "skill_execute",
           ordinal: 1,
-          requested_at: "2026-11-20T09:20:00Z",
+          approval_requested_at: "2026-11-20T09:20:00Z",
           safe_skill_projection: null,
           tool_kind: "builtin",
         },
@@ -1122,7 +1122,7 @@ describe("M2.5 吸底沉浸式对话工作台（下）", () => {
           hidden_argument_count: 0,
           function_name: "skill_execute",
           ordinal: 2,
-          requested_at: "2026-11-20T09:20:01Z",
+          approval_requested_at: "2026-11-20T09:20:01Z",
           safe_skill_projection: blockedDetailProjection,
           tool_kind: "builtin",
         },
@@ -1135,7 +1135,7 @@ describe("M2.5 吸底沉浸式对话工作台（下）", () => {
           hidden_argument_count: 0,
           function_name: "org_sync_status",
           ordinal: 3,
-          requested_at: "2026-11-20T09:20:02Z",
+          approval_requested_at: "2026-11-20T09:20:02Z",
           safe_skill_projection: null,
           tool_kind: "mcp",
         },
@@ -1366,7 +1366,7 @@ describe("M2.5 吸底沉浸式对话工作台（下）", () => {
         function_name: "mcp__secret_erp_create_order",
         ordinal: 1,
         status: "completed",
-        tool_call_id: "call-mcp-anon",
+        protocol_tool_call_id: "call-mcp-anon",
         tool_id: "tool-mcp-anon",
         tool_kind: "mcp",
       }),
@@ -1377,7 +1377,7 @@ describe("M2.5 吸底沉浸式对话工作台（下）", () => {
         function_name: "mcp__refund_apply",
         ordinal: 2,
         status: "cancelled",
-        tool_call_id: "call-mcp-cancelled",
+        protocol_tool_call_id: "call-mcp-cancelled",
         tool_id: "tool-mcp-cancelled",
         tool_kind: "mcp",
       }),
@@ -1388,7 +1388,7 @@ describe("M2.5 吸底沉浸式对话工作台（下）", () => {
         function_name: "mcp__quota_query",
         ordinal: 3,
         status: "unknown",
-        tool_call_id: "call-mcp-unknown",
+        protocol_tool_call_id: "call-mcp-unknown",
         tool_id: "tool-mcp-unknown",
         tool_kind: "mcp",
       }),
@@ -1416,7 +1416,7 @@ describe("M2.5 吸底沉浸式对话工作台（下）", () => {
               summary: "申请单已成功创建并进入审批流程。",
               truncated: true,
             },
-            tool_call_id: "call-mcp-anon",
+            protocol_tool_call_id: "call-mcp-anon",
             tool_kind: "mcp",
             truncated: false,
           });
@@ -1437,7 +1437,7 @@ describe("M2.5 吸底沉浸式对话工作台（下）", () => {
               truncated: false,
             },
             status: "cancelled",
-            tool_call_id: "call-mcp-cancelled",
+            protocol_tool_call_id: "call-mcp-cancelled",
             tool_kind: "mcp",
           });
         }
@@ -1456,7 +1456,7 @@ describe("M2.5 吸底沉浸式对话工作台（下）", () => {
             truncated: false,
           },
           status: "unknown",
-          tool_call_id: "call-mcp-unknown",
+          protocol_tool_call_id: "call-mcp-unknown",
           tool_kind: "mcp",
         });
       },
@@ -1541,7 +1541,7 @@ describe("M2.5 吸底沉浸式对话工作台（下）", () => {
           hidden_argument_count: 3,
           function_name: "mcp__internal_ledger_reconcile",
           ordinal: 1,
-          requested_at: "2026-11-20T09:30:00Z",
+          approval_requested_at: "2026-11-20T09:30:00Z",
           safe_skill_projection: null,
           tool_kind: "mcp",
         },
@@ -1554,7 +1554,7 @@ describe("M2.5 吸底沉浸式对话工作台（下）", () => {
           hidden_argument_count: 2,
           function_name: "mcp__internal_sync_voucher",
           ordinal: 2,
-          requested_at: "2026-11-20T09:30:01Z",
+          approval_requested_at: "2026-11-20T09:30:01Z",
           safe_skill_projection: null,
           tool_kind: "mcp",
         },
@@ -1788,7 +1788,7 @@ it("多轮工具调用仅渲染一个统一折叠条，展开后按轮次严格�
         function_name: "hroa_get_employee_profile",
         ordinal: 1,
         round_no: 1,
-        tool_call_id: "call-1",
+        protocol_tool_call_id: "call-1",
       }),
       makeToolCall({
         display_name: "查询年假余额",
@@ -1796,7 +1796,7 @@ it("多轮工具调用仅渲染一个统一折叠条，展开后按轮次严格�
         function_name: "hroa_get_leave_balance",
         ordinal: 2,
         round_no: 2,
-        tool_call_id: "call-2",
+        protocol_tool_call_id: "call-2",
       }),
     ],
   });
@@ -1845,7 +1845,7 @@ it("ExecutionProgressAccordion 同时存在多个 executing 工具时展示并�
       id: "tc-p1",
       ordinal: 1,
       status: "executing",
-      tool_call_id: "call-p1",
+      protocol_tool_call_id: "call-p1",
       tool_id: "builtin_knowledge_search",
     }),
     makeToolCall({
@@ -1856,7 +1856,7 @@ it("ExecutionProgressAccordion 同时存在多个 executing 工具时展示并�
       id: "tc-p2",
       ordinal: 2,
       status: "executing",
-      tool_call_id: "call-p2",
+      protocol_tool_call_id: "call-p2",
     }),
   ];
 
@@ -1893,7 +1893,7 @@ it("ExecutionProgressAccordion 同时存在多个 executing 工具时展示并�
       id: "tc-p3",
       ordinal: 3,
       status: "executing",
-      tool_call_id: "call-p3",
+      protocol_tool_call_id: "call-p3",
     }),
   ];
   await waitFor(() => {
@@ -1930,7 +1930,7 @@ it("ExecutionProgressAccordion 同时存在多个 executing 工具时展示并�
       id: "tc-s1",
       ordinal: 1,
       status: "executing",
-      tool_call_id: "call-s1",
+      protocol_tool_call_id: "call-s1",
       tool_id: "builtin_knowledge_search",
     }),
     makeToolCall({
@@ -1941,7 +1941,7 @@ it("ExecutionProgressAccordion 同时存在多个 executing 工具时展示并�
       id: "tc-s2",
       ordinal: 2,
       status: "executing",
-      tool_call_id: "call-s2",
+      protocol_tool_call_id: "call-s2",
       tool_id: "builtin_knowledge_search",
     }),
   ];

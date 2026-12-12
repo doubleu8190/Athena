@@ -304,7 +304,7 @@ class AthenaToolExecutionBridgeTest {
         var interceptor = mock(ToolInterceptor.class);
         var options = new ToolOptions(null, null, null, RetrievalOptions.DEFAULT, interceptor);
         var invalid = new ToolExecutionContext("run_1", "sess_1", "usr_1", "bad", "memory_save",
-                "{}", null, null, options);
+                "{}", null, options);
         assertFalse(bridge.executeToolCall(invalid).success());
         verifyNoInteractions(interceptor, builtinToolExecutor);
 
@@ -312,7 +312,7 @@ class AthenaToolExecutionBridgeTest {
                 "memory_save", Map.of("content", "测试偏好"), ToolInterceptTarget.BUILTIN))
                 .thenReturn(new ToolExecutionResult(true, "stored", null, Map.of(), true));
         var valid = new ToolExecutionContext("run_1", "sess_1", "usr_1", "good", "memory_save",
-                "{\"content\":\"测试偏好\"}", null, null, options);
+                "{\"content\":\"测试偏好\"}", null, options);
         var result = bridge.executeToolCall(valid);
         assertTrue(result.mocked());
         assertEquals("stored", result.outputText());
@@ -336,7 +336,7 @@ class AthenaToolExecutionBridgeTest {
                 "mcp__crm_create", Map.of(), new ToolInterceptTarget(true, "WRITE")))
                 .thenReturn(ToolExecutionResult.error("eval_tool_execution_blocked", "blocked"));
         var mcpCall = new ToolExecutionContext("run_1", "sess_1", "usr_1", "mcp1", "mcp__crm_create",
-                "{}", null, null, options);
+                "{}", null, options);
         var mcpResult = bridge.executeToolCall(mcpCall);
         assertFalse(mcpResult.success());
         assertEquals("eval_tool_execution_blocked", mcpResult.errorCode());

@@ -98,21 +98,6 @@ public class SandboxToolExecutor {
                         resolvedRun != null ? resolvedRun.getInputFileIds() : null,
                         safeArgs.get("input_file_ids"));
 
-        if (context.approvedPayloadSha256() != null && !context.approvedPayloadSha256().isBlank()) {
-            String actualHash =
-                    SandboxModels.computeSandboxApprovalHash(
-                            runtime, script, mergedInputIds, explicitTimeoutSeconds);
-            if (!actualHash.equalsIgnoreCase(context.approvedPayloadSha256().trim())) {
-                log.warn(
-                        "sandbox_approval_hash_mismatch run_id={} tool_call_id={}",
-                        context.runId(),
-                        context.toolCallRecordId());
-                return ToolExecutionResult.error(
-                        "sandbox_approval_hash_mismatch",
-                        "待执行脚本与已审批版本不一致，已拒绝执行。");
-            }
-        }
-
         List<SandboxInputFile> inputFiles;
         try {
             inputFiles =

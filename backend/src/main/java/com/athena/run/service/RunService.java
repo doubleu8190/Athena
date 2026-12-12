@@ -677,7 +677,6 @@ public class RunService {
                     || !actualSha.equalsIgnoreCase(expectedScriptSha)) {
                 throw new DomainException(HttpStatus.CONFLICT, "sandbox_approval_hash_mismatch");
             }
-            call.setApprovedPayloadSha256(actualSha);
         }
         call.setApprovalDecision(req.decision());
         call.setApprovalDecidedAt(now);

@@ -234,8 +234,12 @@ class RunExecutorTest {
         return run;
     }
 
-    @Test
-    void approvalResumeExtractsRealArgumentsAndLoadsExecutionMessages() {
+    @ParameterizedTest
+    @ValueSource(strings = {"kb_search", "sandbox_execute"})
+    void approvalResumeExtractsRealArgumentsAndLoadsExecutionMessages(String functionName) {
+        String argumentsJson = functionName.equals("sandbox_execute")
+                ? "{\"script\":\"print(42)\"}"
+                : "{\"query\":\"athena\"}";
         RunEntity run = sampleRun();
         when(runMapper.selectStatusById("run_1")).thenReturn(RunModels.STATUS_RUNNING);
 
@@ -245,7 +249,7 @@ class RunExecutorTest {
         approvedCall.setRunId("run_1");
         approvedCall.setSessionId("ses_1");
         approvedCall.setToolCallId("call_abc");
-        approvedCall.setFunctionName("kb_search");
+        approvedCall.setFunctionName(functionName);
         approvedCall.setCallMessageId("emsg_call");
         approvedCall.setStatus("approved");
         when(runToolCallMapper.selectApprovedCalls("run_1")).thenReturn(List.of(approvedCall));
@@ -256,8 +260,8 @@ class RunExecutorTest {
                                 List.of(
                                         OpenAiToolCall.function(
                                                 "call_abc",
-                                                "kb_search",
-                                                "{\"query\":\"athena\"}"))));
+                                                functionName,
+                                                argumentsJson))));
 
         ExecutionMessageEntity callMsg = new ExecutionMessageEntity();
         callMsg.setId("emsg_call");
@@ -310,7 +314,7 @@ class RunExecutorTest {
         ArgumentCaptor<ToolExecutionContext> toolCtxCaptor =
                 ArgumentCaptor.forClass(ToolExecutionContext.class);
         verify(toolBridge).executeToolCall(toolCtxCaptor.capture());
-        assertEquals("{\"query\":\"athena\"}", toolCtxCaptor.getValue().argumentsJson());
+        assertEquals(argumentsJson, toolCtxCaptor.getValue().argumentsJson());
         assertEquals("call_abc", toolCtxCaptor.getValue().protocolToolCallId());
         assertEquals("rtc_1", toolCtxCaptor.getValue().toolCallRecordId());
 

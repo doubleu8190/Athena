@@ -878,7 +878,7 @@ class RunServiceTest {
         assertEquals(HttpStatus.CONFLICT, wrongHashEx.getStatus());
         assertEquals("sandbox_approval_hash_mismatch", wrongHashEx.getCode());
 
-        // Exact matching SHA-256 succeeds and persists approvedPayloadSha256 on the entity
+        // Exact matching SHA-256 approves the call
         String expectedSha =
                 com.athena.sandbox.SandboxModels.computeSandboxApprovalHash(
                         "python", fullScript, List.of("file_1"), null);
@@ -890,7 +890,6 @@ class RunServiceTest {
                         "call_sbx_1",
                         new RunToolApprovalRequest("req_sbx_ok", "approve", expectedSha));
         assertEquals("approved", call.getStatus());
-        assertEquals(expectedSha, call.getApprovedPayloadSha256());
         assertEquals(RunModels.STATUS_QUEUED, resumed.status());
     }
 }

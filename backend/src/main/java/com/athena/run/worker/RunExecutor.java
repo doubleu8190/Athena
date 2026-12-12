@@ -580,7 +580,7 @@ public class RunExecutor {
                 continue;
             }
             ToolExecutionContext toolCtx = new ToolExecutionContext(
-                    runId, sessionId, run.getOwnerId(), tc.id(), tc.name(), tc.arguments(), null, null, options);
+                    runId, sessionId, run.getOwnerId(), tc.id(), tc.name(), tc.arguments(), null, options);
             ToolCallInspection rawInspection = toolBridge.inspectToolCall(run, toolCtx);
             ToolCallInspection inspection = rawInspection != null
                     ? rawInspection
@@ -749,21 +749,6 @@ public class RunExecutor {
                         false,
                         null,
                         pendingSubagentDispatches, options);
-                continue;
-            }
-
-            if (com.athena.sandbox.SandboxModels.isSandboxExecuteCall(
-                    entity.getToolId(), entity.getFunctionName())
-                    && (entity.getApprovedPayloadSha256() == null
-                            || entity.getApprovedPayloadSha256().isBlank())) {
-                recordImmediateFailedToolCall(
-                        run,
-                        entity,
-                        ToolExecutionResult.error(
-                                "sandbox_approval_hash_mismatch",
-                                "待执行脚本缺少有效审批签名，已拒绝执行。"),
-                        false,
-                        null);
                 continue;
             }
 
@@ -965,7 +950,6 @@ public class RunExecutor {
                 entity.getFunctionName(),
                 argumentsJson,
                 entity.getId(),
-                entity.getApprovedPayloadSha256(),
                 options);
         ToolExecutionResult rawRes = toolBridge.executeToolCall(context);
         if ((batchAborted != null && batchAborted.get()) || Thread.currentThread().isInterrupted()) {

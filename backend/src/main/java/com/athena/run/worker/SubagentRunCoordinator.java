@@ -1231,6 +1231,8 @@ public class SubagentRunCoordinator {
                             : "subagent_execution_failed");
             if ("run_execution_timeout".equals(err)) {
                 resolvedText = "子智能体执行超时。";
+            } else if ("run_worker_lost".equals(err)) {
+                resolvedText = "子智能体执行节点失联，任务已终止。";
             } else if (RunModels.ERROR_MAX_LLM_REQUESTS_EXCEEDED.equals(err)) {
                 resolvedText = "子智能体已达到最大推理轮次上限。";
             } else {

@@ -791,6 +791,7 @@ public class AthenaProperties {
         private double reclaimSeconds = 5.0;
         private double toolTimeoutSeconds = 30.0;
         private int toolConcurrency = 4;
+        private double shutdownDrainSeconds = 30.0;
 
         public boolean isEnabled() {
             return enabled;
@@ -870,6 +871,14 @@ public class AthenaProperties {
 
         public void setToolConcurrency(int toolConcurrency) {
             this.toolConcurrency = toolConcurrency;
+        }
+
+        public double getShutdownDrainSeconds() {
+            return shutdownDrainSeconds;
+        }
+
+        public void setShutdownDrainSeconds(double shutdownDrainSeconds) {
+            this.shutdownDrainSeconds = shutdownDrainSeconds;
         }
 
         /**

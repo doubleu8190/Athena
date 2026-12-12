@@ -126,6 +126,7 @@ athena:
       reclaim-seconds: ${ATHENA_RUN_RECLAIM_SECONDS:5.0}
       tool-timeout-seconds: ${ATHENA_RUN_TOOL_TIMEOUT_SECONDS:30.0}
       tool-concurrency: ${ATHENA_RUN_TOOL_CONCURRENCY:4}
+      shutdown-drain-seconds: ${ATHENA_RUN_SHUTDOWN_DRAIN_SECONDS:30.0}
     knowledge:
       enabled: ${ATHENA_KNOWLEDGE_WORKER_ENABLED:true}
       semantic-min-score: ${ATHENA_KNOWLEDGE_SEMANTIC_MIN_SCORE:0.35}

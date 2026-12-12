@@ -15,6 +15,7 @@ import com.athena.config.AthenaProperties;
 import com.athena.run.entity.RunEntity;
 import com.athena.run.mapper.RunMapper;
 import com.athena.run.model.RunModels;
+import com.athena.run.service.RunEventPublisher;
 import com.athena.run.service.RunStreamEpochRegistry;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
@@ -31,6 +32,8 @@ class RunWorkerSchedulerTest {
     private RunExecutor runExecutor;
     private SubagentRunCoordinator coordinator;
     private RunStreamEpochRegistry streamEpochRegistry;
+    private RunEventPublisher eventPublisher;
+    private AthenaProperties props;
     private RunWorkerScheduler scheduler;
 
     @BeforeEach
@@ -39,8 +42,9 @@ class RunWorkerSchedulerTest {
         runExecutor = mock(RunExecutor.class);
         coordinator = mock(SubagentRunCoordinator.class);
         streamEpochRegistry = mock(RunStreamEpochRegistry.class);
+        eventPublisher = mock(RunEventPublisher.class);
 
-        AthenaProperties props = new AthenaProperties();
+        props = new AthenaProperties();
         props.getWorkers().getRun().setEnabled(true);
         props.getWorkers().getRun().setWorkerConcurrency(1);
         props.getWorkers().getRun().setHeartbeatSeconds(1);
@@ -55,7 +59,7 @@ class RunWorkerSchedulerTest {
                 props,
                 coordinator,
                 streamEpochRegistry,
-                mock(com.athena.run.service.RunEventPublisher.class),
+                eventPublisher,
                 mock(com.athena.run.service.RunSnapshotService.class),
                 com.athena.common.TestTransactionTemplates.passthrough());
     }
@@ -177,9 +181,22 @@ class RunWorkerSchedulerTest {
         timedOutMain.setSessionId("ses_1");
         timedOutMain.setParentRunId(null);
 
+        RunEntity lostSub = new RunEntity();
+        lostSub.setId("sub_lost");
+        lostSub.setSessionId("ses_1");
+        lostSub.setParentRunId("run_parent_1");
+        lostSub.setParentProtocolToolCallId("call_lost");
+
+        RunEntity lostMain = new RunEntity();
+        lostMain.setId("run_main_lost");
+        lostMain.setSessionId("ses_1");
+        lostMain.setParentRunId(null);
+
         when(runMapper.reclaimExpiredCancellingRuns(any())).thenReturn(List.of(cancelledSub));
         when(runMapper.failDeadlineExceededRuns(any()))
                 .thenReturn(List.of(timedOutSub, timedOutMain));
+        when(runMapper.failLeaseExpiredRuns(any()))
+                .thenReturn(List.of(lostSub, lostMain));
         when(runMapper.listReadyWaitingParentRunIds()).thenReturn(List.of("run_parent_2"));
 
         scheduler.start();
@@ -191,7 +208,13 @@ class RunWorkerSchedulerTest {
         verify(coordinator)
                 .onSubRunTerminal(
                         timedOutSub, RunModels.STATUS_FAILED, null, "run_execution_timeout");
-        verify(runMapper).requeueExpiredRunningRuns(any());
+        verify(coordinator)
+                .onSubRunTerminal(
+                        lostSub, RunModels.STATUS_FAILED, null, "run_worker_lost");
+        verify(coordinator).stopChildrenAfterParentFailure(eq(timedOutMain), any());
+        verify(coordinator).stopChildrenAfterParentFailure(eq(lostMain), any());
+        verify(eventPublisher).applyTerminalRetention("run_main_to");
+        verify(eventPublisher).applyTerminalRetention("run_main_lost");
         verify(coordinator).reconcileWaitingParent("run_parent_2");
     }
 
@@ -293,5 +316,96 @@ class RunWorkerSchedulerTest {
         assertTrue(finished.await(2, TimeUnit.SECONDS));
         verify(streamEpochRegistry, never()).register(any(), any(), anyLong());
         verify(runExecutor).execute(subRun, false);
+    }
+
+    @Test
+    void stopWaitsForInFlightRunWithinDrainGracePeriodAndKeepsHeartbeat() throws Exception {
+        props.getWorkers().getRun().setShutdownDrainSeconds(2.0);
+        props.getWorkers().getRun().setHeartbeatSeconds(1);
+
+        RunEntity run = new RunEntity();
+        run.setId("run_drain_ok");
+        run.setExecutionEpoch(1L);
+        when(runMapper.claimNextQueuedRun(any(), any(), any(), any())).thenReturn(run, (RunEntity) null);
+        when(runMapper.renewLease(eq("run_drain_ok"), any(), eq(1L), any(), any())).thenReturn(1);
+
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch allowFinish = new CountDownLatch(1);
+        AtomicBoolean completedNormally = new AtomicBoolean(false);
+        AtomicBoolean interrupted = new AtomicBoolean(false);
+
+        doAnswer(
+                        inv -> {
+                            started.countDown();
+                            try {
+                                assertTrue(allowFinish.await(2, TimeUnit.SECONDS));
+                                completedNormally.set(true);
+                            } catch (InterruptedException e) {
+                                interrupted.set(true);
+                                Thread.currentThread().interrupt();
+                            }
+                            return null;
+                        })
+                .when(runExecutor)
+                .execute(run, false);
+
+        scheduler.start();
+        scheduler.pollAndDispatch();
+        assertTrue(started.await(1, TimeUnit.SECONDS));
+
+        AtomicBoolean stopReturned = new AtomicBoolean(false);
+        Thread stopThread = Thread.ofVirtual().start(() -> {
+            scheduler.stop();
+            stopReturned.set(true);
+        });
+
+        Thread.sleep(150L);
+        assertFalse(stopReturned.get(), "在途 Run 未结束前 stop() 应在宽限期内等待");
+        allowFinish.countDown();
+        stopThread.join(2000L);
+
+        assertTrue(stopReturned.get());
+        assertTrue(completedNormally.get(), "宽限期内完成的 Run 不应被提前中断");
+        assertFalse(interrupted.get());
+    }
+
+    @Test
+    void stopInterruptsRemainingInFlightRunWhenDrainGracePeriodExpires() throws Exception {
+        props.getWorkers().getRun().setShutdownDrainSeconds(0.2);
+
+        RunEntity run = new RunEntity();
+        run.setId("run_drain_timeout");
+        run.setExecutionEpoch(1L);
+        when(runMapper.claimNextQueuedRun(any(), any(), any(), any())).thenReturn(run, (RunEntity) null);
+        when(runMapper.renewLease(eq("run_drain_timeout"), any(), eq(1L), any(), any())).thenReturn(1);
+
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch execExited = new CountDownLatch(1);
+        AtomicBoolean interrupted = new AtomicBoolean(false);
+
+        doAnswer(
+                        inv -> {
+                            started.countDown();
+                            try {
+                                Thread.sleep(5000L);
+                            } catch (InterruptedException e) {
+                                interrupted.set(true);
+                                Thread.currentThread().interrupt();
+                            } finally {
+                                execExited.countDown();
+                            }
+                            return null;
+                        })
+                .when(runExecutor)
+                .execute(run, false);
+
+        scheduler.start();
+        scheduler.pollAndDispatch();
+        assertTrue(started.await(1, TimeUnit.SECONDS));
+
+        scheduler.stop();
+
+        assertTrue(execExited.await(2, TimeUnit.SECONDS));
+        assertTrue(interrupted.get(), "超过停机排空宽限期后应中断仍未完成的在途线程");
     }
 }

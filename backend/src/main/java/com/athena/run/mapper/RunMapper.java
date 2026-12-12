@@ -236,7 +236,8 @@ public interface RunMapper extends BaseMapper<RunEntity> {
         @Update("UPDATE runs SET lease_expires_at = #{leaseExpiresAt}, updated_at = #{now} "
                         + "WHERE id = #{runId} AND worker_id = #{workerId} "
                         + "AND execution_epoch = #{executionEpoch} "
-                        + "AND status IN ('running', 'cancelling')")
+                        + "AND status IN ('running', 'cancelling') "
+                        + "AND (execution_deadline_at IS NULL OR execution_deadline_at > #{now})")
         int renewLease(
                         @Param("runId") String runId,
                         @Param("workerId") String workerId,
@@ -268,24 +269,25 @@ public interface RunMapper extends BaseMapper<RunEntity> {
                         + "lease_expires_at = NULL, "
                         + "finished_at = #{now}, "
                         + "updated_at = #{now} "
-                        + "WHERE status = 'running' AND origin = 'user' AND lease_expires_at IS NOT NULL AND lease_expires_at < #{now} "
+                        + "WHERE status = 'running' AND origin = 'user' "
                         + "AND execution_deadline_at IS NOT NULL AND execution_deadline_at <= #{now} "
                         + "RETURNING *")
         @ResultMap("mybatis-plus_RunEntity")
         List<RunEntity> failDeadlineExceededRuns(@Param("now") Instant now);
 
-        /**
-         * 回收租约过期但未超总执行截止时间的 running Run 重新入队。
-         */
-        @Update("UPDATE runs SET "
-                        + "status = 'queued', "
+        @Select("UPDATE runs SET "
+                        + "status = 'failed', "
+                        + "error_code = 'run_worker_lost', "
                         + "worker_id = NULL, "
                         + "lease_expires_at = NULL, "
-                        + "queued_at = #{now}, "
+                        + "finished_at = #{now}, "
                         + "updated_at = #{now} "
-                        + "WHERE status = 'running' AND origin = 'user' AND lease_expires_at IS NOT NULL AND lease_expires_at < #{now} "
-                        + "AND (execution_deadline_at IS NULL OR execution_deadline_at > #{now})")
-        int requeueExpiredRunningRuns(@Param("now") Instant now);
+                        + "WHERE status = 'running' AND origin = 'user' "
+                        + "AND lease_expires_at IS NOT NULL AND lease_expires_at < #{now} "
+                        + "AND (execution_deadline_at IS NULL OR execution_deadline_at > #{now}) "
+                        + "RETURNING *")
+        @ResultMap("mybatis-plus_RunEntity")
+        List<RunEntity> failLeaseExpiredRuns(@Param("now") Instant now);
 
         /**
          * 原子递增事件序号并返回递增后的新序号。

@@ -85,7 +85,9 @@ class SubagentRoundPgIntegrationTest {
                     UPDATE run_tool_calls SET status = 'executing' WHERE id = 'interrupted'
                     """);
 
-            assertThat(fixture.runs().requeueExpiredRunningRuns(NOW.plusSeconds(2))).isEqualTo(1);
+            fixture.jdbc().update("""
+                    UPDATE runs SET status = 'queued', worker_id = NULL, lease_expires_at = NULL WHERE id = 'parent'
+                    """);
             RunEntity child = fixture.runs().claimNextQueuedRun(
                     "worker_child", NOW.plusSeconds(2), NOW.plusSeconds(40), NOW.plusSeconds(60));
             assertThat(child.getId()).isEqualTo(dispatched.subRunIds().getFirst());
@@ -128,7 +130,9 @@ class SubagentRoundPgIntegrationTest {
                             OpenAiToolCall.function("deferred", "record_effect", "{}")))),
                     null, null, NOW);
             assertThat(fixture.calls().listProtocolToolCallIds("parent")).isEmpty();
-            assertThat(fixture.runs().requeueExpiredRunningRuns(NOW.plusSeconds(2))).isEqualTo(1);
+            fixture.jdbc().update("""
+                    UPDATE runs SET status = 'queued', worker_id = NULL, lease_expires_at = NULL WHERE id = 'parent'
+                    """);
             RunEntity resumed = fixture.runs().claimNextQueuedRun(
                     "worker_new", NOW.plusSeconds(2), NOW.plusSeconds(30), NOW.plusSeconds(60));
 
@@ -173,6 +177,56 @@ class SubagentRoundPgIntegrationTest {
             assertThat(fixture.runs().selectStatusById("parent")).isEqualTo(RunStatus.FAILED);
             assertThat(fixture.runs().selectStatusById(childId)).isEqualTo(RunStatus.CANCELLED);
             assertThat(fixture.calls().selectById("dispatch").getStatus()).isEqualTo(RunToolCallStatus.CANCELLED);
+        });
+    }
+
+    @Test
+    void leaseExpiredRunFailsWithWorkerLostAndStopsChildrenAndActiveTools() throws Exception {
+        withDatabase(fixture -> {
+            String childId = dispatch(fixture).subRunIds().getFirst();
+            fixture.jdbc().update("UPDATE run_tool_calls SET status = 'executing' WHERE id = 'interrupted'");
+            Instant afterLeaseBeforeDeadline = NOW.plusSeconds(2);
+
+            List<RunEntity> failed = fixture.scheduler().failLeaseExpiredRuns(afterLeaseBeforeDeadline);
+            assertThat(failed).extracting(RunEntity::getId).containsExactly("parent");
+
+            RunEntity parent = fixture.runs().selectById("parent");
+            assertThat(parent.getStatus()).isEqualTo(RunStatus.FAILED);
+            assertThat(parent.getErrorCode()).isEqualTo("run_worker_lost");
+            assertThat(parent.getWorkerId()).isNull();
+            assertThat(parent.getLeaseExpiresAt()).isNull();
+            assertThat(fixture.runs().selectStatusById(childId)).isEqualTo(RunStatus.CANCELLED);
+            assertThat(fixture.calls().selectById("dispatch").getStatus()).isEqualTo(RunToolCallStatus.CANCELLED);
+            assertThat(fixture.calls().selectById("interrupted").getStatus()).isEqualTo(RunToolCallStatus.UNKNOWN);
+        });
+    }
+
+    @Test
+    void deadlineExceededStopsLeaseRenewalAndFailsActiveRunEvenBeforeLeaseExpires() throws Exception {
+        withDatabase(fixture -> {
+            RunEntity parent = fixture.runs().claimNextQueuedRun(
+                    "worker_alive", NOW, NOW.plusSeconds(300), NOW.plusSeconds(60));
+            assertThat(parent.getExecutionEpoch()).isEqualTo(1L);
+
+            Instant afterDeadlineBeforeLease = NOW.plusSeconds(61);
+            assertThat(fixture.runs().renewLease(
+                    "parent",
+                    "worker_alive",
+                    1L,
+                    afterDeadlineBeforeLease,
+                    afterDeadlineBeforeLease.plusSeconds(30)))
+                    .isZero();
+
+            assertThat(fixture.scheduler().failLeaseExpiredRuns(afterDeadlineBeforeLease)).isEmpty();
+            assertThat(fixture.scheduler().failTimedOutRuns(afterDeadlineBeforeLease))
+                    .extracting(RunEntity::getId)
+                    .containsExactly("parent");
+
+            RunEntity updated = fixture.runs().selectById("parent");
+            assertThat(updated.getStatus()).isEqualTo(RunStatus.FAILED);
+            assertThat(updated.getErrorCode()).isEqualTo("run_execution_timeout");
+            assertThat(updated.getWorkerId()).isNull();
+            assertThat(updated.getLeaseExpiresAt()).isNull();
         });
     }
 

@@ -107,6 +107,7 @@ class ApplicationConfigBindingTest {
                                 Map.entry("ATHENA_RUN_RECLAIM_SECONDS", "6.0"),
                                 Map.entry("ATHENA_RUN_TOOL_TIMEOUT_SECONDS", "60.0"),
                                 Map.entry("ATHENA_RUN_TOOL_CONCURRENCY", "6"),
+                                Map.entry("ATHENA_RUN_SHUTDOWN_DRAIN_SECONDS", "45.0"),
                                 Map.entry("ATHENA_MCP_STDIO_BASE_ENV_NAMES", "PATH,HOME"),
                                 Map.entry("ATHENA_SKILL_PYTHON_EXECUTABLE", "/usr/bin/python3"),
                                 Map.entry("ATHENA_SKILL_TEMP_ROOT", "/tmp/athena-skills"),
@@ -151,6 +152,7 @@ class ApplicationConfigBindingTest {
         assertEquals(45, props.getWorkers().getRun().getLeaseSeconds());
         assertEquals(60.0, props.getWorkers().getRun().getToolTimeoutSeconds());
         assertEquals(6, props.getWorkers().getRun().getToolConcurrency());
+        assertEquals(45.0, props.getWorkers().getRun().getShutdownDrainSeconds());
         assertEquals("PATH,HOME", props.getMcp().getStdioBaseEnvNames());
         assertEquals("/usr/bin/python3", props.getSkill().getPythonExecutable());
         assertEquals("/tmp/athena-skills", props.getSkill().getTempRoot());

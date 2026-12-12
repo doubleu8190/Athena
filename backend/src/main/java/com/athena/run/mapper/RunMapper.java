@@ -71,6 +71,13 @@ public interface RunMapper extends BaseMapper<RunEntity> {
         RunEntity selectLatestMainRun(
                         @Param("sessionId") String sessionId, @Param("ownerId") String ownerId);
 
+        @Select("SELECT id FROM runs WHERE id = #{runId} AND status = 'running' "
+                        + "AND worker_id = #{workerId} AND execution_epoch = #{epoch} FOR UPDATE")
+        String lockActiveLeaseOwner(
+                        @Param("runId") String runId,
+                        @Param("workerId") String workerId,
+                        @Param("epoch") long epoch);
+
         /**
          * PostgreSQL FOR UPDATE SKIP LOCKED 队列抢占下一条 queued Run。
          */

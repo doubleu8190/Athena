@@ -94,8 +94,9 @@ import com.athena.run.model.RunSnapshotModels.SkillSnapshotItem;
 import com.athena.run.service.AutoTitleService;
 import com.athena.run.service.RunEventPublisher;
 import com.athena.run.service.RunReasoningService;
-import com.athena.run.worker.SubagentRunCoordinator.DispatchOutcome;
+import com.athena.run.worker.SubagentRunCoordinator.FinalizeDispatchOutcome;
 import com.athena.run.worker.SubagentRunCoordinator.PendingSubagentDispatch;
+import com.athena.run.worker.SubagentRunCoordinator.PreDispatchOutcome;
 import com.athena.run.worker.SubagentRunCoordinator.PreparedSubagentDispatch;
 import com.athena.run.worker.SubagentRunCoordinator.RejectedDispatchMessage;
 import com.athena.subagent.entity.SubagentEntity;
@@ -203,6 +204,8 @@ class RunExecutorTest {
         session.setLastMessageSequence(1L);
         when(sessionMapper.selectById("ses_1")).thenReturn(session);
         when(sessionMapper.selectActiveByIdAndOwnerForUpdate("ses_1", "usr_1")).thenReturn(session);
+        when(runMapper.lockActiveLeaseOwner(any(), any(), anyLong()))
+                .thenAnswer(invocation -> invocation.getArgument(0));
         when(runMapper.updateUsageIfOwner(any(), any(), anyLong(), any(), any())).thenReturn(1);
     }
 
@@ -224,7 +227,8 @@ class RunExecutorTest {
                         coordinator,
                         contextAssembler,
                         fixedClock,
-                        props);
+                        props,
+                        TestTransactionTemplates.passthrough());
         return new RunExecutor(
                 runMapper,
                 runToolCallMapper,
@@ -241,7 +245,8 @@ class RunExecutorTest {
                 props,
                 coordinator,
                 contextAssembler,
-                reasoningService);
+                reasoningService,
+                TestTransactionTemplates.passthrough());
     }
 
 
@@ -474,6 +479,9 @@ class RunExecutorTest {
         when(conversationMessageMapper.selectList(any())).thenReturn(List.of());
         when(executionMessageMapper.selectList(any())).thenReturn(List.of());
         when(runMapper.incrementLlmRequestCountIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any()))
+                .thenReturn(1);
+
+        when(runMapper.markWaitingForApprovalIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any()))
                 .thenReturn(1);
 
         when(toolBridge.prepareToolCall(eq(run), any()))
@@ -988,8 +996,13 @@ class RunExecutorTest {
         when(coordinator.prepareSubagentDispatch(
                         eq(run), eq("{\"subagent_slug\":\"reviewer\",\"task\":\"查 2025\"}")))
                 .thenReturn(validPreparedSubagent("reviewer", "查 2025"));
-        when(coordinator.dispatchSubRunsAndSuspendParent(eq(run), eq(2L), any()))
-                .thenReturn(DispatchOutcome.suspended(List.of()));
+        when(coordinator.dispatchSubRuns(eq(run), eq(2L), any(), any()))
+                .thenReturn(
+                        PreDispatchOutcome.dispatched(
+                                List.of("sub_1", "sub_2"), List.of("c1", "c2"), List.of()));
+        when(coordinator.suspendParentOrCollectCompleted(
+                        eq(run), eq(2L), eq(List.of("c1", "c2")), eq(List.of("sub_1", "sub_2"))))
+                .thenReturn(FinalizeDispatchOutcome.suspended());
 
         when(llmClient.stream(any(), any(), any(), any(), any()))
                 .thenReturn(
@@ -1018,8 +1031,11 @@ class RunExecutorTest {
         ArgumentCaptor<List<PendingSubagentDispatch>> dispatchesCaptor =
                 ArgumentCaptor.forClass(List.class);
         verify(coordinator)
-                .dispatchSubRunsAndSuspendParent(eq(run), eq(2L), dispatchesCaptor.capture());
+                .dispatchSubRuns(eq(run), eq(2L), dispatchesCaptor.capture(), any());
         assertEquals(2, dispatchesCaptor.getValue().size());
+        verify(coordinator)
+                .suspendParentOrCollectCompleted(
+                        eq(run), eq(2L), eq(List.of("c1", "c2")), eq(List.of("sub_1", "sub_2")));
         verify(runMapper, never()).markCompletedIfOwner(any(), any(), anyLong(), any(), any(), any());
     }
 
@@ -1068,7 +1084,7 @@ class RunExecutorTest {
         RunExecutor serialExecutor = buildExecutorWithToolConcurrency(1);
         serialExecutor.execute(run);
 
-        verify(coordinator, never()).dispatchSubRunsAndSuspendParent(any(), anyLong(), any());
+        verify(coordinator, never()).dispatchSubRuns(any(), anyLong(), any(), any());
         verify(runMapper).markWaitingForApprovalIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any());
         ArgumentCaptor<RunToolCallEntity> insertedCaptor =
                 ArgumentCaptor.forClass(RunToolCallEntity.class);
@@ -1239,8 +1255,13 @@ class RunExecutorTest {
                 .thenReturn(ToolExecutionResult.ok("工单已创建", Map.of("status", "ok")));
         when(coordinator.prepareSubagentDispatch(eq(run), any()))
                 .thenReturn(validPreparedSubagent("analyst", "后续分析"));
-        when(coordinator.dispatchSubRunsAndSuspendParent(eq(run), eq(2L), any()))
-                .thenReturn(DispatchOutcome.suspended(List.of()));
+        when(coordinator.dispatchSubRuns(eq(run), eq(2L), any(), any()))
+                .thenReturn(
+                        PreDispatchOutcome.dispatched(
+                                List.of("sub_1"), List.of("c_sub"), List.of()));
+        when(coordinator.suspendParentOrCollectCompleted(
+                        eq(run), eq(2L), eq(List.of("c_sub")), eq(List.of("sub_1"))))
+                .thenReturn(FinalizeDispatchOutcome.suspended());
 
         RunExecutor serialExecutor = buildExecutorWithToolConcurrency(1);
         serialExecutor.execute(run);
@@ -1250,8 +1271,11 @@ class RunExecutorTest {
         ArgumentCaptor<List<PendingSubagentDispatch>> approvedDispatches =
                 ArgumentCaptor.forClass(List.class);
         verify(coordinator)
-                .dispatchSubRunsAndSuspendParent(eq(run), eq(2L), approvedDispatches.capture());
+                .dispatchSubRuns(eq(run), eq(2L), approvedDispatches.capture(), any());
         assertTrue(approvedDispatches.getValue().get(0).persistedBeforeDispatch());
+        verify(coordinator)
+                .suspendParentOrCollectCompleted(
+                        eq(run), eq(2L), eq(List.of("c_sub")), eq(List.of("sub_1")));
         verify(llmClient, never()).stream(any(), any(), any(), any(), any());
     }
 
@@ -1339,7 +1363,7 @@ class RunExecutorTest {
 
         verify(llmClient, never()).stream(any(), any(), any(), any(), any());
         verify(toolBridge, never()).executePreparedToolCall(any(), any());
-        verify(coordinator, never()).dispatchSubRunsAndSuspendParent(any(), anyLong(), any());
+        verify(coordinator, never()).dispatchSubRuns(any(), anyLong(), any(), any());
         verify(runMapper, never()).markCompletedIfOwner(any(), any(), anyLong(), any(), any(), any());
         verify(runMapper)
                 .markFailedIfOwner(
@@ -1406,7 +1430,7 @@ class RunExecutorTest {
         verify(llmClient, org.mockito.Mockito.times(1))
                 .stream(any(), any(), any(), any(), any());
         verify(runMapper, never()).markWaitingForApprovalIfOwner(any(), any(), anyLong(), any());
-        verify(coordinator, never()).dispatchSubRunsAndSuspendParent(any(), anyLong(), any());
+        verify(coordinator, never()).dispatchSubRuns(any(), anyLong(), any(), any());
         verify(runMapper, never()).markCompletedIfOwner(any(), any(), anyLong(), any(), any(), any());
         verify(toolBridge, never()).executePreparedToolCall(any(), any());
         verify(runMapper)
@@ -1469,14 +1493,22 @@ class RunExecutorTest {
                                 "builtin_dispatch_subagents", "builtin", false));
         when(coordinator.prepareSubagentDispatch(eq(run), any()))
                 .thenReturn(validPreparedSubagent("analyst", "子任务"));
-        when(coordinator.dispatchSubRunsAndSuspendParent(eq(run), eq(2L), any()))
+        when(coordinator.dispatchSubRuns(eq(run), eq(2L), any(), any()))
                 .thenReturn(
-                        DispatchOutcome.suspended(
+                        PreDispatchOutcome.dispatched(
+                                List.of("sub_1", "sub_2", "sub_3", "sub_4", "sub_5"),
+                                List.of("c1", "c2", "c3", "c4", "c5"),
                                 List.of(
                                         new RejectedDispatchMessage(
                                                 "c6",
                                                 SubagentRunCoordinator.roundDispatchLimitFailure()
                                                         .outputText()))));
+        when(coordinator.suspendParentOrCollectCompleted(
+                        eq(run),
+                        eq(2L),
+                        eq(List.of("c1", "c2", "c3", "c4", "c5")),
+                        eq(List.of("sub_1", "sub_2", "sub_3", "sub_4", "sub_5"))))
+                .thenReturn(FinalizeDispatchOutcome.suspended());
 
         List<OpenAiStreamingClient.MergedToolCall> calls = new java.util.ArrayList<>();
         for (int i = 1; i <= 6; i++) {
@@ -1500,7 +1532,7 @@ class RunExecutorTest {
         ArgumentCaptor<List<PendingSubagentDispatch>> dispatchesCaptor =
                 ArgumentCaptor.forClass(List.class);
         verify(coordinator)
-                .dispatchSubRunsAndSuspendParent(eq(run), eq(2L), dispatchesCaptor.capture());
+                .dispatchSubRuns(eq(run), eq(2L), dispatchesCaptor.capture(), any());
         assertEquals(6, dispatchesCaptor.getValue().size());
         assertTrue(dispatchesCaptor.getValue().stream().noneMatch(PendingSubagentDispatch::persistedBeforeDispatch));
         verify(runMapper, never()).markCompletedIfOwner(any(), any(), anyLong(), any(), any(), any());
@@ -1526,9 +1558,9 @@ class RunExecutorTest {
                                 "builtin_dispatch_subagents", "builtin", false));
         when(coordinator.prepareSubagentDispatch(eq(exhaustedRun), any()))
                 .thenReturn(validPreparedSubagent("analyst", "超出上限任务"));
-        when(coordinator.dispatchSubRunsAndSuspendParent(eq(exhaustedRun), eq(2L), any()))
+        when(coordinator.dispatchSubRuns(eq(exhaustedRun), eq(2L), any(), any()))
                 .thenReturn(
-                        DispatchOutcome.allRejectedContinue(
+                        PreDispatchOutcome.allRejectedContinue(
                                 List.of(
                                         new RejectedDispatchMessage(
                                                 "c_over_10",
@@ -1561,7 +1593,9 @@ class RunExecutorTest {
         verify(runMapper, never()).countByParentRunId(any());
         verify(runToolCallMapper, never()).insert(any(RunToolCallEntity.class));
         verify(coordinator)
-                .dispatchSubRunsAndSuspendParent(eq(exhaustedRun), eq(2L), any());
+                .dispatchSubRuns(eq(exhaustedRun), eq(2L), any(), any());
+        verify(coordinator, never())
+                .suspendParentOrCollectCompleted(any(), anyLong(), any(), any());
         ArgumentCaptor<ChatCompletionRequest> reqCaptor =
                 ArgumentCaptor.forClass(ChatCompletionRequest.class);
         verify(llmClient, org.mockito.Mockito.times(2))
@@ -1598,8 +1632,13 @@ class RunExecutorTest {
                                 "builtin_dispatch_subagents", "builtin", false));
         when(coordinator.prepareSubagentDispatch(eq(firstRun), any()))
                 .thenReturn(validPreparedSubagent("analyst", "查财报"));
-        when(coordinator.dispatchSubRunsAndSuspendParent(eq(firstRun), eq(2L), any()))
-                .thenReturn(DispatchOutcome.suspended(List.of()));
+        when(coordinator.dispatchSubRuns(eq(firstRun), eq(2L), any(), any()))
+                .thenReturn(
+                        PreDispatchOutcome.dispatched(
+                                List.of("sub_1"), List.of("c_sub"), List.of()));
+        when(coordinator.suspendParentOrCollectCompleted(
+                        eq(firstRun), eq(2L), eq(List.of("c_sub")), eq(List.of("sub_1"))))
+                .thenReturn(FinalizeDispatchOutcome.suspended());
         when(llmClient.stream(any(), any(), any(), any(), any()))
                 .thenReturn(
                         new StreamResult(
@@ -1679,8 +1718,13 @@ class RunExecutorTest {
                                 "builtin_dispatch_subagents", "builtin", false));
         when(coordinator.prepareSubagentDispatch(eq(firstRun), any()))
                 .thenReturn(validPreparedSubagent("analyst", "查财报"));
-        when(coordinator.dispatchSubRunsAndSuspendParent(eq(firstRun), eq(2L), any()))
-                .thenReturn(DispatchOutcome.suspended(List.of()));
+        when(coordinator.dispatchSubRuns(eq(firstRun), eq(2L), any(), any()))
+                .thenReturn(
+                        PreDispatchOutcome.dispatched(
+                                List.of("sub_1"), List.of("c_sub"), List.of()));
+        when(coordinator.suspendParentOrCollectCompleted(
+                        eq(firstRun), eq(2L), eq(List.of("c_sub")), eq(List.of("sub_1"))))
+                .thenReturn(FinalizeDispatchOutcome.suspended());
         when(llmClient.stream(any(), any(), any(), any(), any()))
                 .thenReturn(
                         new StreamResult(
@@ -1848,8 +1892,13 @@ class RunExecutorTest {
                 .thenReturn(ToolExecutionResult.ok("工单已创建", Map.of("status", "ok")));
         when(coordinator.prepareSubagentDispatch(eq(stage2), any()))
                 .thenReturn(validPreparedSubagent("analyst", "后续分析"));
-        when(coordinator.dispatchSubRunsAndSuspendParent(eq(stage2), eq(3L), any()))
-                .thenReturn(DispatchOutcome.suspended(List.of()));
+        when(coordinator.dispatchSubRuns(eq(stage2), eq(3L), any(), any()))
+                .thenReturn(
+                        PreDispatchOutcome.dispatched(
+                                List.of("sub_1"), List.of("c_sub"), List.of()));
+        when(coordinator.suspendParentOrCollectCompleted(
+                        eq(stage2), eq(3L), eq(List.of("c_sub")), eq(List.of("sub_1"))))
+                .thenReturn(FinalizeDispatchOutcome.suspended());
 
         executor.execute(stage2);
 
@@ -1973,7 +2022,7 @@ class RunExecutorTest {
         serialExecutor.execute(run);
 
         verify(toolBridge, never()).executePreparedToolCall(any(), any());
-        verify(coordinator, never()).dispatchSubRunsAndSuspendParent(any(), anyLong(), any());
+        verify(coordinator, never()).dispatchSubRuns(any(), anyLong(), any(), any());
         verify(runMapper, never()).markWaitingForApprovalIfOwner(any(), any(), anyLong(), any());
         verify(runMapper, never()).markCompletedIfOwner(any(), any(), anyLong(), any(), any(), any());
     }
@@ -2176,7 +2225,7 @@ class RunExecutorTest {
         // 命中 Mock 时不得准备或派发真实子 Agent
         verify(coordinator, never()).prepareSubagentDispatch(any(), any());
         verify(coordinator, never()).prepareSubagentDispatch(any(), any(), any());
-        verify(coordinator, never()).dispatchSubRunsAndSuspendParent(any(), anyLong(), any());
+        verify(coordinator, never()).dispatchSubRuns(any(), anyLong(), any(), any());
 
         // 记录为 completed + mocked=true
         ArgumentCaptor<RunToolCallEntity> callCaptor =
@@ -2459,49 +2508,6 @@ class RunExecutorTest {
 
         verify(toolBridge, org.mockito.Mockito.times(2)).executeToolCall(any(), any());
         verify(eventPublisher).publish(eq("run_1"), eq("ses_1"), eq(RunEventType.RUN_COMPLETED), any());
-    }
-
-    @Test
-    void executesApprovedToolsAndStagesPendingApprovalInMixedRound() {
-        RunEntity run = sampleRun();
-        when(runMapper.selectStatusById("run_1")).thenReturn(RunModels.STATUS_RUNNING);
-        when(conversationMessageMapper.selectList(any())).thenReturn(List.of());
-        when(executionMessageMapper.selectList(any())).thenReturn(List.of());
-        when(runMapper.incrementLlmRequestCountIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any()))
-                .thenReturn(1);
-        when(runMapper.markWaitingForApprovalIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any()))
-                .thenReturn(1);
-
-        when(toolBridge.prepareToolCall(eq(run), any()))
-                .thenAnswer(
-                        inv -> {
-                            ToolExecutionContext ctx = inv.getArgument(1);
-                            if ("crm__write".equals(ctx.toolName())) {
-                                return preparedOk("mcp_write", "mcp", true);
-                            }
-                            return preparedOk("tool_kb", "builtin", false);
-                        });
-        when(toolBridge.executePreparedToolCall(any(), any()))
-                .thenReturn(ToolExecutionResult.ok("ok", Map.of("status", "ok", "truncated", false)));
-
-        when(llmClient.stream(any(), any(), any(), any(), any()))
-                .thenReturn(
-                        new StreamResult(
-                                "",
-                                "",
-                                List.of(
-                                        new OpenAiStreamingClient.MergedToolCall("c1", "knowledge_search", "{}"),
-                                        new OpenAiStreamingClient.MergedToolCall("c2", "crm__write", "{}"),
-                                        new OpenAiStreamingClient.MergedToolCall("c3", "knowledge_search", "{}")),
-                                "tool_calls",
-                                new UsageInfo(10, 5, 15)));
-
-        executor.execute(run);
-
-        verify(toolBridge, org.mockito.Mockito.times(2)).executePreparedToolCall(any(), any());
-        verify(runMapper).markWaitingForApprovalIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any());
-        verify(eventPublisher)
-                .publish(eq("run_1"), eq("ses_1"), eq(RunEventType.RUN_WAITING_FOR_APPROVAL), any());
     }
 
     @Test

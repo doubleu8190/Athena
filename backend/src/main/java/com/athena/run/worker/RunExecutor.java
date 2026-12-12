@@ -22,6 +22,8 @@ import com.athena.message.model.MessageModels;
 import com.athena.message.model.MessagePart;
 import com.athena.message.service.ExecutionMessageWriter;
 import com.athena.run.worker.RunExecutionOptions.ToolOptions;
+import com.athena.run.worker.SubagentRunCoordinator.FinalizeDispatchOutcome;
+import com.athena.run.worker.SubagentRunCoordinator.FinalizeDispatchStatus;
 import com.athena.run.worker.ToolRoundCoordinator.ToolRoundOutcome;
 import com.athena.tool.runtime.ToolRetryPolicy;
 import com.athena.session.entity.SessionEntity;
@@ -31,10 +33,12 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionTemplate;
 import com.athena.run.entity.RunEntity;
 import com.athena.run.entity.RunToolCallEntity;
 import com.athena.run.mapper.RunMapper;
@@ -73,6 +77,7 @@ public class RunExecutor {
     private final RunContextAssembler contextAssembler;
     private final RunReasoningService reasoningService;
     private final ToolRetryPolicy toolRetryPolicy;
+    private final TransactionTemplate transactionTemplate;
 
     @Autowired
     public RunExecutor(
@@ -91,7 +96,8 @@ public class RunExecutor {
             AthenaProperties properties,
             SubagentRunCoordinator subagentRunCoordinator,
             RunContextAssembler contextAssembler,
-            RunReasoningService reasoningService) {
+            RunReasoningService reasoningService,
+            TransactionTemplate transactionTemplate) {
         this.runMapper = runMapper;
         this.runToolCallMapper = runToolCallMapper;
         this.sessionMapper = sessionMapper;
@@ -109,6 +115,7 @@ public class RunExecutor {
         this.contextAssembler = contextAssembler;
         this.reasoningService = reasoningService;
         this.toolRetryPolicy = ToolRetryPolicy.from(properties);
+        this.transactionTemplate = transactionTemplate;
     }
 
     private static Duration resolveCancelPollInterval(AthenaProperties properties) {
@@ -182,6 +189,10 @@ public class RunExecutor {
                     .resolveRuntimeCredentials(run.getModelProfileId());
             SessionEntity session = subagentRun ? null : sessionMapper.selectById(sessionId);
 
+            if (epoch > 1L) {
+                subagentRunCoordinator.recoverInterruptedTools(run, epoch);
+            }
+
             List<RunToolCallEntity> approvedPending = runToolCallMapper.selectApprovedCalls(runId);
             if (!approvedPending.isEmpty()) {
                 ToolRoundOutcome approvedOutcome = toolRoundCoordinator.executeApprovedTools(run, approvedPending,
@@ -192,6 +203,31 @@ public class RunExecutor {
                 }
                 if (approvedOutcome == ToolRoundOutcome.WAITING_FOR_SUBAGENTS
                         || approvedOutcome == ToolRoundOutcome.LEASE_LOST) {
+                    return;
+                }
+            }
+
+            // Worker 崩溃恢复兜底：若存在已前置派发但尚未收敛的 executing 子智能体委派或活跃子 Run，先执行汇合判定
+            List<RunToolCallEntity> executingDispatches = runToolCallMapper.selectExecutingDispatchCalls(runId);
+            boolean hasExecutingDispatches = executingDispatches != null && !executingDispatches.isEmpty();
+            if (hasExecutingDispatches || runMapper.countActiveChildrenByParentRunId(runId) > 0L) {
+                List<String> executingCallIds = hasExecutingDispatches
+                        ? executingDispatches.stream()
+                                .map(RunToolCallEntity::getProtocolToolCallId)
+                                .filter(Objects::nonNull)
+                                .toList()
+                        : List.of();
+                FinalizeDispatchOutcome recoveryOutcome = subagentRunCoordinator.suspendParentOrCollectCompleted(
+                        run, epoch, executingCallIds, List.of());
+                if (recoveryOutcome == null
+                        || recoveryOutcome.status() == FinalizeDispatchStatus.LEASE_LOST_OR_CANCELLED) {
+                    if (isRunOrParentCancelled(run)) {
+                        subagentRunCoordinator.cascadeCancelChildren(run, clock.instant());
+                        markCancelled(run);
+                    }
+                    return;
+                }
+                if (recoveryOutcome.status() == FinalizeDispatchStatus.SUSPENDED) {
                     return;
                 }
             }
@@ -444,9 +480,13 @@ public class RunExecutor {
         if (isCancellingOrCancelled(run.getId())) {
             return true;
         }
-        return isSubagentRun(run)
-                && run.getParentRunId() != null
-                && isCancellingOrCancelled(run.getParentRunId());
+        if (!isSubagentRun(run) || run.getParentRunId() == null) {
+            return false;
+        }
+        RunStatus parentStatus = runMapper.selectStatusById(run.getParentRunId());
+        return parentStatus == RunStatus.FAILED
+                || parentStatus == RunStatus.CANCELLING
+                || parentStatus == RunStatus.CANCELLED;
     }
 
     private static int resolveMaxRounds(RunEntity run) {
@@ -681,9 +721,15 @@ public class RunExecutor {
         Instant now = clock.instant();
         String safeCode = errorCode != null ? errorCode : "run_execution_failed";
         long epoch = run.getExecutionEpoch() != null ? run.getExecutionEpoch() : 1L;
-        int updated = runMapper.markFailedIfOwner(
-                run.getId(), run.getWorkerId(), epoch, safeCode, now);
-        if (updated == 0) {
+        boolean marked = Boolean.TRUE.equals(transactionTemplate.execute(status -> {
+            int updated = runMapper.markFailedIfOwner(
+                    run.getId(), run.getWorkerId(), epoch, safeCode, now);
+            if (updated > 0 && !isSubagentRun(run)) {
+                subagentRunCoordinator.stopChildrenAfterParentFailure(run, now);
+            }
+            return updated > 0;
+        }));
+        if (!marked) {
             log.warn(
                     "run_lease_lost_before_fail run_id={} worker_id={} epoch={}",
                     run.getId(),

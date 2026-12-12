@@ -56,7 +56,8 @@ class RunWorkerSchedulerTest {
                 coordinator,
                 streamEpochRegistry,
                 mock(com.athena.run.service.RunEventPublisher.class),
-                mock(com.athena.run.service.RunSnapshotService.class));
+                mock(com.athena.run.service.RunSnapshotService.class),
+                com.athena.common.TestTransactionTemplates.passthrough());
     }
 
     @AfterEach

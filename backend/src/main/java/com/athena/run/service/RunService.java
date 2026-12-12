@@ -252,7 +252,8 @@ public class RunService {
         runSnapshotService.saveSnapshot(run);
 
         recordRunRequest(
-                ownerId, sessionId, RunRequestOperation.SUBMIT, req.requestId(), fingerprint, Map.of("run_id", runId), now);
+                ownerId, sessionId, RunRequestOperation.SUBMIT, req.requestId(), fingerprint, Map.of("run_id", runId),
+                now);
 
         eventPublisher.publish(
                 runId,
@@ -360,6 +361,9 @@ public class RunService {
             runInputRequestMapper.closePendingByRunId(runId, now);
             if (isRootRun) {
                 subagentRunCoordinator.cascadeCancelChildren(run, now);
+            } else {
+                cancelToolCalls(runToolCallMapper.selectPendingApprovals(runId), now);
+                cancelToolCalls(runToolCallMapper.selectApprovedCalls(runId), now);
             }
             eventPublisher.publish(
                     runId,
@@ -451,7 +455,8 @@ public class RunService {
         runSnapshotService.saveSnapshot(newRun);
 
         recordRunRequest(
-                ownerId, sessionId, RunRequestOperation.RETRY, req.requestId(), fingerprint, Map.of("run_id", newRunId), now);
+                ownerId, sessionId, RunRequestOperation.RETRY, req.requestId(), fingerprint, Map.of("run_id", newRunId),
+                now);
 
         eventPublisher.publish(
                 newRunId,
@@ -545,7 +550,8 @@ public class RunService {
                         .set("updated_at", now));
 
         recordRunRequest(
-                ownerId, sessionId, RunRequestOperation.ANSWER, req.requestId(), fingerprint, Map.of("run_id", runId), now);
+                ownerId, sessionId, RunRequestOperation.ANSWER, req.requestId(), fingerprint, Map.of("run_id", runId),
+                now);
 
         eventPublisher.publish(
                 runId,
@@ -833,6 +839,26 @@ public class RunService {
         convMsg.setMetadata(Map.of());
         conversationMessageMapper.insert(convMsg);
         return new AppendedUserMessage(messageId, nextSeq, parts);
+    }
+
+    private void cancelToolCalls(List<RunToolCallEntity> calls, Instant now) {
+        if (calls == null || calls.isEmpty()) {
+            return;
+        }
+        for (RunToolCallEntity call : calls) {
+            call.setStatus(RunToolCallStatus.CANCELLED);
+            call.setFinishedAt(now);
+            call.setErrorCode("run_cancelled");
+            call.setOutcome(
+                    Map.of(
+                            "status",
+                            "cancelled",
+                            "summary",
+                            "Cancelled by user",
+                            "truncated",
+                            false));
+            runToolCallMapper.updateById(call);
+        }
     }
 
     private static void runAfterCommit(Runnable action) {

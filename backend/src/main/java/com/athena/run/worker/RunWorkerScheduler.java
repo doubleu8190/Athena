@@ -16,6 +16,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionTemplate;
 import com.athena.run.entity.RunEntity;
 import com.athena.run.enums.RunStatus;
 import com.athena.run.mapper.RunMapper;
@@ -40,6 +41,7 @@ public class RunWorkerScheduler {
     private final RunStreamEpochRegistry streamEpochRegistry;
     private final RunEventPublisher eventPublisher;
     private final RunSnapshotService runSnapshotService;
+    private final TransactionTemplate transactionTemplate;
     private final String workerId;
     private final Semaphore concurrencyLimiter;
     private final AtomicBoolean running = new AtomicBoolean(false);
@@ -52,7 +54,8 @@ public class RunWorkerScheduler {
             SubagentRunCoordinator subagentRunCoordinator,
             RunStreamEpochRegistry streamEpochRegistry,
             RunEventPublisher eventPublisher,
-            RunSnapshotService runSnapshotService) {
+            RunSnapshotService runSnapshotService,
+            TransactionTemplate transactionTemplate) {
         this.runMapper = runMapper;
         this.runExecutor = runExecutor;
         this.props = properties.getWorkers().getRun();
@@ -60,6 +63,7 @@ public class RunWorkerScheduler {
         this.streamEpochRegistry = streamEpochRegistry;
         this.eventPublisher = eventPublisher;
         this.runSnapshotService = runSnapshotService;
+        this.transactionTemplate = transactionTemplate;
         this.workerId = Ids.newId("wrk");
         int concurrency = Math.max(1, this.props.getWorkerConcurrency());
         this.concurrencyLimiter = new Semaphore(concurrency);
@@ -137,7 +141,7 @@ public class RunWorkerScheduler {
                     "run_cancelled",
                     "subagent_reclaim_cancel_notify_failed");
             notifyReclaimedSubRuns(
-                    runMapper.failDeadlineExceededRuns(now),
+                    failTimedOutRuns(now),
                     RunModels.STATUS_FAILED,
                     "run_execution_timeout",
                     "subagent_reclaim_timeout_notify_failed");
@@ -160,6 +164,18 @@ public class RunWorkerScheduler {
         } catch (Exception e) {
             log.warn("run_worker_reclaim_failed err={}", e.getMessage());
         }
+    }
+
+    List<RunEntity> failTimedOutRuns(Instant now) {
+        return transactionTemplate.execute(status -> {
+            List<RunEntity> expired = runMapper.failDeadlineExceededRuns(now);
+            for (RunEntity run : expired) {
+                if (run.getParentRunId() == null || run.getParentRunId().isBlank()) {
+                    subagentRunCoordinator.stopChildrenAfterParentFailure(run, now);
+                }
+            }
+            return expired;
+        });
     }
 
     private void notifyReclaimedSubRuns(

@@ -110,8 +110,7 @@ class RunContextAssemblerTest {
                         userMapper,
                         orgService,
                         skillService,
-                        memoryService,
-                        mock(com.athena.run.service.RunMidCompactionCheckpointStore.class));
+                        memoryService);
 
         SystemPromptVersionEntity mainPrompt = new SystemPromptVersionEntity();
         mainPrompt.setId("sysp_main");

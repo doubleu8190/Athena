@@ -128,6 +128,17 @@ public class ToolRoundCoordinator {
             int round,
             ToolOptions options,
             ToolFailureCircuitBreaker circuitBreaker) {
+        return executeRound(run, result, messages, round, options, circuitBreaker, true);
+    }
+
+    public ToolRoundOutcome executeRound(
+            RunEntity run,
+            StreamResult result,
+            List<ChatMessage> messages,
+            int round,
+            ToolOptions options,
+            ToolFailureCircuitBreaker circuitBreaker,
+            boolean hasRecallTool) {
         String runId = run.getId();
         String sessionId = run.getSessionId();
         Instant now = clock.instant();
@@ -365,7 +376,10 @@ public class ToolRoundCoordinator {
             }
             slotMessages[task.slotIndex()] = ChatMessage.ofToolResult(
                     task.entity().getProtocolToolCallId(),
-                    toolRes.outputText() != null ? toolRes.outputText() : "");
+                    MidRunContextCompactor.truncateToolResultForContext(
+                            task.entity().getProtocolToolCallId(),
+                            toolRes.outputText(),
+                            hasRecallTool));
         }
 
         if (hasDispatchedSubagents) {
@@ -893,7 +907,10 @@ public class ToolRoundCoordinator {
             messages.add(
                     ChatMessage.ofToolResult(
                             entity.getProtocolToolCallId(),
-                            toolRes.outputText() != null ? toolRes.outputText() : ""));
+                            MidRunContextCompactor.truncateToolResultForContext(
+                                    entity.getProtocolToolCallId(),
+                                    toolRes.outputText(),
+                                    true)));
         }
     }
 

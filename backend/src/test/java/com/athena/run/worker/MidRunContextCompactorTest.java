@@ -1,13 +1,10 @@
 package com.athena.run.worker;
 
-
-import com.athena.llm.enums.TokenizerEncoding;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -16,26 +13,20 @@ import static org.mockito.Mockito.when;
 import com.athena.llm.client.OpenAiStreamingClient.ChatMessage;
 import com.athena.llm.client.TokenCounter;
 import com.athena.llm.entity.LlmCompressionPolicyVersionEntity;
+import com.athena.llm.enums.TokenizerEncoding;
 import com.athena.llm.model.LlmModels.RuntimeModelProfile;
 import com.athena.run.entity.RunEntity;
-import com.athena.run.service.RunMidCompactionCheckpointStore;
-import com.athena.run.service.RunMidCompactionCheckpointStore.MidCompactionCheckpoint;
 import com.athena.run.worker.RunContextAssembler.CompressionEventListener;
 import com.athena.run.worker.RunContextAssembler.MidRunSummaryResult;
-import java.time.Clock;
-import java.time.Instant;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
-import org.mockito.ArgumentCaptor;
 
 class MidRunContextCompactorTest {
 
     private final TokenCounter tokenCounter = new TokenCounter();
-    private final Clock clock = Clock.fixed(Instant.parse("2026-12-11T10:00:00Z"), ZoneOffset.UTC);
 
     private static RuntimeModelProfile runtime(int window, int maxOut) {
         return new RuntimeModelProfile(
@@ -90,6 +81,22 @@ class MidRunContextCompactorTest {
     }
 
     @Test
+    void ingressTruncationPreservesShortOutputAndTruncatesHeadTailForLargeOutput() {
+        assertEquals("short", MidRunContextCompactor.truncateToolResultForContext("call_1", "short", true));
+
+        String large = "HEAD_PART_".repeat(300) + "MIDDLE_".repeat(300) + "TAIL_PART_".repeat(150);
+        String withRecall = MidRunContextCompactor.truncateToolResultForContext("call_big", large, true);
+        assertTrue(withRecall.length() < large.length());
+        assertTrue(withRecall.startsWith("HEAD_PART_"));
+        assertTrue(withRecall.endsWith("TAIL_PART_"));
+        assertTrue(withRecall.contains("get_tool_call_result(tool_call_id=\"call_big\")"));
+
+        String withoutRecall = MidRunContextCompactor.truncateToolResultForContext("call_big", large, false);
+        assertTrue(withoutRecall.contains("已截断"));
+        assertFalse(withoutRecall.contains("get_tool_call_result"));
+    }
+
+    @Test
     void doesNotMutateMessagesBelowEffectiveTriggerForKvCachePreservation() {
         List<ChatMessage> messages = new ArrayList<>();
         messages.add(ChatMessage.ofText("system", "sys"));
@@ -98,7 +105,6 @@ class MidRunContextCompactorTest {
 
         String originalToolContent = (String) messages.get(3).content();
         RunContextAssembler assembler = mock(RunContextAssembler.class);
-        RunMidCompactionCheckpointStore store = mock(RunMidCompactionCheckpointStore.class);
 
         MidRunContextCompactor.compactIfNeeded(
                 sampleRun(),
@@ -110,17 +116,14 @@ class MidRunContextCompactorTest {
                 0,
                 tokenCounter,
                 assembler,
-                store,
-                clock,
                 CompressionEventListener.NOOP);
 
         assertEquals(originalToolContent, messages.get(3).content());
         verify(assembler, never()).summarizeMidRunTrajectory(any(), any(), any(), any(), anyInt());
-        verify(store, never()).saveIfNewer(any());
     }
 
     @Test
-    void tier1MicroFoldsOlderLargeToolOutputsAndAdaptsRecallHint() {
+    void microcompactClearsOlderToolOutputsAndAdaptsRecallHint() {
         List<ChatMessage> messages = new ArrayList<>();
         messages.add(ChatMessage.ofText("system", "sys"));
         messages.add(ChatMessage.ofText("user", "analyze"));
@@ -143,48 +146,44 @@ class MidRunContextCompactorTest {
                 0,
                 tokenCounter,
                 assembler,
-                null,
-                clock,
                 CompressionEventListener.NOOP);
 
-        String foldedOld = (String) messages.get(3).content();
-        assertTrue(foldedOld.contains("工具输出已折叠"));
-        assertTrue(foldedOld.contains("get_tool_call_result(tool_call_id=\"call_old\")"));
+        String clearedOld = (String) messages.get(3).content();
+        assertTrue(clearedOld.contains("旧工具输出已清理"));
+        assertTrue(clearedOld.contains("get_tool_call_result(tool_call_id=\"call_old\")"));
         assertEquals("recent_1", messages.get(5).content());
         assertEquals("recent_2", messages.get(7).content());
         verify(assembler, never()).summarizeMidRunTrajectory(any(), any(), any(), any(), anyInt());
     }
 
     @Test
-    void tier1OmitsRecallHintWhenRecallToolNotMounted() {
+    void microcompactOmitsRecallHintWhenRecallToolNotMounted() {
         List<ChatMessage> messages = new ArrayList<>();
         messages.add(ChatMessage.ofText("system", "sys"));
         messages.add(ChatMessage.ofText("user", "analyze"));
-        appendToolRound(messages, "call_old", "X".repeat(1200));
+        appendToolRound(messages, "call_old", "DATA_ROW_98765 ".repeat(120));
         appendToolRound(messages, "call_recent_1", "r1");
         appendToolRound(messages, "call_recent_2", "r2");
 
         MidRunContextCompactor.compactIfNeeded(
                 sampleRun(),
                 runtime(2_000, 200),
-                policy(180L),
+                policy(300L),
                 messages,
                 2,
                 List.of(),
                 0,
                 tokenCounter,
                 null,
-                null,
-                clock,
                 CompressionEventListener.NOOP);
 
-        String foldedOld = (String) messages.get(3).content();
-        assertTrue(foldedOld.contains("工具输出已折叠"));
-        assertFalse(foldedOld.contains("get_tool_call_result"));
+        String clearedOld = (String) messages.get(3).content();
+        assertTrue(clearedOld.contains("旧工具输出已清理"));
+        assertFalse(clearedOld.contains("get_tool_call_result"));
     }
 
     @Test
-    void tier2SummarizesOlderRoundsAndPersistsRedisCheckpoint() {
+    void autocompactReplacesOlderRoundsWithInMemoryExecutionSummary() {
         List<ChatMessage> messages = new ArrayList<>();
         messages.add(ChatMessage.ofText("system", "sys"));
         messages.add(ChatMessage.ofText("user", "analyze"));
@@ -196,10 +195,8 @@ class MidRunContextCompactorTest {
 
         RunContextAssembler assembler = mock(RunContextAssembler.class);
         when(assembler.summarizeMidRunTrajectory(any(), any(), any(), any(), anyInt()))
-                .thenReturn(Optional.of(new MidRunSummaryResult("## 当前任务目标\n完成分析", 120, 30)));
-        when(assembler.resolveCoveredExecSeqBeforeToolCall("run_1", "call_4")).thenReturn(6L);
+                .thenReturn(Optional.of(new MidRunSummaryResult("## 目标与约束\n完成分析", 120, 30)));
 
-        RunMidCompactionCheckpointStore store = mock(RunMidCompactionCheckpointStore.class);
         List<String> events = new ArrayList<>();
         CompressionEventListener listener = new CompressionEventListener() {
             @Override
@@ -224,19 +221,12 @@ class MidRunContextCompactorTest {
                 0,
                 tokenCounter,
                 assembler,
-                store,
-                clock,
                 listener);
 
-        // prefix(2) + summary_user(1) + summary_ack(1) + recent_4(2) + recent_5(2) = 8
         assertEquals(8, messages.size());
         assertTrue(((String) messages.get(2).content()).contains("<run_execution_summary>"));
         assertEquals("recent_4", messages.get(5).content());
         assertEquals("recent_5", messages.get(7).content());
-
-        ArgumentCaptor<MidCompactionCheckpoint> cpCaptor = ArgumentCaptor.forClass(MidCompactionCheckpoint.class);
-        verify(store).saveIfNewer(cpCaptor.capture());
-        assertEquals(6L, cpCaptor.getValue().coveredThroughExecSeq());
         assertEquals(List.of("started:mid_run:llm_summary", "completed:mid_run:llm_summary:false"), events);
     }
 
@@ -255,7 +245,7 @@ class MidRunContextCompactorTest {
 
         MidRunContextCompactor.compactIfNeeded(
                 sampleRun(),
-                runtime(400, 100), // usable=300, hardLimit=285
+                runtime(400, 100),
                 policy(100L),
                 messages,
                 2,
@@ -263,11 +253,8 @@ class MidRunContextCompactorTest {
                 0,
                 tokenCounter,
                 assembler,
-                null,
-                clock,
                 CompressionEventListener.NOOP);
 
-        // 验证至少保留了最后一轮工具调用且 assistant/tool 成对完整
         List<MidRunContextCompactor.ToolRoundSpan> remainingRounds =
                 MidRunContextCompactor.findToolRounds(messages, 2);
         assertFalse(remainingRounds.isEmpty());

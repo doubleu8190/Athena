@@ -327,7 +327,7 @@ class SubagentRoundPgIntegrationTest {
             var bridge = new AthenaToolExecutionBridge(List.of(new RecordingTool(jdbc)), runs, snapshots);
             var contexts = new RunContextAssembler(
                     null, null, executions, calls, null, null, null, modelProfiles,
-                    null, null, clock, null, null, null, null, null);
+                    null, null, clock, null, null, null, null);
             var tools = new ToolRoundCoordinator(
                     runs, calls, messages, bridge, events, coordinator, contexts, clock, properties, transactions);
             var executor = new RunExecutor(

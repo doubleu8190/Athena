@@ -47,7 +47,6 @@ import com.athena.run.model.RunModels;
 import com.athena.run.model.RunSnapshotModels.RunUsage;
 import com.athena.run.service.AutoTitleService;
 import com.athena.run.service.RunEventPublisher;
-import com.athena.run.service.RunMidCompactionCheckpointStore;
 import com.athena.run.service.RunReasoningService;
 import com.athena.run.worker.RunContextAssembler.CompressionEventListener;
 import com.athena.web.DomainException;
@@ -246,6 +245,7 @@ public class RunExecutor {
             int executionPrefixEndIndex = resolveExecutionPrefixEndIndex(messages);
             int toolsTokens = ContextBudgetCalculator.countToolsTokens(
                     tools, contextAssembler.getTokenCounter(), modelProfile.tokenizerEncoding().value());
+            boolean hasRecallTool = MidRunContextCompactor.hasGetToolCallResultTool(tools);
             LlmCompressionPolicyVersionEntity compressionPolicy = contextAssembler.getModelProfileService() != null
                     ? contextAssembler.getModelProfileService()
                             .getCompressionPolicyEntity(run.getCompressionPolicyVersionId())
@@ -262,7 +262,7 @@ public class RunExecutor {
                     return;
                 }
 
-                // 高水位检查并按需执行 Run 内两级压缩（Tier 1 零成本折叠 -> Tier 2 执行态摘要 + Redis 检查点 -> 分层兜底）
+                // 高水位检查并按需执行 Run 内 Microcompact -> Autocompact -> 统一兜底
                 MidRunContextCompactor.compactIfNeeded(
                         run,
                         modelProfile,
@@ -273,8 +273,6 @@ public class RunExecutor {
                         toolsTokens,
                         contextAssembler.getTokenCounter(),
                         contextAssembler,
-                        contextAssembler.getCheckpointStore(),
-                        clock,
                         compressionListener);
 
                 // 带 worker_id + execution_epoch 条件的局部 UPDATE，防止并发取消被覆盖或租约丢失后脑裂脏写
@@ -395,7 +393,7 @@ public class RunExecutor {
 
                 // 处理工具调用轮次
                 ToolRoundOutcome roundOutcome = toolRoundCoordinator.executeRound(
-                        run, result, messages, round, toolOptions, circuitBreaker);
+                        run, result, messages, round, toolOptions, circuitBreaker, hasRecallTool);
                 if (roundOutcome == ToolRoundOutcome.WAITING_FOR_APPROVAL
                         || roundOutcome == ToolRoundOutcome.WAITING_FOR_SUBAGENTS
                         || roundOutcome == ToolRoundOutcome.LEASE_LOST) {
@@ -660,7 +658,6 @@ public class RunExecutor {
             return;
         }
         usage.markPersisted();
-        deleteMidCompactionCheckpointSafely(runId);
 
         Map<String, Object> completedPayload = assistantMsgId != null
                 ? Map.of(
@@ -703,7 +700,6 @@ public class RunExecutor {
                     epoch);
             return;
         }
-        deleteMidCompactionCheckpointSafely(run.getId());
         eventPublisher.publish(
                 run.getId(),
                 run.getSessionId(),
@@ -737,7 +733,6 @@ public class RunExecutor {
                     epoch);
             return;
         }
-        deleteMidCompactionCheckpointSafely(run.getId());
         eventPublisher.publish(
                 run.getId(),
                 run.getSessionId(),
@@ -839,12 +834,5 @@ public class RunExecutor {
             }
         }
         return messages.size();
-    }
-
-    private void deleteMidCompactionCheckpointSafely(String runId) {
-        RunMidCompactionCheckpointStore store = contextAssembler.getCheckpointStore();
-        if (store != null) {
-            store.delete(runId);
-        }
     }
 }

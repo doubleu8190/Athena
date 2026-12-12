@@ -72,7 +72,7 @@ class RunContextAssemblerExtendedTest {
                 projectMapper, convMapper, execMapper, tcMapper, summaryMapper, sysPromptMapper,
                 mock(PreferenceService.class), modelProfileService, tokenCounter, llmClient, Clock.fixed(NOW, ZoneOffset.UTC),
                 mock(UserMapper.class), mock(OrgService.class), skillService,
-                memoryService, mock(com.athena.run.service.RunMidCompactionCheckpointStore.class));
+                memoryService);
 
         // 1. Skill catalog from skillService + project defaultSkillIds
         SessionEntity session = new SessionEntity();

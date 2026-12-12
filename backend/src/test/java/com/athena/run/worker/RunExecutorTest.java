@@ -165,8 +165,7 @@ class RunExecutorTest {
                         mock(com.athena.org.mapper.UserMapper.class),
                         mock(com.athena.org.service.OrgService.class),
                         mock(com.athena.skill.service.SkillService.class),
-                        memoryService,
-                        mock(com.athena.run.service.RunMidCompactionCheckpointStore.class));
+                        memoryService);
 
         executor = buildExecutorWithToolConcurrency(4);
 
@@ -2091,8 +2090,7 @@ class RunExecutorTest {
                         userMapper,
                         orgService,
                         skillService,
-                        localMemoryService,
-                        mock(com.athena.run.service.RunMidCompactionCheckpointStore.class));
+                        localMemoryService);
 
         UserEntity user = new UserEntity();
         user.setId("usr_1");

@@ -2,17 +2,15 @@ package com.athena.run.worker;
 
 import com.athena.run.entity.RunEntity;
 import com.athena.run.worker.RunExecutionOptions.ToolOptions;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 
 /**
- * Run 工具列举与执行扩展点接口（供 M3/M4 接入 MCP、内置工具、Skill、Subagent 与知识库检索）。
+ * Run 工具列举、预检与执行桥接接口。
  */
 public interface ToolExecutionBridge {
 
-    /**
-     * 工具执行请求上下文。
-     */
     record ToolExecutionContext(
             String runId,
             String sessionId,
@@ -21,37 +19,7 @@ public interface ToolExecutionBridge {
             String toolName,
             String argumentsJson,
             String toolCallRecordId,
-            ToolOptions options) {
-
-        public ToolExecutionContext(
-                String runId,
-                String sessionId,
-                String ownerId,
-                String protocolToolCallId,
-                String toolName,
-                String argumentsJson) {
-            this(runId, sessionId, ownerId, protocolToolCallId, toolName, argumentsJson, null);
-        }
-
-        public ToolExecutionContext(
-                String runId,
-                String sessionId,
-                String ownerId,
-                String protocolToolCallId,
-                String toolName,
-                String argumentsJson,
-                String toolCallRecordId) {
-            this(
-                    runId,
-                    sessionId,
-                    ownerId,
-                    protocolToolCallId,
-                    toolName,
-                    argumentsJson,
-                    toolCallRecordId,
-                    ToolOptions.DEFAULT);
-        }
-    }
+            ToolOptions options) {}
 
     record ToolInterceptTarget(boolean externalMcp, String sideEffectLevel) {
         public static final ToolInterceptTarget BUILTIN = new ToolInterceptTarget(false, null);
@@ -59,22 +27,14 @@ public interface ToolExecutionBridge {
 
     @FunctionalInterface
     interface ToolInterceptor {
-        /** Returns null when the validated call should execute normally. */
         ToolExecutionResult intercept(String name, Map<String, Object> arguments);
 
-        /**
-         * Target-aware interception hook used by eval/isolation layers to distinguish
-         * built-in/isolated tools from external MCP tools and inspect side-effect metadata.
-         */
         default ToolExecutionResult intercept(
                 String name, Map<String, Object> arguments, ToolInterceptTarget target) {
             return intercept(name, arguments);
         }
     }
 
-    /**
-     * 工具执行结果。
-     */
     record ToolExecutionResult(
             boolean success,
             String outputText,
@@ -82,12 +42,8 @@ public interface ToolExecutionBridge {
             Map<String, Object> outcome,
             boolean mocked) {
 
-        public ToolExecutionResult(boolean success, String outputText, String errorCode, Map<String, Object> outcome) {
-            this(success, outputText, errorCode, outcome, false);
-        }
-
         public static ToolExecutionResult ok(String outputText, Map<String, Object> outcome) {
-            return new ToolExecutionResult(true, outputText, null, outcome);
+            return new ToolExecutionResult(true, outputText, null, outcome, false);
         }
 
         public static ToolExecutionResult error(String errorCode, String message) {
@@ -95,49 +51,67 @@ public interface ToolExecutionBridge {
                     false,
                     message,
                     errorCode,
-                    Map.of("status", "error", "summary", message, "truncated", false));
+                    Map.of("status", "error", "summary", message, "truncated", false),
+                    false);
         }
     }
 
-    /**
-     * 工具调用单次预检结果：合并 toolId/toolKind、是否需要审批、参数/权限校验失败结果与技能安全投影。
-     */
-    record ToolCallInspection(
+    @FunctionalInterface
+    interface PreparedToolAction {
+        ToolExecutionResult invoke(ToolExecutionContext executionContext, Duration remainingTimeout);
+    }
+
+    record PreparedToolCall(
+            String normalizedName,
             String toolId,
             String toolKind,
             boolean requiresApproval,
+            boolean retryable,
+            ToolInterceptTarget interceptTarget,
+            Map<String, Object> arguments,
+            Map<String, Object> safeSkillProjection,
             ToolExecutionResult validationError,
-            Map<String, Object> safeSkillProjection) {
+            PreparedToolAction action) {
 
-        public ToolCallInspection(
+        public static PreparedToolCall ready(
+                String normalizedName,
+                String toolId,
+                String toolKind,
+                boolean requiresApproval,
+                boolean retryable,
+                ToolInterceptTarget interceptTarget,
+                Map<String, Object> arguments,
+                Map<String, Object> safeSkillProjection,
+                PreparedToolAction action) {
+            return new PreparedToolCall(
+                    normalizedName,
+                    toolId,
+                    toolKind,
+                    requiresApproval,
+                    retryable,
+                    interceptTarget,
+                    arguments,
+                    safeSkillProjection,
+                    null,
+                    action);
+        }
+
+        public static PreparedToolCall failed(
                 String toolId,
                 String toolKind,
                 boolean requiresApproval,
                 ToolExecutionResult validationError) {
-            this(toolId, toolKind, requiresApproval, validationError, null);
-        }
-
-        public static ToolCallInspection ok(
-                String toolId, String toolKind, boolean requiresApproval) {
-            return new ToolCallInspection(toolId, toolKind, requiresApproval, null, null);
-        }
-
-        public static ToolCallInspection ok(
-                String toolId,
-                String toolKind,
-                boolean requiresApproval,
-                Map<String, Object> safeSkillProjection) {
-            return new ToolCallInspection(
-                    toolId, toolKind, requiresApproval, null, safeSkillProjection);
-        }
-
-        public static ToolCallInspection failed(
-                String toolId,
-                String toolKind,
-                boolean requiresApproval,
-                ToolExecutionResult validationError) {
-            return new ToolCallInspection(
-                    toolId, toolKind, requiresApproval, validationError, null);
+            return new PreparedToolCall(
+                    null,
+                    toolId,
+                    toolKind,
+                    requiresApproval,
+                    false,
+                    ToolInterceptTarget.BUILTIN,
+                    Map.of(),
+                    null,
+                    validationError,
+                    null);
         }
 
         public boolean isValid() {
@@ -145,24 +119,12 @@ public interface ToolExecutionBridge {
         }
     }
 
-    /**
-     * 为当前 Run 列举可用的 OpenAI tools 定义列表。
-     */
-    List<Map<String, Object>> listToolsForRun(RunEntity run);
+    List<Map<String, Object>> listToolsForRun(RunEntity run, ToolOptions options);
 
-    default List<Map<String, Object>> listToolsForRun(RunEntity run, ToolOptions options) {
-        return listToolsForRun(run);
-    }
+    PreparedToolCall prepareToolCall(RunEntity run, ToolExecutionContext context);
 
-    /**
-     * 单次完成工具元数据解析、审批判定与参数/权限校验。
-     */
-    default ToolCallInspection inspectToolCall(RunEntity run, ToolExecutionContext context) {
-        return ToolCallInspection.ok(null, "builtin", false);
-    }
+    ToolExecutionResult executePreparedToolCall(
+            PreparedToolCall prepared, ToolExecutionContext executionContext);
 
-    /**
-     * 执行单次工具调用。
-     */
-    ToolExecutionResult executeToolCall(ToolExecutionContext context);
+    ToolExecutionResult executeToolCall(RunEntity run, ToolExecutionContext context);
 }

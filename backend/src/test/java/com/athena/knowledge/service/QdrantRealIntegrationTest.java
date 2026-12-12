@@ -151,18 +151,22 @@ class QdrantRealIntegrationTest {
             assertThat(search.search("u1",List.of("kb"),"VPN",8,2000,false).hits()).isEmpty();
             when(access.filterReadableBaseIds("u1",List.of("kb"))).thenReturn(Set.of("kb"));
             var hook = new com.athena.knowledge.worker.KnowledgeSearchHookImpl(search);
-            var context = new com.athena.tool.runtime.BuiltinToolExecutor.BuiltinExecutionContext("u1","session",null,List.of("kb"));
+            var context = new com.athena.tool.runtime.BuiltinToolExecutor.BuiltinExecutionContext("u1","session",null,List.of("kb"),null,com.athena.run.worker.RunExecutionOptions.RetrievalOptions.DEFAULT);
             var tool = hook.search(context, Map.of("query","VPN","limit",8));
-            assertThat(tool.status()).isEqualTo("ok");
-            assertThat((List<?>)tool.data().get("hits")).isNotEmpty();
+            assertThat(tool.success()).isTrue();
+            @SuppressWarnings("unchecked")
+            var okData = (Map<String, Object>) tool.outcome().get("data");
+            assertThat((List<?>)okData.get("hits")).isNotEmpty();
             String embeddingUrl = props.getEmbedding().getBaseUrl();
             props.getEmbedding().setBaseUrl("");
             try {
                 var lexical = hook.search(context, Map.of("query","VPN","limit",8));
-                assertThat(lexical.status()).isEqualTo("ok");
-                assertThat(lexical.data().get("channels")).isEqualTo(List.of("keyword"));
-                assertThat(lexical.data().get("degraded_reasons").toString()).contains("semantic_unavailable");
-                assertThat((List<?>)lexical.data().get("hits")).isNotEmpty();
+                assertThat(lexical.success()).isTrue();
+                @SuppressWarnings("unchecked")
+                var lexData = (Map<String, Object>) lexical.outcome().get("data");
+                assertThat(lexData.get("channels")).isEqualTo(List.of("keyword"));
+                assertThat(lexData.get("degraded_reasons").toString()).contains("semantic_unavailable");
+                assertThat((List<?>)lexData.get("hits")).isNotEmpty();
             } finally { props.getEmbedding().setBaseUrl(embeddingUrl); }
             qdrant.delete("version_id","v_hidden");
             qdrant.delete("version_id","v_hidden");

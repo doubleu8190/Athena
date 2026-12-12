@@ -32,8 +32,6 @@ public class ToolApprovalFormatter {
                     Map.entry("list_session_files", "查看会话文件"),
                     Map.entry("builtin_session_file_read", "读取会话文件"),
                     Map.entry("read_session_file", "读取会话文件"),
-                    Map.entry("builtin_save_user_memory", "记录长期记忆"),
-                    Map.entry("save_user_memory", "记录长期记忆"),
                     Map.entry("builtin_memory_save", "记录长期记忆"),
                     Map.entry("memory_save", "记录长期记忆"),
                     Map.entry("builtin_memory_search", "检索长期记忆"),

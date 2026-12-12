@@ -13,13 +13,15 @@ import com.athena.file.mapper.SessionFileMapper;
 import com.athena.mcp.client.McpTransportClient;
 import com.athena.mcp.entity.McpServerEntity;
 import com.athena.mcp.entity.McpToolEntity;
-import com.athena.mcp.model.McpModels.StreamableHttpConfig;
 import com.athena.mcp.mapper.McpServerMapper;
 import com.athena.mcp.mapper.McpToolMapper;
+import com.athena.mcp.model.McpModels.StreamableHttpConfig;
 import com.athena.mcp.service.McpService;
 import com.athena.run.entity.RunEntity;
 import com.athena.run.mapper.RunMapper;
-import com.athena.run.worker.ToolExecutionBridge.ToolCallInspection;
+import com.athena.run.service.RunSnapshotService;
+import com.athena.run.worker.RunExecutionOptions.ToolOptions;
+import com.athena.run.worker.ToolExecutionBridge.PreparedToolCall;
 import com.athena.run.worker.ToolExecutionBridge.ToolExecutionContext;
 import com.athena.run.worker.ToolExecutionBridge.ToolExecutionResult;
 import com.athena.sandbox.SandboxModels.SavedArtifactInfo;
@@ -36,14 +38,73 @@ import com.athena.web.DomainException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 
 class AthenaToolExecutionBridgeExtendedTest {
 
+    static ToolExecutionContext ctx(
+            String runId,
+            String sessionId,
+            String ownerId,
+            String callId,
+            String toolName,
+            String argsJson,
+            String recordId) {
+        return new ToolExecutionContext(
+                runId,
+                sessionId,
+                ownerId,
+                callId,
+                toolName,
+                argsJson,
+                recordId,
+                ToolOptions.DEFAULT);
+    }
+
+    static AthenaToolExecutionBridge createBridge(
+            BuiltinToolExecutor builtinExec,
+            McpServerMapper mcpServerMapper,
+            McpToolMapper mcpToolMapper,
+            McpService mcpService,
+            McpTransportClient mcpClient,
+            SkillService skillService,
+            SkillScriptExecutor skillExec,
+            SubagentService subagentService,
+            AccessPolicyService accessPolicy,
+            ToolApprovalFormatter approvalFormatter,
+            RunMapper runMapper,
+            SessionMapper sessionMapper,
+            SessionFileMapper fileMapper,
+            ToolArgumentsValidator validator,
+            SandboxToolExecutor sandboxExec,
+            AthenaProperties properties,
+            McpIdentityArgumentBinder identityBinder,
+            RunSnapshotService snapshotService,
+            ToolRetryExecutor retryExecutor) {
+        return new AthenaToolExecutionBridge(
+                List.of(
+                        new BuiltinCoreToolProvider(builtinExec, sessionMapper, validator, retryExecutor),
+                        new SandboxToolProvider(sandboxExec, properties, validator),
+                        new McpToolProvider(
+                                mcpServerMapper,
+                                mcpToolMapper,
+                                mcpService,
+                                mcpClient,
+                                accessPolicy,
+                                approvalFormatter,
+                                validator,
+                                identityBinder,
+                                retryExecutor),
+                        new SkillToolProvider(
+                                skillService, skillExec, fileMapper, approvalFormatter, validator),
+                        new SubagentToolProvider(subagentService, validator)),
+                runMapper,
+                snapshotService);
+    }
+
     @Test
-    void skillAndMcpPaths_coverPrepareInspectExecuteAndErrors() throws Exception {
+    void skillAndMcpPaths_coverPrepareExecuteAndErrors() throws Exception {
         BuiltinToolExecutor builtinExec = mock(BuiltinToolExecutor.class);
         McpServerMapper mcpServerMapper = mock(McpServerMapper.class);
         McpToolMapper mcpToolMapper = mock(McpToolMapper.class);
@@ -62,19 +123,32 @@ class AthenaToolExecutionBridgeExtendedTest {
         noBindProps.getSecurity().setIdentityBoundParams(Map.of());
         McpIdentityArgumentBinder identityBinder =
                 new McpIdentityArgumentBinder(mock(com.athena.org.mapper.UserMapper.class), noBindProps);
-        AthenaToolExecutionBridge bridge = new AthenaToolExecutionBridge(
-                builtinExec, mcpServerMapper, mcpToolMapper, mcpService, mcpClient,
-                skillService, skillExec, subagentService, accessPolicy,
-                new ToolApprovalFormatter(), runMapper, sessionMapper,
-                fileMapper, new ToolArgumentsValidator(),
-                sandboxExec, new AthenaProperties(), identityBinder,
-                mock(com.athena.run.service.RunSnapshotService.class));
+        ToolRetryExecutor retryExecutor = new ToolRetryExecutor(new AthenaProperties());
+        AthenaToolExecutionBridge bridge =
+                createBridge(
+                        builtinExec,
+                        mcpServerMapper,
+                        mcpToolMapper,
+                        mcpService,
+                        mcpClient,
+                        skillService,
+                        skillExec,
+                        subagentService,
+                        accessPolicy,
+                        new ToolApprovalFormatter(),
+                        runMapper,
+                        sessionMapper,
+                        fileMapper,
+                        new ToolArgumentsValidator(),
+                        sandboxExec,
+                        new AthenaProperties(),
+                        identityBinder,
+                        mock(RunSnapshotService.class),
+                        retryExecutor);
 
-        // 1. Blank tool name
-        assertThat(bridge.executeToolCall(new ToolExecutionContext("r1", "s1", "u1", "c1", " ", "{}")).errorCode())
+        assertThat(bridge.executeToolCall(null, ctx("r1", "s1", "u1", "c1", " ", "{}", null)).errorCode())
                 .isEqualTo("tool_unavailable");
 
-        // 2. Skill setup with resources & scripts
         SkillEntity skill = new SkillEntity();
         skill.setId("sk_1");
         skill.setSlug("finance-calc");
@@ -113,42 +187,38 @@ class AthenaToolExecutionBridgeExtendedTest {
         f1.setId("f1"); f1.setSessionId("s1"); f1.setFilename("data.csv"); f1.setMimeType("text/csv"); f1.setSizeBytes(10L);
         when(fileMapper.selectById("f1")).thenReturn(f1);
 
-        // skill_load -> enriches guide with manifest resources & scripts
         when(skillExec.loadSkillGuide(skill, ver)).thenReturn("# Guide");
         ToolExecutionResult loadRes = bridge.executeToolCall(
-                new ToolExecutionContext("r1", "s1", "u1", "c1", "skill_load", "{\"slug\":\"finance-calc\"}"));
+                run, ctx("r1", "s1", "u1", "c1", "skill_load", "{\"slug\":\"finance-calc\"}", null));
         assertThat(loadRes.success()).isTrue();
         assertThat(loadRes.outputText()).contains("refs/rules.md").contains("scripts/calc.py");
 
-        // skill_read_resource -> ok & DomainException
         when(skillExec.readSkillResource(skill, ver, "refs/rules.md")).thenReturn("rule 1");
         assertThat(bridge.executeToolCall(
-                new ToolExecutionContext("r1", "s1", "u1", "c2", "skill_read_resource",
-                        "{\"slug\":\"finance-calc\",\"path\":\"refs/rules.md\"}")).success()).isTrue();
+                run, ctx("r1", "s1", "u1", "c2", "skill_read_resource",
+                        "{\"slug\":\"finance-calc\",\"path\":\"refs/rules.md\"}", null)).success()).isTrue();
         when(skillExec.readSkillResource(skill, ver, "refs/bad.md"))
                 .thenThrow(new DomainException(HttpStatus.NOT_FOUND, "skill_resource_not_found"));
         assertThat(bridge.executeToolCall(
-                new ToolExecutionContext("r1", "s1", "u1", "c3", "skill_read_resource",
-                        "{\"slug\":\"finance-calc\",\"path\":\"refs/bad.md\"}")).errorCode())
+                run, ctx("r1", "s1", "u1", "c3", "skill_read_resource",
+                        "{\"slug\":\"finance-calc\",\"path\":\"refs/bad.md\"}", null)).errorCode())
                 .isEqualTo("skill_resource_not_found");
 
-        // skill_execute inspect (invalid path, missing script, valid with hidden params & input files)
-        assertThat(bridge.inspectToolCall(run, new ToolExecutionContext("r1", "s1", "u1", "c4", "skill_execute",
-                "{\"slug\":\"finance-calc\",\"script_path\":\"bad.txt\"}")).isValid()).isFalse();
-        assertThat(bridge.inspectToolCall(run, new ToolExecutionContext("r1", "s1", "u1", "c5", "skill_execute",
-                "{\"slug\":\"finance-calc\",\"script_path\":\"scripts/other.py\"}")).isValid()).isFalse();
-        ToolCallInspection validInsp = bridge.inspectToolCall(run, new ToolExecutionContext("r1", "s1", "u1", "c6", "skill_execute",
-                "{\"slug\":\"finance-calc\",\"script_path\":\"scripts/calc.py\",\"parameters\":{\"items\":[1,2],\"meta\":{\"a\":1},\"extra\":true}}"));
-        assertThat(validInsp.isValid()).isTrue();
-        assertThat(validInsp.requiresApproval()).isTrue();
-        assertThat(validInsp.safeSkillProjection()).containsEntry("hidden_parameter_count", 1);
+        assertThat(bridge.prepareToolCall(run, ctx("r1", "s1", "u1", "c4", "skill_execute",
+                "{\"slug\":\"finance-calc\",\"script_path\":\"bad.txt\"}", null)).isValid()).isFalse();
+        assertThat(bridge.prepareToolCall(run, ctx("r1", "s1", "u1", "c5", "skill_execute",
+                "{\"slug\":\"finance-calc\",\"script_path\":\"scripts/other.py\"}", null)).isValid()).isFalse();
+        PreparedToolCall validPrepared = bridge.prepareToolCall(run, ctx("r1", "s1", "u1", "c6", "skill_execute",
+                "{\"slug\":\"finance-calc\",\"script_path\":\"scripts/calc.py\",\"parameters\":{\"items\":[1,2],\"meta\":{\"a\":1},\"extra\":true}}", null));
+        assertThat(validPrepared.isValid()).isTrue();
+        assertThat(validPrepared.requiresApproval()).isTrue();
+        assertThat(validPrepared.safeSkillProjection()).containsEntry("hidden_parameter_count", 1);
 
-        // skill_execute run -> success with artifacts, failure, DomainException
         when(skillExec.executeScript(eq("r1"), eq("s1"), eq("rtc_1"), eq(skill), eq(ver), eq("scripts/calc.py"), any(), any(), eq("u1")))
                 .thenReturn(new ScriptExecutionOutcome(true, "exec_1", "42", null,
                         List.of(new SavedArtifactInfo("f_out", "out.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", 100L, 0))));
         ToolExecutionResult execOk = bridge.executeToolCall(
-                new ToolExecutionContext("r1", "s1", "u1", "c7", "skill_execute",
+                run, ctx("r1", "s1", "u1", "c7", "skill_execute",
                         "{\"slug\":\"finance-calc\",\"script_path\":\"scripts/calc.py\"}", "rtc_1"));
         assertThat(execOk.success()).isTrue();
         assertThat(execOk.outputText()).contains("out.xlsx");
@@ -156,17 +226,15 @@ class AthenaToolExecutionBridgeExtendedTest {
         when(skillExec.executeScript(eq("r1"), eq("s1"), eq("rtc_2"), eq(skill), eq(ver), eq("scripts/calc.py"), any(), any(), eq("u1")))
                 .thenReturn(new ScriptExecutionOutcome(false, "exec_2", "", "skill_execution_failed"));
         assertThat(bridge.executeToolCall(
-                new ToolExecutionContext("r1", "s1", "u1", "c8", "skill_execute",
+                run, ctx("r1", "s1", "u1", "c8", "skill_execute",
                         "{\"slug\":\"finance-calc\",\"script_path\":\"scripts/calc.py\"}", "rtc_2")).errorCode())
                 .isEqualTo("skill_execution_failed");
 
-        // dispatch_subagents placeholder
         assertThat(bridge.executeToolCall(
-                new ToolExecutionContext("r1", "s1", "u1", "c9", "dispatch_subagents",
-                        "{\"subagent_slug\":\"a\",\"task\":\"b\"}")).errorCode())
+                run, ctx("r1", "s1", "u1", "c9", "dispatch_subagents",
+                        "{\"subagent_slug\":\"a\",\"task\":\"b\"}", null)).errorCode())
                 .isEqualTo("subagent_async_dispatch_required");
 
-        // MCP tool execution: structuredContent, isError=true, exception
         McpServerEntity srv = new McpServerEntity();
         srv.setId("srv_1"); srv.setEnabled(true); srv.setVisibilityScope("company"); srv.setTransport("streamable_http");
         srv.setConfig(new StreamableHttpConfig("https://mcp.example.com/rpc"));
@@ -181,19 +249,19 @@ class AthenaToolExecutionBridgeExtendedTest {
         when(mcpClient.callTool(any(), any(), eq("get"), any(), any()))
                 .thenReturn(om.readTree("{\"content\":[{\"type\":\"text\",\"text\":\"ok\"}],\"structuredContent\":{\"k\":1}}"));
         ToolExecutionResult mcpOk = bridge.executeToolCall(
-                new ToolExecutionContext("r1", "s1", "u1", "c10", "crm__get", "{}"));
+                run, ctx("r1", "s1", "u1", "c10", "crm__get", "{}", null));
         assertThat(mcpOk.success()).isTrue();
         assertThat(mcpOk.outcome()).containsKey("structured");
 
         when(mcpClient.callTool(any(), any(), eq("get"), any(), any()))
                 .thenReturn(om.readTree("{\"isError\":true,\"content\":[{\"type\":\"text\",\"text\":\"bad req\"}]}"));
         assertThat(bridge.executeToolCall(
-                new ToolExecutionContext("r1", "s1", "u1", "c11", "crm__get", "{}")).errorCode())
+                run, ctx("r1", "s1", "u1", "c11", "crm__get", "{}", null)).errorCode())
                 .isEqualTo("mcp_tool_error");
 
         when(mcpClient.callTool(any(), any(), eq("get"), any(), any())).thenThrow(new RuntimeException("net"));
         assertThat(bridge.executeToolCall(
-                new ToolExecutionContext("r1", "s1", "u1", "c12", "crm__get", "{}")).errorCode())
+                run, ctx("r1", "s1", "u1", "c12", "crm__get", "{}", null)).errorCode())
                 .isEqualTo("mcp_call_failed");
     }
 }

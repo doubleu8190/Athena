@@ -9,6 +9,7 @@ import static org.mockito.Mockito.when;
 
 import com.athena.config.AthenaProperties;
 import com.athena.run.entity.RunEntity;
+import com.athena.run.worker.RunExecutionOptions.ToolOptions;
 import com.athena.run.worker.ToolExecutionBridge.ToolExecutionContext;
 import com.athena.run.worker.ToolExecutionBridge.ToolExecutionResult;
 import com.athena.sandbox.SandboxModels.SandboxArtifactFile;
@@ -25,7 +26,7 @@ import org.springframework.http.HttpStatus;
 class SandboxToolExecutorExtendedTest {
 
     private static ToolExecutionContext ctx() {
-        return new ToolExecutionContext("run_1", "ses_1", "usr_1", "call_1", "sandbox_execute", "{}", "rtc_1");
+        return new ToolExecutionContext("run_1", "ses_1", "usr_1", "call_1", "sandbox_execute", "{}", "rtc_1", ToolOptions.DEFAULT);
     }
 
     @Test

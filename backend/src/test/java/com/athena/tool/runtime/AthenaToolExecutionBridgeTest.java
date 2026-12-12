@@ -36,7 +36,7 @@ import com.athena.run.model.RunSnapshotModels.RunSkillSnapshot;
 import com.athena.run.model.RunSnapshotModels.RunToolSnapshot;
 import com.athena.run.worker.RunExecutionOptions.RetrievalOptions;
 import com.athena.run.worker.RunExecutionOptions.ToolOptions;
-import com.athena.run.worker.ToolExecutionBridge.ToolCallInspection;
+import com.athena.run.worker.ToolExecutionBridge.PreparedToolCall;
 import com.athena.run.worker.ToolExecutionBridge.ToolExecutionContext;
 import com.athena.run.worker.ToolExecutionBridge.ToolExecutionResult;
 import com.athena.run.worker.ToolExecutionBridge.ToolInterceptTarget;
@@ -50,7 +50,6 @@ import com.athena.skill.service.SkillService;
 import com.athena.skill.entity.SkillVersionEntity;
 import com.athena.subagent.entity.SubagentEntity;
 import com.athena.subagent.service.SubagentService;
-import com.athena.tool.runtime.BuiltinToolExecutor.BuiltinToolOutcome;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -76,6 +75,7 @@ class AthenaToolExecutionBridgeTest {
     private ToolApprovalFormatter approvalFormatter;
     private RunMapper runMapper;
     private SessionFileMapper sessionFileMapper;
+    private ToolRetryExecutor retryExecutor;
     private AthenaToolExecutionBridge bridge;
 
     @BeforeEach
@@ -93,8 +93,9 @@ class AthenaToolExecutionBridgeTest {
         runMapper = mock(RunMapper.class);
         sessionFileMapper = mock(SessionFileMapper.class);
 
+        retryExecutor = new ToolRetryExecutor(new AthenaProperties());
         bridge =
-                new AthenaToolExecutionBridge(
+                AthenaToolExecutionBridgeExtendedTest.createBridge(
                         builtinToolExecutor,
                         mcpServerMapper,
                         mcpToolMapper,
@@ -112,7 +113,8 @@ class AthenaToolExecutionBridgeTest {
                         mock(com.athena.sandbox.SandboxToolExecutor.class),
                         new AthenaProperties(),
                         noBindIdentityBinder(),
-                        mock(com.athena.run.service.RunSnapshotService.class));
+                        mock(com.athena.run.service.RunSnapshotService.class),
+                        retryExecutor);
     }
 
     private static McpIdentityArgumentBinder noBindIdentityBinder() {
@@ -173,7 +175,7 @@ class AthenaToolExecutionBridgeTest {
         sub.setName("代码审查");
         when(subagentService.listEnabledSubagentsForUser("usr_1")).thenReturn(List.of(sub));
 
-        List<Map<String, Object>> tools = bridge.listToolsForRun(run);
+        List<Map<String, Object>> tools = bridge.listToolsForRun(run, ToolOptions.DEFAULT);
         List<String> names =
                 tools.stream()
                         .map(t -> (String) ((Map<?, ?>) t.get("function")).get("name"))
@@ -184,23 +186,23 @@ class AthenaToolExecutionBridgeTest {
         assertTrue(names.contains("skill_load"));
         assertTrue(names.contains("dispatch_subagents"));
 
-        ToolCallInspection builtinIns =
-                bridge.inspectToolCall(
+        PreparedToolCall builtinIns =
+                bridge.prepareToolCall(
                         run,
                         new ToolExecutionContext(
                                 "run_1",
                                 "sess_1",
                                 "usr_1",
                                 "c_meta_b",
-                                "save_user_memory",
-                                "{\"content\":\"偏好简洁回复\"}"));
+                                "memory_save",
+                                "{\"content\":\"偏好简洁回复\"}", null, ToolOptions.DEFAULT));
         assertFalse(builtinIns.requiresApproval());
         assertTrue(builtinIns.isValid());
         assertEquals("builtin_memory_save", builtinIns.toolId());
         assertEquals("builtin", builtinIns.toolKind());
 
-        ToolCallInspection mcpIns =
-                bridge.inspectToolCall(
+        PreparedToolCall mcpIns =
+                bridge.prepareToolCall(
                         run,
                         new ToolExecutionContext(
                                 "run_1",
@@ -208,7 +210,7 @@ class AthenaToolExecutionBridgeTest {
                                 "usr_1",
                                 "c_meta_m",
                                 "crm__query_customer",
-                                "{}"));
+                                "{}", null, ToolOptions.DEFAULT));
         assertTrue(mcpIns.requiresApproval());
         assertTrue(mcpIns.isValid());
         assertEquals("tool_1", mcpIns.toolId());
@@ -217,19 +219,19 @@ class AthenaToolExecutionBridgeTest {
 
     @Test
     void routesBuiltinAndMcpToolCallsCorrectly() throws Exception {
-        when(builtinToolExecutor.execute(eq("save_user_memory"), any(), any()))
-                .thenReturn(BuiltinToolOutcome.ok("saved", "已保存", Map.of("id", "mem_1")));
+        when(builtinToolExecutor.execute(eq("memory_save"), any(), any()))
+                .thenReturn(BuiltinToolExecutor.okResult("saved", "已保存", Map.of("id", "mem_1")));
         ToolExecutionResult builtinRes =
-                bridge.executeToolCall(
+                bridge.executeToolCall(null, 
                         new ToolExecutionContext(
                                 "run_1",
                                 "sess_1",
                                 "usr_1",
                                 "call_1",
-                                "save_user_memory",
-                                "{\"content\":\"使用简洁中文\"}"));
+                                "memory_save",
+                                "{\"content\":\"使用简洁中文\"}", null, ToolOptions.DEFAULT));
         assertTrue(builtinRes.success());
-        verify(builtinToolExecutor).execute(eq("save_user_memory"), any(), any());
+        verify(builtinToolExecutor).execute(eq("memory_save"), any(), any());
 
         // 验证 MCP 工具调用与结果白名单投影
         McpServerEntity srv = new McpServerEntity();
@@ -253,14 +255,14 @@ class AthenaToolExecutionBridgeTest {
                                         "{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"customer_name\\\":\\\"字节\\\"}\"}]}"));
 
         ToolExecutionResult mcpRes =
-                bridge.executeToolCall(
+                bridge.executeToolCall(null, 
                         new ToolExecutionContext(
                                 "run_1",
                                 "sess_1",
                                 "usr_1",
                                 "call_2",
                                 "crm__query_crm",
-                                "{\"id\":\"123\"}"));
+                                "{\"id\":\"123\"}", null, ToolOptions.DEFAULT));
         assertTrue(mcpRes.success());
         assertEquals("{\"customer_name\":\"字节\"}", mcpRes.outputText());
         assertEquals("ok", mcpRes.outcome().get("status"));
@@ -284,16 +286,16 @@ class AthenaToolExecutionBridgeTest {
         when(accessPolicyService.canReadTarget("usr_1", target)).thenReturn(true, false);
 
         ToolExecutionContext context =
-                new ToolExecutionContext("run_1", "sess_1", "usr_1", "call_1", "hr__lookup", "{}");
-        assertTrue(bridge.inspectToolCall(null, context).isValid());
-        assertEquals("tool_unavailable", bridge.executeToolCall(context).errorCode());
+                new ToolExecutionContext("run_1", "sess_1", "usr_1", "call_1", "hr__lookup", "{}", null, ToolOptions.DEFAULT);
+        assertTrue(bridge.prepareToolCall(null, context).isValid());
+        assertEquals("tool_unavailable", bridge.executeToolCall(null, context).errorCode());
 
         when(accessPolicyService.canReadTarget("usr_1", target)).thenReturn(true);
         server.setEnabled(false);
-        assertEquals("tool_unavailable", bridge.executeToolCall(context).errorCode());
+        assertEquals("tool_unavailable", bridge.executeToolCall(null, context).errorCode());
         server.setEnabled(true);
         server.setDeletedAt(java.time.Instant.EPOCH);
-        assertEquals("tool_unavailable", bridge.executeToolCall(context).errorCode());
+        assertEquals("tool_unavailable", bridge.executeToolCall(null, context).errorCode());
         verify(mcpToolMapper, never()).selectList(any());
         verify(mcpServerMapper, never()).selectList(any());
         verifyNoInteractions(mcpTransportClient);
@@ -305,7 +307,7 @@ class AthenaToolExecutionBridgeTest {
         var options = new ToolOptions(null, null, null, RetrievalOptions.DEFAULT, interceptor);
         var invalid = new ToolExecutionContext("run_1", "sess_1", "usr_1", "bad", "memory_save",
                 "{}", null, options);
-        assertFalse(bridge.executeToolCall(invalid).success());
+        assertFalse(bridge.executeToolCall(null, invalid).success());
         verifyNoInteractions(interceptor, builtinToolExecutor);
 
         when(interceptor.intercept(
@@ -313,7 +315,7 @@ class AthenaToolExecutionBridgeTest {
                 .thenReturn(new ToolExecutionResult(true, "stored", null, Map.of(), true));
         var valid = new ToolExecutionContext("run_1", "sess_1", "usr_1", "good", "memory_save",
                 "{\"content\":\"测试偏好\"}", null, options);
-        var result = bridge.executeToolCall(valid);
+        var result = bridge.executeToolCall(null, valid);
         assertTrue(result.mocked());
         assertEquals("stored", result.outputText());
         verifyNoInteractions(builtinToolExecutor);
@@ -337,7 +339,7 @@ class AthenaToolExecutionBridgeTest {
                 .thenReturn(ToolExecutionResult.error("eval_tool_execution_blocked", "blocked"));
         var mcpCall = new ToolExecutionContext("run_1", "sess_1", "usr_1", "mcp1", "mcp__crm_create",
                 "{}", null, options);
-        var mcpResult = bridge.executeToolCall(mcpCall);
+        var mcpResult = bridge.executeToolCall(null, mcpCall);
         assertFalse(mcpResult.success());
         assertEquals("eval_tool_execution_blocked", mcpResult.errorCode());
         verifyNoInteractions(mcpTransportClient);
@@ -358,14 +360,14 @@ class AthenaToolExecutionBridgeTest {
         when(skillScriptExecutor.loadSkillGuide(skill, ver)).thenReturn("# 周报规范");
 
         ToolExecutionResult res =
-                bridge.executeToolCall(
+                bridge.executeToolCall(null, 
                         new ToolExecutionContext(
                                 "run_1",
                                 "sess_1",
                                 "usr_1",
                                 "call_3",
                                 "skill_load",
-                                "{\"slug\":\"weekly-report\"}"));
+                                "{\"slug\":\"weekly-report\"}", null, ToolOptions.DEFAULT));
         assertTrue(res.success());
         assertEquals("# 周报规范", res.outputText());
         assertEquals("ok", res.outcome().get("status"));
@@ -376,14 +378,14 @@ class AthenaToolExecutionBridgeTest {
         when(skillService.listEnabledSkillsForUser("usr_1")).thenReturn(List.of());
 
         ToolExecutionResult res =
-                bridge.executeToolCall(
+                bridge.executeToolCall(null, 
                         new ToolExecutionContext(
                                 "run_1",
                                 "sess_1",
                                 "usr_1",
                                 "call_4",
                                 "skill_load",
-                                "{\"slug\":\"not-exists\"}"));
+                                "{\"slug\":\"not-exists\"}", null, ToolOptions.DEFAULT));
         assertFalse(res.success());
         assertEquals("skill_not_found", res.errorCode());
         assertEquals("error", res.outcome().get("status"));
@@ -392,39 +394,39 @@ class AthenaToolExecutionBridgeTest {
     @Test
     void rejectsMalformedTrailingAndNonObjectJsonWithoutInvokingHandlers() {
         ToolExecutionResult syntaxErr =
-                bridge.executeToolCall(
+                bridge.executeToolCall(null, 
                         new ToolExecutionContext(
                                 "run_1",
                                 "sess_1",
                                 "usr_1",
                                 "call_bad_1",
-                                "save_user_memory",
-                                "{\"content\":"));
+                                "memory_save",
+                                "{\"content\":", null, ToolOptions.DEFAULT));
         assertFalse(syntaxErr.success());
         assertEquals("tool_arguments_invalid", syntaxErr.errorCode());
         assertTrue(syntaxErr.outputText().contains("合法的 JSON 对象"));
 
         ToolExecutionResult trailingErr =
-                bridge.executeToolCall(
+                bridge.executeToolCall(null, 
                         new ToolExecutionContext(
                                 "run_1",
                                 "sess_1",
                                 "usr_1",
                                 "call_bad_2",
-                                "save_user_memory",
-                                "{\"content\":\"hi\"}{\"extra\":1}"));
+                                "memory_save",
+                                "{\"content\":\"hi\"}{\"extra\":1}", null, ToolOptions.DEFAULT));
         assertFalse(trailingErr.success());
         assertEquals("tool_arguments_invalid", trailingErr.errorCode());
 
         ToolExecutionResult arrayErr =
-                bridge.executeToolCall(
+                bridge.executeToolCall(null, 
                         new ToolExecutionContext(
                                 "run_1",
                                 "sess_1",
                                 "usr_1",
                                 "call_bad_3",
                                 "list_session_files",
-                                "[1,2]"));
+                                "[1,2]", null, ToolOptions.DEFAULT));
         assertFalse(arrayErr.success());
         assertEquals("tool_arguments_invalid", arrayErr.errorCode());
 
@@ -466,8 +468,8 @@ class AthenaToolExecutionBridgeTest {
         allowMcpLookup(srv, mcpTool);
 
         // 审批前置校验拦截缺少必填参数
-        ToolCallInspection missingIns =
-                bridge.inspectToolCall(
+        PreparedToolCall missingIns =
+                bridge.prepareToolCall(
                         null,
                         new ToolExecutionContext(
                                 "run_1",
@@ -475,21 +477,21 @@ class AthenaToolExecutionBridgeTest {
                                 "usr_1",
                                 "call_m1",
                                 "hroa__submit_leave",
-                                "{\"leave_type\":\"annual\"}"));
+                                "{\"leave_type\":\"annual\"}", null, ToolOptions.DEFAULT));
         assertFalse(missingIns.isValid());
         assertEquals("tool_arguments_invalid", missingIns.validationError().errorCode());
         assertTrue(missingIns.validationError().outputText().contains("days"));
 
         // 枚举非法 / 整数接收浮点 / 未声明额外参数 -> 拦截且不调用远端 MCP
         ToolExecutionResult invalidEnum =
-                bridge.executeToolCall(
+                bridge.executeToolCall(null, 
                         new ToolExecutionContext(
                                 "run_1",
                                 "sess_1",
                                 "usr_1",
                                 "call_m2",
                                 "hroa__submit_leave",
-                                "{\"leave_type\":\"other\",\"days\":1.5,\"extra\":1}"));
+                                "{\"leave_type\":\"other\",\"days\":1.5,\"extra\":1}", null, ToolOptions.DEFAULT));
         assertFalse(invalidEnum.success());
         assertEquals("tool_arguments_invalid", invalidEnum.errorCode());
         verify(mcpTransportClient, never()).callTool(any(), any(), any(), any(), any());
@@ -497,7 +499,7 @@ class AthenaToolExecutionBridgeTest {
         // 合法参数（含 anyOf null）通过审批预校验并成功调用远端 MCP
         String validArgs = "{\"employee_no\":null,\"leave_type\":\"annual\",\"days\":2}";
         assertTrue(
-                bridge.inspectToolCall(
+                bridge.prepareToolCall(
                                 null,
                                 new ToolExecutionContext(
                                         "run_1",
@@ -505,7 +507,7 @@ class AthenaToolExecutionBridgeTest {
                                         "usr_1",
                                         "call_m3",
                                         "hroa__submit_leave",
-                                        validArgs))
+                                        validArgs, null, ToolOptions.DEFAULT))
                         .isValid());
         when(mcpService.decryptServerSecrets(srv)).thenReturn(Map.of());
         when(mcpTransportClient.callTool(any(), any(), eq("submit_leave"), any(), any()))
@@ -513,14 +515,14 @@ class AthenaToolExecutionBridgeTest {
                         new ObjectMapper()
                                 .readTree("{\"content\":[{\"type\":\"text\",\"text\":\"ok\"}]}"));
         ToolExecutionResult okRes =
-                bridge.executeToolCall(
+                bridge.executeToolCall(null, 
                         new ToolExecutionContext(
                                 "run_1",
                                 "sess_1",
                                 "usr_1",
                                 "call_m3",
                                 "hroa__submit_leave",
-                                validArgs));
+                                validArgs, null, ToolOptions.DEFAULT));
         assertTrue(okRes.success());
         verify(mcpTransportClient).callTool(any(), any(), eq("submit_leave"), any(), any());
     }
@@ -536,7 +538,7 @@ class AthenaToolExecutionBridgeTest {
         when(skillService.listEnabledSkillsForUser("usr_1")).thenReturn(List.of());
         when(subagentService.listEnabledSubagentsForUser("usr_1")).thenReturn(List.of());
 
-        List<Map<String, Object>> tools = bridge.listToolsForRun(run);
+        List<Map<String, Object>> tools = bridge.listToolsForRun(run, ToolOptions.DEFAULT);
         Map<String, Map<String, Object>> schemaByName = new java.util.HashMap<>();
         for (Map<String, Object> t : tools) {
             Map<String, Object> fn = (Map<String, Object>) t.get("function");
@@ -576,79 +578,79 @@ class AthenaToolExecutionBridgeTest {
                         .containsKey("offset"));
 
         when(builtinToolExecutor.execute(any(), any(), any()))
-                .thenReturn(BuiltinToolOutcome.ok("ok", "ok", Map.of()));
+                .thenReturn(BuiltinToolExecutor.okResult("ok", "ok", Map.of()));
 
         assertTrue(
-                bridge.executeToolCall(
+                bridge.executeToolCall(null, 
                                 new ToolExecutionContext(
                                         "run_1",
                                         "sess_1",
                                         "usr_1",
                                         "c1",
                                         "list_session_files",
-                                        "{\"limit\":10,\"after_file_id\":\"file_0\"}"))
+                                        "{\"limit\":10,\"after_file_id\":\"file_0\"}", null, ToolOptions.DEFAULT))
                         .success());
         assertFalse(
-                bridge.executeToolCall(
+                bridge.executeToolCall(null, 
                                 new ToolExecutionContext(
                                         "run_1",
                                         "sess_1",
                                         "usr_1",
                                         "c2",
                                         "list_session_files",
-                                        "{\"limit\":101}"))
+                                        "{\"limit\":101}", null, ToolOptions.DEFAULT))
                         .success());
         assertFalse(
-                bridge.executeToolCall(
+                bridge.executeToolCall(null, 
                                 new ToolExecutionContext(
                                         "run_1",
                                         "sess_1",
                                         "usr_1",
                                         "c3",
                                         "list_session_files",
-                                        "{\"unknown\":1}"))
+                                        "{\"unknown\":1}", null, ToolOptions.DEFAULT))
                         .success());
 
         assertTrue(
-                bridge.executeToolCall(
+                bridge.executeToolCall(null, 
                                 new ToolExecutionContext(
                                         "run_1",
                                         "sess_1",
                                         "usr_1",
                                         "c4",
                                         "read_session_file",
-                                        "{\"file_id\":\"f1\",\"offset\":0,\"limit_bytes\":1024}"))
+                                        "{\"file_id\":\"f1\",\"offset\":0,\"limit_bytes\":1024}", null, ToolOptions.DEFAULT))
                         .success());
         assertFalse(
-                bridge.executeToolCall(
+                bridge.executeToolCall(null, 
                                 new ToolExecutionContext(
                                         "run_1",
                                         "sess_1",
                                         "usr_1",
                                         "c5",
                                         "read_session_file",
-                                        "{\"file_id\":\"f1\",\"offset\":-1}"))
+                                        "{\"file_id\":\"f1\",\"offset\":-1}", null, ToolOptions.DEFAULT))
                         .success());
 
         assertFalse(
-                bridge.executeToolCall(
+                bridge.executeToolCall(null, 
                                 new ToolExecutionContext(
                                         "run_1",
                                         "sess_1",
                                         "usr_1",
                                         "c6",
                                         "knowledge_search",
-                                        "{\"query\":\"差旅\",\"limit\":9}"))
+                                        "{\"query\":\"差旅\",\"limit\":9}", null, ToolOptions.DEFAULT))
                         .success());
         assertFalse(
-                bridge.executeToolCall(
+                bridge.executeToolCall(null, 
                                 new ToolExecutionContext(
                                         "run_1",
                                         "sess_1",
                                         "usr_1",
                                         "c7",
                                         "knowledge_search",
-                                        "{\"query\":\"差旅\",\"limit\":1.5}"))
+                                        "{\"query\":\"差旅\",\"limit\":1.5}", null, ToolOptions.DEFAULT))
                         .success());
     }
 
@@ -692,14 +694,14 @@ class AthenaToolExecutionBridgeTest {
 
         // 外层 parameters 非 object -> 拦截
         ToolExecutionResult nonObjParams =
-                bridge.executeToolCall(
+                bridge.executeToolCall(null, 
                         new ToolExecutionContext(
                                 "run_1",
                                 "sess_1",
                                 "usr_1",
                                 "c_s1",
                                 "skill_execute",
-                                "{\"slug\":\"payroll-calc\",\"script_path\":\"scripts/calc.py\",\"parameters\":\"bad\"}"));
+                                "{\"slug\":\"payroll-calc\",\"script_path\":\"scripts/calc.py\",\"parameters\":\"bad\"}", null, ToolOptions.DEFAULT));
         assertFalse(nonObjParams.success());
         assertEquals("tool_arguments_invalid", nonObjParams.errorCode());
 
@@ -711,13 +713,13 @@ class AthenaToolExecutionBridgeTest {
                         "usr_1",
                         "c_s2",
                         "skill_execute",
-                        "{\"slug\":\"payroll-calc\",\"script_path\":\"scripts/calc.py\",\"parameters\":{\"month\":\"invalid\"}}");
-        ToolCallInspection preCheckErr = bridge.inspectToolCall(null, badInnerCtx);
+                        "{\"slug\":\"payroll-calc\",\"script_path\":\"scripts/calc.py\",\"parameters\":{\"month\":\"invalid\"}}", null, ToolOptions.DEFAULT);
+        PreparedToolCall preCheckErr = bridge.prepareToolCall(null, badInnerCtx);
         assertFalse(preCheckErr.isValid());
         assertEquals("tool_arguments_invalid", preCheckErr.validationError().errorCode());
         assertTrue(preCheckErr.validationError().outputText().contains("parameters.month"));
 
-        ToolExecutionResult execErr = bridge.executeToolCall(badInnerCtx);
+        ToolExecutionResult execErr = bridge.executeToolCall(null, badInnerCtx);
         assertFalse(execErr.success());
         assertEquals("tool_arguments_invalid", execErr.errorCode());
         verifyNoInteractions(skillScriptExecutor);
@@ -730,19 +732,19 @@ class AthenaToolExecutionBridgeTest {
                         "usr_1",
                         "c_s3",
                         "skill_execute",
-                        "{\"slug\":\"payroll-calc\",\"script_path\":\"scripts/calc.py\",\"parameters\":{\"month\":\"2026-11\"}}");
-        assertTrue(bridge.inspectToolCall(null, validSkillCtx).isValid());
+                        "{\"slug\":\"payroll-calc\",\"script_path\":\"scripts/calc.py\",\"parameters\":{\"month\":\"2026-11\"}}", null, ToolOptions.DEFAULT);
+        assertTrue(bridge.prepareToolCall(null, validSkillCtx).isValid());
 
         // dispatch_subagents 缺少 task 或类型错误 -> 参数校验拦截；合法参数校验放行，但直接同步执行返回异步调度提示
         ToolExecutionResult badDispatch =
-                bridge.executeToolCall(
+                bridge.executeToolCall(null, 
                         new ToolExecutionContext(
                                 "run_1",
                                 "sess_1",
                                 "usr_1",
                                 "c_d1",
                                 "dispatch_subagents",
-                                "{\"subagent_slug\":123}"));
+                                "{\"subagent_slug\":123}", null, ToolOptions.DEFAULT));
         assertFalse(badDispatch.success());
         assertEquals("tool_arguments_invalid", badDispatch.errorCode());
 
@@ -753,9 +755,9 @@ class AthenaToolExecutionBridgeTest {
                         "usr_1",
                         "c_d2",
                         "dispatch_subagents",
-                        "{\"subagent_slug\":\"analyst\",\"task\":\"分析任务\"}");
-        assertTrue(bridge.inspectToolCall(null, validDispatchCtx).isValid());
-        ToolExecutionResult directDispatchRes = bridge.executeToolCall(validDispatchCtx);
+                        "{\"subagent_slug\":\"analyst\",\"task\":\"分析任务\"}", null, ToolOptions.DEFAULT);
+        assertTrue(bridge.prepareToolCall(null, validDispatchCtx).isValid());
+        ToolExecutionResult directDispatchRes = bridge.executeToolCall(null, validDispatchCtx);
         assertFalse(directDispatchRes.success());
         assertEquals("subagent_async_dispatch_required", directDispatchRes.errorCode());
     }
@@ -805,7 +807,7 @@ class AthenaToolExecutionBridgeTest {
         when(skillService.listEnabledSkillsForUser("usr_1")).thenReturn(List.of());
         when(runMapper.selectById("sub_run_1")).thenReturn(subRun);
 
-        List<Map<String, Object>> tools = bridge.listToolsForRun(subRun);
+        List<Map<String, Object>> tools = bridge.listToolsForRun(subRun, ToolOptions.DEFAULT);
         List<String> names =
                 tools.stream()
                         .map(t -> (String) ((Map<?, ?>) t.get("function")).get("name"))
@@ -820,11 +822,11 @@ class AthenaToolExecutionBridgeTest {
                         "usr_1",
                         "c_nested",
                         "dispatch_subagents",
-                        "{\"subagent_slug\":\"analyst\",\"task\":\"嵌套\"}");
+                        "{\"subagent_slug\":\"analyst\",\"task\":\"嵌套\"}", null, ToolOptions.DEFAULT);
         assertEquals(
                 "subagent_tool_forbidden",
-                bridge.inspectToolCall(subRun, nestedCtx).validationError().errorCode());
-        assertEquals("subagent_tool_forbidden", bridge.executeToolCall(nestedCtx).errorCode());
+                bridge.prepareToolCall(subRun, nestedCtx).validationError().errorCode());
+        assertEquals("subagent_tool_forbidden", bridge.executeToolCall(null, nestedCtx).errorCode());
 
         // 禁止未授权内置工具
         ToolExecutionContext unauthorizedBuiltin =
@@ -833,26 +835,26 @@ class AthenaToolExecutionBridgeTest {
                         "sess_1",
                         "usr_1",
                         "c_mem",
-                        "save_user_memory",
-                        "{\"content\":\"secret\"}");
+                        "memory_save",
+                        "{\"content\":\"secret\"}", null, ToolOptions.DEFAULT);
         assertEquals(
                 "subagent_tool_forbidden",
-                bridge.inspectToolCall(subRun, unauthorizedBuiltin).validationError().errorCode());
+                bridge.prepareToolCall(subRun, unauthorizedBuiltin).validationError().errorCode());
         assertEquals(
                 "subagent_tool_forbidden",
-                bridge.executeToolCall(unauthorizedBuiltin).errorCode());
+                bridge.executeToolCall(null, unauthorizedBuiltin).errorCode());
 
         // 禁止未授权 MCP 工具
         ToolExecutionContext unauthorizedMcp =
                 new ToolExecutionContext(
-                        "sub_run_1", "sess_1", "usr_1", "c_del", "crm__delete", "{}");
+                        "sub_run_1", "sess_1", "usr_1", "c_del", "crm__delete", "{}", null, ToolOptions.DEFAULT);
         assertEquals(
                 "subagent_tool_forbidden",
-                bridge.inspectToolCall(subRun, unauthorizedMcp).validationError().errorCode());
+                bridge.prepareToolCall(subRun, unauthorizedMcp).validationError().errorCode());
 
         // 授权的内置与 MCP 工具校验放行
         assertTrue(
-                bridge.inspectToolCall(
+                bridge.prepareToolCall(
                                 subRun,
                                 new ToolExecutionContext(
                                         "sub_run_1",
@@ -860,13 +862,13 @@ class AthenaToolExecutionBridgeTest {
                                         "usr_1",
                                         "c_kb",
                                         "knowledge_search",
-                                        "{\"query\":\"规范\"}"))
+                                        "{\"query\":\"规范\"}", null, ToolOptions.DEFAULT))
                         .isValid());
         assertTrue(
-                bridge.inspectToolCall(
+                bridge.prepareToolCall(
                                 subRun,
                                 new ToolExecutionContext(
-                                        "sub_run_1", "sess_1", "usr_1", "c_crm", "crm__search", "{}"))
+                                        "sub_run_1", "sess_1", "usr_1", "c_crm", "crm__search", "{}", null, ToolOptions.DEFAULT))
                         .isValid());
     }
 
@@ -893,9 +895,9 @@ class AthenaToolExecutionBridgeTest {
                                         "{\"content\":[{\"type\":\"text\",\"text\":\"leave_balance_insufficient: 余额不足\"}],\"isError\":true}"));
 
         ToolExecutionResult res =
-                bridge.executeToolCall(
+                bridge.executeToolCall(null, 
                         new ToolExecutionContext(
-                                "run_1", "sess_1", "usr_1", "c_err", "hroa__submit_leave", "{}"));
+                                "run_1", "sess_1", "usr_1", "c_err", "hroa__submit_leave", "{}", null, ToolOptions.DEFAULT));
 
         assertFalse(res.success());
         assertEquals("mcp_tool_error", res.errorCode());
@@ -958,8 +960,8 @@ class AthenaToolExecutionBridgeTest {
         when(skillService.listEnabledSkillsForUser("usr_1")).thenReturn(List.of(skill));
         when(skillService.getVersionEntity("ver_1")).thenReturn(ver);
 
-        ToolCallInspection loadIns =
-                bridge.inspectToolCall(
+        PreparedToolCall loadIns =
+                bridge.prepareToolCall(
                         run,
                         new ToolExecutionContext(
                                 "run_1",
@@ -967,7 +969,7 @@ class AthenaToolExecutionBridgeTest {
                                 "usr_1",
                                 "call_load",
                                 "skill_load",
-                                "{\"slug\":\"hr-audit\"}"));
+                                "{\"slug\":\"hr-audit\"}", null, ToolOptions.DEFAULT));
         assertTrue(loadIns.isValid());
         assertFalse(loadIns.requiresApproval());
         assertNotNull(loadIns.safeSkillProjection());
@@ -975,8 +977,8 @@ class AthenaToolExecutionBridgeTest {
         assertEquals("v2", loadIns.safeSkillProjection().get("skill_version_label"));
         assertEquals(true, loadIns.safeSkillProjection().get("can_approve"));
 
-        ToolCallInspection execIns =
-                bridge.inspectToolCall(
+        PreparedToolCall execIns =
+                bridge.prepareToolCall(
                         run,
                         new ToolExecutionContext(
                                 "run_1",
@@ -984,7 +986,7 @@ class AthenaToolExecutionBridgeTest {
                                 "usr_1",
                                 "call_exec",
                                 "skill_execute",
-                                "{\"slug\":\"hr-audit\",\"script_path\":\"scripts/audit.py\",\"parameters\":{\"month\":\"2026-12\",\"internal_token\":\"x\"}}"));
+                                "{\"slug\":\"hr-audit\",\"script_path\":\"scripts/audit.py\",\"parameters\":{\"month\":\"2026-12\",\"internal_token\":\"x\"}}", null, ToolOptions.DEFAULT));
         assertTrue(execIns.isValid());
         assertTrue(execIns.requiresApproval());
         Map<String, Object> proj = execIns.safeSkillProjection();
@@ -1023,7 +1025,7 @@ class AthenaToolExecutionBridgeTest {
                                 true, "skillexec_1", "{\"ok\":true}", null));
 
         ToolExecutionResult execRes =
-                bridge.executeToolCall(
+                bridge.executeToolCall(null, 
                         new ToolExecutionContext(
                                 "run_1",
                                 "sess_1",
@@ -1031,7 +1033,7 @@ class AthenaToolExecutionBridgeTest {
                                 "call_exec",
                                 "skill_execute",
                                 "{\"slug\":\"hr-audit\",\"script_path\":\"scripts/audit.py\",\"parameters\":{\"month\":\"2026-12\"}}",
-                                "rtcall_db_123"));
+                                "rtcall_db_123", ToolOptions.DEFAULT));
         assertTrue(execRes.success());
         verify(skillScriptExecutor)
                 .executeScript(
@@ -1128,7 +1130,7 @@ class AthenaToolExecutionBridgeTest {
         run.setDepth(0);
         run.setSkillSnapshot(new RunSkillSnapshot(1, List.of("skill_pkg"), null));
 
-        List<Map<String, Object>> tools = bridge.listToolsForRun(run);
+        List<Map<String, Object>> tools = bridge.listToolsForRun(run, ToolOptions.DEFAULT);
         Map<String, Map<String, Object>> byName = new LinkedHashMap<>();
         for (Map<String, Object> t : tools) {
             Map<String, Object> fn = (Map<String, Object>) t.get("function");
@@ -1152,14 +1154,14 @@ class AthenaToolExecutionBridgeTest {
         assertTrue(dispatchDesc.contains("核验离职审批与社保停保闭环"));
 
         ToolExecutionResult loadRes =
-                bridge.executeToolCall(
+                bridge.executeToolCall(null, 
                         new ToolExecutionContext(
                                 "run_1",
                                 "sess_1",
                                 "usr_1",
                                 "call_load",
                                 "skill_load",
-                                "{\"slug\":\"hr-monthly-compliance-audit\"}"));
+                                "{\"slug\":\"hr-monthly-compliance-audit\"}", null, ToolOptions.DEFAULT));
         assertTrue(loadRes.success());
         assertTrue(loadRes.outputText().contains("# 审计操作指南"));
         assertTrue(loadRes.outputText().contains("references/policy.md"));
@@ -1177,7 +1179,7 @@ class AthenaToolExecutionBridgeTest {
         props.getSandbox().setToolRequiresApproval(true);
 
         AthenaToolExecutionBridge sandboxBridge =
-                new AthenaToolExecutionBridge(
+                AthenaToolExecutionBridgeExtendedTest.createBridge(
                         builtinToolExecutor,
                         mcpServerMapper,
                         mcpToolMapper,
@@ -1195,7 +1197,8 @@ class AthenaToolExecutionBridgeTest {
                         sandboxToolExecutor,
                         props,
                         noBindIdentityBinder(),
-                        mock(com.athena.run.service.RunSnapshotService.class));
+                        mock(com.athena.run.service.RunSnapshotService.class),
+                        retryExecutor);
 
         when(sandboxToolExecutor.isAvailable()).thenReturn(true);
         when(mcpServerMapper.selectList(any())).thenReturn(List.of());
@@ -1208,13 +1211,13 @@ class AthenaToolExecutionBridgeTest {
         rootRun.setDepth(0);
 
         List<String> rootNames =
-                sandboxBridge.listToolsForRun(rootRun).stream()
+                sandboxBridge.listToolsForRun(rootRun, ToolOptions.DEFAULT).stream()
                         .map(t -> (String) ((Map<?, ?>) t.get("function")).get("name"))
                         .toList();
         assertTrue(rootNames.contains("sandbox_execute"));
 
-        ToolCallInspection ins =
-                sandboxBridge.inspectToolCall(
+        PreparedToolCall ins =
+                sandboxBridge.prepareToolCall(
                         rootRun,
                         new ToolExecutionContext(
                                 "run_1",
@@ -1222,7 +1225,7 @@ class AthenaToolExecutionBridgeTest {
                                 "usr_1",
                                 "call_sbx",
                                 "sandbox_execute",
-                                "{\"runtime\":\"python\",\"script\":\"print(1)\",\"purpose\":\"数据统计\"}"));
+                                "{\"runtime\":\"python\",\"script\":\"print(1)\",\"purpose\":\"数据统计\"}", null, ToolOptions.DEFAULT));
         assertTrue(ins.isValid());
         assertTrue(ins.requiresApproval());
         assertEquals("builtin_sandbox_execute", ins.toolId());
@@ -1231,7 +1234,7 @@ class AthenaToolExecutionBridgeTest {
         when(sandboxToolExecutor.execute(any(), any(), any()))
                 .thenReturn(ToolExecutionResult.ok("1\n", Map.of("status", "ok")));
         ToolExecutionResult execRes =
-                sandboxBridge.executeToolCall(
+                sandboxBridge.executeToolCall(null, 
                         new ToolExecutionContext(
                                 "run_1",
                                 "sess_1",
@@ -1239,7 +1242,7 @@ class AthenaToolExecutionBridgeTest {
                                 "call_sbx",
                                 "sandbox_execute",
                                 "{\"runtime\":\"python\",\"script\":\"print(1)\"}",
-                                "rtcall_sbx_1"));
+                                "rtcall_sbx_1", ToolOptions.DEFAULT));
         assertTrue(execRes.success());
         verify(sandboxToolExecutor).execute(any(), any(), any());
 
@@ -1251,14 +1254,14 @@ class AthenaToolExecutionBridgeTest {
         subWithoutSandbox.setToolSnapshot(
                 new RunToolSnapshot(List.of("builtin_knowledge_search"), null, null));
         assertFalse(
-                sandboxBridge.listToolsForRun(subWithoutSandbox).stream()
+                sandboxBridge.listToolsForRun(subWithoutSandbox, ToolOptions.DEFAULT).stream()
                         .map(t -> (String) ((Map<?, ?>) t.get("function")).get("name"))
                         .toList()
                         .contains("sandbox_execute"));
         assertEquals(
                 "subagent_tool_forbidden",
                 sandboxBridge
-                        .inspectToolCall(
+                        .prepareToolCall(
                                 subWithoutSandbox,
                                 new ToolExecutionContext(
                                         "sub_1",
@@ -1266,7 +1269,7 @@ class AthenaToolExecutionBridgeTest {
                                         "usr_1",
                                         "c_sub",
                                         "sandbox_execute",
-                                        "{\"runtime\":\"bash\",\"script\":\"id\"}"))
+                                        "{\"runtime\":\"bash\",\"script\":\"id\"}", null, ToolOptions.DEFAULT))
                         .validationError()
                         .errorCode());
 
@@ -1278,13 +1281,13 @@ class AthenaToolExecutionBridgeTest {
         subWithSandbox.setToolSnapshot(
                 new RunToolSnapshot(List.of("builtin_sandbox_execute"), null, null));
         assertTrue(
-                sandboxBridge.listToolsForRun(subWithSandbox).stream()
+                sandboxBridge.listToolsForRun(subWithSandbox, ToolOptions.DEFAULT).stream()
                         .map(t -> (String) ((Map<?, ?>) t.get("function")).get("name"))
                         .toList()
                         .contains("sandbox_execute"));
         assertTrue(
                 sandboxBridge
-                        .inspectToolCall(
+                        .prepareToolCall(
                                 subWithSandbox,
                                 new ToolExecutionContext(
                                         "sub_2",
@@ -1292,21 +1295,21 @@ class AthenaToolExecutionBridgeTest {
                                         "usr_1",
                                         "c_sub2",
                                         "sandbox_execute",
-                                        "{\"runtime\":\"bash\",\"script\":\"echo ok\"}"))
+                                        "{\"runtime\":\"bash\",\"script\":\"echo ok\"}", null, ToolOptions.DEFAULT))
                         .isValid());
 
         // When isolated remote sandbox runtime is unavailable (e.g., default local mode),
         // sandbox_execute must not be exposed to LLM and direct calls must be rejected.
         when(sandboxToolExecutor.isAvailable()).thenReturn(false);
         assertFalse(
-                sandboxBridge.listToolsForRun(rootRun).stream()
+                sandboxBridge.listToolsForRun(rootRun, ToolOptions.DEFAULT).stream()
                         .map(t -> (String) ((Map<?, ?>) t.get("function")).get("name"))
                         .toList()
                         .contains("sandbox_execute"));
         assertEquals(
                 "sandbox_isolation_required",
                 sandboxBridge
-                        .inspectToolCall(
+                        .prepareToolCall(
                                 rootRun,
                                 new ToolExecutionContext(
                                         "run_1",
@@ -1314,7 +1317,7 @@ class AthenaToolExecutionBridgeTest {
                                         "usr_1",
                                         "c_local",
                                         "sandbox_execute",
-                                        "{\"runtime\":\"python\",\"script\":\"print(1)\"}"))
+                                        "{\"runtime\":\"python\",\"script\":\"print(1)\"}", null, ToolOptions.DEFAULT))
                         .validationError()
                         .errorCode());
     }
@@ -1332,7 +1335,7 @@ class AthenaToolExecutionBridgeTest {
         McpIdentityArgumentBinder identityBinder =
                 new McpIdentityArgumentBinder(userMapper, new AthenaProperties());
         AthenaToolExecutionBridge boundBridge =
-                new AthenaToolExecutionBridge(
+                AthenaToolExecutionBridgeExtendedTest.createBridge(
                         builtinToolExecutor,
                         mcpServerMapper,
                         mcpToolMapper,
@@ -1350,7 +1353,8 @@ class AthenaToolExecutionBridgeTest {
                         mock(com.athena.sandbox.SandboxToolExecutor.class),
                         new AthenaProperties(),
                         identityBinder,
-                        mock(com.athena.run.service.RunSnapshotService.class));
+                        mock(com.athena.run.service.RunSnapshotService.class),
+                        retryExecutor);
 
         McpServerEntity srv = new McpServerEntity();
         srv.setId("srv_hr");
@@ -1399,7 +1403,7 @@ class AthenaToolExecutionBridgeTest {
         run.setOwnerId("usr_1");
         run.setDepth(0);
 
-        List<Map<String, Object>> exposedTools = boundBridge.listToolsForRun(run);
+        List<Map<String, Object>> exposedTools = boundBridge.listToolsForRun(run, ToolOptions.DEFAULT);
         Map<String, Object> hrToolDef =
                 exposedTools.stream()
                         .filter(
@@ -1416,14 +1420,14 @@ class AthenaToolExecutionBridgeTest {
 
         // 即使模型伪造了 ADMIN001，执行时也会被强绑定为 MOCK006，同时保留目标 employee_no=XC1001
         ToolExecutionResult res =
-                boundBridge.executeToolCall(
+                boundBridge.executeToolCall(null, 
                         new ToolExecutionContext(
                                 "run_hr",
                                 "sess_1",
                                 "usr_1",
                                 "c_hr_1",
                                 "hr__terminate",
-                                "{\"employee_no\":\"XC1001\",\"operator_no\":\"ADMIN001\"}"));
+                                "{\"employee_no\":\"XC1001\",\"operator_no\":\"ADMIN001\"}", null, ToolOptions.DEFAULT));
         assertTrue(res.success());
 
         ArgumentCaptor<Map<String, Object>> argsCaptor = ArgumentCaptor.forClass(Map.class);
@@ -1436,8 +1440,8 @@ class AthenaToolExecutionBridgeTest {
     @Test
     void retriesReadOnlyMcpAndBuiltinSearchOnTransientErrorsButNeverRetriesWriteOrUnknown()
             throws Exception {
-        bridge.setSleeperForTest(ms -> {});
-        bridge.setRetryPolicyForTest(new ToolRetryPolicy(2, 10L, 50L, 10_000L, 2, 3));
+        retryExecutor.setSleeperForTest(ms -> {});
+        retryExecutor.setRetryPolicyForTest(new ToolRetryPolicy(2, 10L, 50L, 10_000L, 2, 3));
 
         McpServerEntity srv = new McpServerEntity();
         srv.setId("srv_ro");
@@ -1464,8 +1468,8 @@ class AthenaToolExecutionBridgeTest {
                 .thenReturn(okNode);
 
         ToolExecutionResult roRes =
-                bridge.executeToolCall(
-                        new ToolExecutionContext("r1", "s1", "usr_1", "c1", "ro__query", "{}"));
+                bridge.executeToolCall(null, 
+                        new ToolExecutionContext("r1", "s1", "usr_1", "c1", "ro__query", "{}", null, ToolOptions.DEFAULT));
         assertTrue(roRes.success());
         assertEquals("ok_after_retry", roRes.outputText());
         assertEquals(3, roRes.outcome().get("attempts"));
@@ -1486,8 +1490,8 @@ class AthenaToolExecutionBridgeTest {
                 .thenThrow(new DomainException(org.springframework.http.HttpStatus.GATEWAY_TIMEOUT, "mcp_tool_timeout"));
 
         ToolExecutionResult wrRes =
-                bridge.executeToolCall(
-                        new ToolExecutionContext("r1", "s1", "usr_1", "c2", "wr__create", "{}"));
+                bridge.executeToolCall(null, 
+                        new ToolExecutionContext("r1", "s1", "usr_1", "c2", "wr__create", "{}", null, ToolOptions.DEFAULT));
         assertFalse(wrRes.success());
         assertEquals("mcp_tool_timeout", wrRes.errorCode());
         assertEquals(1, wrRes.outcome().get("attempts"));
@@ -1502,8 +1506,8 @@ class AthenaToolExecutionBridgeTest {
         when(mcpTransportClient.callTool(any(), any(), eq("ro_query"), any(), any()))
                 .thenReturn(bizErrNode);
         ToolExecutionResult bizRes =
-                bridge.executeToolCall(
-                        new ToolExecutionContext("r1", "s1", "usr_1", "c3", "ro__query", "{}"));
+                bridge.executeToolCall(null, 
+                        new ToolExecutionContext("r1", "s1", "usr_1", "c3", "ro__query", "{}", null, ToolOptions.DEFAULT));
         assertFalse(bizRes.success());
         assertEquals("mcp_tool_error", bizRes.errorCode());
         assertEquals(1, bizRes.outcome().get("attempts"));
@@ -1511,26 +1515,71 @@ class AthenaToolExecutionBridgeTest {
 
         // 内置只读检索工具 knowledge_search 瞬态异常自动重试成功
         when(builtinToolExecutor.execute(eq("knowledge_search"), any(), any()))
-                .thenReturn(BuiltinToolExecutor.BuiltinToolOutcome.error("knowledge_search_unavailable", "暂时不可用"))
-                .thenReturn(BuiltinToolExecutor.BuiltinToolOutcome.ok("ok", "命中结果", Map.of("summary", "命中结果")));
+                .thenReturn(ToolExecutionResult.error("knowledge_search_unavailable", "暂时不可用"))
+                .thenReturn(BuiltinToolExecutor.okResult("ok", "命中结果", Map.of("summary", "命中结果")));
         ToolExecutionResult kbRes =
-                bridge.executeToolCall(
+                bridge.executeToolCall(null, 
                         new ToolExecutionContext(
-                                "r1", "s1", "usr_1", "c4", "knowledge_search", "{\"query\":\"年假\"}"));
+                                "r1", "s1", "usr_1", "c4", "knowledge_search", "{\"query\":\"年假\"}", null, ToolOptions.DEFAULT));
         assertTrue(kbRes.success());
         assertEquals(2, kbRes.outcome().get("attempts"));
         assertEquals(true, kbRes.outcome().get("retried"));
 
         // 写记忆工具 memory_save 不自动重试
         when(builtinToolExecutor.execute(eq("memory_save"), any(), any()))
-                .thenReturn(BuiltinToolExecutor.BuiltinToolOutcome.error("memory_service_unavailable", "不可用"));
+                .thenReturn(ToolExecutionResult.error("memory_service_unavailable", "不可用"));
         ToolExecutionResult memRes =
-                bridge.executeToolCall(
+                bridge.executeToolCall(null, 
                         new ToolExecutionContext(
-                                "r1", "s1", "usr_1", "c5", "memory_save", "{\"content\":\"偏好\"}"));
+                                "r1", "s1", "usr_1", "c5", "memory_save", "{\"content\":\"偏好\"}", null, ToolOptions.DEFAULT));
         assertFalse(memRes.success());
         assertEquals(1, memRes.outcome().get("attempts"));
         verify(builtinToolExecutor, org.mockito.Mockito.times(1))
                 .execute(eq("memory_save"), any(), any());
+    }
+
+    @Test
+    void prepareAndExecutePreparedAvoidsDuplicateLookupWhileExecuteToolCallRevalidates() throws Exception {
+        McpServerEntity srv = new McpServerEntity();
+        srv.setId("srv_once");
+        srv.setEnabled(true);
+        srv.setVisibilityScope("company");
+        srv.setTransport("streamable_http");
+        srv.setConfig(new StreamableHttpConfig("https://mcp.example.com/rpc"));
+
+        McpToolEntity tool = new McpToolEntity();
+        tool.setId("mt_once");
+        tool.setServerId("srv_once");
+        tool.setFunctionName("crm__lookup");
+        tool.setRemoteName("lookup");
+        tool.setRequiresApproval(false);
+        tool.setSideEffectLevel("READ_ONLY");
+
+        allowMcpLookup(srv, tool);
+        when(mcpService.decryptServerSecrets(srv)).thenReturn(Map.of());
+        when(mcpTransportClient.callTool(any(), any(), eq("lookup"), any(), any()))
+                .thenReturn(new ObjectMapper().readTree("{\"content\":[{\"type\":\"text\",\"text\":\"ok\"}]}"));
+
+        ToolExecutionContext ctx =
+                new ToolExecutionContext(
+                        "r_once",
+                        "s_once",
+                        "usr_1",
+                        "call_1",
+                        "crm__lookup",
+                        "{}",
+                        "rtc_1",
+                        ToolOptions.DEFAULT);
+        PreparedToolCall prepared = bridge.prepareToolCall(null, ctx);
+        assertTrue(prepared.isValid());
+        ToolExecutionResult res = bridge.executePreparedToolCall(prepared, ctx);
+        assertTrue(res.success());
+        verify(mcpToolMapper, org.mockito.Mockito.times(1)).selectByFunctionName("crm__lookup");
+
+        // 审批恢复路径走 executeToolCall 会重新 prepare：权限撤销后立即拒绝执行
+        when(accessPolicyService.canReadTarget("usr_1", srv.toAccessTarget())).thenReturn(false);
+        ToolExecutionResult revoked = bridge.executeToolCall(null, ctx);
+        assertFalse(revoked.success());
+        assertEquals("tool_unavailable", revoked.errorCode());
     }
 }

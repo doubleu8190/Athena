@@ -11,6 +11,7 @@ import static org.mockito.Mockito.when;
 
 import com.athena.config.AthenaProperties;
 import com.athena.run.entity.RunEntity;
+import com.athena.run.worker.RunExecutionOptions.ToolOptions;
 import com.athena.run.worker.ToolExecutionBridge.ToolExecutionContext;
 import com.athena.run.worker.ToolExecutionBridge.ToolExecutionResult;
 import com.athena.sandbox.SandboxModels.SandboxArtifactFile;
@@ -81,7 +82,7 @@ class SandboxToolExecutorTest {
                                 "call_1",
                                 "sandbox_execute",
                                 "{}",
-                                "rtcall_1"),
+                                "rtcall_1", ToolOptions.DEFAULT),
                         Map.of(
                                 "runtime",
                                 "python",
@@ -118,7 +119,7 @@ class SandboxToolExecutorTest {
                 executor.execute(
                         null,
                         new ToolExecutionContext(
-                                "run_1", "sess_1", "usr_1", "c1", "sandbox_execute", "{}"),
+                                "run_1", "sess_1", "usr_1", "c1", "sandbox_execute", "{}", null, ToolOptions.DEFAULT),
                         Map.of("runtime", "python", "script", "raise Exception('boom')"));
         assertFalse(failed.success());
         assertEquals("sandbox_execution_failed", failed.errorCode());
@@ -130,7 +131,7 @@ class SandboxToolExecutorTest {
                 executor.execute(
                         null,
                         new ToolExecutionContext(
-                                "run_1", "sess_1", "usr_1", "c2", "sandbox_execute", "{}"),
+                                "run_1", "sess_1", "usr_1", "c2", "sandbox_execute", "{}", null, ToolOptions.DEFAULT),
                         Map.of("runtime", "bash", "script", "sleep 200"));
         assertFalse(timedOut.success());
         assertEquals("sandbox_execution_timeout", timedOut.errorCode());
@@ -145,7 +146,7 @@ class SandboxToolExecutorTest {
                 executor.execute(
                         null,
                         new ToolExecutionContext(
-                                "run_1", "sess_1", "usr_1", "c_local", "sandbox_execute", "{}"),
+                                "run_1", "sess_1", "usr_1", "c_local", "sandbox_execute", "{}", null, ToolOptions.DEFAULT),
                         Map.of("runtime", "python", "script", "print('local host')"));
         assertFalse(res.success());
         assertEquals("sandbox_isolation_required", res.errorCode());

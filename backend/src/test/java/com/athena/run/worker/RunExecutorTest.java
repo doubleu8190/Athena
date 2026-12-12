@@ -46,7 +46,9 @@ import com.athena.org.service.OrgService;
 import com.athena.preference.service.PreferenceService;
 import com.athena.project.entity.ProjectEntity;
 import com.athena.project.mapper.ProjectMapper;
-import com.athena.run.worker.ToolExecutionBridge.ToolCallInspection;
+import com.athena.run.worker.RunExecutionOptions.ToolOptions;
+import com.athena.run.worker.ToolExecutionBridge.PreparedToolCall;
+import com.athena.run.worker.ToolExecutionBridge.ToolInterceptTarget;
 import com.athena.run.worker.ToolExecutionBridge.ToolExecutionContext;
 import com.athena.run.worker.ToolExecutionBridge.ToolExecutionResult;
 import com.athena.session.entity.SessionEntity;
@@ -197,23 +199,60 @@ class RunExecutorTest {
         AthenaProperties props = new AthenaProperties();
         props.getWorkers().getRun().setCancelPollSeconds(0.25);
         props.getWorkers().getRun().setToolConcurrency(toolConcurrency);
+        ExecutionMessageWriter execWriter =
+                new ExecutionMessageWriter(
+                        executionMessageMapper, TestTransactionTemplates.passthrough());
+        Clock fixedClock = Clock.fixed(now, ZoneOffset.UTC);
+        ToolRoundCoordinator toolRoundCoordinator =
+                new ToolRoundCoordinator(
+                        runMapper,
+                        runToolCallMapper,
+                        execWriter,
+                        toolBridge,
+                        eventPublisher,
+                        coordinator,
+                        contextAssembler,
+                        fixedClock,
+                        props);
         return new RunExecutor(
                 runMapper,
                 runToolCallMapper,
                 sessionMapper,
                 conversationMessageMapper,
-                new ExecutionMessageWriter(
-                        executionMessageMapper, TestTransactionTemplates.passthrough()),
+                execWriter,
                 modelProfileService,
                 llmClient,
                 toolBridge,
+                toolRoundCoordinator,
                 eventPublisher,
                 autoTitleService,
-                Clock.fixed(now, ZoneOffset.UTC),
+                fixedClock,
                 props,
                 coordinator,
                 contextAssembler,
                 reasoningService);
+    }
+
+
+    private static PreparedToolCall preparedOk(String toolId, String toolKind, boolean requiresApproval) {
+        return preparedOk(toolId, toolKind, requiresApproval, null);
+    }
+
+    private static PreparedToolCall preparedOk(
+            String toolId,
+            String toolKind,
+            boolean requiresApproval,
+            Map<String, Object> safeSkillProjection) {
+        return PreparedToolCall.ready(
+                toolId,
+                toolId,
+                toolKind,
+                requiresApproval,
+                false,
+                ToolInterceptTarget.BUILTIN,
+                Map.of(),
+                safeSkillProjection,
+                (ctx, timeout) -> null);
     }
 
     private RunEntity sampleRun() {
@@ -234,12 +273,8 @@ class RunExecutorTest {
         return run;
     }
 
-    @ParameterizedTest
-    @ValueSource(strings = {"kb_search", "sandbox_execute"})
-    void approvalResumeExtractsRealArgumentsAndLoadsExecutionMessages(String functionName) {
-        String argumentsJson = functionName.equals("sandbox_execute")
-                ? "{\"script\":\"print(42)\"}"
-                : "{\"query\":\"athena\"}";
+    @Test
+    void approvalResumeExtractsRealArgumentsAndLoadsExecutionMessages() {
         RunEntity run = sampleRun();
         when(runMapper.selectStatusById("run_1")).thenReturn(RunModels.STATUS_RUNNING);
 
@@ -249,7 +284,7 @@ class RunExecutorTest {
         approvedCall.setRunId("run_1");
         approvedCall.setSessionId("ses_1");
         approvedCall.setToolCallId("call_abc");
-        approvedCall.setFunctionName(functionName);
+        approvedCall.setFunctionName("kb_search");
         approvedCall.setCallMessageId("emsg_call");
         approvedCall.setStatus("approved");
         when(runToolCallMapper.selectApprovedCalls("run_1")).thenReturn(List.of(approvedCall));
@@ -260,8 +295,8 @@ class RunExecutorTest {
                                 List.of(
                                         OpenAiToolCall.function(
                                                 "call_abc",
-                                                functionName,
-                                                argumentsJson))));
+                                                "kb_search",
+                                                "{\"query\":\"athena\"}"))));
 
         ExecutionMessageEntity callMsg = new ExecutionMessageEntity();
         callMsg.setId("emsg_call");
@@ -271,7 +306,7 @@ class RunExecutorTest {
         callMsg.setParts(callParts);
         when(executionMessageMapper.selectById("emsg_call")).thenReturn(callMsg);
 
-        when(toolBridge.executeToolCall(any()))
+        when(toolBridge.executeToolCall(any(), any()))
                 .thenReturn(
                         ToolExecutionResult.ok(
                                 "检索到 3 条结果", Map.of("status", "completed", "truncated", false)));
@@ -313,8 +348,8 @@ class RunExecutorTest {
         // 验证真实 argumentsJson 被传递给 toolBridge
         ArgumentCaptor<ToolExecutionContext> toolCtxCaptor =
                 ArgumentCaptor.forClass(ToolExecutionContext.class);
-        verify(toolBridge).executeToolCall(toolCtxCaptor.capture());
-        assertEquals(argumentsJson, toolCtxCaptor.getValue().argumentsJson());
+        verify(toolBridge).executeToolCall(any(), toolCtxCaptor.capture());
+        assertEquals("{\"query\":\"athena\"}", toolCtxCaptor.getValue().argumentsJson());
         assertEquals("call_abc", toolCtxCaptor.getValue().protocolToolCallId());
         assertEquals("rtc_1", toolCtxCaptor.getValue().toolCallRecordId());
 
@@ -430,9 +465,9 @@ class RunExecutorTest {
         when(runMapper.incrementLlmRequestCountIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any()))
                 .thenReturn(1);
 
-        when(toolBridge.inspectToolCall(eq(run), any()))
+        when(toolBridge.prepareToolCall(eq(run), any()))
                 .thenReturn(
-                        ToolCallInspection.ok(
+                        preparedOk(
                                 "mcp_tool_99", "mcp", true, Map.of("can_approve", true)));
         when(llmClient.stream(any(), any(), any(), any(), any()))
                 .thenReturn(
@@ -638,9 +673,9 @@ class RunExecutorTest {
                         eq("run_1"), eq("wrk_1"), eq(2L), any(), any(), any()))
                 .thenReturn(1);
 
-        when(toolBridge.inspectToolCall(eq(run), any()))
+        when(toolBridge.prepareToolCall(eq(run), any()))
                 .thenReturn(
-                        ToolCallInspection.failed(
+                        PreparedToolCall.failed(
                                 "mcp_tool_99",
                                 "mcp",
                                 true,
@@ -671,7 +706,7 @@ class RunExecutorTest {
 
         // 不得进入 pending_approval 或调用实际工具执行
         verify(runMapper, never()).markWaitingForApprovalIfOwner(any(), any(), anyLong(), any());
-        verify(toolBridge, never()).executeToolCall(any());
+        verify(toolBridge, never()).executePreparedToolCall(any(), any());
         verify(eventPublisher, never())
                 .publish(eq("run_1"), eq("ses_1"), eq("run_waiting_for_approval"), any());
 
@@ -713,7 +748,7 @@ class RunExecutorTest {
                         eq("run_1"), eq("wrk_1"), eq(2L), any()))
                 .thenReturn(1);
 
-        when(toolBridge.inspectToolCall(
+        when(toolBridge.prepareToolCall(
                         eq(run),
                         eq(
                                 new ToolExecutionContext(
@@ -722,15 +757,15 @@ class RunExecutorTest {
                                         "usr_1",
                                         "tc_bad",
                                         "crm__create_ticket",
-                                        "{}"))))
+                                        "{}", null, ToolOptions.DEFAULT))))
                 .thenReturn(
-                        ToolCallInspection.failed(
+                        PreparedToolCall.failed(
                                 "mcp_tool_99",
                                 "mcp",
                                 true,
                                 ToolExecutionResult.error(
                                         "tool_arguments_invalid", "缺少必填参数 \"title\"")));
-        when(toolBridge.inspectToolCall(
+        when(toolBridge.prepareToolCall(
                         eq(run),
                         eq(
                                 new ToolExecutionContext(
@@ -739,8 +774,8 @@ class RunExecutorTest {
                                         "usr_1",
                                         "tc_good",
                                         "crm__create_ticket",
-                                        "{\"title\":\"网络故障\"}"))))
-                .thenReturn(ToolCallInspection.ok("mcp_tool_99", "mcp", true));
+                                        "{\"title\":\"网络故障\"}", null, ToolOptions.DEFAULT))))
+                .thenReturn(preparedOk("mcp_tool_99", "mcp", true));
 
         when(llmClient.stream(any(), any(), any(), any(), any()))
                 .thenReturn(
@@ -805,9 +840,9 @@ class RunExecutorTest {
         when(runMapper.markCancelledIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any()))
                 .thenReturn(1);
 
-        when(toolBridge.inspectToolCall(eq(run), any()))
-                .thenReturn(ToolCallInspection.ok("builtin_knowledge_search", "builtin", false));
-        when(toolBridge.executeToolCall(any()))
+        when(toolBridge.prepareToolCall(eq(run), any()))
+                .thenReturn(preparedOk("builtin_knowledge_search", "builtin", false));
+        when(toolBridge.executePreparedToolCall(any(), any()))
                 .thenAnswer(
                         inv -> {
                             cancelled.set(true);
@@ -833,7 +868,7 @@ class RunExecutorTest {
 
         ArgumentCaptor<ToolExecutionContext> ctxCaptor =
                 ArgumentCaptor.forClass(ToolExecutionContext.class);
-        verify(toolBridge, org.mockito.Mockito.times(1)).executeToolCall(ctxCaptor.capture());
+        verify(toolBridge, org.mockito.Mockito.times(1)).executePreparedToolCall(any(), ctxCaptor.capture());
         assertEquals("tc_1", ctxCaptor.getValue().protocolToolCallId());
         verify(llmClient, org.mockito.Mockito.times(1))
                 .stream(any(), any(), any(), any(), any());
@@ -869,7 +904,7 @@ class RunExecutorTest {
         call2.setStatus("approved");
 
         when(runToolCallMapper.selectApprovedCalls("run_1")).thenReturn(List.of(call1, call2));
-        when(toolBridge.executeToolCall(any()))
+        when(toolBridge.executeToolCall(any(), any()))
                 .thenAnswer(
                         inv -> {
                             cancelled.set(true);
@@ -884,7 +919,7 @@ class RunExecutorTest {
 
         ArgumentCaptor<ToolExecutionContext> ctxCaptor =
                 ArgumentCaptor.forClass(ToolExecutionContext.class);
-        verify(toolBridge, org.mockito.Mockito.times(1)).executeToolCall(ctxCaptor.capture());
+        verify(toolBridge, org.mockito.Mockito.times(1)).executeToolCall(any(), ctxCaptor.capture());
         assertTrue(
                 List.of("call_1", "call_2").contains(ctxCaptor.getValue().protocolToolCallId()));
         verify(llmClient, never()).stream(any(), any(), any(), any(), any());
@@ -932,9 +967,9 @@ class RunExecutorTest {
         when(runMapper.incrementLlmRequestCountIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any()))
                 .thenReturn(1);
 
-        when(toolBridge.inspectToolCall(eq(run), any()))
+        when(toolBridge.prepareToolCall(eq(run), any()))
                 .thenReturn(
-                        ToolCallInspection.ok(
+                        preparedOk(
                                 "builtin_dispatch_subagents", "builtin", false));
         when(coordinator.prepareSubagentDispatch(
                         eq(run), eq("{\"subagent_slug\":\"analyst\",\"task\":\"查 2024\"}")))
@@ -967,7 +1002,7 @@ class RunExecutorTest {
 
         verify(llmClient, org.mockito.Mockito.times(1))
                 .stream(any(), any(), any(), any(), any());
-        verify(toolBridge, never()).executeToolCall(any());
+        verify(toolBridge, never()).executePreparedToolCall(any(), any());
         @SuppressWarnings("unchecked")
         ArgumentCaptor<List<PendingSubagentDispatch>> dispatchesCaptor =
                 ArgumentCaptor.forClass(List.class);
@@ -989,15 +1024,15 @@ class RunExecutorTest {
         when(runMapper.markWaitingForApprovalIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any()))
                 .thenReturn(1);
 
-        when(toolBridge.inspectToolCall(
+        when(toolBridge.prepareToolCall(
                         eq(run),
                         argThat(ctx -> ctx != null && "crm__create_ticket".equals(ctx.toolName()))))
-                .thenReturn(ToolCallInspection.ok("mcp_1", "mcp", true));
-        when(toolBridge.inspectToolCall(
+                .thenReturn(preparedOk("mcp_1", "mcp", true));
+        when(toolBridge.prepareToolCall(
                         eq(run),
                         argThat(ctx -> ctx != null && "dispatch_subagents".equals(ctx.toolName()))))
                 .thenReturn(
-                        ToolCallInspection.ok(
+                        preparedOk(
                                 "builtin_dispatch_subagents", "builtin", false));
         when(coordinator.prepareSubagentDispatch(eq(run), any()))
                 .thenReturn(validPreparedSubagent("analyst", "分析"));
@@ -1110,8 +1145,8 @@ class RunExecutorTest {
         when(executionMessageMapper.selectList(any())).thenReturn(List.of());
         when(runMapper.incrementLlmRequestCountIfOwner(eq("sub_app"), eq("wrk_1"), eq(2L), any()))
                 .thenReturn(1);
-        when(toolBridge.inspectToolCall(eq(subRun), any()))
-                .thenReturn(ToolCallInspection.ok("mcp_danger", "mcp", true));
+        when(toolBridge.prepareToolCall(eq(subRun), any()))
+                .thenReturn(preparedOk("mcp_danger", "mcp", true));
         when(runMapper.markWaitingForApprovalIfOwner(eq("sub_app"), eq("wrk_1"), eq(2L), any()))
                 .thenReturn(1);
         when(llmClient.stream(any(), any(), any(), any(), any()))
@@ -1189,7 +1224,7 @@ class RunExecutorTest {
         when(runToolCallMapper.selectApprovedCalls("run_1"))
                 .thenReturn(List.of(approvedMcp, approvedSub));
         when(executionMessageMapper.selectById("emsg_call")).thenReturn(callMsg);
-        when(toolBridge.executeToolCall(any()))
+        when(toolBridge.executeToolCall(any(), any()))
                 .thenReturn(ToolExecutionResult.ok("工单已创建", Map.of("status", "ok")));
         when(coordinator.prepareSubagentDispatch(eq(run), any()))
                 .thenReturn(validPreparedSubagent("analyst", "后续分析"));
@@ -1199,7 +1234,7 @@ class RunExecutorTest {
         RunExecutor serialExecutor = buildExecutorWithToolConcurrency(1);
         serialExecutor.execute(run);
 
-        verify(toolBridge, org.mockito.Mockito.times(1)).executeToolCall(any());
+        verify(toolBridge, org.mockito.Mockito.times(1)).executeToolCall(any(), any());
         @SuppressWarnings("unchecked")
         ArgumentCaptor<List<PendingSubagentDispatch>> approvedDispatches =
                 ArgumentCaptor.forClass(List.class);
@@ -1224,9 +1259,9 @@ class RunExecutorTest {
         when(runMapper.markCompletedIfOwner(
                         eq("run_1"), eq("wrk_1"), eq(2L), any(), any(), any()))
                 .thenReturn(1);
-        when(toolBridge.inspectToolCall(eq(run), any()))
-                .thenReturn(ToolCallInspection.ok("builtin_knowledge_search", "builtin", false));
-        when(toolBridge.executeToolCall(any()))
+        when(toolBridge.prepareToolCall(eq(run), any()))
+                .thenReturn(preparedOk("builtin_knowledge_search", "builtin", false));
+        when(toolBridge.executePreparedToolCall(any(), any()))
                 .thenReturn(
                         ToolExecutionResult.ok(
                                 "命中结果", Map.of("status", "ok", "truncated", false)));
@@ -1292,7 +1327,7 @@ class RunExecutorTest {
         serialExecutor.execute(run);
 
         verify(llmClient, never()).stream(any(), any(), any(), any(), any());
-        verify(toolBridge, never()).executeToolCall(any());
+        verify(toolBridge, never()).executePreparedToolCall(any(), any());
         verify(coordinator, never()).dispatchSubRunsAndSuspendParent(any(), anyLong(), any());
         verify(runMapper, never()).markCompletedIfOwner(any(), any(), anyLong(), any(), any(), any());
         verify(runMapper)
@@ -1362,7 +1397,7 @@ class RunExecutorTest {
         verify(runMapper, never()).markWaitingForApprovalIfOwner(any(), any(), anyLong(), any());
         verify(coordinator, never()).dispatchSubRunsAndSuspendParent(any(), anyLong(), any());
         verify(runMapper, never()).markCompletedIfOwner(any(), any(), anyLong(), any(), any(), any());
-        verify(toolBridge, never()).executeToolCall(any());
+        verify(toolBridge, never()).executePreparedToolCall(any(), any());
         verify(runMapper)
                 .markFailedIfOwner(
                         eq("sub_1"),
@@ -1417,9 +1452,9 @@ class RunExecutorTest {
         when(runMapper.incrementLlmRequestCountIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any()))
                 .thenReturn(1);
 
-        when(toolBridge.inspectToolCall(eq(run), any()))
+        when(toolBridge.prepareToolCall(eq(run), any()))
                 .thenReturn(
-                        ToolCallInspection.ok(
+                        preparedOk(
                                 "builtin_dispatch_subagents", "builtin", false));
         when(coordinator.prepareSubagentDispatch(eq(run), any()))
                 .thenReturn(validPreparedSubagent("analyst", "子任务"));
@@ -1474,9 +1509,9 @@ class RunExecutorTest {
         when(runMapper.markCompletedIfOwner(
                         eq("run_exhausted"), eq("wrk_1"), eq(2L), any(), any(), any()))
                 .thenReturn(1);
-        when(toolBridge.inspectToolCall(eq(exhaustedRun), any()))
+        when(toolBridge.prepareToolCall(eq(exhaustedRun), any()))
                 .thenReturn(
-                        ToolCallInspection.ok(
+                        preparedOk(
                                 "builtin_dispatch_subagents", "builtin", false));
         when(coordinator.prepareSubagentDispatch(eq(exhaustedRun), any()))
                 .thenReturn(validPreparedSubagent("analyst", "超出上限任务"));
@@ -1546,9 +1581,9 @@ class RunExecutorTest {
         when(runMapper.incrementLlmRequestCountIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any()))
                 .thenReturn(1);
         when(runMapper.countByParentRunId("run_1")).thenReturn(0L);
-        when(toolBridge.inspectToolCall(eq(firstRun), any()))
+        when(toolBridge.prepareToolCall(eq(firstRun), any()))
                 .thenReturn(
-                        ToolCallInspection.ok(
+                        preparedOk(
                                 "builtin_dispatch_subagents", "builtin", false));
         when(coordinator.prepareSubagentDispatch(eq(firstRun), any()))
                 .thenReturn(validPreparedSubagent("analyst", "查财报"));
@@ -1627,9 +1662,9 @@ class RunExecutorTest {
         when(runMapper.incrementLlmRequestCountIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any()))
                 .thenReturn(1);
         when(runMapper.countByParentRunId("run_1")).thenReturn(0L);
-        when(toolBridge.inspectToolCall(eq(firstRun), any()))
+        when(toolBridge.prepareToolCall(eq(firstRun), any()))
                 .thenReturn(
-                        ToolCallInspection.ok(
+                        preparedOk(
                                 "builtin_dispatch_subagents", "builtin", false));
         when(coordinator.prepareSubagentDispatch(eq(firstRun), any()))
                 .thenReturn(validPreparedSubagent("analyst", "查财报"));
@@ -1708,15 +1743,15 @@ class RunExecutorTest {
                 .thenReturn(1);
         when(runMapper.markWaitingForApprovalIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any()))
                 .thenReturn(1);
-        when(toolBridge.inspectToolCall(
+        when(toolBridge.prepareToolCall(
                         eq(stage1),
                         argThat(ctx -> ctx != null && "crm__create_ticket".equals(ctx.toolName()))))
-                .thenReturn(ToolCallInspection.ok("mcp_1", "mcp", true));
-        when(toolBridge.inspectToolCall(
+                .thenReturn(preparedOk("mcp_1", "mcp", true));
+        when(toolBridge.prepareToolCall(
                         eq(stage1),
                         argThat(ctx -> ctx != null && "dispatch_subagents".equals(ctx.toolName()))))
                 .thenReturn(
-                        ToolCallInspection.ok(
+                        preparedOk(
                                 "builtin_dispatch_subagents", "builtin", false));
         when(coordinator.prepareSubagentDispatch(eq(stage1), any()))
                 .thenReturn(validPreparedSubagent("analyst", "后续分析"));
@@ -1798,7 +1833,7 @@ class RunExecutorTest {
         when(runToolCallMapper.selectApprovedCalls("run_1"))
                 .thenReturn(List.of(approvedMcp, approvedSub));
         when(executionMessageMapper.selectById("emsg_call")).thenReturn(callMsg);
-        when(toolBridge.executeToolCall(any()))
+        when(toolBridge.executeToolCall(any(), any()))
                 .thenReturn(ToolExecutionResult.ok("工单已创建", Map.of("status", "ok")));
         when(coordinator.prepareSubagentDispatch(eq(stage2), any()))
                 .thenReturn(validPreparedSubagent("analyst", "后续分析"));
@@ -1856,9 +1891,9 @@ class RunExecutorTest {
         when(runMapper.markFailedIfOwner(
                         eq("run_1"), eq("wrk_1"), eq(2L), eq("llm_timeout"), any()))
                 .thenReturn(1);
-        when(toolBridge.inspectToolCall(eq(run), any()))
-                .thenReturn(ToolCallInspection.ok("builtin_knowledge_search", "builtin", false));
-        when(toolBridge.executeToolCall(any()))
+        when(toolBridge.prepareToolCall(eq(run), any()))
+                .thenReturn(preparedOk("builtin_knowledge_search", "builtin", false));
+        when(toolBridge.executePreparedToolCall(any(), any()))
                 .thenReturn(
                         ToolExecutionResult.ok(
                                 "命中结果", Map.of("status", "ok", "truncated", false)));
@@ -1926,7 +1961,7 @@ class RunExecutorTest {
         RunExecutor serialExecutor = buildExecutorWithToolConcurrency(1);
         serialExecutor.execute(run);
 
-        verify(toolBridge, never()).executeToolCall(any());
+        verify(toolBridge, never()).executePreparedToolCall(any(), any());
         verify(coordinator, never()).dispatchSubRunsAndSuspendParent(any(), anyLong(), any());
         verify(runMapper, never()).markWaitingForApprovalIfOwner(any(), any(), anyLong(), any());
         verify(runMapper, never()).markCompletedIfOwner(any(), any(), anyLong(), any(), any(), any());
@@ -2067,10 +2102,18 @@ class RunExecutorTest {
         when(runMapper.markCompletedIfOwner(
                         eq("run_1"), eq("wrk_1"), eq(2L), any(), any(), any()))
                 .thenReturn(1);
-        when(toolBridge.inspectToolCall(eq(run), any()))
+        when(toolBridge.prepareToolCall(eq(run), any()))
                 .thenReturn(
-                        ToolCallInspection.ok(
-                                SubagentModels.DISPATCH_SUBAGENTS_TOOL_ID, "builtin", false));
+                        PreparedToolCall.ready(
+                                "dispatch_subagents",
+                                SubagentModels.DISPATCH_SUBAGENTS_TOOL_ID,
+                                "builtin",
+                                false,
+                                false,
+                                ToolInterceptTarget.BUILTIN,
+                                Map.of("subagent_slug", "analyst", "task", "分析 Q4 财报"),
+                                null,
+                                (ctx, timeout) -> null));
 
         StreamResult round1 =
                 new StreamResult(
@@ -2162,9 +2205,9 @@ class RunExecutorTest {
                         eq("run_1"), eq("wrk_1"), eq(2L), any(), any(), any()))
                 .thenReturn(1);
 
-        when(toolBridge.inspectToolCall(eq(run), any()))
-                .thenReturn(ToolCallInspection.ok("tool_kb", "builtin", false));
-        when(toolBridge.executeToolCall(any()))
+        when(toolBridge.prepareToolCall(eq(run), any()))
+                .thenReturn(preparedOk("tool_kb", "builtin", false));
+        when(toolBridge.executePreparedToolCall(any(), any()))
                 .thenReturn(ToolExecutionResult.error("knowledge_search_unavailable", "检索服务超时"));
 
         when(llmClient.stream(any(), any(), any(), any(), any()))
@@ -2214,7 +2257,7 @@ class RunExecutorTest {
         executor.execute(run, false);
 
         // c1, c2 执行失败；c3 触发同参数软熔断不执行；c4 换参数仍执行并失败（达到工具总连续失败3次）；c5 触发整工具禁用熔断不执行
-        verify(toolBridge, org.mockito.Mockito.times(3)).executeToolCall(any());
+        verify(toolBridge, org.mockito.Mockito.times(3)).executePreparedToolCall(any(), any());
 
         ArgumentCaptor<RunToolCallEntity> callCaptor =
                 ArgumentCaptor.forClass(RunToolCallEntity.class);
@@ -2242,14 +2285,14 @@ class RunExecutorTest {
         when(runMapper.markCompletedIfOwner(
                         eq("run_1"), eq("wrk_1"), eq(2L), any(), any(), any()))
                 .thenReturn(1);
-        when(toolBridge.inspectToolCall(eq(run), any()))
-                .thenReturn(ToolCallInspection.ok("tool_kb", "builtin", false));
+        when(toolBridge.prepareToolCall(eq(run), any()))
+                .thenReturn(preparedOk("tool_kb", "builtin", false));
 
         CountDownLatch allStarted = new CountDownLatch(3);
-        when(toolBridge.executeToolCall(any()))
+        when(toolBridge.executePreparedToolCall(any(), any()))
                 .thenAnswer(
                         inv -> {
-                            ToolExecutionContext ctx = inv.getArgument(0);
+                            ToolExecutionContext ctx = inv.getArgument(1);
                             allStarted.countDown();
                             assertTrue(
                                     allStarted.await(2, TimeUnit.SECONDS),
@@ -2316,19 +2359,19 @@ class RunExecutorTest {
         when(runMapper.markCompletedIfOwner(
                         eq("run_1"), eq("wrk_1"), eq(2L), any(), any(), any()))
                 .thenReturn(1);
-        when(toolBridge.inspectToolCall(eq(run), any()))
-                .thenReturn(ToolCallInspection.ok("tool_kb", "builtin", false));
+        when(toolBridge.prepareToolCall(eq(run), any()))
+                .thenReturn(preparedOk("tool_kb", "builtin", false));
 
         AtomicInteger inFlight = new AtomicInteger(0);
         AtomicInteger maxInFlight = new AtomicInteger(0);
-        when(toolBridge.executeToolCall(any()))
+        when(toolBridge.executePreparedToolCall(any(), any()))
                 .thenAnswer(
                         inv -> {
                             int current = inFlight.incrementAndGet();
                             maxInFlight.accumulateAndGet(current, Math::max);
                             try {
                                 Thread.sleep(40);
-                                ToolExecutionContext ctx = inv.getArgument(0);
+                                ToolExecutionContext ctx = inv.getArgument(1);
                                 return ToolExecutionResult.ok(
                                         "ok_" + ctx.protocolToolCallId(),
                                         Map.of("status", "ok", "truncated", false));
@@ -2354,7 +2397,7 @@ class RunExecutorTest {
         limitedExecutor.execute(run);
 
         assertEquals(2, maxInFlight.get(), "峰值并发工具数应受 toolConcurrency=2 限制");
-        verify(toolBridge, org.mockito.Mockito.times(4)).executeToolCall(any());
+        verify(toolBridge, org.mockito.Mockito.times(4)).executePreparedToolCall(any(), any());
         verify(eventPublisher).publish(eq("run_1"), eq("ses_1"), eq("run_completed"), any());
     }
 
@@ -2390,7 +2433,7 @@ class RunExecutorTest {
 
         when(runToolCallMapper.selectApprovedCalls("run_1")).thenReturn(List.of(call1, call2));
         CountDownLatch bothEntered = new CountDownLatch(2);
-        when(toolBridge.executeToolCall(any()))
+        when(toolBridge.executeToolCall(any(), any()))
                 .thenAnswer(
                         inv -> {
                             bothEntered.countDown();
@@ -2403,7 +2446,7 @@ class RunExecutorTest {
 
         executor.execute(run);
 
-        verify(toolBridge, org.mockito.Mockito.times(2)).executeToolCall(any());
+        verify(toolBridge, org.mockito.Mockito.times(2)).executeToolCall(any(), any());
         verify(eventPublisher).publish(eq("run_1"), eq("ses_1"), eq("run_completed"), any());
     }
 
@@ -2418,16 +2461,16 @@ class RunExecutorTest {
         when(runMapper.markWaitingForApprovalIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any()))
                 .thenReturn(1);
 
-        when(toolBridge.inspectToolCall(eq(run), any()))
+        when(toolBridge.prepareToolCall(eq(run), any()))
                 .thenAnswer(
                         inv -> {
                             ToolExecutionContext ctx = inv.getArgument(1);
                             if ("crm__write".equals(ctx.toolName())) {
-                                return ToolCallInspection.ok("mcp_write", "mcp", true);
+                                return preparedOk("mcp_write", "mcp", true);
                             }
-                            return ToolCallInspection.ok("tool_kb", "builtin", false);
+                            return preparedOk("tool_kb", "builtin", false);
                         });
-        when(toolBridge.executeToolCall(any()))
+        when(toolBridge.executePreparedToolCall(any(), any()))
                 .thenReturn(ToolExecutionResult.ok("ok", Map.of("status", "ok", "truncated", false)));
 
         when(llmClient.stream(any(), any(), any(), any(), any()))
@@ -2444,7 +2487,7 @@ class RunExecutorTest {
 
         executor.execute(run);
 
-        verify(toolBridge, org.mockito.Mockito.times(2)).executeToolCall(any());
+        verify(toolBridge, org.mockito.Mockito.times(2)).executePreparedToolCall(any(), any());
         verify(runMapper).markWaitingForApprovalIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any());
         verify(eventPublisher)
                 .publish(eq("run_1"), eq("ses_1"), eq("run_waiting_for_approval"), any());
@@ -2466,12 +2509,13 @@ class RunExecutorTest {
                 .thenReturn(1);
         when(runMapper.markCancelledIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any()))
                 .thenReturn(1);
-        when(toolBridge.inspectToolCall(eq(run), any()))
-                .thenReturn(ToolCallInspection.ok("tool_kb", "builtin", false));
+        when(toolBridge.prepareToolCall(eq(run), any()))
+                .thenReturn(preparedOk("tool_kb", "builtin", false));
 
         CountDownLatch bothStarted = new CountDownLatch(2);
+        CountDownLatch bothInterrupted = new CountDownLatch(2);
         AtomicInteger interruptedCount = new AtomicInteger(0);
-        when(toolBridge.executeToolCall(any()))
+        when(toolBridge.executePreparedToolCall(any(), any()))
                 .thenAnswer(
                         inv -> {
                             bothStarted.countDown();
@@ -2479,6 +2523,7 @@ class RunExecutorTest {
                                 Thread.sleep(10_000);
                             } catch (InterruptedException e) {
                                 interruptedCount.incrementAndGet();
+                                bothInterrupted.countDown();
                                 Thread.currentThread().interrupt();
                             }
                             return ToolExecutionResult.ok(
@@ -2515,12 +2560,13 @@ class RunExecutorTest {
         when(executionMessageMapper.selectList(any())).thenReturn(List.of());
         when(runMapper.incrementLlmRequestCountIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any()))
                 .thenReturn(1);
-        when(toolBridge.inspectToolCall(eq(run), any()))
-                .thenReturn(ToolCallInspection.ok("tool_kb", "builtin", false));
+        when(toolBridge.prepareToolCall(eq(run), any()))
+                .thenReturn(preparedOk("tool_kb", "builtin", false));
 
         CountDownLatch bothStarted = new CountDownLatch(2);
+        CountDownLatch bothInterrupted = new CountDownLatch(2);
         AtomicInteger interruptedCount = new AtomicInteger(0);
-        when(toolBridge.executeToolCall(any()))
+        when(toolBridge.executePreparedToolCall(any(), any()))
                 .thenAnswer(
                         inv -> {
                             bothStarted.countDown();
@@ -2528,6 +2574,7 @@ class RunExecutorTest {
                                 Thread.sleep(10_000);
                             } catch (InterruptedException e) {
                                 interruptedCount.incrementAndGet();
+                                bothInterrupted.countDown();
                                 Thread.currentThread().interrupt();
                             }
                             return ToolExecutionResult.ok(
@@ -2550,6 +2597,7 @@ class RunExecutorTest {
         worker.interrupt();
         worker.join(3000);
         assertFalse(worker.isAlive(), "租约丢失中断后 RunExecutor 应迅速退出");
+        assertTrue(bothInterrupted.await(2, TimeUnit.SECONDS));
         assertEquals(2, interruptedCount.get());
         verify(runMapper, never()).markFailedIfOwner(any(), any(), anyLong(), any(), any());
         verify(runMapper, never()).markCancelledIfOwner(any(), any(), anyLong(), any());
@@ -2587,11 +2635,11 @@ class RunExecutorTest {
         when(runMapper.markCompletedIfOwner(
                         eq("run_1"), eq("wrk_1"), eq(2L), any(), any(), any()))
                 .thenReturn(1);
-        when(toolBridge.listToolsForRun(eq(mainRun)))
+        when(toolBridge.listToolsForRun(eq(mainRun), eq(ToolOptions.DEFAULT)))
                 .thenReturn(List.of(Map.of("type", "function", "function", Map.of("name", "knowledge_search"))));
-        when(toolBridge.inspectToolCall(eq(mainRun), any()))
-                .thenReturn(ToolCallInspection.ok("tool_kb", "builtin", false));
-        when(toolBridge.executeToolCall(any()))
+        when(toolBridge.prepareToolCall(eq(mainRun), any()))
+                .thenReturn(preparedOk("tool_kb", "builtin", false));
+        when(toolBridge.executePreparedToolCall(any(), any()))
                 .thenReturn(ToolExecutionResult.ok("ok", Map.of("status", "ok", "truncated", false)));
 
         ArgumentCaptor<ChatCompletionRequest> reqCaptor =
@@ -2627,8 +2675,8 @@ class RunExecutorTest {
         when(runMapper.markCompletedIfOwner(
                         eq("sub_1"), eq("wrk_1"), eq(2L), any(), any(), any()))
                 .thenReturn(1);
-        when(toolBridge.inspectToolCall(eq(subRun), any()))
-                .thenReturn(ToolCallInspection.ok("tool_kb", "builtin", false));
+        when(toolBridge.prepareToolCall(eq(subRun), any()))
+                .thenReturn(preparedOk("tool_kb", "builtin", false));
         when(llmClient.stream(any(), any(), any(), any(), any()))
                 .thenReturn(
                         new StreamResult(

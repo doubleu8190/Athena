@@ -1,0 +1,79 @@
+package com.athena.tool.runtime;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.athena.config.AthenaProperties;
+import com.athena.run.worker.ToolExecutionBridge.ToolExecutionResult;
+import java.net.SocketTimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+class ToolRetryExecutorTest {
+
+    private ToolRetryExecutor retryExecutor;
+
+    @BeforeEach
+    void setUp() {
+        retryExecutor = new ToolRetryExecutor(new AthenaProperties());
+        retryExecutor.setSleeperForTest(ms -> {});
+        retryExecutor.setRetryPolicyForTest(new ToolRetryPolicy(2, 10L, 50L, 10_000L, 2, 3));
+    }
+
+    @Test
+    void retriesTransientErrorAndSucceedsWithRetryMetadata() {
+        AtomicInteger calls = new AtomicInteger(0);
+        ToolExecutionResult result =
+                retryExecutor.execute(
+                        true,
+                        false,
+                        "tool_transient_error",
+                        "临时不可用",
+                        "tool_execution_failed",
+                        "执行失败",
+                        timeout -> {
+                            if (calls.incrementAndGet() < 2) {
+                                throw new SocketTimeoutException("read timed out");
+                            }
+                            return ToolExecutionResult.ok("ok", java.util.Map.of("status", "ok"));
+                        });
+        assertTrue(result.success());
+        assertEquals(2, result.outcome().get("attempts"));
+        assertEquals(true, result.outcome().get("retried"));
+    }
+
+    @Test
+    void respectsCatchNonTransientExceptionsFlag() {
+        assertThrows(
+                IllegalStateException.class,
+                () ->
+                        retryExecutor.execute(
+                                true,
+                                false,
+                                "tool_transient_error",
+                                "临时不可用",
+                                "tool_execution_failed",
+                                "执行失败",
+                                timeout -> {
+                                    throw new IllegalStateException("bug");
+                                }));
+
+        ToolExecutionResult caught =
+                retryExecutor.execute(
+                        true,
+                        true,
+                        "mcp_tool_transient_failed",
+                        "MCP 工具调用失败。",
+                        "mcp_call_failed",
+                        "MCP 工具调用失败。",
+                        timeout -> {
+                            throw new IllegalStateException("mcp bug");
+                        });
+        assertFalse(caught.success());
+        assertEquals("mcp_call_failed", caught.errorCode());
+        assertEquals(1, caught.outcome().get("attempts"));
+    }
+}

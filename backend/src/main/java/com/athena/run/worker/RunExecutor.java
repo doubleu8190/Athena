@@ -2,14 +2,12 @@ package com.athena.run.worker;
 
 import com.athena.common.Ids;
 import com.athena.config.AthenaProperties;
-import com.athena.config.JacksonConfig;
 import com.athena.llm.model.LlmModels.RuntimeModelProfile;
 import com.athena.llm.service.ModelProfileService;
 import com.athena.llm.client.OpenAiStreamingClient;
 import com.athena.llm.client.OpenAiStreamingClient.ChatCompletionRequest;
 import com.athena.llm.client.OpenAiStreamingClient.ChatMessage;
 import com.athena.llm.client.OpenAiStreamingClient.LlmClientException;
-import com.athena.llm.client.OpenAiStreamingClient.MergedToolCall;
 import com.athena.llm.client.OpenAiStreamingClient.StreamListener;
 import com.athena.llm.client.OpenAiStreamingClient.StreamResult;
 import com.athena.llm.client.OpenAiStreamingClient.UsageInfo;
@@ -18,34 +16,17 @@ import com.athena.message.entity.ConversationMessageEntity;
 import com.athena.message.mapper.ConversationMessageMapper;
 import com.athena.message.model.MessageModels;
 import com.athena.message.model.MessagePart;
-import com.athena.message.model.MessagePart.OpenAiToolCall;
 import com.athena.message.service.ExecutionMessageWriter;
 import com.athena.run.worker.RunExecutionOptions.ToolOptions;
-import com.athena.run.worker.ToolExecutionBridge.ToolCallInspection;
-import com.athena.run.worker.ToolExecutionBridge.ToolExecutionContext;
-import com.athena.run.worker.ToolExecutionBridge.ToolExecutionResult;
-import com.athena.run.worker.ToolExecutionBridge.ToolInterceptor;
+import com.athena.run.worker.ToolRoundCoordinator.ToolRoundOutcome;
 import com.athena.tool.runtime.ToolRetryPolicy;
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.athena.session.entity.SessionEntity;
 import com.athena.session.mapper.SessionMapper;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.concurrent.Semaphore;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -61,12 +42,6 @@ import com.athena.run.service.RunEventPublisher;
 import com.athena.run.service.RunMidCompactionCheckpointStore;
 import com.athena.run.service.RunReasoningService;
 import com.athena.run.worker.RunContextAssembler.CompressionEventListener;
-import com.athena.run.worker.SubagentRunCoordinator.DispatchOutcome;
-import com.athena.run.worker.SubagentRunCoordinator.DispatchStatus;
-import com.athena.run.worker.SubagentRunCoordinator.PendingSubagentDispatch;
-import com.athena.run.worker.SubagentRunCoordinator.PreparedSubagentDispatch;
-import com.athena.run.worker.SubagentRunCoordinator.RejectedDispatchMessage;
-import com.athena.subagent.model.SubagentModels;
 import com.athena.web.DomainException;
 
 /**
@@ -76,9 +51,6 @@ import com.athena.web.DomainException;
 public class RunExecutor {
 
     private static final Logger log = LoggerFactory.getLogger(RunExecutor.class);
-    private static final ObjectMapper JSON_MAPPER = JacksonConfig.sharedJsonMapper();
-    private static final TypeReference<Map<String, Object>> MAP_TYPE_REF = new TypeReference<>() {
-    };
 
     private final RunMapper runMapper;
     private final RunToolCallMapper runToolCallMapper;
@@ -88,6 +60,7 @@ public class RunExecutor {
     private final ModelProfileService modelProfileService;
     private final OpenAiStreamingClient llmClient;
     private final ToolExecutionBridge toolBridge;
+    private final ToolRoundCoordinator toolRoundCoordinator;
     private final RunEventPublisher eventPublisher;
     private final AutoTitleService autoTitleService;
     private final Clock clock;
@@ -96,7 +69,6 @@ public class RunExecutor {
     private final RunContextAssembler contextAssembler;
     private final RunReasoningService reasoningService;
     private final ToolRetryPolicy toolRetryPolicy;
-    private final int toolConcurrency;
 
     @Autowired
     public RunExecutor(
@@ -108,6 +80,7 @@ public class RunExecutor {
             ModelProfileService modelProfileService,
             OpenAiStreamingClient llmClient,
             ToolExecutionBridge toolBridge,
+            ToolRoundCoordinator toolRoundCoordinator,
             RunEventPublisher eventPublisher,
             AutoTitleService autoTitleService,
             Clock clock,
@@ -123,6 +96,7 @@ public class RunExecutor {
         this.modelProfileService = modelProfileService;
         this.llmClient = llmClient;
         this.toolBridge = toolBridge;
+        this.toolRoundCoordinator = toolRoundCoordinator;
         this.eventPublisher = eventPublisher;
         this.autoTitleService = autoTitleService;
         this.clock = clock;
@@ -131,16 +105,6 @@ public class RunExecutor {
         this.contextAssembler = contextAssembler;
         this.reasoningService = reasoningService;
         this.toolRetryPolicy = ToolRetryPolicy.from(properties);
-        this.toolConcurrency = resolveToolConcurrency(properties);
-    }
-
-    private static int resolveToolConcurrency(AthenaProperties properties) {
-        if (properties == null
-                || properties.getWorkers() == null
-                || properties.getWorkers().getRun() == null) {
-            return 4;
-        }
-        return Math.max(1, properties.getWorkers().getRun().getToolConcurrency());
     }
 
     private static Duration resolveCancelPollInterval(AthenaProperties properties) {
@@ -214,10 +178,10 @@ public class RunExecutor {
                     .resolveRuntimeCredentials(run.getModelConfigVersionId());
             SessionEntity session = subagentRun ? null : sessionMapper.selectById(sessionId);
 
-            // 检查已批准待执行的工具调用（审批恢复场景）
             List<RunToolCallEntity> approvedPending = runToolCallMapper.selectApprovedCalls(runId);
             if (!approvedPending.isEmpty()) {
-                ToolRoundOutcome approvedOutcome = executeApprovedTools(run, approvedPending, toolOptions);
+                ToolRoundOutcome approvedOutcome =
+                        toolRoundCoordinator.executeApprovedTools(run, approvedPending, toolOptions);
                 if (approvedOutcome == ToolRoundOutcome.CANCELLED) {
                     markCancelled(run);
                     return;
@@ -228,10 +192,7 @@ public class RunExecutor {
                 }
             }
 
-            // 先解析本次 Run 的有效工具列表，以便将工具 Schema Token 纳入上下文预算统计
-            List<Map<String, Object>> tools = toolOptions == ToolOptions.DEFAULT
-                    ? toolBridge.listToolsForRun(run)
-                    : toolBridge.listToolsForRun(run, toolOptions);
+            List<Map<String, Object>> tools = toolBridge.listToolsForRun(run, toolOptions);
             CompressionEventListener compressionListener = buildCompressionEventListener(run, subagentRun);
 
             // 构建历史上下文（主 Run 过滤 depth=0 并检查压缩，子 Run 仅使用自身系统提示与执行轨迹）
@@ -293,8 +254,8 @@ public class RunExecutor {
                 // 拆分单块空闲超时（requestTimeoutSeconds）与总超时（受 executionTimeoutSeconds 与任务剩余截止时间封顶）
                 int readTimeoutSec = Math.max(1, modelProfile.requestTimeoutSeconds());
                 int totalTimeoutSec = resolveStreamTotalTimeoutSeconds(run, modelProfile);
-                Boolean parallelToolCalls = tools != null && !tools.isEmpty()
-                        && modelProfile.supportsParallelToolCalls()
+                Boolean parallelToolCalls =
+                        tools != null && !tools.isEmpty() && modelProfile.supportsParallelToolCalls()
                                 ? Boolean.TRUE
                                 : null;
                 ChatCompletionRequest req = new ChatCompletionRequest(
@@ -393,8 +354,9 @@ public class RunExecutor {
                 }
 
                 // 处理工具调用轮次
-                ToolRoundOutcome roundOutcome = handleToolCallRound(run, result, messages, round, toolOptions,
-                        circuitBreaker);
+                ToolRoundOutcome roundOutcome =
+                        toolRoundCoordinator.executeRound(
+                                run, result, messages, round, toolOptions, circuitBreaker);
                 if (roundOutcome == ToolRoundOutcome.WAITING_FOR_APPROVAL
                         || roundOutcome == ToolRoundOutcome.WAITING_FOR_SUBAGENTS
                         || roundOutcome == ToolRoundOutcome.LEASE_LOST) {
@@ -475,736 +437,6 @@ public class RunExecutor {
         }
     }
 
-    private enum ToolRoundOutcome {
-        CONTINUE,
-        WAITING_FOR_APPROVAL,
-        WAITING_FOR_SUBAGENTS,
-        LEASE_LOST,
-        CANCELLED
-    }
-
-    private record RunnableToolTask(
-            int slotIndex,
-            RunToolCallEntity entity,
-            String functionName,
-            String argumentsJson,
-            boolean insertBeforeExecute) {
-    }
-
-    private record BatchExecutionResult(
-            ToolRoundOutcome outcome,
-            Map<Integer, ToolExecutionResult> resultsBySlot) {
-    }
-
-    private ToolRoundOutcome handleToolCallRound(
-            RunEntity run,
-            StreamResult result,
-            List<ChatMessage> messages,
-            int round,
-            ToolOptions options,
-            ToolFailureCircuitBreaker circuitBreaker) {
-        String runId = run.getId();
-        String sessionId = run.getSessionId();
-        Instant now = clock.instant();
-        long epoch = run.getExecutionEpoch() != null ? run.getExecutionEpoch() : 1L;
-
-        List<OpenAiToolCall> toolCallItems = new ArrayList<>(result.toolCalls().size());
-        List<Map<String, Object>> serializedToolCalls = new ArrayList<>(result.toolCalls().size());
-        for (MergedToolCall tc : result.toolCalls()) {
-            OpenAiToolCall item = OpenAiToolCall.function(tc.id(), tc.name(), tc.arguments());
-            toolCallItems.add(item);
-            serializedToolCalls.add(item.toMap());
-        }
-
-        String callMsgId = executionMessageWriter.writeParts(
-                null,
-                sessionId,
-                runId,
-                "assistant",
-                List.of(MessagePart.toolCalls(toolCallItems)),
-                null,
-                null,
-                now);
-
-        messages.add(
-                new ChatMessage(
-                        "assistant",
-                        result.content() != null ? result.content() : "",
-                        null,
-                        serializedToolCalls));
-
-        long nextOrdinal = runToolCallMapper.selectMaxOrdinal(runId) + 1L;
-        boolean waitingApproval = false;
-        List<PendingSubagentDispatch> pendingSubagentDispatches = new ArrayList<>();
-        int totalCalls = result.toolCalls().size();
-        ChatMessage[] slotMessages = new ChatMessage[totalCalls];
-        List<RunnableToolTask> runnableTasks = new ArrayList<>();
-
-        // Phase 1: 串行预检、分配 ordinal 与分类（熔断 / 校验失败 / 子智能体委派 / 审批 / 可并行执行）
-        for (int i = 0; i < totalCalls; i++) {
-            MergedToolCall tc = result.toolCalls().get(i);
-            if (isRunOrParentCancelled(run)) {
-                subagentRunCoordinator.cancelPendingDispatches(pendingSubagentDispatches);
-                return ToolRoundOutcome.CANCELLED;
-            }
-            var tripped = circuitBreaker.checkTripped(tc.name(), tc.arguments());
-            if (tripped.isPresent()) {
-                var trip = tripped.get();
-                RunToolCallEntity trippedEntity = new RunToolCallEntity();
-                trippedEntity.setId(Ids.newId("rtcall"));
-                trippedEntity.setRunId(runId);
-                trippedEntity.setSessionId(sessionId);
-                trippedEntity.setToolCallId(tc.id());
-                trippedEntity.setOrdinal(nextOrdinal++);
-                trippedEntity.setToolKind("builtin");
-                trippedEntity.setFunctionName(tc.name());
-                trippedEntity.setExecutionEpoch(epoch);
-                trippedEntity.setCallMessageId(callMsgId);
-                trippedEntity.setRequiresApproval(false);
-                trippedEntity.setRound((long) round);
-                String llmMsg = ToolRetryPolicy.formatStructuredErrorForLlm(
-                        "tool_retry_circuit_open",
-                        trip.message(),
-                        1,
-                        false,
-                        true);
-                Map<String, Object> outcome = ToolRetryPolicy.enrichOutcomeWithRetryMetadata(
-                        Map.of("status", "error", "summary", trip.message(), "truncated", false),
-                        1,
-                        false,
-                        true);
-                ToolExecutionResult circuitFailure = new ToolExecutionResult(
-                        false, llmMsg, "tool_retry_circuit_open", outcome, false);
-                recordImmediateFailedToolCall(run, trippedEntity, circuitFailure, true, null);
-                slotMessages[i] = ChatMessage.ofToolResult(tc.id(), llmMsg);
-                continue;
-            }
-            ToolExecutionContext toolCtx = new ToolExecutionContext(
-                    runId, sessionId, run.getOwnerId(), tc.id(), tc.name(), tc.arguments(), null, options);
-            ToolCallInspection rawInspection = toolBridge.inspectToolCall(run, toolCtx);
-            ToolCallInspection inspection = rawInspection != null
-                    ? rawInspection
-                    : ToolCallInspection.ok(null, "builtin", false);
-            boolean needsApproval = inspection.requiresApproval();
-            RunToolCallEntity entity = new RunToolCallEntity();
-            entity.setId(Ids.newId("rtcall"));
-            entity.setRunId(runId);
-            entity.setSessionId(sessionId);
-            entity.setToolCallId(tc.id());
-            entity.setOrdinal(nextOrdinal++);
-            entity.setToolId(inspection.toolId());
-            entity.setToolKind(
-                    inspection.toolKind() != null ? inspection.toolKind() : "builtin");
-            entity.setFunctionName(tc.name());
-            entity.setExecutionEpoch(epoch);
-            entity.setCallMessageId(callMsgId);
-            entity.setRequiresApproval(needsApproval);
-            entity.setRound((long) round);
-            if (inspection.safeSkillProjection() != null) {
-                entity.setSafeSkillProjection(inspection.safeSkillProjection());
-            }
-
-            if (isDispatchSubagentsCall(tc.name(), inspection.toolId())) {
-                List<ChatMessage> subagentImmediateMessages = new ArrayList<>(1);
-                stageSubagentDispatch(
-                        run,
-                        entity,
-                        tc.arguments(),
-                        inspection,
-                        true,
-                        subagentImmediateMessages,
-                        pendingSubagentDispatches,
-                        options);
-                if (!subagentImmediateMessages.isEmpty()) {
-                    slotMessages[i] = subagentImmediateMessages.get(0);
-                }
-                continue;
-            }
-
-            if (!inspection.isValid()) {
-                // 参数/权限预检失败时直接标记 failed 并回传错误给模型重试，避免触发无效审批或无意义执行
-                circuitBreaker.recordFailure(tc.name(), tc.arguments());
-                ToolExecutionResult failedRes = formatFailedResultForLlm(inspection.validationError());
-                recordImmediateFailedToolCall(
-                        run,
-                        entity,
-                        failedRes,
-                        true,
-                        null);
-                slotMessages[i] = ChatMessage.ofToolResult(
-                        tc.id(), failedRes.outputText() != null ? failedRes.outputText() : "");
-                continue;
-            }
-
-            if (needsApproval) {
-                // 需要审批的工具调用此时先落库为 pending_approval 状态，等待人工审批后再执行
-                entity.setStatus("pending_approval");
-                entity.setRequestedAt(now);
-                runToolCallMapper.insert(entity);
-                waitingApproval = true;
-                continue;
-            }
-
-            runnableTasks.add(new RunnableToolTask(i, entity, tc.name(), tc.arguments(), true));
-        }
-
-        // Phase 2: 并发执行所有可运行工具
-        BatchExecutionResult batchResult = executeToolBatch(run, runnableTasks, options);
-        if (batchResult.outcome() == ToolRoundOutcome.CANCELLED) {
-            subagentRunCoordinator.cancelPendingDispatches(pendingSubagentDispatches);
-            return ToolRoundOutcome.CANCELLED;
-        }
-        if (batchResult.outcome() == ToolRoundOutcome.LEASE_LOST) {
-            return ToolRoundOutcome.LEASE_LOST;
-        }
-
-        if (isRunOrParentCancelled(run)) {
-            subagentRunCoordinator.cancelPendingDispatches(pendingSubagentDispatches);
-            return ToolRoundOutcome.CANCELLED;
-        }
-
-        // Phase 3: 按原始槽位顺序汇总消息并更新熔断器状态
-        for (RunnableToolTask task : runnableTasks) {
-            ToolExecutionResult toolRes = batchResult.resultsBySlot().get(task.slotIndex());
-            if (toolRes == null) {
-                continue;
-            }
-            if (toolRes.success()) {
-                circuitBreaker.recordSuccess(task.functionName(), task.argumentsJson());
-            } else {
-                circuitBreaker.recordFailure(task.functionName(), task.argumentsJson());
-            }
-            slotMessages[task.slotIndex()] = ChatMessage.ofToolResult(
-                    task.entity().getToolCallId(),
-                    toolRes.outputText() != null ? toolRes.outputText() : "");
-        }
-        for (ChatMessage msg : slotMessages) {
-            if (msg != null) {
-                messages.add(msg);
-            }
-        }
-
-        if (waitingApproval) {
-            // 同轮混合需审批工具与子智能体委派时，暂缓子智能体派发并直接落库为 approved，待审批恢复后统一派发
-            for (PendingSubagentDispatch pendingDispatch : pendingSubagentDispatches) {
-                RunToolCallEntity call = pendingDispatch.toolCall();
-                call.setStatus("approved");
-                call.setStartedAt(null);
-                if (pendingDispatch.persistedBeforeDispatch()) {
-                    runToolCallMapper.updateById(call);
-                } else {
-                    runToolCallMapper.insert(call);
-                }
-            }
-            int updated = runMapper.markWaitingForApprovalIfOwner(
-                    runId, run.getWorkerId(), epoch, clock.instant());
-            if (updated == 0) {
-                log.warn(
-                        "run_lease_lost_before_waiting_approval run_id={} worker_id={} epoch={}",
-                        runId,
-                        run.getWorkerId(),
-                        epoch);
-                return ToolRoundOutcome.WAITING_FOR_APPROVAL;
-            }
-            eventPublisher.publish(
-                    runId,
-                    sessionId,
-                    "run_waiting_for_approval",
-                    Map.of("run_id", runId, "status", RunModels.STATUS_WAITING_FOR_APPROVAL));
-            if (isSubagentRun(run)) {
-                subagentRunCoordinator.notifyParentSubagentStatusChanged(
-                        run, RunModels.STATUS_WAITING_FOR_APPROVAL);
-            } else {
-                eventPublisher.applyTerminalRetention(runId);
-            }
-            return ToolRoundOutcome.WAITING_FOR_APPROVAL;
-        }
-
-        return dispatchPendingSubagentsOrContinue(
-                run,
-                epoch,
-                pendingSubagentDispatches,
-                messages,
-                "run_lease_lost_before_waiting_subagents");
-    }
-
-    private ToolRoundOutcome executeApprovedTools(RunEntity run, List<RunToolCallEntity> approved,
-            ToolOptions options) {
-        long epoch = run.getExecutionEpoch() != null ? run.getExecutionEpoch() : 1L;
-        List<PendingSubagentDispatch> pendingSubagentDispatches = new ArrayList<>();
-        List<RunnableToolTask> runnableTasks = new ArrayList<>();
-        for (int i = 0; i < approved.size(); i++) {
-            RunToolCallEntity entity = approved.get(i);
-            if (isRunOrParentCancelled(run)) {
-                subagentRunCoordinator.cancelPendingDispatches(pendingSubagentDispatches);
-                return ToolRoundOutcome.CANCELLED;
-            }
-            String argumentsJson = contextAssembler.resolveCallArgumentsJson(entity);
-            if (isDispatchSubagentsCall(entity.getFunctionName(), entity.getToolId())) {
-                stageSubagentDispatch(
-                        run,
-                        entity,
-                        argumentsJson,
-                        null,
-                        false,
-                        null,
-                        pendingSubagentDispatches, options);
-                continue;
-            }
-
-            runnableTasks.add(new RunnableToolTask(i, entity, entity.getFunctionName(), argumentsJson, false));
-        }
-
-        BatchExecutionResult batchResult = executeToolBatch(run, runnableTasks, options);
-        if (batchResult.outcome() == ToolRoundOutcome.CANCELLED) {
-            subagentRunCoordinator.cancelPendingDispatches(pendingSubagentDispatches);
-            return ToolRoundOutcome.CANCELLED;
-        }
-        if (batchResult.outcome() == ToolRoundOutcome.LEASE_LOST) {
-            return ToolRoundOutcome.LEASE_LOST;
-        }
-
-        if (isRunOrParentCancelled(run)) {
-            subagentRunCoordinator.cancelPendingDispatches(pendingSubagentDispatches);
-            return ToolRoundOutcome.CANCELLED;
-        }
-        return dispatchPendingSubagentsOrContinue(
-                run,
-                epoch,
-                pendingSubagentDispatches,
-                null,
-                "run_lease_lost_before_waiting_subagents_after_approval");
-    }
-
-    private BatchExecutionResult executeToolBatch(
-            RunEntity run, List<RunnableToolTask> tasks, ToolOptions options) {
-        if (tasks.isEmpty()) {
-            return new BatchExecutionResult(ToolRoundOutcome.CONTINUE, Map.of());
-        }
-        if (tasks.size() == 1) {
-            RunnableToolTask single = tasks.get(0);
-            ToolExecutionResult singleRes = executeAndRecordToolCall(
-                    run, single.entity(), single.argumentsJson(), single.insertBeforeExecute(), options, null);
-            if (Thread.currentThread().isInterrupted()) {
-                Thread.interrupted();
-                return new BatchExecutionResult(
-                        isRunOrParentCancelled(run) ? ToolRoundOutcome.CANCELLED : ToolRoundOutcome.LEASE_LOST,
-                        Map.of());
-            }
-            Map<Integer, ToolExecutionResult> map = new LinkedHashMap<>(1);
-            map.put(single.slotIndex(), singleRes);
-            return new BatchExecutionResult(ToolRoundOutcome.CONTINUE, map);
-        }
-
-        boolean suppressRealtime = RunEventPublisher.isRealtimeSuppressed();
-        Semaphore concurrencyLimiter = new Semaphore(toolConcurrency);
-        AtomicBoolean batchAborted = new AtomicBoolean(false);
-        CountDownLatch doneLatch = new CountDownLatch(tasks.size());
-        ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
-        List<Future<ToolExecutionResult>> futures = new ArrayList<>(tasks.size());
-        try {
-            for (RunnableToolTask task : tasks) {
-                futures.add(executor.submit(() -> {
-                    AutoCloseable realtimeGuard = suppressRealtime
-                            ? RunEventPublisher.suppressRealtimeForCurrentThread()
-                            : null;
-                    try {
-                        if (batchAborted.get() || Thread.currentThread().isInterrupted()) {
-                            return null;
-                        }
-                        concurrencyLimiter.acquire();
-                        try {
-                            if (batchAborted.get() || Thread.currentThread().isInterrupted()) {
-                                return null;
-                            }
-                            if (isRunOrParentCancelled(run)) {
-                                batchAborted.set(true);
-                                return null;
-                            }
-                            return executeAndRecordToolCall(
-                                    run,
-                                    task.entity(),
-                                    task.argumentsJson(),
-                                    task.insertBeforeExecute(),
-                                    options,
-                                    batchAborted);
-                        } catch (Exception ex) {
-                            if (batchAborted.get() || Thread.currentThread().isInterrupted()) {
-                                return null;
-                            }
-                            log.warn(
-                                    "tool_parallel_execution_unexpected_error run_id={} tool_call_id={} err={}",
-                                    run.getId(),
-                                    task.entity().getToolCallId(),
-                                    ex.getMessage());
-                            ToolExecutionResult fallbackFailure = formatFailedResultForLlm(
-                                    ToolExecutionResult.error(
-                                            "tool_execution_failed",
-                                            "工具执行异常: " + (ex.getMessage() != null ? ex.getMessage() : "unknown")));
-                            recordImmediateFailedToolCall(
-                                    run,
-                                    task.entity(),
-                                    fallbackFailure,
-                                    false,
-                                    null);
-                            return fallbackFailure;
-                        } finally {
-                            concurrencyLimiter.release();
-                        }
-                    } catch (InterruptedException ie) {
-                        Thread.currentThread().interrupt();
-                        return null;
-                    } finally {
-                        if (realtimeGuard != null) {
-                            try {
-                                realtimeGuard.close();
-                            } catch (Exception ignored) {
-                            }
-                        }
-                        doneLatch.countDown();
-                    }
-                }));
-            }
-
-            long pollMs = Math.max(20L, cancelPollInterval.toMillis());
-            while (!doneLatch.await(pollMs, TimeUnit.MILLISECONDS)) {
-                if (isRunOrParentCancelled(run)) {
-                    abortBatch(batchAborted, futures, executor);
-                    return new BatchExecutionResult(ToolRoundOutcome.CANCELLED, Map.of());
-                }
-            }
-
-            Map<Integer, ToolExecutionResult> resultsBySlot = new LinkedHashMap<>(tasks.size());
-            for (int i = 0; i < tasks.size(); i++) {
-                RunnableToolTask task = tasks.get(i);
-                try {
-                    ToolExecutionResult res = futures.get(i).get();
-                    if (res != null) {
-                        resultsBySlot.put(task.slotIndex(), res);
-                    }
-                } catch (ExecutionException ee) {
-                    Throwable cause = ee.getCause();
-                    log.warn(
-                            "tool_parallel_future_failed run_id={} tool_call_id={} err={}",
-                            run.getId(),
-                            task.entity().getToolCallId(),
-                            cause != null ? cause.getMessage() : ee.getMessage());
-                    ToolExecutionResult fallbackFailure = formatFailedResultForLlm(
-                            ToolExecutionResult.error("tool_execution_failed", "工具并行执行失败。"));
-                    resultsBySlot.put(task.slotIndex(), fallbackFailure);
-                }
-            }
-            return new BatchExecutionResult(ToolRoundOutcome.CONTINUE, resultsBySlot);
-        } catch (InterruptedException ie) {
-            abortBatch(batchAborted, futures, executor);
-            Thread.interrupted();
-            return new BatchExecutionResult(
-                    isRunOrParentCancelled(run) ? ToolRoundOutcome.CANCELLED : ToolRoundOutcome.LEASE_LOST,
-                    Map.of());
-        } finally {
-            if (!batchAborted.get()) {
-                executor.shutdown();
-            }
-        }
-    }
-
-    private static void abortBatch(
-            AtomicBoolean batchAborted, List<Future<ToolExecutionResult>> futures, ExecutorService executor) {
-        batchAborted.set(true);
-        for (Future<ToolExecutionResult> f : futures) {
-            f.cancel(true);
-        }
-        executor.shutdownNow();
-    }
-
-    private ToolExecutionResult executeAndRecordToolCall(
-            RunEntity run,
-            RunToolCallEntity entity,
-            String argumentsJson,
-            boolean insertBeforeExecute,
-            ToolOptions options,
-            AtomicBoolean batchAborted) {
-        if ((batchAborted != null && batchAborted.get()) || Thread.currentThread().isInterrupted()) {
-            return null;
-        }
-        entity.setStatus("executing");
-        entity.setStartedAt(clock.instant());
-        if (insertBeforeExecute) {
-            runToolCallMapper.insert(entity);
-        } else {
-            runToolCallMapper.updateById(entity);
-        }
-        if (!isSubagentRun(run) && (batchAborted == null || !batchAborted.get())) {
-            eventPublisher.publish(
-                    run.getId(),
-                    run.getSessionId(),
-                    "tool_call_started",
-                    buildToolCallEventPayload(run.getId(), entity, null));
-        }
-
-        ToolExecutionContext context = new ToolExecutionContext(
-                run.getId(),
-                run.getSessionId(),
-                run.getOwnerId(),
-                entity.getToolCallId(),
-                entity.getFunctionName(),
-                argumentsJson,
-                entity.getId(),
-                options);
-        ToolExecutionResult rawRes = toolBridge.executeToolCall(context);
-        if ((batchAborted != null && batchAborted.get()) || Thread.currentThread().isInterrupted()) {
-            return null;
-        }
-        ToolExecutionResult toolRes = rawRes.success() ? rawRes : formatFailedResultForLlm(rawRes);
-        Instant finishedAt = clock.instant();
-        String resultMsgId = executionMessageWriter.writeToolResult(
-                null,
-                run.getSessionId(),
-                run.getId(),
-                entity.getToolCallId(),
-                toolRes.outputText(),
-                finishedAt);
-
-        String finalStatus = toolRes.success() ? "completed" : "failed";
-        entity.setResultMessageId(resultMsgId);
-        entity.setFinishedAt(finishedAt);
-        entity.setStatus(finalStatus);
-        entity.setSafeErrorCode(toolRes.errorCode());
-        entity.setOutcome(toolRes.outcome());
-        entity.setMocked(toolRes.mocked());
-        runToolCallMapper.updateById(entity);
-        if (!isSubagentRun(run) && (batchAborted == null || !batchAborted.get())) {
-            eventPublisher.publish(
-                    run.getId(),
-                    run.getSessionId(),
-                    "tool_call_finished",
-                    buildToolCallEventPayload(run.getId(), entity, finalStatus));
-        }
-        return toolRes;
-    }
-
-    private static Map<String, Object> buildToolCallEventPayload(
-            String runId, RunToolCallEntity entity, String status) {
-        Map<String, Object> payload = new LinkedHashMap<>();
-        payload.put("run_id", runId);
-        if (entity.getToolCallId() != null) {
-            payload.put("tool_call_id", entity.getToolCallId());
-        }
-        if (entity.getId() != null) {
-            payload.put("record_id", entity.getId());
-        }
-        if (entity.getFunctionName() != null) {
-            payload.put("function_name", entity.getFunctionName());
-        }
-        if (entity.getOrdinal() != null) {
-            payload.put("ordinal", entity.getOrdinal());
-        }
-        if (status != null) {
-            payload.put("status", status);
-        }
-        return payload;
-    }
-
-    private static ToolExecutionResult formatFailedResultForLlm(ToolExecutionResult failure) {
-        if (failure == null) {
-            return ToolExecutionResult.error("tool_error", "工具调用失败。");
-        }
-        Map<String, Object> outcome = failure.outcome();
-        int attempts = outcome != null && outcome.get("attempts") instanceof Number n
-                ? Math.max(1, n.intValue())
-                : 1;
-        boolean retryable = outcome != null && Boolean.TRUE.equals(outcome.get("retryable"));
-        boolean circuitBroken = outcome != null && Boolean.TRUE.equals(outcome.get("circuit_broken"));
-        Map<String, Object> enrichedOutcome = outcome != null && outcome.containsKey("attempts")
-                ? outcome
-                : ToolRetryPolicy.enrichOutcomeWithRetryMetadata(
-                        outcome, attempts, retryable, circuitBroken);
-        String formattedText = ToolRetryPolicy.formatStructuredErrorForLlm(
-                failure.errorCode(),
-                failure.outputText(),
-                attempts,
-                retryable,
-                circuitBroken);
-        return new ToolExecutionResult(
-                false, formattedText, failure.errorCode(), enrichedOutcome, failure.mocked());
-    }
-
-    private void stageSubagentDispatch(
-            RunEntity run,
-            RunToolCallEntity entity,
-            String argumentsJson,
-            ToolCallInspection inspection,
-            boolean isNewEntity,
-            List<ChatMessage> messages,
-            List<PendingSubagentDispatch> pendingDispatches, ToolOptions options) {
-        if (inspection != null && !inspection.isValid()) {
-            recordImmediateFailedToolCall(run, entity, inspection.validationError(), isNewEntity, messages);
-            return;
-        }
-        if (options != null && options.interceptor() != null) {
-            ToolExecutionResult intercepted = interceptSubagentDispatch(entity, argumentsJson, options.interceptor());
-            if (intercepted != null) {
-                recordInterceptedToolCall(run, entity, intercepted, isNewEntity, messages);
-                return;
-            }
-        }
-        PreparedSubagentDispatch prep = options == null || options.subagentIds() == null
-                ? subagentRunCoordinator.prepareSubagentDispatch(run, argumentsJson)
-                : subagentRunCoordinator.prepareSubagentDispatch(run, argumentsJson, options);
-        if (!prep.valid()) {
-            recordImmediateFailedToolCall(run, entity, prep.failure(), isNewEntity, messages);
-            return;
-        }
-        pendingDispatches.add(new PendingSubagentDispatch(entity, prep, !isNewEntity));
-    }
-
-    private ToolExecutionResult interceptSubagentDispatch(
-            RunToolCallEntity entity, String argumentsJson, ToolInterceptor interceptor) {
-        Map<String, Object> args;
-        if (argumentsJson == null || argumentsJson.isBlank()) {
-            args = Map.of();
-        } else {
-            try {
-                JsonNode root = JSON_MAPPER.readTree(argumentsJson.trim());
-                if (root == null || !root.isObject()) {
-                    return null;
-                }
-                Map<String, Object> parsed = JSON_MAPPER.convertValue(root, MAP_TYPE_REF);
-                args = parsed != null ? parsed : Map.of();
-            } catch (Exception ignored) {
-                return null;
-            }
-        }
-        String functionName = entity.getFunctionName() != null && !entity.getFunctionName().isBlank()
-                ? entity.getFunctionName().trim()
-                : null;
-        String toolId = entity.getToolId() != null && !entity.getToolId().isBlank()
-                ? entity.getToolId().trim()
-                : null;
-        try {
-            if (functionName != null) {
-                ToolExecutionResult intercepted = interceptor.intercept(functionName, args);
-                if (intercepted != null) {
-                    return intercepted;
-                }
-            }
-            if (toolId != null && !toolId.equals(functionName)) {
-                return interceptor.intercept(toolId, args);
-            }
-            return null;
-        } catch (IllegalArgumentException ex) {
-            String code = ex.getMessage() != null && !ex.getMessage().isBlank()
-                    ? ex.getMessage()
-                    : "tool_interceptor_invalid";
-            return ToolExecutionResult.error(code, "工具拦截规则配置无效。");
-        }
-    }
-
-    private void recordInterceptedToolCall(
-            RunEntity run,
-            RunToolCallEntity entity,
-            ToolExecutionResult toolRes,
-            boolean isNewEntity,
-            List<ChatMessage> messages) {
-        Instant now = clock.instant();
-        String resultMsgId = executionMessageWriter.writeToolResult(
-                null,
-                run.getSessionId(),
-                run.getId(),
-                entity.getToolCallId(),
-                toolRes.outputText(),
-                now);
-        entity.setStartedAt(now);
-        entity.setFinishedAt(now);
-        entity.setResultMessageId(resultMsgId);
-        entity.setStatus(toolRes.success() ? "completed" : "failed");
-        entity.setSafeErrorCode(toolRes.errorCode());
-        entity.setOutcome(toolRes.outcome());
-        entity.setMocked(toolRes.mocked());
-        if (isNewEntity) {
-            runToolCallMapper.insert(entity);
-        } else {
-            runToolCallMapper.updateById(entity);
-        }
-        if (messages != null) {
-            messages.add(
-                    ChatMessage.ofToolResult(
-                            entity.getToolCallId(),
-                            toolRes.outputText() != null ? toolRes.outputText() : ""));
-        }
-    }
-
-    private ToolRoundOutcome dispatchPendingSubagentsOrContinue(
-            RunEntity run,
-            long epoch,
-            List<PendingSubagentDispatch> pendingDispatches,
-            List<ChatMessage> messages,
-            String leaseLostLogEvent) {
-        if (pendingDispatches.isEmpty()) {
-            return ToolRoundOutcome.CONTINUE;
-        }
-        DispatchOutcome outcome = subagentRunCoordinator.dispatchSubRunsAndSuspendParent(
-                run, epoch, pendingDispatches);
-        if (outcome == null || outcome.status() == DispatchStatus.LEASE_LOST_OR_CANCELLED) {
-            if (isRunOrParentCancelled(run)) {
-                subagentRunCoordinator.cancelPendingDispatches(pendingDispatches);
-                return ToolRoundOutcome.CANCELLED;
-            }
-            log.warn(
-                    "{} run_id={} worker_id={} epoch={}",
-                    leaseLostLogEvent,
-                    run.getId(),
-                    run.getWorkerId(),
-                    epoch);
-            return ToolRoundOutcome.LEASE_LOST;
-        }
-        if (outcome.status() == DispatchStatus.ALL_REJECTED_CONTINUE) {
-            if (messages != null) {
-                for (RejectedDispatchMessage rejected : outcome.rejectedMessages()) {
-                    messages.add(
-                            ChatMessage.ofToolResult(
-                                    rejected.toolCallId(),
-                                    rejected.outputText() != null ? rejected.outputText() : ""));
-                }
-            }
-            return ToolRoundOutcome.CONTINUE;
-        }
-        return ToolRoundOutcome.WAITING_FOR_SUBAGENTS;
-    }
-
-    private void recordImmediateFailedToolCall(
-            RunEntity run,
-            RunToolCallEntity entity,
-            ToolExecutionResult failure,
-            boolean isNewEntity,
-            List<ChatMessage> messages) {
-        Instant failedAt = clock.instant();
-        String resultMsgId = executionMessageWriter.writeToolResult(
-                null,
-                run.getSessionId(),
-                run.getId(),
-                entity.getToolCallId(),
-                failure.outputText(),
-                failedAt);
-        entity.setStartedAt(failedAt);
-        entity.setFinishedAt(failedAt);
-        entity.setResultMessageId(resultMsgId);
-        entity.setStatus("failed");
-        entity.setSafeErrorCode(failure.errorCode());
-        entity.setOutcome(failure.outcome());
-        if (isNewEntity) {
-            runToolCallMapper.insert(entity);
-        } else {
-            runToolCallMapper.updateById(entity);
-        }
-        if (messages != null) {
-            messages.add(
-                    ChatMessage.ofToolResult(
-                            entity.getToolCallId(),
-                            failure.outputText() != null ? failure.outputText() : ""));
-        }
-    }
-
     private boolean isRunOrParentCancelled(RunEntity run) {
         if (isCancellingOrCancelled(run.getId())) {
             return true;
@@ -1228,12 +460,6 @@ public class RunExecutor {
 
     private static boolean isSubagentRun(RunEntity run) {
         return run != null && run.getDepth() != null && run.getDepth() > 0;
-    }
-
-    private static boolean isDispatchSubagentsCall(String functionName, String toolId) {
-        return SubagentModels.DISPATCH_SUBAGENTS_FUNCTION_NAME.equals(functionName)
-                || SubagentModels.DISPATCH_SUBAGENTS_TOOL_ID.equals(functionName)
-                || SubagentModels.DISPATCH_SUBAGENTS_TOOL_ID.equals(toolId);
     }
 
     private boolean persistUsageCheckpoint(

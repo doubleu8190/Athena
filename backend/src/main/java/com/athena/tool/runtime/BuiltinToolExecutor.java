@@ -1,5 +1,6 @@
 package com.athena.tool.runtime;
 
+import com.athena.config.JacksonConfig;
 import com.athena.file.model.FileModels.SessionFileContentResponse;
 import com.athena.file.model.FileModels.SessionFileListResponse;
 import com.athena.file.model.FileModels.SessionFileResponse;
@@ -12,7 +13,9 @@ import com.athena.preference.model.PreferenceModels.UserMemoryResponse;
 import com.athena.preference.model.UserMemorySource;
 import com.athena.run.service.SessionHistoryRecallService;
 import com.athena.run.worker.RunExecutionOptions.RetrievalOptions;
+import com.athena.run.worker.ToolExecutionBridge.ToolExecutionResult;
 import com.athena.web.DomainException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -25,7 +28,8 @@ import org.springframework.stereotype.Component;
 @Component
 public class BuiltinToolExecutor {
 
-    public static final String SAVE_USER_MEMORY_TOOL_ID = "builtin_save_user_memory";
+    private static final ObjectMapper JSON_MAPPER = JacksonConfig.sharedJsonMapper();
+
     public static final String MEMORY_SAVE_TOOL_ID = "builtin_memory_save";
     public static final String MEMORY_SEARCH_TOOL_ID = "builtin_memory_search";
     public static final String MEMORY_UPDATE_TOOL_ID = "builtin_memory_update";
@@ -36,62 +40,35 @@ public class BuiltinToolExecutor {
     public static final String SESSION_HISTORY_SEARCH_TOOL_ID = "builtin_session_history_search";
     public static final String TOOL_CALL_RESULT_GET_TOOL_ID = "builtin_tool_call_result_get";
 
-    /**
-     * 内置工具执行上下文（Run 归属人、会话 ID 与可选项目 ID / 知识库范围）。
-     */
     public record BuiltinExecutionContext(
             String ownerId,
             String chatSessionId,
             String projectId,
             List<String> knowledgeBaseIds,
             String evalTrialId,
-            RetrievalOptions retrieval) {
+            RetrievalOptions retrieval) {}
 
-        public BuiltinExecutionContext(String ownerId, String chatSessionId, String projectId,
-                List<String> knowledgeBaseIds, String evalTrialId) {
-            this(ownerId, chatSessionId, projectId, knowledgeBaseIds, evalTrialId, RetrievalOptions.DEFAULT);
+    public static ToolExecutionResult okResult(
+            String code, String message, Map<String, Object> data) {
+        Map<String, Object> safeData = data != null ? data : Map.of();
+        String outputText;
+        try {
+            outputText = JSON_MAPPER.writeValueAsString(safeData);
+        } catch (Exception e) {
+            outputText = message != null ? message : "";
         }
-
-        public BuiltinExecutionContext(String ownerId, String chatSessionId) {
-            this(ownerId, chatSessionId, null, List.of(), null);
-        }
-
-        public BuiltinExecutionContext(
-                String ownerId,
-                String chatSessionId,
-                String projectId,
-                List<String> knowledgeBaseIds) {
-            this(ownerId, chatSessionId, projectId, knowledgeBaseIds, null);
-        }
+        Map<String, Object> outcome = new LinkedHashMap<>();
+        outcome.put("status", "ok");
+        outcome.put("code", code);
+        outcome.put("summary", message);
+        outcome.put("data", safeData);
+        outcome.put("truncated", false);
+        return ToolExecutionResult.ok(outputText, outcome);
     }
 
-    /**
-     * 统一工具执行结果结构。
-     */
-    public record BuiltinToolOutcome(
-            String status, String code, String message, Map<String, Object> data) {
-
-        public static BuiltinToolOutcome ok(
-                String code, String message, Map<String, Object> data) {
-            return new BuiltinToolOutcome("ok", code, message, data != null ? data : Map.of());
-        }
-
-        public static BuiltinToolOutcome error(String code, String message) {
-            return new BuiltinToolOutcome("error", code, message, Map.of());
-        }
-
-        public static BuiltinToolOutcome error(
-                String code, String message, Map<String, Object> data) {
-            return new BuiltinToolOutcome("error", code, message, data != null ? data : Map.of());
-        }
-    }
-
-    /**
-     * 知识库检索扩展钩子（供 Milestone 4 接入 KnowledgeService 实现）。
-     */
     @FunctionalInterface
     public interface KnowledgeSearchHook {
-        BuiltinToolOutcome search(
+        ToolExecutionResult search(
                 BuiltinExecutionContext context, Map<String, Object> arguments);
     }
 
@@ -114,18 +91,18 @@ public class BuiltinToolExecutor {
     /**
      * 按工具标识或模型名称分发执行内置工具（内置记忆与会话文件工具均免审批）。
      */
-    public BuiltinToolOutcome execute(
+    public ToolExecutionResult execute(
             String toolIdentifier,
             BuiltinExecutionContext context,
             Map<String, Object> arguments) {
         if (context == null || context.ownerId() == null || context.ownerId().isBlank()) {
-            return BuiltinToolOutcome.error("tool_context_invalid", "执行上下文缺少有效用户标识。");
+            return ToolExecutionResult.error("tool_context_invalid", "执行上下文缺少有效用户标识。");
         }
         Map<String, Object> safeArgs = arguments != null ? arguments : Map.of();
         String key = toolIdentifier != null ? toolIdentifier.trim() : "";
 
         return switch (key) {
-            case MEMORY_SAVE_TOOL_ID, "memory_save", SAVE_USER_MEMORY_TOOL_ID, "save_user_memory" ->
+            case MEMORY_SAVE_TOOL_ID, "memory_save" ->
                     executeSaveUserMemory(context, safeArgs);
             case MEMORY_SEARCH_TOOL_ID, "memory_search" ->
                     executeMemorySearch(context, safeArgs);
@@ -143,15 +120,15 @@ public class BuiltinToolExecutor {
                     executeSearchSessionHistory(context, safeArgs);
             case TOOL_CALL_RESULT_GET_TOOL_ID, "get_tool_call_result" ->
                     executeGetToolCallResult(context, safeArgs);
-            default -> BuiltinToolOutcome.error("tool_unavailable", "内置工具处理器不可用。");
+            default -> ToolExecutionResult.error("tool_unavailable", "内置工具处理器不可用。");
         };
     }
 
-    private BuiltinToolOutcome executeSaveUserMemory(
+    private ToolExecutionResult executeSaveUserMemory(
             BuiltinExecutionContext context, Map<String, Object> arguments) {
         Object rawContent = arguments.get("content");
         if (!(rawContent instanceof String content)) {
-            return BuiltinToolOutcome.error(
+            return ToolExecutionResult.error(
                     "user_memory_content_invalid",
                     "记忆内容不合法，需为 1 到 500 个字符且不能包含非法控制字符。");
         }
@@ -161,7 +138,7 @@ public class BuiltinToolExecutor {
 
         if ("project".equalsIgnoreCase(scope.trim())
                 && (context.projectId() == null || context.projectId().isBlank())) {
-            return BuiltinToolOutcome.error(
+            return ToolExecutionResult.error(
                     "memory_project_unavailable",
                     "当前会话未绑定项目，无法保存项目级记忆；若需跨会话记住请使用 scope=personal。");
         }
@@ -185,20 +162,20 @@ public class BuiltinToolExecutor {
                     outcome.status() == MemoryModels.SaveMemoryStatus.UNCHANGED
                             ? "相同内容的记忆已存在，未重复创建。"
                             : "已保存用户的长期记忆。";
-            return BuiltinToolOutcome.ok("user_memory_saved", msg, data);
+            return okResult("user_memory_saved", msg, data);
         } catch (DomainException e) {
             return mapMemoryDomainError(e);
         } catch (Exception e) {
-            return BuiltinToolOutcome.error(
+            return ToolExecutionResult.error(
                     "user_memory_unavailable", "记忆服务暂时不可用，未保存该条记忆。");
         }
     }
 
-    private BuiltinToolOutcome executeMemorySearch(
+    private ToolExecutionResult executeMemorySearch(
             BuiltinExecutionContext context, Map<String, Object> arguments) {
         Object rawQuery = arguments.get("query");
         if (!(rawQuery instanceof String query) || query.isBlank()) {
-            return BuiltinToolOutcome.error("memory_query_invalid", "检索关键词不能为空。");
+            return ToolExecutionResult.error("memory_query_invalid", "检索关键词不能为空。");
         }
         String scope = arguments.get("scope") instanceof String s ? s : "all";
         String category = arguments.get("category") instanceof String c ? c : null;
@@ -230,22 +207,22 @@ public class BuiltinToolExecutor {
             if (outcome.fallbackReason() != null) {
                 data.put("fallback_reason", outcome.fallbackReason());
             }
-            return BuiltinToolOutcome.ok("memory_search_completed", "已完成记忆检索。", data);
+            return okResult("memory_search_completed", "已完成记忆检索。", data);
         } catch (DomainException e) {
             return mapMemoryDomainError(e);
         } catch (Exception e) {
-            return BuiltinToolOutcome.error("user_memory_unavailable", "记忆检索服务暂时不可用。");
+            return ToolExecutionResult.error("user_memory_unavailable", "记忆检索服务暂时不可用。");
         }
     }
 
-    private BuiltinToolOutcome executeMemoryUpdate(
+    private ToolExecutionResult executeMemoryUpdate(
             BuiltinExecutionContext context, Map<String, Object> arguments) {
         if (context.evalTrialId() == null && !memoryService.isMemoryEnabled(context.ownerId())) {
-            return BuiltinToolOutcome.error("user_memory_disabled", "用户已关闭记忆功能，无法更新记忆。");
+            return ToolExecutionResult.error("user_memory_disabled", "用户已关闭记忆功能，无法更新记忆。");
         }
         Object rawId = arguments.get("memory_id");
         if (!(rawId instanceof String memoryId) || memoryId.isBlank()) {
-            return BuiltinToolOutcome.error("memory_id_invalid", "必须提供有效的 memory_id。");
+            return ToolExecutionResult.error("memory_id_invalid", "必须提供有效的 memory_id。");
         }
         String content = arguments.get("content") instanceof String c ? c : null;
         String category = arguments.get("category") instanceof String cat ? cat : null;
@@ -260,34 +237,34 @@ public class BuiltinToolExecutor {
                             content,
                             category,
                             pinned);
-            return BuiltinToolOutcome.ok("memory_updated", "已更新指定记忆。", toMemoryDataMap(updated));
+            return okResult("memory_updated", "已更新指定记忆。", toMemoryDataMap(updated));
         } catch (DomainException e) {
             return mapMemoryDomainError(e);
         } catch (Exception e) {
-            return BuiltinToolOutcome.error("user_memory_unavailable", "记忆更新暂时不可用。");
+            return ToolExecutionResult.error("user_memory_unavailable", "记忆更新暂时不可用。");
         }
     }
 
-    private BuiltinToolOutcome executeMemoryDelete(
+    private ToolExecutionResult executeMemoryDelete(
             BuiltinExecutionContext context, Map<String, Object> arguments) {
         if (context.evalTrialId() == null && !memoryService.isMemoryEnabled(context.ownerId())) {
-            return BuiltinToolOutcome.error("user_memory_disabled", "用户已关闭记忆功能，无法删除记忆。");
+            return ToolExecutionResult.error("user_memory_disabled", "用户已关闭记忆功能，无法删除记忆。");
         }
         Object rawId = arguments.get("memory_id");
         if (!(rawId instanceof String memoryId) || memoryId.isBlank()) {
-            return BuiltinToolOutcome.error("memory_id_invalid", "必须提供有效的 memory_id。");
+            return ToolExecutionResult.error("memory_id_invalid", "必须提供有效的 memory_id。");
         }
         try {
             memoryService.deleteMemoryInContext(
                     context.ownerId(), context.projectId(), context.evalTrialId(), memoryId.trim());
-            return BuiltinToolOutcome.ok(
+            return okResult(
                     "memory_deleted",
                     "已删除指定记忆。",
                     Map.of("memory_id", memoryId.trim(), "deleted", true));
         } catch (DomainException e) {
             return mapMemoryDomainError(e);
         } catch (Exception e) {
-            return BuiltinToolOutcome.error("user_memory_unavailable", "记忆删除暂时不可用。");
+            return ToolExecutionResult.error("user_memory_unavailable", "记忆删除暂时不可用。");
         }
     }
 
@@ -310,42 +287,42 @@ public class BuiltinToolExecutor {
         return data;
     }
 
-    private static BuiltinToolOutcome mapMemoryDomainError(DomainException e) {
+    private static ToolExecutionResult mapMemoryDomainError(DomainException e) {
         return switch (e.getCode()) {
             case "user_memory_disabled" ->
-                    BuiltinToolOutcome.error("user_memory_disabled", "用户已关闭记忆功能，未执行该操作。");
+                    ToolExecutionResult.error("user_memory_disabled", "用户已关闭记忆功能，未执行该操作。");
             case "user_memory_limit_reached" ->
-                    BuiltinToolOutcome.error(
+                    ToolExecutionResult.error(
                             "user_memory_limit_reached",
                             "用户的记忆数量已达上限（500 条），请提示用户在个人设置中清理后再保存。");
             case "memory_pinned_limit_reached" ->
-                    BuiltinToolOutcome.error(
+                    ToolExecutionResult.error(
                             "memory_pinned_limit_reached",
                             "当前作用域常驻记忆数量已达上限（20 条），可先取消置顶或以 pinned=false 保存。");
             case "user_memory_content_invalid" ->
-                    BuiltinToolOutcome.error(
+                    ToolExecutionResult.error(
                             "user_memory_content_invalid",
                             "记忆内容不合法，需为 1 到 500 个字符且不能包含非法控制字符。");
             case "user_memory_not_found" ->
-                    BuiltinToolOutcome.error("user_memory_not_found", "未找到对应的记忆条目或无权访问。");
+                    ToolExecutionResult.error("user_memory_not_found", "未找到对应的记忆条目或无权访问。");
             case "project_not_found" ->
-                    BuiltinToolOutcome.error("project_not_found", "当前项目不存在或已删除。");
+                    ToolExecutionResult.error("project_not_found", "当前项目不存在或已删除。");
             case "memory_scope_invalid", "memory_category_invalid", "memory_update_empty" ->
-                    BuiltinToolOutcome.error(e.getCode(), "记忆参数不合法，请检查 scope、category 或更新字段。");
-            default -> BuiltinToolOutcome.error("user_memory_unavailable", "记忆服务暂时不可用。");
+                    ToolExecutionResult.error(e.getCode(), "记忆参数不合法，请检查 scope、category 或更新字段。");
+            default -> ToolExecutionResult.error("user_memory_unavailable", "记忆服务暂时不可用。");
         };
     }
 
-    private BuiltinToolOutcome executeListSessionFiles(
+    private ToolExecutionResult executeListSessionFiles(
             BuiltinExecutionContext context, Map<String, Object> arguments) {
         if (context.chatSessionId() == null || context.chatSessionId().isBlank()) {
-            return BuiltinToolOutcome.error("session_file_unavailable", "当前会话上下文不可用。");
+            return ToolExecutionResult.error("session_file_unavailable", "当前会话上下文不可用。");
         }
         try {
             int limit = parseBoundedInt(arguments.get("limit"), 50, 1, 100);
             Object rawAfterFileId = arguments.get("after_file_id");
             if (rawAfterFileId != null && !(rawAfterFileId instanceof String)) {
-                return BuiltinToolOutcome.error(
+                return ToolExecutionResult.error(
                         "session_file_cursor_invalid", "after_file_id 必须是字符串。");
             }
             String afterFileId = rawAfterFileId instanceof String s ? s : null;
@@ -357,24 +334,24 @@ public class BuiltinToolExecutor {
             Map<String, Object> data = new LinkedHashMap<>();
             data.put("items", items);
             data.put("next_after_file_id", page.nextAfterFileId());
-            return BuiltinToolOutcome.ok("session_files_listed", "已列出当前会话文件。", data);
+            return okResult("session_files_listed", "已列出当前会话文件。", data);
         } catch (DomainException e) {
-            return BuiltinToolOutcome.error(e.getCode(), "文件分页参数不合法或会话文件不可用。");
+            return ToolExecutionResult.error(e.getCode(), "文件分页参数不合法或会话文件不可用。");
         } catch (IllegalArgumentException e) {
-            return BuiltinToolOutcome.error("session_file_cursor_invalid", "文件分页参数不合法。");
+            return ToolExecutionResult.error("session_file_cursor_invalid", "文件分页参数不合法。");
         } catch (Exception e) {
-            return BuiltinToolOutcome.error("session_file_unavailable", "会话文件暂时不可用。");
+            return ToolExecutionResult.error("session_file_unavailable", "会话文件暂时不可用。");
         }
     }
 
-    private BuiltinToolOutcome executeReadSessionFile(
+    private ToolExecutionResult executeReadSessionFile(
             BuiltinExecutionContext context, Map<String, Object> arguments) {
         if (context.chatSessionId() == null || context.chatSessionId().isBlank()) {
-            return BuiltinToolOutcome.error("session_file_unavailable", "当前会话上下文不可用。");
+            return ToolExecutionResult.error("session_file_unavailable", "当前会话上下文不可用。");
         }
         Object rawFileId = arguments.get("file_id");
         if (!(rawFileId instanceof String fileId) || fileId.isBlank()) {
-            return BuiltinToolOutcome.error("session_file_read_failed", "会话文件读取失败。");
+            return ToolExecutionResult.error("session_file_read_failed", "会话文件读取失败。");
         }
         try {
             int offset = parseNonNegativeInt(arguments.get("offset"), 0);
@@ -399,33 +376,33 @@ public class BuiltinToolExecutor {
             data.put("content", res.content());
             data.put("eof", res.eof());
             data.put("truncated", res.truncated());
-            return BuiltinToolOutcome.ok("session_file_read", "已读取当前会话文件。", data);
+            return okResult("session_file_read", "已读取当前会话文件。", data);
         } catch (DomainException e) {
-            return BuiltinToolOutcome.error(e.getCode(), sessionFileReadErrorMessage(e.getCode()));
+            return ToolExecutionResult.error(e.getCode(), sessionFileReadErrorMessage(e.getCode()));
         } catch (IllegalArgumentException e) {
-            return BuiltinToolOutcome.error("session_file_read_failed", "会话文件读取失败。");
+            return ToolExecutionResult.error("session_file_read_failed", "会话文件读取失败。");
         } catch (Exception e) {
-            return BuiltinToolOutcome.error("session_file_unavailable", "会话文件暂时不可用。");
+            return ToolExecutionResult.error("session_file_unavailable", "会话文件暂时不可用。");
         }
     }
 
-    private BuiltinToolOutcome executeKnowledgeSearch(
+    private ToolExecutionResult executeKnowledgeSearch(
             BuiltinExecutionContext context, Map<String, Object> arguments) {
         return knowledgeSearchHook.search(context, arguments);
     }
 
-    private BuiltinToolOutcome executeSearchSessionHistory(
+    private ToolExecutionResult executeSearchSessionHistory(
             BuiltinExecutionContext context, Map<String, Object> arguments) {
         if (context.chatSessionId() == null || context.chatSessionId().isBlank()) {
-            return BuiltinToolOutcome.error("session_history_unavailable", "当前会话上下文不可用。");
+            return ToolExecutionResult.error("session_history_unavailable", "当前会话上下文不可用。");
         }
         Object rawQuery = arguments.get("query");
         if (rawQuery != null && !(rawQuery instanceof String)) {
-            return BuiltinToolOutcome.error("session_history_query_invalid", "query 必须是字符串。");
+            return ToolExecutionResult.error("session_history_query_invalid", "query 必须是字符串。");
         }
         Object rawScope = arguments.get("scope");
         if (rawScope != null && !(rawScope instanceof String)) {
-            return BuiltinToolOutcome.error("session_history_scope_invalid", "scope 必须是字符串。");
+            return ToolExecutionResult.error("session_history_scope_invalid", "scope 必须是字符串。");
         }
         try {
             int limit =
@@ -441,33 +418,33 @@ public class BuiltinToolExecutor {
                             rawQuery instanceof String q ? q : null,
                             rawScope instanceof String s ? s : "all",
                             limit);
-            return BuiltinToolOutcome.ok("session_history_searched", "已检索当前会话历史记录。", data);
+            return okResult("session_history_searched", "已检索当前会话历史记录。", data);
         } catch (DomainException e) {
-            return BuiltinToolOutcome.error(e.getCode(), sessionHistoryErrorMessage(e.getCode()));
+            return ToolExecutionResult.error(e.getCode(), sessionHistoryErrorMessage(e.getCode()));
         } catch (IllegalArgumentException e) {
-            return BuiltinToolOutcome.error("session_history_limit_invalid", "检索数量限制参数不合法。");
+            return ToolExecutionResult.error("session_history_limit_invalid", "检索数量限制参数不合法。");
         } catch (Exception e) {
-            return BuiltinToolOutcome.error("session_history_unavailable", "会话历史回查暂时不可用。");
+            return ToolExecutionResult.error("session_history_unavailable", "会话历史回查暂时不可用。");
         }
     }
 
-    private BuiltinToolOutcome executeGetToolCallResult(
+    private ToolExecutionResult executeGetToolCallResult(
             BuiltinExecutionContext context, Map<String, Object> arguments) {
         if (context.chatSessionId() == null || context.chatSessionId().isBlank()) {
-            return BuiltinToolOutcome.error("session_history_unavailable", "当前会话上下文不可用。");
+            return ToolExecutionResult.error("session_history_unavailable", "当前会话上下文不可用。");
         }
         Object rawToolCallId = arguments.get("tool_call_id");
         if (!(rawToolCallId instanceof String toolCallId) || toolCallId.isBlank()) {
-            return BuiltinToolOutcome.error("tool_call_id_invalid", "tool_call_id 不能为空。");
+            return ToolExecutionResult.error("tool_call_id_invalid", "tool_call_id 不能为空。");
         }
         Object rawIncludeArgs = arguments.get("include_arguments");
         if (rawIncludeArgs != null && !(rawIncludeArgs instanceof Boolean)) {
-            return BuiltinToolOutcome.error(
+            return ToolExecutionResult.error(
                     "tool_call_arguments_invalid", "include_arguments 必须是布尔值。");
         }
         Object rawPart = arguments.get("part");
         if (rawPart != null && !(rawPart instanceof String)) {
-            return BuiltinToolOutcome.error(
+            return ToolExecutionResult.error(
                     "tool_call_part_invalid", "part 参数仅支持 result 或 arguments。");
         }
         boolean includeArguments =
@@ -490,13 +467,13 @@ public class BuiltinToolExecutor {
                             includeArguments,
                             offset,
                             length);
-            return BuiltinToolOutcome.ok("tool_call_result_loaded", "已读取历史工具调用原值。", data);
+            return okResult("tool_call_result_loaded", "已读取历史工具调用原值。", data);
         } catch (DomainException e) {
-            return BuiltinToolOutcome.error(e.getCode(), sessionHistoryErrorMessage(e.getCode()));
+            return ToolExecutionResult.error(e.getCode(), sessionHistoryErrorMessage(e.getCode()));
         } catch (IllegalArgumentException e) {
-            return BuiltinToolOutcome.error("tool_call_offset_invalid", "分片读取偏移量或长度参数不合法。");
+            return ToolExecutionResult.error("tool_call_offset_invalid", "分片读取偏移量或长度参数不合法。");
         } catch (Exception e) {
-            return BuiltinToolOutcome.error("session_history_unavailable", "工具调用原值回查暂时不可用。");
+            return ToolExecutionResult.error("session_history_unavailable", "工具调用原值回查暂时不可用。");
         }
     }
 

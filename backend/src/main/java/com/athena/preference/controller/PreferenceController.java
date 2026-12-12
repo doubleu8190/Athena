@@ -7,7 +7,7 @@ import com.athena.preference.model.PreferenceModels.UpdateUserWorkProfileRequest
 import com.athena.preference.model.PreferenceModels.UserMemoryListResponse;
 import com.athena.preference.model.PreferenceModels.UserMemoryResponse;
 import com.athena.preference.model.PreferenceModels.UserWorkProfileResponse;
-import com.athena.preference.model.UserMemorySource;
+import com.athena.preference.enums.UserMemorySource;
 import com.athena.preference.service.PreferenceService;
 import com.athena.security.filter.AuthPrecheckFilter;
 import com.athena.security.model.AuthContext;
@@ -87,9 +87,9 @@ public class PreferenceController {
                         .saveMemory(
                                 auth.user().id(),
                                 body.content(),
-                                body.scope(),
+                                body.scope() != null ? body.scope().value() : null,
                                 body.projectId(),
-                                body.category(),
+                                body.category() != null ? body.category().value() : null,
                                 body.pinned(),
                                 UserMemorySource.MANUAL,
                                 null)
@@ -105,7 +105,11 @@ public class PreferenceController {
             HttpServletRequest request) {
         AuthContext auth = AuthPrecheckFilter.requireAuth(request);
         return memoryService.updateMemory(
-                auth.user().id(), memoryId, body.content(), body.category(), body.pinned());
+                auth.user().id(),
+                memoryId,
+                body.content(),
+                body.category() != null ? body.category().value() : null,
+                body.pinned());
     }
 
     @DeleteMapping("/memories/{memory_id}")

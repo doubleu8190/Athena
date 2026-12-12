@@ -1,5 +1,6 @@
 package com.athena.org.entity;
 
+import com.athena.org.enums.DepartmentStatus;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
@@ -19,7 +20,7 @@ public class DepartmentEntity {
     private String name;
     private String path;
     private Integer orderIndex;
-    private String status;
+    private DepartmentStatus status;
     private Instant syncedAt;
     private Instant createdAt;
     private Instant updatedAt;
@@ -72,11 +73,11 @@ public class DepartmentEntity {
         this.orderIndex = orderIndex;
     }
 
-    public String getStatus() {
+    public DepartmentStatus getStatus() {
         return status;
     }
 
-    public void setStatus(String status) {
+    public void setStatus(DepartmentStatus status) {
         this.status = status;
     }
 

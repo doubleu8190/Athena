@@ -1,5 +1,10 @@
 package com.athena.eval.service;
 
+
+
+import com.athena.message.enums.ToolResultStatus;
+import com.athena.org.enums.UserStatus;
+import com.athena.org.enums.AuthProvider;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -12,21 +17,26 @@ import static org.mockito.Mockito.when;
 
 import com.athena.eval.entity.EvalCaseDraftEntity;
 import com.athena.eval.entity.EvalDatasetEntity;
+import com.athena.eval.enums.EvalCaseSeverity;
 import com.athena.eval.mapper.EvalCaseDraftMapper;
 import com.athena.eval.model.EvalModels.SessionImportPreviewResponse;
 import com.athena.eval.model.EvalModels.SessionImportRequest;
 import com.athena.eval.model.EvalModels.SessionImportResponse;
 import com.athena.message.entity.ConversationMessageEntity;
+import com.athena.message.enums.ConversationMessageRole;
 import com.athena.message.mapper.ConversationMessageMapper;
 import com.athena.message.model.MessagePart.TextPart;
 import com.athena.message.model.MessagePart.ToolCallPart;
 import com.athena.message.model.MessagePart.ToolResultPart;
 import com.athena.run.entity.RunToolCallEntity;
+import com.athena.run.enums.RunToolCallStatus;
+import com.athena.run.enums.ToolKind;
 import com.athena.run.mapper.RunToolCallMapper;
 import com.athena.security.model.AuthContext;
 import com.athena.security.model.AuthUser;
-import com.athena.security.model.UserRole;
+import com.athena.security.enums.UserRole;
 import com.athena.session.entity.SessionEntity;
+import com.athena.session.enums.SessionOrigin;
 import com.athena.session.mapper.SessionMapper;
 import com.athena.web.DomainException;
 import java.time.Clock;
@@ -72,9 +82,9 @@ class EvalSessionImportServiceTest {
                                 "usr_admin",
                                 "admin@athena.local",
                                 "Admin",
-                                "active",
+                                UserStatus.ACTIVE,
                                 UserRole.SUPER_ADMIN,
-                                "local",
+                                AuthProvider.LOCAL,
                                 null,
                                 null,
                                 NOW,
@@ -86,7 +96,7 @@ class EvalSessionImportServiceTest {
     void previewAndImportRedactsPiiAndSetsSourceSessionId() {
         SessionEntity session = new SessionEntity();
         session.setId("sess_prod_1");
-        session.setOrigin("user");
+        session.setOrigin(SessionOrigin.USER);
         session.setTitle("客户 13812345678 咨询退货");
         session.setProjectId("proj_support");
         when(sessionMapper.selectById("sess_prod_1")).thenReturn(session);
@@ -94,14 +104,14 @@ class EvalSessionImportServiceTest {
         ConversationMessageEntity userMsg = new ConversationMessageEntity();
         userMsg.setId("msg_1");
         userMsg.setSessionId("sess_prod_1");
-        userMsg.setRole("user");
+        userMsg.setRole(ConversationMessageRole.USER);
         userMsg.setSequence(1L);
         userMsg.setParts(List.of(new TextPart("联系邮箱 test@example.com，查订单")));
 
         ConversationMessageEntity assistantMsg = new ConversationMessageEntity();
         assistantMsg.setId("msg_2");
         assistantMsg.setSessionId("sess_prod_1");
-        assistantMsg.setRole("assistant");
+        assistantMsg.setRole(ConversationMessageRole.ASSISTANT);
         assistantMsg.setSequence(2L);
         assistantMsg.setParts(List.of(new TextPart("已为您查询订单状态。")));
 
@@ -135,7 +145,7 @@ class EvalSessionImportServiceTest {
                                 "prod_case_01",
                                 null,
                                 null,
-                                "critical",
+                                EvalCaseSeverity.CRITICAL,
                                 null,
                                 null,
                                 null,
@@ -148,7 +158,7 @@ class EvalSessionImportServiceTest {
         verify(caseDraftMapper).insert(captor.capture());
         EvalCaseDraftEntity saved = captor.getValue();
         assertEquals("sess_prod_1", saved.getSourceSessionId());
-        assertEquals("critical", saved.getSeverity());
+        assertEquals(EvalCaseSeverity.CRITICAL, saved.getSeverity());
         assertNotNull(imported.evalCase());
         verify(datasetService).markDatasetDirtyById("eds_1", NOW);
     }
@@ -164,7 +174,7 @@ class EvalSessionImportServiceTest {
 
         SessionEntity evalSess = new SessionEntity();
         evalSess.setId("sess_eval");
-        evalSess.setOrigin("eval");
+        evalSess.setOrigin(SessionOrigin.EVAL);
         when(sessionMapper.selectById("sess_eval")).thenReturn(evalSess);
         DomainException evalOrigin =
                 assertThrows(
@@ -175,7 +185,7 @@ class EvalSessionImportServiceTest {
 
         SessionEntity emptySess = new SessionEntity();
         emptySess.setId("sess_empty");
-        emptySess.setOrigin("user");
+        emptySess.setOrigin(SessionOrigin.USER);
         when(sessionMapper.selectById("sess_empty")).thenReturn(emptySess);
         when(messageMapper.selectList(any())).thenReturn(List.of());
         when(toolCallMapper.selectList(any())).thenReturn(List.of());
@@ -191,12 +201,12 @@ class EvalSessionImportServiceTest {
     void rejectsDuplicateCaseKeyOnImport() {
         SessionEntity session = new SessionEntity();
         session.setId("sess_prod_2");
-        session.setOrigin("user");
+        session.setOrigin(SessionOrigin.USER);
         when(sessionMapper.selectById("sess_prod_2")).thenReturn(session);
 
         ConversationMessageEntity userMsg = new ConversationMessageEntity();
         userMsg.setId("msg_1");
-        userMsg.setRole("user");
+        userMsg.setRole(ConversationMessageRole.USER);
         userMsg.setParts(List.of(new TextPart("你好")));
         when(messageMapper.selectList(any())).thenReturn(List.of(userMsg));
         when(toolCallMapper.selectList(any())).thenReturn(List.of());
@@ -230,23 +240,23 @@ class EvalSessionImportServiceTest {
     void extractsAndRedactsSuggestedMcpToolMocksFromSession() {
         SessionEntity session = new SessionEntity();
         session.setId("sess_mcp_1");
-        session.setOrigin("user");
+        session.setOrigin(SessionOrigin.USER);
         session.setTitle("工单查询");
         when(sessionMapper.selectById("sess_mcp_1")).thenReturn(session);
 
         ConversationMessageEntity userMsg = new ConversationMessageEntity();
         userMsg.setId("msg_u1");
-        userMsg.setRole("user");
+        userMsg.setRole(ConversationMessageRole.USER);
         userMsg.setSequence(1L);
         userMsg.setParts(List.of(new TextPart("查询订单 ORD-100")));
 
         ConversationMessageEntity assistantMsg = new ConversationMessageEntity();
         assistantMsg.setId("msg_a1");
-        assistantMsg.setRole("assistant");
+        assistantMsg.setRole(ConversationMessageRole.ASSISTANT);
         assistantMsg.setSequence(2L);
         assistantMsg.setParts(List.of(
                 new ToolCallPart("tc_1", "mcp__crm_get_order", Map.of("phone", "13812345678")),
-                new ToolResultPart("tc_1", "success", "用户邮箱 foo@example.com 订单正常", List.of()),
+                new ToolResultPart("tc_1", ToolResultStatus.SUCCESS, "用户邮箱 foo@example.com 订单正常", List.of()),
                 new TextPart("已查询完成")));
 
         when(messageMapper.selectList(any())).thenReturn(List.of(userMsg, assistantMsg));
@@ -254,9 +264,9 @@ class EvalSessionImportServiceTest {
         RunToolCallEntity tc = new RunToolCallEntity();
         tc.setId("rtc_1");
         tc.setToolCallId("tc_1");
-        tc.setToolKind("mcp");
+        tc.setToolKind(ToolKind.MCP);
         tc.setFunctionName("mcp__crm_get_order");
-        tc.setStatus("completed");
+        tc.setStatus(RunToolCallStatus.COMPLETED);
         when(toolCallMapper.selectList(any())).thenReturn(List.of(tc));
 
         SessionImportPreviewResponse preview = service.previewSessionImport(admin, "sess_mcp_1");

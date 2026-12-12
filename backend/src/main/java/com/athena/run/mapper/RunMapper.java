@@ -9,6 +9,7 @@ import org.apache.ibatis.annotations.ResultMap;
 import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
 import com.athena.run.entity.RunEntity;
+import com.athena.run.enums.RunStatus;
 import com.athena.run.model.RunModels;
 import com.athena.run.model.RunSnapshotModels.RunUsage;
 
@@ -290,7 +291,7 @@ public interface RunMapper extends BaseMapper<RunEntity> {
          * 查询 Run 是否处于取消请求中或已终止。
          */
         @Select("SELECT status FROM runs WHERE id = #{runId}")
-        String selectStatusById(@Param("runId") String runId);
+        RunStatus selectStatusById(@Param("runId") String runId);
 
         /**
          * 仅在仍持有当前租约（worker_id + execution_epoch）、处于 running 状态且未达单 Run 最大 LLM 请求次数上限时递增

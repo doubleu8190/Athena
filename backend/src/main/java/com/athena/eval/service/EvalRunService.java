@@ -26,6 +26,10 @@ import com.athena.eval.entity.EvalGraderResultEntity;
 import com.athena.eval.entity.EvalRunEntity;
 import com.athena.eval.entity.EvalTrialEntity;
 import com.athena.eval.entity.EvalVersionCaseEntity;
+import com.athena.eval.enums.EvalGraderType;
+import com.athena.eval.enums.EvalRunStatus;
+import com.athena.eval.enums.EvalTrialStatus;
+import com.athena.eval.enums.EvalTriggerSource;
 import com.athena.eval.mapper.EvalGraderResultMapper;
 import com.athena.eval.mapper.EvalRunMapper;
 import com.athena.eval.mapper.EvalTrialMapper;
@@ -68,8 +72,6 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 public class EvalRunService {
 
     private static final int MAX_PAGE_SIZE = 100;
-    private static final Set<String> TERMINAL_TRIAL_STATUSES =
-            Set.of("completed", "failed", "timeout", "cancelled");
 
     private final EvalDatasetService datasetService;
     private final EvalVersionCaseMapper versionCaseMapper;
@@ -105,7 +107,7 @@ public class EvalRunService {
 
     @Transactional(rollbackFor = Exception.class)
     public EvalRunResponse createRun(
-            AuthContext actor, EvalRunCreateRequest request, String triggerSource) {
+            AuthContext actor, EvalRunCreateRequest request, EvalTriggerSource triggerSource) {
         String actorId = EvalAuthHelper.requireSuperAdmin(actor);
         return createRunForActor(actorId, request, triggerSource, null);
     }
@@ -114,7 +116,7 @@ public class EvalRunService {
     public EvalRunResponse createRunForActor(
             String actorId,
             EvalRunCreateRequest request,
-            String triggerSource,
+            EvalTriggerSource triggerSource,
             Integer requestedVersionNo) {
         if (request == null || request.datasetId() == null || request.datasetId().isBlank()) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "eval_run_dataset_required");
@@ -145,9 +147,7 @@ public class EvalRunService {
         String runName = request.name() != null && !request.name().isBlank()
                 ? request.name().trim()
                 : "Eval v" + version.getVersionNo();
-        String source = triggerSource != null && Set.of("web", "api", "ci").contains(triggerSource)
-                ? triggerSource
-                : "web";
+        EvalTriggerSource source = triggerSource != null ? triggerSource : EvalTriggerSource.WEB;
 
         EvalRunEntity run = new EvalRunEntity();
         run.setId(runId);
@@ -166,7 +166,7 @@ public class EvalRunService {
         run.setTrialsPerCase(trialsPerCase);
         run.setBudgetConfig(
                 request.budgetConfig() != null ? request.budgetConfig() : BudgetConfig.EMPTY);
-        run.setStatus("queued");
+        run.setStatus(EvalRunStatus.QUEUED);
         run.setSummaryMetrics(RunSummaryMetrics.initial(versionCases.size() * trialsPerCase));
         run.setTriggerSource(source);
         run.setGitCommit(request.gitCommit());
@@ -185,7 +185,7 @@ public class EvalRunService {
                 trial.setVersionCaseId(vc.getId());
                 trial.setTrialIndex(i);
                 trial.setRunIdsJson(List.of());
-                trial.setStatus("pending");
+                trial.setStatus(EvalTrialStatus.PENDING);
                 trial.setInputTokens(0);
                 trial.setOutputTokens(0);
                 trial.setTotalCostUsd(BigDecimal.ZERO);
@@ -234,12 +234,12 @@ public class EvalRunService {
         EvalAuthHelper.requireSuperAdmin(actor);
         evalRunMapper.lockRun(runId);
         EvalRunEntity run = requireRun(runId);
-        if (Set.of("completed", "failed", "cancelled", "budget_exceeded").contains(run.getStatus())) {
+        if (run.getStatus() != null && run.getStatus().isTerminal()) {
             return EvalRunResponse.fromEntity(run);
         }
         evalTrialMapper.cancelPendingTrials(runId);
         Instant now = clock.instant();
-        run.setStatus("cancelled");
+        run.setStatus(EvalRunStatus.CANCELLED);
         run.setFinishedAt(now);
         run.setUpdatedAt(now);
         evalRunMapper.update(null, new LambdaUpdateWrapper<EvalRunEntity>()
@@ -252,14 +252,14 @@ public class EvalRunService {
     }
 
     public EvalTrialListResponse listTrials(
-            AuthContext actor, String runId, String status, int page, int pageSize) {
+            AuthContext actor, String runId, EvalTrialStatus status, int page, int pageSize) {
         return listTrials(actor, runId, status, null, null, page, pageSize);
     }
 
     public EvalTrialListResponse listTrials(
             AuthContext actor,
             String runId,
-            String status,
+            EvalTrialStatus status,
             String reviewStatus,
             Boolean autoPassed,
             int page,
@@ -271,8 +271,8 @@ public class EvalRunService {
         }
         LambdaQueryWrapper<EvalTrialEntity> wrapper = new LambdaQueryWrapper<EvalTrialEntity>()
                 .eq(EvalTrialEntity::getEvalRunId, runId);
-        if (status != null && !status.isBlank()) {
-            wrapper.eq(EvalTrialEntity::getStatus, status.trim().toUpperCase());
+        if (status != null) {
+            wrapper.eq(EvalTrialEntity::getStatus, status);
         }
         if (autoPassed != null) {
             wrapper.eq(EvalTrialEntity::getAutoPassed, autoPassed);
@@ -338,7 +338,7 @@ public class EvalRunService {
                     .map(
                             m -> new TrialMessageView(
                                     m.getId(),
-                                    m.getRole(),
+                                    m.getRole() != null ? m.getRole().value() : null,
                                     MessageModels.extractText(m.getParts()),
                                     m.getSequence(),
                                     m.getCreatedAt()))
@@ -384,7 +384,7 @@ public class EvalRunService {
         if (trial == null) {
             throw new DomainException(HttpStatus.NOT_FOUND, "eval_trial_not_found");
         }
-        if (!TERMINAL_TRIAL_STATUSES.contains(trial.getStatus())) {
+        if (trial.getStatus() == null || !trial.getStatus().isTerminal()) {
             throw new DomainException(HttpStatus.CONFLICT, "eval_trial_not_terminal");
         }
         if (request == null || request.passed() == null) {
@@ -427,7 +427,7 @@ public class EvalRunService {
         reviewResult.setId(Ids.newId("escore"));
         reviewResult.setTrialId(trial.getId());
         reviewResult.setGraderName("human_review");
-        reviewResult.setGraderType("human");
+        reviewResult.setGraderType(EvalGraderType.HUMAN);
         reviewResult.setScore(score);
         reviewResult.setMaxScore(BigDecimal.ONE);
         reviewResult.setPassed(request.passed());
@@ -481,14 +481,14 @@ public class EvalRunService {
         boolean anyStarted = false;
         for (EvalTrialEntity t : trials) {
             byCase.computeIfAbsent(t.getCaseId(), k -> new ArrayList<>()).add(t);
-            if (!"pending".equals(t.getStatus())) {
+            if (t.getStatus() != EvalTrialStatus.PENDING) {
                 anyStarted = true;
             }
-            if (!TERMINAL_TRIAL_STATUSES.contains(t.getStatus())) {
+            if (t.getStatus() == null || !t.getStatus().isTerminal()) {
                 allTerminal = false;
             } else {
                 completedTrials++;
-                if ("failed".equals(t.getStatus()) || "timeout".equals(t.getStatus())) {
+                if (t.getStatus() == EvalTrialStatus.FAILED || t.getStatus() == EvalTrialStatus.TIMEOUT) {
                     errorTrials++;
                 }
                 if (Boolean.TRUE.equals(t.getFinalPassed())) {
@@ -543,13 +543,13 @@ public class EvalRunService {
         }
 
         BudgetConfig budget = run.getBudgetConfig();
-        if (Set.of("queued", "running").contains(run.getStatus())
+        if ((run.getStatus() == EvalRunStatus.QUEUED || run.getStatus() == EvalRunStatus.RUNNING)
                 && (exceedsTokens(budget, totalInputTokens + totalOutputTokens)
                         || exceedsCost(budget, totalCost))) {
             int cancelled = evalTrialMapper.cancelPendingTrials(evalRunId);
             completedTrials += cancelled;
             failedTrials += cancelled;
-            run.setStatus("budget_exceeded");
+            run.setStatus(EvalRunStatus.BUDGET_EXCEEDED);
             run.setFinishedAt(clock.instant());
         }
 
@@ -587,15 +587,15 @@ public class EvalRunService {
         Instant now = clock.instant();
         run.setSummaryMetrics(summary);
         run.setUpdatedAt(now);
-        if (!"cancelled".equals(run.getStatus()) && !"budget_exceeded".equals(run.getStatus())) {
+        if (run.getStatus() != EvalRunStatus.CANCELLED && run.getStatus() != EvalRunStatus.BUDGET_EXCEEDED) {
             if (allTerminal) {
                 run.setStatus(
-                        errorTrials > 0 && errorTrials == totalTrials ? "failed" : "completed");
+                        errorTrials > 0 && errorTrials == totalTrials ? EvalRunStatus.FAILED : EvalRunStatus.COMPLETED);
                 if (run.getFinishedAt() == null) {
                     run.setFinishedAt(now);
                 }
-            } else if (anyStarted && "queued".equals(run.getStatus())) {
-                run.setStatus("running");
+            } else if (anyStarted && run.getStatus() == EvalRunStatus.QUEUED) {
+                run.setStatus(EvalRunStatus.RUNNING);
                 if (run.getStartedAt() == null) {
                     run.setStartedAt(now);
                 }
@@ -651,10 +651,10 @@ public class EvalRunService {
             return evalRunMapper.selectOne(new LambdaQueryWrapper<EvalRunEntity>()
                     .eq(EvalRunEntity::getDatasetId, datasetId)
                     .eq(EvalRunEntity::getIsBaseline, true)
-                    .eq(EvalRunEntity::getStatus, "completed"));
+                    .eq(EvalRunEntity::getStatus, EvalRunStatus.COMPLETED));
         }
         EvalRunEntity baseline = requireRun(baselineId);
-        if (!datasetId.equals(baseline.getDatasetId()) || !"completed".equals(baseline.getStatus())) {
+        if (!datasetId.equals(baseline.getDatasetId()) || baseline.getStatus() != EvalRunStatus.COMPLETED) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "eval_baseline_invalid");
         }
         return baseline;
@@ -686,7 +686,7 @@ public class EvalRunService {
         EvalRunEntity run = requireRun(runId);
         EvalRunEntity baseline = findBaseline(run.getDatasetId(),
                 baselineId == null ? run.getBaselineRunId() : baselineId);
-        if (baseline == null || !"completed".equals(run.getStatus())) {
+        if (baseline == null || run.getStatus() != EvalRunStatus.COMPLETED) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "eval_comparison_unavailable");
         }
         Map<String, CaseMetrics> current = caseMetrics(runId);

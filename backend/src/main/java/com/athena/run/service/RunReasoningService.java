@@ -1,6 +1,8 @@
 package com.athena.run.service;
 
+import com.athena.run.enums.RunEventType;
 import com.athena.run.entity.RunEntity;
+import com.athena.run.enums.RunStatus;
 import com.athena.run.mapper.RunMapper;
 import com.athena.run.mapper.RunReasoningMapper;
 import com.athena.run.mapper.RunReasoningMapper.RoundRow;
@@ -38,7 +40,7 @@ public class RunReasoningService {
         // 与取消、重新抢占共用 Run 行锁。只有仍持有租约的主 Run 可以提交一轮。
         RunEntity run = runMapper.selectByIdForUpdate(runId);
         if (run == null || !Integer.valueOf(0).equals(run.getDepth())
-                || !"running".equals(run.getStatus())
+                || run.getStatus() != RunStatus.RUNNING
                 || !Objects.equals(workerId, run.getWorkerId())
                 || !Long.valueOf(epoch).equals(run.getExecutionEpoch())
                 || run.getLeaseExpiresAt() == null || !run.getLeaseExpiresAt().isAfter(clock.instant())) {
@@ -46,7 +48,7 @@ public class RunReasoningService {
         }
         if (reasoningMapper.insert(runId, roundNo, text) > 0) {
             // 提交后才通知在线客户端。事件只包含轮次号。
-            eventPublisher.publish(runId, run.getSessionId(), "run_reasoning_round_saved",
+            eventPublisher.publish(runId, run.getSessionId(), RunEventType.RUN_REASONING_ROUND_SAVED,
                     Map.of("round_no", roundNo));
         }
         return true;

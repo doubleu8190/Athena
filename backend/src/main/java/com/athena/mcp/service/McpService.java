@@ -4,13 +4,14 @@ import com.athena.access.model.AccessModels.ResolvedVisibilityConfig;
 import com.athena.access.model.AccessModels.VisibilityGrant;
 import com.athena.access.model.AccessModels.VisibilityGrantInput;
 import com.athena.access.service.AccessPolicyService;
-import com.athena.access.model.ResourceType;
-import com.athena.access.model.VisibilityScope;
+import com.athena.access.enums.ResourceType;
+import com.athena.access.enums.VisibilityScope;
+import com.athena.tool.enums.ToolSideEffectLevel;
 import com.athena.auth.entity.AuthSessionEntity;
 import com.athena.auth.mapper.AuthSessionMapper;
 import com.athena.common.Ids;
 import com.athena.common.SecretCipherException;
-import com.athena.common.SecretPurpose;
+import com.athena.common.enums.SecretPurpose;
 import com.athena.config.AthenaProperties;
 import com.athena.mcp.model.McpModels.DiscoveredMcpTool;
 import com.athena.mcp.model.McpModels.McpHttpConfigResponse;
@@ -22,14 +23,15 @@ import com.athena.mcp.model.McpModels.McpServerPatchRequest;
 import com.athena.mcp.model.McpModels.McpServerResponse;
 import com.athena.mcp.model.McpModels.McpServerUpdateRequest;
 import com.athena.mcp.model.McpModels.McpStdioConfigResponse;
-import com.athena.mcp.model.McpModels.McpTransport;
+import com.athena.mcp.enums.McpTransport;
 import com.athena.mcp.model.McpModels.StdioConfig;
 import com.athena.mcp.model.McpModels.StreamableHttpConfig;
 import com.athena.org.entity.UserEntity;
+import com.athena.org.enums.UserStatus;
 import com.athena.org.mapper.UserMapper;
 import com.athena.security.model.AuthContext;
 import com.athena.security.crypto.SecretCipher;
-import com.athena.security.model.UserRole;
+import com.athena.security.enums.UserRole;
 import com.athena.tool.model.ToolModels;
 import com.athena.tool.model.ToolModels.AdminToolListResponse;
 import com.athena.tool.model.ToolModels.AdminToolResponse;
@@ -172,12 +174,12 @@ public class McpService {
                         McpServerEntity entity = new McpServerEntity();
                         entity.setId(serverId);
                         entity.setName(normalizedName);
-                        entity.setTransport(config.transport().value());
+                        entity.setTransport(config.transport());
                         entity.setConfig(config);
                         applySealedSecrets(entity, serverId, config.secretPurpose(), secrets);
                         entity.setConfigVersion(1);
                         entity.setEnabled(true);
-                        entity.setVisibilityScope(visibility.visibilityScope().value());
+                        entity.setVisibilityScope(visibility.visibilityScope());
                         entity.setOwnerDepartmentId(visibility.ownerDepartmentId());
                         entity.setCreatedBy(actor.user().id());
                         entity.setCreatedAt(now);
@@ -301,10 +303,10 @@ public class McpService {
                         }
                         Instant now = clock.instant();
                         locked.setName(normalizedName);
-                        locked.setTransport(config.transport().value());
+                        locked.setTransport(config.transport());
                         locked.setConfig(config);
                         applySealedSecrets(locked, serverId, config.secretPurpose(), secrets);
-                        locked.setVisibilityScope(visibility.visibilityScope().value());
+                        locked.setVisibilityScope(visibility.visibilityScope());
                         locked.setOwnerDepartmentId(visibility.ownerDepartmentId());
                         locked.setToolsDiscoveredAt(now);
                         locked.setUpdatedAt(now);
@@ -365,7 +367,7 @@ public class McpService {
             VisibilityScope targetScope =
                     patch.visibilityScope() != null
                             ? patch.visibilityScope()
-                            : VisibilityScope.fromValue(existing.getVisibilityScope());
+                            : existing.getVisibilityScope();
             String targetDept;
             if (patch.ownerDepartmentIdSet()) {
                 targetDept = patch.ownerDepartmentId();
@@ -420,7 +422,7 @@ public class McpService {
                                 locked, serverId, finalConfig.secretPurpose(), validatedSecrets);
                         locked.setEnabled(finalEnabled);
                         if (finalVisibility != null) {
-                            locked.setVisibilityScope(finalVisibility.visibilityScope().value());
+                            locked.setVisibilityScope(finalVisibility.visibilityScope());
                             locked.setOwnerDepartmentId(finalVisibility.ownerDepartmentId());
                         }
                         if (finalTools != null) {
@@ -619,8 +621,7 @@ public class McpService {
                 // 仅更新描述与输入 Schema，完整保留 id、function_name、requires_approval、side_effect_level 与中文审批元信息
                 existing.setDescription(tool.description());
                 existing.setInputSchemaJson(tool.inputSchema());
-                if (existing.getSideEffectLevel() == null
-                        || existing.getSideEffectLevel().isBlank()) {
+                if (existing.getSideEffectLevel() == null) {
                     existing.setSideEffectLevel(ToolModels.SIDE_EFFECT_UNKNOWN);
                 }
                 toolMapper.updateById(existing);
@@ -634,7 +635,7 @@ public class McpService {
             String remoteName,
             String description,
             Map<String, Object> inputSchema,
-            String sideEffectLevel) {}
+            ToolSideEffectLevel sideEffectLevel) {}
 
     private List<PreparedTool> prepareTools(
             String serverId, List<DiscoveredMcpTool> discovered) {
@@ -734,7 +735,7 @@ public class McpService {
             throw new DomainException(
                     HttpStatus.INTERNAL_SERVER_ERROR, "mcp_secret_key_missing");
         }
-        McpTransport transport = McpTransport.fromValue(row.getTransport());
+        McpTransport transport = row.getTransport();
         SecretPurpose purpose =
                 transport == McpTransport.STREAMABLE_HTTP
                         ? SecretPurpose.HTTP_HEADERS
@@ -825,9 +826,9 @@ public class McpService {
                 userMapper.selectOne(
                         new LambdaQueryWrapper<UserEntity>()
                                 .eq(UserEntity::getId, actor.user().id())
-                                .eq(UserEntity::getStatus, "active")
+                                .eq(UserEntity::getStatus, UserStatus.ACTIVE)
                                 .isNull(UserEntity::getDeletedAt));
-        if (user == null || !UserRole.SUPER_ADMIN.value().equals(user.getRole())) {
+        if (user == null || user.getRole() != UserRole.SUPER_ADMIN) {
             throw new DomainException(forbiddenStatus, forbiddenCode);
         }
     }

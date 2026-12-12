@@ -1,7 +1,7 @@
 package com.athena.tool.runtime;
 
 import com.athena.access.model.AccessModels.ResourceAccessTarget;
-import com.athena.access.model.ResourceType;
+import com.athena.access.enums.ResourceType;
 import com.athena.access.service.AccessPolicyService;
 import com.athena.config.JacksonConfig;
 import com.athena.mcp.client.McpTransportClient;
@@ -167,7 +167,7 @@ public class McpToolProvider implements ToolProvider {
         boolean retryable = retryExecutor.getRetryPolicy().isRetryableMcpTool(mcpTool);
         ToolInterceptTarget interceptTarget =
                 new ToolInterceptTarget(
-                        true, ToolModels.normalizeSideEffectLevel(mcpTool.getSideEffectLevel()));
+                        true, ToolModels.normalizeSideEffectLevel(mcpTool.getSideEffectLevel()).value());
         return PreparedToolCall.ready(
                 name,
                 mcpToolId,

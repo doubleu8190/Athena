@@ -1,5 +1,8 @@
 package com.athena.security.filter;
 
+
+import com.athena.org.enums.AuthProvider;
+import com.athena.org.enums.UserStatus;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -20,7 +23,7 @@ import org.springframework.web.bind.annotation.RestController;
 import com.athena.security.model.AuthContext;
 import com.athena.security.model.AuthUser;
 import com.athena.security.model.Authenticator;
-import com.athena.security.model.UserRole;
+import com.athena.security.enums.UserRole;
 
 class AuthPrecheckFilterTest {
 
@@ -61,9 +64,9 @@ class AuthPrecheckFilterTest {
                         "usr_1",
                         "u@corp.com",
                         "User",
-                        "active",
+                        UserStatus.ACTIVE,
                         role,
-                        "local",
+                        AuthProvider.LOCAL,
                         null,
                         null,
                         Instant.now(),

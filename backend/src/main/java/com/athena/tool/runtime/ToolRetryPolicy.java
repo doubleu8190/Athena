@@ -126,8 +126,8 @@ public final class ToolRetryPolicy {
      */
     public boolean isRetryableMcpTool(McpToolEntity tool) {
         return tool != null
-                && ToolModels.SIDE_EFFECT_READ_ONLY.equals(
-                        ToolModels.normalizeSideEffectLevel(tool.getSideEffectLevel()));
+                && ToolModels.SIDE_EFFECT_READ_ONLY
+                        == ToolModels.normalizeSideEffectLevel(tool.getSideEffectLevel());
     }
 
     public boolean isTransientErrorCode(String errorCode) {

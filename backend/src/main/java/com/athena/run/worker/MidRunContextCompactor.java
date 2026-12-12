@@ -54,7 +54,7 @@ public final class MidRunContextCompactor {
         if (run == null || runtime == null || messages == null || tokenCounter == null) {
             return;
         }
-        String encoding = runtime.tokenizerEncoding();
+        String encoding = runtime.tokenizerEncoding().value();
         BudgetSpec budget = ContextBudgetCalculator.computeBudget(runtime, policy);
         int totalTokens = toolsTokens
                 + ContextBudgetCalculator.countChatMessagesTokens(messages, tokenCounter, encoding);

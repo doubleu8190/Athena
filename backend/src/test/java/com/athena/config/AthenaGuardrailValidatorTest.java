@@ -1,5 +1,6 @@
 package com.athena.config;
 
+import com.athena.sandbox.enums.SandboxMode;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -14,7 +15,7 @@ class AthenaGuardrailValidatorTest {
         props.setEnv("production");
         props.setAuthMockEnabled(false);
         props.getRedis().setUrl("redis://redis:6379/0");
-        props.getSandbox().setMode("remote");
+        props.getSandbox().setMode(SandboxMode.REMOTE);
         props.getSandbox().setEndpoint("http://sandbox-gateway:8090");
         props.getSandbox().setAuthToken("sandbox-secret");
         return props;
@@ -23,7 +24,7 @@ class AthenaGuardrailValidatorTest {
     @Test
     void productionRequiresRemoteSandboxModeAndCredentials() {
         AthenaProperties localSandbox = validProductionProps();
-        localSandbox.getSandbox().setMode("local");
+        localSandbox.getSandbox().setMode(SandboxMode.LOCAL);
         IllegalStateException modeErr =
                 assertThrows(
                         IllegalStateException.class,

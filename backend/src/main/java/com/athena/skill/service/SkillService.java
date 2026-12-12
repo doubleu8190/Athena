@@ -7,8 +7,8 @@ import com.athena.access.model.AccessModels.VisibilityGrant;
 import com.athena.access.model.AccessModels.VisibilityGrantInput;
 import com.athena.access.service.AccessPolicyEvaluator;
 import com.athena.access.service.AccessPolicyService;
-import com.athena.access.model.ResourceType;
-import com.athena.access.model.VisibilityScope;
+import com.athena.access.enums.ResourceType;
+import com.athena.access.enums.VisibilityScope;
 import com.athena.common.Ids;
 import com.athena.config.JacksonConfig;
 import com.athena.security.model.AuthContext;
@@ -47,6 +47,8 @@ import org.springframework.transaction.annotation.Transactional;
 import com.athena.skill.entity.SkillEntity;
 import com.athena.skill.entity.SkillExecutionEntity;
 import com.athena.skill.entity.SkillVersionEntity;
+import com.athena.skill.enums.SkillFormat;
+import com.athena.skill.enums.SkillRequestOperation;
 import com.athena.skill.mapper.SkillExecutionMapper;
 import com.athena.skill.mapper.SkillMapper;
 import com.athena.skill.mapper.SkillVersionMapper;
@@ -137,8 +139,8 @@ public class SkillService {
                         .in(
                                 SkillEntity::getScope,
                                 List.of(
-                                        SkillModels.SCOPE_COMPANY,
-                                        SkillModels.SCOPE_DEPARTMENT))
+                                        VisibilityScope.COMPANY,
+                                        VisibilityScope.DEPARTMENT))
                         .isNull(SkillEntity::getDeletedAt)
                         .orderByAsc(SkillEntity::getSlug)
                         .orderByAsc(SkillEntity::getId));
@@ -149,7 +151,7 @@ public class SkillService {
             if (AccessPolicyEvaluator.evaluateCanManage(
                     snapshot,
                     ResourceType.SKILL,
-                    VisibilityScope.fromValue(s.getScope()),
+                    s.getScope(),
                     s.getOwnerId(),
                     s.getOwnerDepartmentId())) {
                 visible.add(s);
@@ -184,7 +186,7 @@ public class SkillService {
 
         ValidatedSkillPackage pkg = packageService.validateZipBytes(zipBytes);
         VisibilityScope targetScope = VisibilityScope.fromValue(
-                scope != null && !scope.isBlank() ? scope : SkillModels.SCOPE_COMPANY);
+                scope != null && !scope.isBlank() ? scope : VisibilityScope.COMPANY.value());
         List<VisibilityGrantInput> grantInputs = toDomainGrants(grantsDto);
 
         ResolvedVisibilityConfig resolvedVis = accessPolicyService.resolveAndValidateVisibility(
@@ -212,7 +214,7 @@ public class SkillService {
                                 ? resolvedVis.ownerDepartmentId()
                                 : ""));
 
-        SkillVersionEntity existingOp = findIdempotentVersion(userId, "import", normKey, fingerprint);
+        SkillVersionEntity existingOp = findIdempotentVersion(userId, SkillRequestOperation.IMPORT, normKey, fingerprint);
         if (existingOp != null) {
             return buildAdminDetails(requireManageableAdminSkill(userId, existingOp.getSkillId()));
         }
@@ -220,7 +222,7 @@ public class SkillService {
         // 事务内再次核对管理权限，防止权限在校验后被撤销
         verifyCanCreateInScope(userId, resolvedVis);
         ensureActiveSlugAvailable(
-                resolvedVis.visibilityScope().value(),
+                resolvedVis.visibilityScope(),
                 resolvedVis.ownerDepartmentId(),
                 pkg.slug());
 
@@ -236,14 +238,14 @@ public class SkillService {
             SkillEntity skill = new SkillEntity();
             skill.setId(skillId);
             skill.setSlug(pkg.slug());
-            skill.setScope(resolvedVis.visibilityScope().value());
+            skill.setScope(resolvedVis.visibilityScope());
             skill.setOwnerId(null);
             skill.setOwnerDepartmentId(resolvedVis.ownerDepartmentId());
             skill.setDeletedAt(null);
             skill.setCurrentVersionId(null);
             skill.setEnabled(false);
             skill.setScriptRequiresApproval(false);
-            skill.setFormat(SkillModels.FORMAT_PACKAGE);
+            skill.setFormat(SkillFormat.PACKAGE);
             skill.setFeatured(false);
             skill.setStarterPrompt(null);
             skill.setRevision(1);
@@ -260,7 +262,7 @@ public class SkillService {
                     pkg,
                     objectKey,
                     userId,
-                    "import",
+                    SkillRequestOperation.IMPORT,
                     normKey,
                     fingerprint,
                     null,
@@ -295,10 +297,9 @@ public class SkillService {
         String optionalSlug = markdownParser.validateOptionalAdminSlug(req.slug());
         String starterPrompt = markdownParser.validateStarterPrompt(req.starterPrompt());
 
-        VisibilityScope targetScope = VisibilityScope.fromValue(
-                req.scope() != null && !req.scope().isBlank()
-                        ? req.scope()
-                        : SkillModels.SCOPE_COMPANY);
+        VisibilityScope targetScope = req.scope() != null
+                ? req.scope()
+                : VisibilityScope.COMPANY;
         List<VisibilityGrantInput> grantInputs = toDomainGrants(req.visibilityGrants());
 
         ResolvedVisibilityConfig resolvedVis = accessPolicyService.resolveAndValidateVisibility(
@@ -330,7 +331,7 @@ public class SkillService {
                         "slug",
                         optionalSlug != null ? optionalSlug : ""));
 
-        SkillVersionEntity existingOp = findIdempotentVersion(userId, "import", normKey, fingerprint);
+        SkillVersionEntity existingOp = findIdempotentVersion(userId, SkillRequestOperation.IMPORT, normKey, fingerprint);
         if (existingOp != null) {
             return buildAdminDetails(requireManageableAdminSkill(userId, existingOp.getSkillId()));
         }
@@ -341,7 +342,7 @@ public class SkillService {
         String skillId = Ids.newId("skill");
         String slug = optionalSlug != null ? optionalSlug : buildGeneratedSlug(draft.name(), skillId);
         ensureActiveSlugAvailable(
-                resolvedVis.visibilityScope().value(),
+                resolvedVis.visibilityScope(),
                 resolvedVis.ownerDepartmentId(),
                 slug);
 
@@ -352,14 +353,14 @@ public class SkillService {
         SkillEntity skill = new SkillEntity();
         skill.setId(skillId);
         skill.setSlug(slug);
-        skill.setScope(resolvedVis.visibilityScope().value());
+        skill.setScope(resolvedVis.visibilityScope());
         skill.setOwnerId(null);
         skill.setOwnerDepartmentId(resolvedVis.ownerDepartmentId());
         skill.setDeletedAt(null);
         skill.setCurrentVersionId(null);
         skill.setEnabled(req.enabled() == null || req.enabled());
         skill.setScriptRequiresApproval(false);
-        skill.setFormat(SkillModels.FORMAT_MARKDOWN);
+        skill.setFormat(SkillFormat.MARKDOWN);
         skill.setFeatured(Boolean.TRUE.equals(req.featured()));
         skill.setStarterPrompt(starterPrompt);
         skill.setRevision(1);
@@ -377,7 +378,7 @@ public class SkillService {
                 manifest,
                 guideSha256,
                 userId,
-                "import",
+                SkillRequestOperation.IMPORT,
                 normKey,
                 fingerprint,
                 null,
@@ -424,13 +425,13 @@ public class SkillService {
                         "activate",
                         String.valueOf(activate)));
 
-        SkillVersionEntity existingOp = findIdempotentVersion(userId, "add_version", normKey, fingerprint);
+        SkillVersionEntity existingOp = findIdempotentVersion(userId, SkillRequestOperation.ADD_VERSION, normKey, fingerprint);
         if (existingOp != null) {
             return buildAdminDetails(requireManageableAdminSkill(userId, existingOp.getSkillId()));
         }
 
         SkillEntity skill = lockAndRequireManageableAdminSkill(userId, skillId);
-        if (!SkillModels.FORMAT_PACKAGE.equals(skill.getFormat())) {
+        if (skill.getFormat() != SkillFormat.PACKAGE) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "skill_format_mismatch");
         }
         if (!skill.getSlug().equals(pkg.slug())) {
@@ -453,7 +454,7 @@ public class SkillService {
                     pkg,
                     objectKey,
                     userId,
-                    "add_version",
+                    SkillRequestOperation.ADD_VERSION,
                     normKey,
                     fingerprint,
                     skillId,
@@ -498,13 +499,13 @@ public class SkillService {
                         "activate",
                         String.valueOf(activate)));
 
-        SkillVersionEntity existingOp = findIdempotentVersion(userId, "add_version", normKey, fingerprint);
+        SkillVersionEntity existingOp = findIdempotentVersion(userId, SkillRequestOperation.ADD_VERSION, normKey, fingerprint);
         if (existingOp != null) {
             return buildAdminDetails(requireManageableAdminSkill(userId, existingOp.getSkillId()));
         }
 
         SkillEntity skill = lockAndRequireManageableAdminSkill(userId, skillId);
-        if (!SkillModels.FORMAT_MARKDOWN.equals(skill.getFormat())) {
+        if (skill.getFormat() != SkillFormat.MARKDOWN) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "skill_format_mismatch");
         }
         if (!Objects.equals(skill.getRevision(), req.expectedRevision())) {
@@ -527,7 +528,7 @@ public class SkillService {
                 manifest,
                 guideSha256,
                 userId,
-                "add_version",
+                SkillRequestOperation.ADD_VERSION,
                 normKey,
                 fingerprint,
                 skillId,
@@ -588,7 +589,7 @@ public class SkillService {
             throw new DomainException(HttpStatus.NOT_FOUND, "skill_version_not_found");
         }
 
-        VisibilityScope currentScope = VisibilityScope.fromValue(skill.getScope());
+        VisibilityScope currentScope = skill.getScope();
         List<VisibilityGrantInput> grantInputs = toDomainGrants(req.visibilityGrants());
         ResolvedVisibilityConfig resolvedVis = accessPolicyService.resolveAndValidateVisibility(
                 userId,
@@ -630,7 +631,7 @@ public class SkillService {
         String userId = actor.user().id();
         requireAdminOrDeptAdmin(actor);
         SkillEntity skill = lockAndRequireManageableAdminSkill(userId, skillId);
-        if (SkillModels.SCOPE_COMPANY.equals(skill.getScope())) {
+        if (skill.getScope() == VisibilityScope.COMPANY) {
             throw new DomainException(
                     HttpStatus.UNPROCESSABLE_ENTITY, "company_skill_delete_unsupported");
         }
@@ -688,7 +689,7 @@ public class SkillService {
         SkillEntity skill = skillMapper.selectById(skillId);
         if (skill == null
                 || skill.getDeletedAt() != null
-                || !SkillModels.SCOPE_PERSONAL.equals(skill.getScope())
+                || skill.getScope() != VisibilityScope.PERSONAL
                 || !userId.equals(skill.getOwnerId())) {
             throw new DomainException(HttpStatus.NOT_FOUND, "skill_not_found");
         }
@@ -699,7 +700,7 @@ public class SkillService {
         SkillEntity skill = skillMapper.selectById(skillId);
         if (skill == null
                 || skill.getDeletedAt() != null
-                || SkillModels.SCOPE_PERSONAL.equals(skill.getScope())) {
+                || skill.getScope() == VisibilityScope.PERSONAL) {
             throw new DomainException(HttpStatus.NOT_FOUND, "skill_not_found");
         }
         accessPolicyService.requireManageable(userId, toAccessTarget(skill), "skill_not_found");
@@ -710,7 +711,7 @@ public class SkillService {
         SkillEntity skill = lockSkillForUpdate(skillId);
         if (skill == null
                 || skill.getDeletedAt() != null
-                || SkillModels.SCOPE_PERSONAL.equals(skill.getScope())) {
+                || skill.getScope() == VisibilityScope.PERSONAL) {
             throw new DomainException(HttpStatus.NOT_FOUND, "skill_not_found");
         }
         accessPolicyService.requireManageable(userId, toAccessTarget(skill), "skill_not_found");
@@ -732,12 +733,12 @@ public class SkillService {
         }
     }
 
-    private void ensureActiveSlugAvailable(String scope, String ownerDeptId, String slug) {
+    private void ensureActiveSlugAvailable(VisibilityScope scope, String ownerDeptId, String slug) {
         LambdaQueryWrapper<SkillEntity> qw = new LambdaQueryWrapper<SkillEntity>()
                 .eq(SkillEntity::getScope, scope)
                 .eq(SkillEntity::getSlug, slug)
                 .isNull(SkillEntity::getDeletedAt);
-        if (SkillModels.SCOPE_DEPARTMENT.equals(scope)) {
+        if (scope == VisibilityScope.DEPARTMENT) {
             qw.eq(SkillEntity::getOwnerDepartmentId, ownerDeptId);
         }
         if (skillMapper.selectCount(qw) > 0) {
@@ -804,7 +805,7 @@ public class SkillService {
             Map<String, Object> manifest,
             String sha256,
             String createdBy,
-            String requestOperation,
+            SkillRequestOperation requestOperation,
             String idempotencyKey,
             String fingerprint,
             String targetSkillId,
@@ -838,7 +839,7 @@ public class SkillService {
             ValidatedSkillPackage pkg,
             String objectKey,
             String createdBy,
-            String requestOperation,
+            SkillRequestOperation requestOperation,
             String idempotencyKey,
             String fingerprint,
             String targetSkillId,
@@ -865,7 +866,7 @@ public class SkillService {
     }
 
     SkillVersionEntity findIdempotentVersion(
-            String userId, String operation, String key, String fingerprint) {
+            String userId, SkillRequestOperation operation, String key, String fingerprint) {
         SkillVersionEntity existing = versionMapper.selectOne(
                 new LambdaQueryWrapper<SkillVersionEntity>()
                         .eq(SkillVersionEntity::getCreatedBy, userId)

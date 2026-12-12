@@ -13,7 +13,7 @@ import static org.mockito.Mockito.when;
 
 import com.athena.memory.model.MemoryModels;
 import com.athena.memory.model.MemoryModels.SaveMemoryOutcome;
-import com.athena.memory.model.MemoryModels.SaveMemoryStatus;
+import com.athena.memory.enums.SaveMemoryStatus;
 import com.athena.memory.model.MemoryModels.SearchMemoriesOutcome;
 import com.athena.memory.service.MemoryIndexService.SearchCandidatesResult;
 import com.athena.org.entity.UserEntity;
@@ -24,7 +24,9 @@ import com.athena.preference.mapper.UserMemoryMapper;
 import com.athena.preference.mapper.UserWorkProfileMapper;
 import com.athena.preference.model.PreferenceModels.UserMemoryListResponse;
 import com.athena.preference.model.PreferenceModels.UserMemoryResponse;
-import com.athena.preference.model.UserMemorySource;
+import com.athena.memory.enums.MemoryCategory;
+import com.athena.memory.enums.MemoryScope;
+import com.athena.preference.enums.UserMemorySource;
 import com.athena.project.entity.ProjectEntity;
 import com.athena.project.mapper.ProjectMapper;
 import com.athena.web.DomainException;
@@ -69,12 +71,12 @@ class MemoryServiceTest {
         UserMemoryEntity e = new UserMemoryEntity();
         e.setId(id);
         e.setUserId(userId);
-        e.setScope(scope);
+        e.setScope(MemoryScope.fromValue(scope));
         e.setProjectId(projectId);
-        e.setCategory(category);
+        e.setCategory(MemoryCategory.fromValue(category));
         e.setPinned(pinned);
         e.setContent(content);
-        e.setSource("manual");
+        e.setSource(UserMemorySource.MANUAL);
         e.setCreatedAt(NOW);
         e.setUpdatedAt(NOW);
         return e;
@@ -140,7 +142,7 @@ class MemoryServiceTest {
                         UserMemorySource.CHAT_EXPLICIT,
                         "sess_1");
         assertThat(created.status()).isEqualTo(SaveMemoryStatus.CREATED);
-        assertThat(created.memory().scope()).isEqualTo("project");
+        assertThat(created.memory().scope()).isEqualTo(MemoryScope.PROJECT);
         assertThat(created.memory().projectId()).isEqualTo("proj_1");
         assertThat(created.memory().projectName()).isEqualTo("Q4 财报");
         verify(memoryMapper).insert(any(UserMemoryEntity.class));
@@ -269,7 +271,7 @@ class MemoryServiceTest {
         UserMemoryResponse pinnedOnly =
                 service.updateMemory("u1", "umem_pin_test", null, "decision", true);
         assertThat(pinnedOnly.pinned()).isTrue();
-        assertThat(pinnedOnly.category()).isEqualTo("decision");
+        assertThat(pinnedOnly.category()).isEqualTo(MemoryCategory.DECISION);
         assertThat(pinnedOnly.updatedAt()).isEqualTo(older);
 
         // 仅当正文实际变化时才刷新 updated_at

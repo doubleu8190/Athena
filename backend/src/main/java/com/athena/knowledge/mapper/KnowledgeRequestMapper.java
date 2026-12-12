@@ -5,6 +5,7 @@ import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 import com.athena.knowledge.entity.KnowledgeRequestEntity;
+import com.athena.knowledge.enums.KnowledgeRequestOperation;
 
 /**
  * 知识库导入幂等请求 Mapper（knowledge_requests）。
@@ -23,7 +24,7 @@ public interface KnowledgeRequestMapper {
             """)
     KnowledgeRequestEntity findByKey(
             @Param("ownerId") String ownerId,
-            @Param("operation") String operation,
+            @Param("operation") KnowledgeRequestOperation operation,
             @Param("requestKey") String requestKey);
 
     /**

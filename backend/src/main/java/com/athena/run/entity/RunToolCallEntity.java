@@ -1,6 +1,9 @@
 package com.athena.run.entity;
 
 import com.athena.config.typehandler.JsonbMapTypeHandler;
+import com.athena.run.enums.ApprovalDecision;
+import com.athena.run.enums.RunToolCallStatus;
+import com.athena.run.enums.ToolKind;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
@@ -21,15 +24,15 @@ public class RunToolCallEntity {
     private String toolCallId;
     private Long ordinal;
     private String toolId;
-    private String toolKind;
+    private ToolKind toolKind;
     private String functionName;
     private Long executionEpoch;
-    private String status;
+    private RunToolCallStatus status;
     private String callMessageId;
     private String resultMessageId;
     private Boolean requiresApproval;
     private Instant requestedAt;
-    private String approvalDecision;
+    private ApprovalDecision approvalDecision;
     private Instant approvalDecidedAt;
     private Instant startedAt;
     private Instant finishedAt;
@@ -92,11 +95,11 @@ public class RunToolCallEntity {
         this.toolId = toolId;
     }
 
-    public String getToolKind() {
+    public ToolKind getToolKind() {
         return toolKind;
     }
 
-    public void setToolKind(String toolKind) {
+    public void setToolKind(ToolKind toolKind) {
         this.toolKind = toolKind;
     }
 
@@ -116,11 +119,11 @@ public class RunToolCallEntity {
         this.executionEpoch = executionEpoch;
     }
 
-    public String getStatus() {
+    public RunToolCallStatus getStatus() {
         return status;
     }
 
-    public void setStatus(String status) {
+    public void setStatus(RunToolCallStatus status) {
         this.status = status;
     }
 
@@ -156,11 +159,11 @@ public class RunToolCallEntity {
         this.requestedAt = requestedAt;
     }
 
-    public String getApprovalDecision() {
+    public ApprovalDecision getApprovalDecision() {
         return approvalDecision;
     }
 
-    public void setApprovalDecision(String approvalDecision) {
+    public void setApprovalDecision(ApprovalDecision approvalDecision) {
         this.approvalDecision = approvalDecision;
     }
 

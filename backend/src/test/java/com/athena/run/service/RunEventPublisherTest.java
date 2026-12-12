@@ -1,5 +1,6 @@
 package com.athena.run.service;
 
+import com.athena.run.enums.RunEventType;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
@@ -62,9 +63,9 @@ class RunEventPublisherTest {
     void publish_insertsEventAndAppendsToStreamOrDefersUntilAfterCommit() {
         when(runMapper.incrementAndGetEventSequence("run_1", NOW)).thenReturn(5L);
 
-        RunEventEntity evt = publisher.publish("run_1", "sess_1", "run_completed", Map.of("ok", true));
+        RunEventEntity evt = publisher.publish("run_1", "sess_1", RunEventType.RUN_COMPLETED, Map.of("ok", true));
         assertThat(evt.getSequence()).isEqualTo(5L);
-        assertThat(evt.getType()).isEqualTo("run_completed");
+        assertThat(evt.getType()).isEqualTo(RunEventType.RUN_COMPLETED);
         verify(runEventMapper).insert(evt);
         verify(redisTemplate, times(1))
                 .execute(
@@ -76,7 +77,7 @@ class RunEventPublisherTest {
         // Inside active transaction -> defers publish until afterCommit
         TransactionSynchronizationManager.initSynchronization();
         TransactionSynchronizationManager.setActualTransactionActive(true);
-        RunEventEntity txEvt = publisher.publish("run_1", "sess_1", "step_done", null);
+        RunEventEntity txEvt = publisher.publish("run_1", "sess_1", RunEventType.RUN_STARTED, null);
         assertThat(txEvt.getPayload()).isEmpty();
         verify(redisTemplate, times(1))
                 .execute(any(RedisScript.class), anyList(), any(), any());
@@ -97,7 +98,7 @@ class RunEventPublisherTest {
                 JacksonConfig.sharedJsonMapper(),
                 Clock.fixed(NOW, ZoneOffset.UTC));
         when(runMapper.incrementAndGetEventSequence("run_2", NOW)).thenReturn(null);
-        RunEventEntity evt = noRedis.publish("run_2", "sess_1", "started", Map.of());
+        RunEventEntity evt = noRedis.publish("run_2", "sess_1", RunEventType.RUN_STARTED, Map.of());
         assertThat(evt.getSequence()).isEqualTo(1L);
         assertThat(noRedis.publishEphemeral("run_2", 1L, 1, 1L, "text_delta", "hi")).isFalse();
 
@@ -164,7 +165,7 @@ class RunEventPublisherTest {
         try (AutoCloseable ignored = RunEventPublisher.suppressRealtimeForCurrentThread()) {
             assertThat(RunEventPublisher.isRealtimeSuppressed()).isTrue();
             RunEventEntity evt =
-                    publisher.publish("run_eval", "sess_eval", "run_completed", Map.of("ok", true));
+                    publisher.publish("run_eval", "sess_eval", RunEventType.RUN_COMPLETED, Map.of("ok", true));
             assertThat(evt.getSequence()).isEqualTo(1L);
             verify(runEventMapper).insert(evt);
             assertThat(publisher.publishEphemeral("run_eval", 1L, 1, 1L, "text_delta", "hi"))

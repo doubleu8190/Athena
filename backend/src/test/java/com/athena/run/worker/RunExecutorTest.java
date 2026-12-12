@@ -1,5 +1,16 @@
 package com.athena.run.worker;
 
+
+
+
+import com.athena.message.enums.ConversationMessageRole;
+import com.athena.message.enums.ExecutionMessageRole;
+import com.athena.run.enums.RunEventType;
+import com.athena.run.enums.RunToolCallStatus;
+import com.athena.run.enums.ToolKind;
+import com.athena.systemprompt.enums.SystemPromptKind;
+import com.athena.llm.enums.TokenizerEncoding;
+import com.athena.org.enums.UserStatus;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -167,7 +178,7 @@ class RunExecutorTest {
                                 "gpt-4o",
                                 "sk-test",
                                 128_000,
-                                "o200k_base",
+                                TokenizerEncoding.O200K_BASE,
                                 true,
                                 true,
                                 false,
@@ -182,7 +193,7 @@ class RunExecutorTest {
         SystemPromptVersionEntity mainPrompt = new SystemPromptVersionEntity();
         mainPrompt.setId("sysp_main_1");
         mainPrompt.setContent("你是 Athena。");
-        when(systemPromptVersionMapper.selectByIdAndKind("sysp_main_1", "main"))
+        when(systemPromptVersionMapper.selectByIdAndKind("sysp_main_1", SystemPromptKind.MAIN))
                 .thenReturn(mainPrompt);
 
         SessionEntity session = new SessionEntity();
@@ -286,7 +297,7 @@ class RunExecutorTest {
         approvedCall.setToolCallId("call_abc");
         approvedCall.setFunctionName("kb_search");
         approvedCall.setCallMessageId("emsg_call");
-        approvedCall.setStatus("approved");
+        approvedCall.setStatus(RunToolCallStatus.APPROVED);
         when(runToolCallMapper.selectApprovedCalls("run_1")).thenReturn(List.of(approvedCall));
 
         List<MessagePart> callParts =
@@ -302,7 +313,7 @@ class RunExecutorTest {
         callMsg.setId("emsg_call");
         callMsg.setRunId("run_1");
         callMsg.setSequence(2L);
-        callMsg.setRole("assistant");
+        callMsg.setRole(ExecutionMessageRole.ASSISTANT);
         callMsg.setParts(callParts);
         when(executionMessageMapper.selectById("emsg_call")).thenReturn(callMsg);
 
@@ -314,7 +325,7 @@ class RunExecutorTest {
         // 2. 模拟历史 conversation_messages 与 execution_messages 查询
         ConversationMessageEntity userMsg = new ConversationMessageEntity();
         userMsg.setId("msg_1");
-        userMsg.setRole("user");
+        userMsg.setRole(ConversationMessageRole.USER);
         userMsg.setSequence(1L);
         userMsg.setParts(MessagePart.textParts("帮我查一下 Athena"));
         when(conversationMessageMapper.selectList(any())).thenReturn(List.of(userMsg));
@@ -323,7 +334,7 @@ class RunExecutorTest {
         toolResultMsg.setId("emsg_res");
         toolResultMsg.setRunId("run_1");
         toolResultMsg.setSequence(3L);
-        toolResultMsg.setRole("tool");
+        toolResultMsg.setRole(ExecutionMessageRole.TOOL);
         toolResultMsg.setToolCallId("call_abc");
         toolResultMsg.setParts(MessagePart.textParts("检索到 3 条结果"));
         when(executionMessageMapper.selectList(any())).thenReturn(List.of(callMsg, toolResultMsg));
@@ -373,7 +384,7 @@ class RunExecutorTest {
                                                 && "call_abc".equals(m.toolCallId())
                                                 && "检索到 3 条结果".equals(m.content())));
 
-        verify(eventPublisher).publish(eq("run_1"), eq("ses_1"), eq("run_completed"), any());
+        verify(eventPublisher).publish(eq("run_1"), eq("ses_1"), eq(RunEventType.RUN_COMPLETED), any());
     }
 
     @Test
@@ -394,7 +405,7 @@ class RunExecutorTest {
         verify(llmClient, never()).stream(any(), any(), any(), any(), any());
         verify(runMapper, never()).markCompletedIfOwner(any(), any(), anyLong(), any(), any(), any());
         verify(runMapper, never()).updateById(any(RunEntity.class));
-        verify(eventPublisher, never()).publish(eq("run_1"), eq("ses_1"), eq("run_completed"), any());
+        verify(eventPublisher, never()).publish(eq("run_1"), eq("ses_1"), eq(RunEventType.RUN_COMPLETED), any());
     }
 
     @ParameterizedTest
@@ -452,7 +463,7 @@ class RunExecutorTest {
         serialExecutor.execute(run);
 
         assertNotNull(run);
-        verify(eventPublisher, never()).publish(eq("run_1"), eq("ses_1"), eq("run_completed"), any());
+        verify(eventPublisher, never()).publish(eq("run_1"), eq("ses_1"), eq(RunEventType.RUN_COMPLETED), any());
     }
 
     @Test
@@ -489,8 +500,8 @@ class RunExecutorTest {
         verify(runToolCallMapper).insert(captor.capture());
         RunToolCallEntity saved = captor.getValue();
         assertEquals("mcp_tool_99", saved.getToolId());
-        assertEquals("mcp", saved.getToolKind());
-        assertEquals("pending_approval", saved.getStatus());
+        assertEquals(ToolKind.MCP, saved.getToolKind());
+        assertEquals(RunToolCallStatus.PENDING_APPROVAL, saved.getStatus());
         assertEquals(Map.of("can_approve", true), saved.getSafeSkillProjection());
     }
 
@@ -554,7 +565,7 @@ class RunExecutorTest {
 
         verify(runMapper).markCancelledIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any());
         verify(runMapper, never()).markFailedIfOwner(any(), any(), anyLong(), any(), any());
-        verify(eventPublisher).publish(eq("run_1"), eq("ses_1"), eq("run_cancelled"), any());
+        verify(eventPublisher).publish(eq("run_1"), eq("ses_1"), eq(RunEventType.RUN_CANCELLED), any());
     }
 
     @Test
@@ -607,7 +618,7 @@ class RunExecutorTest {
             assertFalse(Thread.currentThread().isInterrupted());
             verify(runMapper).markCancelledIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any());
             verify(runMapper, never()).markFailedIfOwner(any(), any(), anyLong(), any(), any());
-            verify(eventPublisher).publish(eq("run_1"), eq("ses_1"), eq("run_cancelled"), any());
+            verify(eventPublisher).publish(eq("run_1"), eq("ses_1"), eq(RunEventType.RUN_CANCELLED), any());
         } finally {
             Thread.interrupted();
         }
@@ -626,7 +637,7 @@ class RunExecutorTest {
         for (long seq = 1; seq <= 3; seq++) {
             ConversationMessageEntity msg = new ConversationMessageEntity();
             msg.setId("msg_" + seq);
-            msg.setRole(seq % 2 == 1 ? "user" : "assistant");
+            msg.setRole(seq % 2 == 1 ? ConversationMessageRole.USER : ConversationMessageRole.ASSISTANT);
             msg.setSequence(seq);
             msg.setParts(MessagePart.textParts("这是一段用于触发压缩的历史文本消息 " + seq));
             history.add(msg);
@@ -708,13 +719,13 @@ class RunExecutorTest {
         verify(runMapper, never()).markWaitingForApprovalIfOwner(any(), any(), anyLong(), any());
         verify(toolBridge, never()).executePreparedToolCall(any(), any());
         verify(eventPublisher, never())
-                .publish(eq("run_1"), eq("ses_1"), eq("run_waiting_for_approval"), any());
+                .publish(eq("run_1"), eq("ses_1"), eq(RunEventType.RUN_WAITING_FOR_APPROVAL), any());
 
         ArgumentCaptor<RunToolCallEntity> callCaptor =
                 ArgumentCaptor.forClass(RunToolCallEntity.class);
         verify(runToolCallMapper).insert(callCaptor.capture());
         RunToolCallEntity saved = callCaptor.getValue();
-        assertEquals("failed", saved.getStatus());
+        assertEquals(RunToolCallStatus.FAILED, saved.getStatus());
         assertEquals("tool_arguments_invalid", saved.getSafeErrorCode());
         assertTrue(Boolean.TRUE.equals(saved.getRequiresApproval()));
         assertNotNull(saved.getResultMessageId());
@@ -732,7 +743,7 @@ class RunExecutorTest {
                                         "tool".equals(m.role())
                                                 && "call_bad_1".equals(m.toolCallId())
                                                 && m.content().toString().contains("缺少必填参数 \"title\"")));
-        verify(eventPublisher).publish(eq("run_1"), eq("ses_1"), eq("run_completed"), any());
+        verify(eventPublisher).publish(eq("run_1"), eq("ses_1"), eq(RunEventType.RUN_COMPLETED), any());
     }
 
     @Test
@@ -800,11 +811,11 @@ class RunExecutorTest {
         verify(runToolCallMapper, org.mockito.Mockito.times(2)).insert(callCaptor.capture());
         List<RunToolCallEntity> savedCalls = callCaptor.getAllValues();
         assertEquals("tc_bad", savedCalls.get(0).getToolCallId());
-        assertEquals("failed", savedCalls.get(0).getStatus());
+        assertEquals(RunToolCallStatus.FAILED, savedCalls.get(0).getStatus());
         assertEquals("tool_arguments_invalid", savedCalls.get(0).getSafeErrorCode());
 
         assertEquals("tc_good", savedCalls.get(1).getToolCallId());
-        assertEquals("pending_approval", savedCalls.get(1).getStatus());
+        assertEquals(RunToolCallStatus.PENDING_APPROVAL, savedCalls.get(1).getStatus());
 
         // 验证为失败的 tc_bad 写入了 role=tool 消息
         ArgumentCaptor<ExecutionMessageEntity> msgCaptor =
@@ -814,12 +825,12 @@ class RunExecutorTest {
                 msgCaptor.getAllValues().stream()
                         .anyMatch(
                                 m ->
-                                        "tool".equals(m.getRole())
+                                        ExecutionMessageRole.TOOL == m.getRole()
                                                 && "tc_bad".equals(m.getToolCallId())));
 
         verify(runMapper).markWaitingForApprovalIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any());
         verify(eventPublisher)
-                .publish(eq("run_1"), eq("ses_1"), eq("run_waiting_for_approval"), any());
+                .publish(eq("run_1"), eq("ses_1"), eq(RunEventType.RUN_WAITING_FOR_APPROVAL), any());
     }
 
     @Test
@@ -873,7 +884,7 @@ class RunExecutorTest {
         verify(llmClient, org.mockito.Mockito.times(1))
                 .stream(any(), any(), any(), any(), any());
         verify(runMapper).markCancelledIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any());
-        verify(eventPublisher).publish(eq("run_1"), eq("ses_1"), eq("run_cancelled"), any());
+        verify(eventPublisher).publish(eq("run_1"), eq("ses_1"), eq(RunEventType.RUN_CANCELLED), any());
     }
 
     @Test
@@ -893,7 +904,7 @@ class RunExecutorTest {
         call1.setSessionId("ses_1");
         call1.setToolCallId("call_1");
         call1.setFunctionName("crm__step1");
-        call1.setStatus("approved");
+        call1.setStatus(RunToolCallStatus.APPROVED);
 
         RunToolCallEntity call2 = new RunToolCallEntity();
         call2.setId("rtc_2");
@@ -901,7 +912,7 @@ class RunExecutorTest {
         call2.setSessionId("ses_1");
         call2.setToolCallId("call_2");
         call2.setFunctionName("crm__step2");
-        call2.setStatus("approved");
+        call2.setStatus(RunToolCallStatus.APPROVED);
 
         when(runToolCallMapper.selectApprovedCalls("run_1")).thenReturn(List.of(call1, call2));
         when(toolBridge.executeToolCall(any(), any()))
@@ -924,7 +935,7 @@ class RunExecutorTest {
                 List.of("call_1", "call_2").contains(ctxCaptor.getValue().protocolToolCallId()));
         verify(llmClient, never()).stream(any(), any(), any(), any(), any());
         verify(runMapper).markCancelledIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any());
-        verify(eventPublisher).publish(eq("run_1"), eq("ses_1"), eq("run_cancelled"), any());
+        verify(eventPublisher).publish(eq("run_1"), eq("ses_1"), eq(RunEventType.RUN_CANCELLED), any());
     }
 
     private PreparedSubagentDispatch validPreparedSubagent(String slug, String task) {
@@ -943,7 +954,7 @@ class RunExecutorTest {
                         false,
                         1,
                         128_000,
-                        "o200k_base",
+                        TokenizerEncoding.O200K_BASE,
                         true,
                         true,
                         false,
@@ -1065,7 +1076,7 @@ class RunExecutorTest {
         verify(runToolCallMapper, never()).updateById(any(RunToolCallEntity.class));
         RunToolCallEntity deferredSub = insertedCaptor.getAllValues().get(1);
         assertEquals("c_sub", deferredSub.getToolCallId());
-        assertEquals("approved", deferredSub.getStatus());
+        assertEquals(RunToolCallStatus.APPROVED, deferredSub.getStatus());
     }
 
     @Test
@@ -1080,7 +1091,7 @@ class RunExecutorTest {
         subRun.setSubagentSystemPrompt("你是专业分析助手");
 
         ExecutionMessageEntity taskMsg = new ExecutionMessageEntity();
-        taskMsg.setRole("user");
+        taskMsg.setRole(ExecutionMessageRole.USER);
         taskMsg.setParts(MessagePart.textParts("请分析利润率"));
 
         when(runMapper.selectStatusById("sub_1")).thenReturn(RunModels.STATUS_RUNNING);
@@ -1194,7 +1205,7 @@ class RunExecutorTest {
         approvedMcp.setToolCallId("c_mcp");
         approvedMcp.setFunctionName("crm__create_ticket");
         approvedMcp.setCallMessageId("emsg_call");
-        approvedMcp.setStatus("approved");
+        approvedMcp.setStatus(RunToolCallStatus.APPROVED);
 
         RunToolCallEntity approvedSub = new RunToolCallEntity();
         approvedSub.setId("rtc_sub");
@@ -1204,7 +1215,7 @@ class RunExecutorTest {
         approvedSub.setToolId("builtin_dispatch_subagents");
         approvedSub.setFunctionName("dispatch_subagents");
         approvedSub.setCallMessageId("emsg_call");
-        approvedSub.setStatus("approved");
+        approvedSub.setStatus(RunToolCallStatus.APPROVED);
 
         ExecutionMessageEntity callMsg = new ExecutionMessageEntity();
         callMsg.setId("emsg_call");
@@ -1296,7 +1307,7 @@ class RunExecutorTest {
 
         verify(runMapper)
                 .markCompletedIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any(), any(), any());
-        verify(eventPublisher).publish(eq("run_1"), eq("ses_1"), eq("run_completed"), any());
+        verify(eventPublisher).publish(eq("run_1"), eq("ses_1"), eq(RunEventType.RUN_COMPLETED), any());
     }
 
     @Test
@@ -1311,7 +1322,7 @@ class RunExecutorTest {
         approvedCall.setSessionId("ses_1");
         approvedCall.setToolCallId("call_1");
         approvedCall.setFunctionName("crm__step1");
-        approvedCall.setStatus("approved");
+        approvedCall.setStatus(RunToolCallStatus.APPROVED);
 
         when(runMapper.selectStatusById("run_1")).thenReturn(RunModels.STATUS_RUNNING);
         when(runToolCallMapper.selectApprovedCalls("run_1")).thenReturn(List.of(approvedCall));
@@ -1341,7 +1352,7 @@ class RunExecutorTest {
                 .publish(
                         eq("run_1"),
                         eq("ses_1"),
-                        eq("run_failed"),
+                        eq(RunEventType.RUN_FAILED),
                         argThat(
                                 payload ->
                                         RunModels.ERROR_MAX_LLM_REQUESTS_EXCEEDED.equals(
@@ -1567,7 +1578,7 @@ class RunExecutorTest {
                 .markCompletedIfOwner(
                         eq("run_exhausted"), eq("wrk_1"), eq(2L), any(), any(), any());
         verify(eventPublisher)
-                .publish(eq("run_exhausted"), eq("ses_1"), eq("run_completed"), any());
+                .publish(eq("run_exhausted"), eq("ses_1"), eq(RunEventType.RUN_COMPLETED), any());
     }
 
     @Test
@@ -1803,7 +1814,7 @@ class RunExecutorTest {
         approvedMcp.setToolCallId("c_mcp");
         approvedMcp.setFunctionName("crm__create_ticket");
         approvedMcp.setCallMessageId("emsg_call");
-        approvedMcp.setStatus("approved");
+        approvedMcp.setStatus(RunToolCallStatus.APPROVED);
 
         RunToolCallEntity approvedSub = new RunToolCallEntity();
         approvedSub.setId("rtc_sub");
@@ -1813,7 +1824,7 @@ class RunExecutorTest {
         approvedSub.setToolId("builtin_dispatch_subagents");
         approvedSub.setFunctionName("dispatch_subagents");
         approvedSub.setCallMessageId("emsg_call");
-        approvedSub.setStatus("approved");
+        approvedSub.setStatus(RunToolCallStatus.APPROVED);
 
         ExecutionMessageEntity callMsg = new ExecutionMessageEntity();
         callMsg.setId("emsg_call");
@@ -2039,7 +2050,7 @@ class RunExecutorTest {
         user.setDisplayName("人事员工");
         user.setEmployeeNo("MOCK006");
         user.setJobTitle("人力资源专员");
-        user.setStatus("active");
+        user.setStatus(UserStatus.ACTIVE);
         when(userMapper.selectById("usr_1")).thenReturn(user);
         when(orgService.getUserOrgMembership("usr_1"))
                 .thenReturn(
@@ -2173,7 +2184,7 @@ class RunExecutorTest {
         verify(runToolCallMapper).insert(callCaptor.capture());
         RunToolCallEntity saved = callCaptor.getValue();
         assertEquals("c_sub_mock", saved.getToolCallId());
-        assertEquals("completed", saved.getStatus());
+        assertEquals(RunToolCallStatus.COMPLETED, saved.getStatus());
         assertEquals(Boolean.TRUE, saved.getMocked());
 
         // 第二轮 LLM 收到模拟工具输出并正常完成
@@ -2189,7 +2200,7 @@ class RunExecutorTest {
                                         "tool".equals(m.role())
                                                 && "c_sub_mock".equals(m.toolCallId())
                                                 && "模拟子助手结果：Q4 收入增长 20%".equals(m.content())));
-        verify(eventPublisher).publish(eq("run_1"), eq("ses_1"), eq("run_completed"), any());
+        verify(eventPublisher).publish(eq("run_1"), eq("ses_1"), eq(RunEventType.RUN_COMPLETED), any());
     }
 
     @Test
@@ -2271,7 +2282,7 @@ class RunExecutorTest {
         assertEquals("tool_retry_circuit_open", inserted.get(4).getSafeErrorCode());
         assertEquals(Boolean.TRUE, inserted.get(4).getOutcome().get("circuit_broken"));
 
-        verify(eventPublisher).publish(eq("run_1"), eq("ses_1"), eq("run_completed"), any());
+        verify(eventPublisher).publish(eq("run_1"), eq("ses_1"), eq(RunEventType.RUN_COMPLETED), any());
     }
 
     @Test
@@ -2344,7 +2355,7 @@ class RunExecutorTest {
         assertEquals("result_tc_2", toolResultMsgs.get(1).content());
         assertEquals("tc_3", toolResultMsgs.get(2).toolCallId());
         assertEquals("result_tc_3", toolResultMsgs.get(2).content());
-        verify(eventPublisher).publish(eq("run_1"), eq("ses_1"), eq("run_completed"), any());
+        verify(eventPublisher).publish(eq("run_1"), eq("ses_1"), eq(RunEventType.RUN_COMPLETED), any());
     }
 
     @Test
@@ -2398,7 +2409,7 @@ class RunExecutorTest {
 
         assertEquals(2, maxInFlight.get(), "峰值并发工具数应受 toolConcurrency=2 限制");
         verify(toolBridge, org.mockito.Mockito.times(4)).executePreparedToolCall(any(), any());
-        verify(eventPublisher).publish(eq("run_1"), eq("ses_1"), eq("run_completed"), any());
+        verify(eventPublisher).publish(eq("run_1"), eq("ses_1"), eq(RunEventType.RUN_COMPLETED), any());
     }
 
     @Test
@@ -2419,7 +2430,7 @@ class RunExecutorTest {
         call1.setSessionId("ses_1");
         call1.setToolCallId("call_1");
         call1.setFunctionName("crm__step1");
-        call1.setStatus("approved");
+        call1.setStatus(RunToolCallStatus.APPROVED);
         call1.setOrdinal(1L);
 
         RunToolCallEntity call2 = new RunToolCallEntity();
@@ -2428,7 +2439,7 @@ class RunExecutorTest {
         call2.setSessionId("ses_1");
         call2.setToolCallId("call_2");
         call2.setFunctionName("crm__step2");
-        call2.setStatus("approved");
+        call2.setStatus(RunToolCallStatus.APPROVED);
         call2.setOrdinal(2L);
 
         when(runToolCallMapper.selectApprovedCalls("run_1")).thenReturn(List.of(call1, call2));
@@ -2447,7 +2458,7 @@ class RunExecutorTest {
         executor.execute(run);
 
         verify(toolBridge, org.mockito.Mockito.times(2)).executeToolCall(any(), any());
-        verify(eventPublisher).publish(eq("run_1"), eq("ses_1"), eq("run_completed"), any());
+        verify(eventPublisher).publish(eq("run_1"), eq("ses_1"), eq(RunEventType.RUN_COMPLETED), any());
     }
 
     @Test
@@ -2490,7 +2501,7 @@ class RunExecutorTest {
         verify(toolBridge, org.mockito.Mockito.times(2)).executePreparedToolCall(any(), any());
         verify(runMapper).markWaitingForApprovalIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any());
         verify(eventPublisher)
-                .publish(eq("run_1"), eq("ses_1"), eq("run_waiting_for_approval"), any());
+                .publish(eq("run_1"), eq("ses_1"), eq(RunEventType.RUN_WAITING_FOR_APPROVAL), any());
     }
 
     @Test
@@ -2549,7 +2560,7 @@ class RunExecutorTest {
         assertEquals(2, interruptedCount.get(), "所有在途并行工具线程应被中断");
         verify(runMapper).markCancelledIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any());
         verify(eventPublisher, never())
-                .publish(eq("run_1"), eq("ses_1"), eq("tool_call_finished"), any());
+                .publish(eq("run_1"), eq("ses_1"), eq(RunEventType.TOOL_CALL_FINISHED), any());
     }
 
     @Test
@@ -2614,7 +2625,7 @@ class RunExecutorTest {
                                 "gpt-4o",
                                 "sk-test",
                                 128_000,
-                                "o200k_base",
+                                TokenizerEncoding.O200K_BASE,
                                 true,
                                 true,
                                 true,
@@ -2660,9 +2671,9 @@ class RunExecutorTest {
 
         assertEquals(Boolean.TRUE, reqCaptor.getValue().parallelToolCalls());
         verify(eventPublisher, org.mockito.Mockito.times(2))
-                .publish(eq("run_1"), eq("ses_1"), eq("tool_call_started"), any());
+                .publish(eq("run_1"), eq("ses_1"), eq(RunEventType.TOOL_CALL_STARTED), any());
         verify(eventPublisher, org.mockito.Mockito.times(2))
-                .publish(eq("run_1"), eq("ses_1"), eq("tool_call_finished"), any());
+                .publish(eq("run_1"), eq("ses_1"), eq(RunEventType.TOOL_CALL_FINISHED), any());
 
         // 子 Run 不发布 tool_call_started / tool_call_finished
         RunEntity subRun = sampleRun();
@@ -2690,8 +2701,8 @@ class RunExecutorTest {
         executor.execute(subRun);
 
         verify(eventPublisher, never())
-                .publish(eq("sub_1"), eq("ses_1"), eq("tool_call_started"), any());
+                .publish(eq("sub_1"), eq("ses_1"), eq(RunEventType.TOOL_CALL_STARTED), any());
         verify(eventPublisher, never())
-                .publish(eq("sub_1"), eq("ses_1"), eq("tool_call_finished"), any());
+                .publish(eq("sub_1"), eq("ses_1"), eq(RunEventType.TOOL_CALL_FINISHED), any());
     }
 }

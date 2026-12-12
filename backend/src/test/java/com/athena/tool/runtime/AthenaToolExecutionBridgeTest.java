@@ -1,5 +1,11 @@
 package com.athena.tool.runtime;
 
+
+
+
+import com.athena.skill.enums.SkillFormat;
+import com.athena.tool.enums.ToolSideEffectLevel;
+import com.athena.mcp.enums.McpTransport;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -15,9 +21,10 @@ import static org.mockito.Mockito.when;
 
 import com.athena.access.model.AccessModels.ResourceAccessTarget;
 import com.athena.access.service.AccessPolicyService;
-import com.athena.access.model.ResourceType;
-import com.athena.access.model.VisibilityScope;
+import com.athena.access.enums.ResourceType;
+import com.athena.access.enums.VisibilityScope;
 import com.athena.config.AthenaProperties;
+import com.athena.org.enums.UserStatus;
 import com.athena.org.entity.UserEntity;
 import com.athena.org.mapper.UserMapper;
 import com.athena.file.entity.SessionFileEntity;
@@ -138,7 +145,7 @@ class AthenaToolExecutionBridgeTest {
 
         McpServerEntity srv = new McpServerEntity();
         srv.setId("srv_1");
-        srv.setVisibilityScope("company");
+        srv.setVisibilityScope(VisibilityScope.COMPANY);
         srv.setEnabled(true);
         when(mcpServerMapper.selectList(any())).thenReturn(List.of(srv));
         when(accessPolicyService.filterReadableTargets(
@@ -165,7 +172,7 @@ class AthenaToolExecutionBridgeTest {
         SkillEntity skill = new SkillEntity();
         skill.setId("skill_1");
         skill.setSlug("weekly-report");
-        skill.setFormat("markdown");
+        skill.setFormat(SkillFormat.MARKDOWN);
         skill.setCurrentVersionId("ver_1");
         when(skillService.listEnabledSkillsForUser("usr_1")).thenReturn(List.of(skill));
 
@@ -236,8 +243,8 @@ class AthenaToolExecutionBridgeTest {
         // 验证 MCP 工具调用与结果白名单投影
         McpServerEntity srv = new McpServerEntity();
         srv.setId("srv_1");
-        srv.setTransport("streamable_http");
-        srv.setVisibilityScope("company");
+        srv.setTransport(McpTransport.STREAMABLE_HTTP);
+        srv.setVisibilityScope(VisibilityScope.COMPANY);
         srv.setEnabled(true);
         srv.setConfig(new StreamableHttpConfig("https://mcp.corp.internal/rpc"));
         McpToolEntity mcpTool = new McpToolEntity();
@@ -273,7 +280,7 @@ class AthenaToolExecutionBridgeTest {
         McpServerEntity server = new McpServerEntity();
         server.setId("srv_hr");
         server.setEnabled(true);
-        server.setVisibilityScope("department");
+        server.setVisibilityScope(VisibilityScope.DEPARTMENT);
         server.setOwnerDepartmentId("dept_hr");
         McpToolEntity tool = new McpToolEntity();
         tool.setId("tool_lookup");
@@ -325,13 +332,13 @@ class AthenaToolExecutionBridgeTest {
         mcpTool.setServerId("srv_1");
         mcpTool.setFunctionName("mcp__crm_create");
         mcpTool.setRemoteName("crm_create");
-        mcpTool.setSideEffectLevel("WRITE");
+        mcpTool.setSideEffectLevel(ToolSideEffectLevel.WRITE);
         mcpTool.setInputSchemaJson(Map.of("type", "object", "properties", Map.of()));
         McpServerEntity server = new McpServerEntity();
         server.setId("srv_1");
         server.setEnabled(true);
-        server.setVisibilityScope("company");
-        server.setTransport("streamable_http");
+        server.setVisibilityScope(VisibilityScope.COMPANY);
+        server.setTransport(McpTransport.STREAMABLE_HTTP);
         server.setConfig(new StreamableHttpConfig("https://example.com/mcp"));
         allowMcpLookup(server, mcpTool);
         when(interceptor.intercept(
@@ -437,8 +444,8 @@ class AthenaToolExecutionBridgeTest {
     void validatesMcpInputSchemaBeforeExecutionAndPreApproval() throws Exception {
         McpServerEntity srv = new McpServerEntity();
         srv.setId("srv_1");
-        srv.setTransport("streamable_http");
-        srv.setVisibilityScope("company");
+        srv.setTransport(McpTransport.STREAMABLE_HTTP);
+        srv.setVisibilityScope(VisibilityScope.COMPANY);
         srv.setEnabled(true);
         srv.setConfig(new StreamableHttpConfig("https://mcp.corp.internal/rpc"));
         McpToolEntity mcpTool = new McpToolEntity();
@@ -773,7 +780,7 @@ class AthenaToolExecutionBridgeTest {
 
         McpServerEntity srv = new McpServerEntity();
         srv.setId("srv_1");
-        srv.setVisibilityScope("company");
+        srv.setVisibilityScope(VisibilityScope.COMPANY);
         srv.setEnabled(true);
         when(mcpServerMapper.selectList(any())).thenReturn(List.of(srv));
         when(accessPolicyService.filterReadableTargets(
@@ -876,8 +883,8 @@ class AthenaToolExecutionBridgeTest {
     void mapsMcpIsErrorTrueToFailedOutcomePreservingBusinessMessage() throws Exception {
         McpServerEntity srv = new McpServerEntity();
         srv.setId("srv_1");
-        srv.setTransport("streamable_http");
-        srv.setVisibilityScope("company");
+        srv.setTransport(McpTransport.STREAMABLE_HTTP);
+        srv.setVisibilityScope(VisibilityScope.COMPANY);
         srv.setEnabled(true);
         srv.setConfig(new StreamableHttpConfig("https://mcp.corp.internal/rpc"));
         McpToolEntity mcpTool = new McpToolEntity();
@@ -1054,7 +1061,7 @@ class AthenaToolExecutionBridgeTest {
         SkillEntity skill = new SkillEntity();
         skill.setId("skill_pkg");
         skill.setSlug("hr-monthly-compliance-audit");
-        skill.setFormat("package");
+        skill.setFormat(SkillFormat.PACKAGE);
         skill.setEnabled(true);
         skill.setScriptRequiresApproval(true);
         skill.setCurrentVersionId("ver_pkg");
@@ -1329,7 +1336,7 @@ class AthenaToolExecutionBridgeTest {
         UserEntity currentUser = new UserEntity();
         currentUser.setId("usr_1");
         currentUser.setEmployeeNo("MOCK006");
-        currentUser.setStatus("active");
+        currentUser.setStatus(UserStatus.ACTIVE);
         when(userMapper.selectById("usr_1")).thenReturn(currentUser);
 
         McpIdentityArgumentBinder identityBinder =
@@ -1358,8 +1365,8 @@ class AthenaToolExecutionBridgeTest {
 
         McpServerEntity srv = new McpServerEntity();
         srv.setId("srv_hr");
-        srv.setTransport("streamable_http");
-        srv.setVisibilityScope("company");
+        srv.setTransport(McpTransport.STREAMABLE_HTTP);
+        srv.setVisibilityScope(VisibilityScope.COMPANY);
         srv.setEnabled(true);
         srv.setConfig(new StreamableHttpConfig("https://mcp.corp.internal/hr"));
 
@@ -1445,8 +1452,8 @@ class AthenaToolExecutionBridgeTest {
 
         McpServerEntity srv = new McpServerEntity();
         srv.setId("srv_ro");
-        srv.setTransport("streamable_http");
-        srv.setVisibilityScope("company");
+        srv.setTransport(McpTransport.STREAMABLE_HTTP);
+        srv.setVisibilityScope(VisibilityScope.COMPANY);
         srv.setEnabled(true);
         srv.setConfig(new StreamableHttpConfig("https://mcp.corp.internal/rpc"));
         when(mcpService.decryptServerSecrets(srv)).thenReturn(Map.of());
@@ -1456,7 +1463,7 @@ class AthenaToolExecutionBridgeTest {
         readOnlyTool.setServerId("srv_ro");
         readOnlyTool.setRemoteName("ro_query");
         readOnlyTool.setFunctionName("mcp__ro_query");
-        readOnlyTool.setSideEffectLevel("READ_ONLY");
+        readOnlyTool.setSideEffectLevel(ToolSideEffectLevel.READ_ONLY);
         allowMcpLookup(srv, readOnlyTool);
 
         JsonNode okNode =
@@ -1484,7 +1491,7 @@ class AthenaToolExecutionBridgeTest {
         writeTool.setServerId("srv_ro");
         writeTool.setRemoteName("wr_create");
         writeTool.setFunctionName("mcp__wr_create");
-        writeTool.setSideEffectLevel("WRITE");
+        writeTool.setSideEffectLevel(ToolSideEffectLevel.WRITE);
         allowMcpLookup(srv, writeTool);
         when(mcpTransportClient.callTool(any(), any(), eq("wr_create"), any(), any()))
                 .thenThrow(new DomainException(org.springframework.http.HttpStatus.GATEWAY_TIMEOUT, "mcp_tool_timeout"));
@@ -1543,8 +1550,8 @@ class AthenaToolExecutionBridgeTest {
         McpServerEntity srv = new McpServerEntity();
         srv.setId("srv_once");
         srv.setEnabled(true);
-        srv.setVisibilityScope("company");
-        srv.setTransport("streamable_http");
+        srv.setVisibilityScope(VisibilityScope.COMPANY);
+        srv.setTransport(McpTransport.STREAMABLE_HTTP);
         srv.setConfig(new StreamableHttpConfig("https://mcp.example.com/rpc"));
 
         McpToolEntity tool = new McpToolEntity();
@@ -1553,7 +1560,7 @@ class AthenaToolExecutionBridgeTest {
         tool.setFunctionName("mcp__crm_lookup");
         tool.setRemoteName("lookup");
         tool.setRequiresApproval(false);
-        tool.setSideEffectLevel("READ_ONLY");
+        tool.setSideEffectLevel(ToolSideEffectLevel.READ_ONLY);
 
         allowMcpLookup(srv, tool);
         when(mcpService.decryptServerSecrets(srv)).thenReturn(Map.of());

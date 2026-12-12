@@ -1,5 +1,13 @@
 package com.athena.file.controller;
 
+
+
+
+
+import com.athena.file.enums.SessionFileSource;
+import com.athena.file.enums.FileExtractionStatus;
+import com.athena.org.enums.UserStatus;
+import com.athena.org.enums.AuthProvider;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -18,7 +26,7 @@ import com.athena.file.model.FileModels.SessionFileResponse;
 import com.athena.security.model.AuthContext;
 import com.athena.security.filter.AuthPrecheckFilter;
 import com.athena.security.model.AuthUser;
-import com.athena.security.model.UserRole;
+import com.athena.security.enums.UserRole;
 import com.athena.web.DomainException;
 import com.athena.web.GlobalExceptionHandler;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -65,9 +73,9 @@ class SessionFileControllerTest {
                         "usr_m1",
                         "m1@corp.com",
                         "Member",
-                        "active",
+                        UserStatus.ACTIVE,
                         UserRole.MEMBER,
-                        "local",
+                        AuthProvider.LOCAL,
                         null,
                         null,
                         Instant.now(),
@@ -82,12 +90,12 @@ class SessionFileControllerTest {
         SessionFileResponse txtFile = new SessionFileResponse(
                 "file_1",
                 "sess_1",
-                "upload",
+                SessionFileSource.UPLOAD,
                 "notes.txt",
                 null,
                 "text/plain",
                 12L,
-                "none",
+                FileExtractionStatus.NONE,
                 null,
                 null,
                 now);

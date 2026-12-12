@@ -1,5 +1,13 @@
 package com.athena.llm.controller;
 
+
+
+
+
+import com.athena.llm.enums.TokenizerEncoding;
+import com.athena.llm.enums.LlmProtocol;
+import com.athena.org.enums.UserStatus;
+import com.athena.org.enums.AuthProvider;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -21,7 +29,7 @@ import com.athena.llm.model.LlmModels.UserModelCatalogResponse;
 import com.athena.security.model.AuthContext;
 import com.athena.security.filter.AuthPrecheckFilter;
 import com.athena.security.model.AuthUser;
-import com.athena.security.model.UserRole;
+import com.athena.security.enums.UserRole;
 import com.athena.web.GlobalExceptionHandler;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
@@ -65,9 +73,9 @@ class LlmControllerTest {
                         "usr_sa",
                         "sa@corp.com",
                         "SuperAdmin",
-                        "active",
+                        UserStatus.ACTIVE,
                         UserRole.SUPER_ADMIN,
-                        "local",
+                        AuthProvider.LOCAL,
                         null,
                         null,
                         now,
@@ -79,11 +87,11 @@ class LlmControllerTest {
         return new ModelProfileResponse(
                 "llmprof_1",
                 "GPT-4o",
-                "chat_completions",
+                LlmProtocol.CHAT_COMPLETIONS,
                 "https://api.openai.com/v1",
                 "gpt-4o",
                 128_000,
-                "o200k_base",
+                TokenizerEncoding.O200K_BASE,
                 true,
                 true,
                 false,

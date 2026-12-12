@@ -1,5 +1,9 @@
 package com.athena.knowledge.worker;
 
+
+
+import com.athena.org.enums.UserStatus;
+import com.athena.org.enums.AuthProvider;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
@@ -38,7 +42,7 @@ import com.athena.project.service.ProjectService;
 import com.athena.security.filter.AuthPrecheckFilter;
 import com.athena.security.model.AuthContext;
 import com.athena.security.model.AuthUser;
-import com.athena.security.model.UserRole;
+import com.athena.security.enums.UserRole;
 import com.athena.storage.ObjectStorageService;
 import com.athena.web.GlobalExceptionHandler;
 import com.baomidou.mybatisplus.annotation.IdType;
@@ -474,9 +478,9 @@ class KnowledgeLifecyclePgIntegrationTest {
                         "u1",
                         "u1@corp.com",
                         "User1",
-                        "active",
+                        UserStatus.ACTIVE,
                         UserRole.MEMBER,
-                        "local",
+                        AuthProvider.LOCAL,
                         null,
                         null,
                         Instant.now(),

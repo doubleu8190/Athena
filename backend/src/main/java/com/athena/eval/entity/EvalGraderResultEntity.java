@@ -1,5 +1,6 @@
 package com.athena.eval.entity;
 
+import com.athena.eval.enums.EvalGraderType;
 import com.athena.eval.model.GraderEvidence;
 import com.athena.eval.typehandler.GraderEvidenceTypeHandler;
 import com.baomidou.mybatisplus.annotation.IdType;
@@ -20,7 +21,7 @@ public class EvalGraderResultEntity {
 
     private String trialId;
     private String graderName;
-    private String graderType;
+    private EvalGraderType graderType;
     private BigDecimal score;
     private BigDecimal maxScore;
     private Boolean passed;
@@ -57,11 +58,11 @@ public class EvalGraderResultEntity {
         this.graderName = graderName;
     }
 
-    public String getGraderType() {
+    public EvalGraderType getGraderType() {
         return graderType;
     }
 
-    public void setGraderType(String graderType) {
+    public void setGraderType(EvalGraderType graderType) {
         this.graderType = graderType;
     }
 

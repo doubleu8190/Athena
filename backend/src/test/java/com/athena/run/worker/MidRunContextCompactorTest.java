@@ -1,5 +1,7 @@
 package com.athena.run.worker;
 
+
+import com.athena.llm.enums.TokenizerEncoding;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -43,7 +45,7 @@ class MidRunContextCompactorTest {
                 "gpt-test",
                 "sk-test",
                 window,
-                "o200k_base",
+                TokenizerEncoding.O200K_BASE,
                 true,
                 true,
                 true,

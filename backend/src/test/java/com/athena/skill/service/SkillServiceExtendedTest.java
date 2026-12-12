@@ -1,5 +1,11 @@
 package com.athena.skill.service;
 
+
+
+
+import com.athena.skill.enums.SkillExecutionStatus;
+import com.athena.org.enums.UserStatus;
+import com.athena.org.enums.AuthProvider;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -13,14 +19,17 @@ import com.athena.access.model.AccessModels.ResolvedVisibilityConfig;
 import com.athena.access.model.AccessModels.ResourceAccessTarget;
 import com.athena.access.model.AccessModels.UserAccessSnapshot;
 import com.athena.access.model.AccessModels.VisibilityGrantInput;
-import com.athena.access.model.GrantTargetType;
-import com.athena.access.model.ResourceType;
-import com.athena.access.model.VisibilityScope;
+import com.athena.access.enums.GrantTargetType;
+import com.athena.access.enums.ResourceType;
+import com.athena.access.enums.VisibilityScope;
 import com.athena.access.service.AccessPolicyService;
 import com.athena.security.model.AuthContext;
 import com.athena.security.model.AuthUser;
-import com.athena.security.model.UserRole;
+import com.athena.security.enums.UserRole;
+import com.athena.access.enums.VisibilityScope;
 import com.athena.skill.entity.SkillEntity;
+import com.athena.skill.enums.SkillExecutionStatus;
+import com.athena.skill.enums.SkillFormat;
 import com.athena.skill.entity.SkillExecutionEntity;
 import com.athena.skill.entity.SkillVersionEntity;
 import com.athena.skill.mapper.SkillExecutionMapper;
@@ -91,10 +100,10 @@ class SkillServiceExtendedTest {
                 skillService, skillMapper, versionMapper, markdownParser);
 
         adminActor = new AuthContext(
-                new AuthUser("u_admin", "a@b.com", "Admin", "active", UserRole.SUPER_ADMIN, "local", null, null, NOW, NOW),
+                new AuthUser("u_admin", "a@b.com", "Admin", UserStatus.ACTIVE, UserRole.SUPER_ADMIN, AuthProvider.LOCAL, null, null, NOW, NOW),
                 "ses_1");
         memberActor = new AuthContext(
-                new AuthUser("u_mem", "m@b.com", "M", "active", UserRole.MEMBER, "local", null, null, NOW, NOW),
+                new AuthUser("u_mem", "m@b.com", "M", UserStatus.ACTIVE, UserRole.MEMBER, AuthProvider.LOCAL, null, null, NOW, NOW),
                 "ses_2");
     }
 
@@ -102,9 +111,9 @@ class SkillServiceExtendedTest {
         SkillEntity s = new SkillEntity();
         s.setId(id);
         s.setSlug(slug);
-        s.setScope(scope);
+        s.setScope(VisibilityScope.fromValue(scope));
         s.setOwnerId(ownerId);
-        s.setFormat(format);
+        s.setFormat(SkillFormat.fromValue(format));
         s.setCurrentVersionId("ver_1");
         s.setEnabled(true);
         s.setScriptRequiresApproval(false);
@@ -197,7 +206,7 @@ class SkillServiceExtendedTest {
         when(skillMapper.selectCount(any())).thenReturn(0L);
         AdminSkillMarkdownCreateRequest mdReq = new AdminSkillMarkdownCreateRequest(
                 "Prompt Helper", "Helps write prompts", "# Steps\n1. Think",
-                "department", "dept_1", null, "prompt-helper", true, true, "Help me");
+                VisibilityScope.DEPARTMENT, "dept_1", null, "prompt-helper", true, true, "Help me");
         SkillAdminDetailsResponse mdCreated = skillService.createAdminMarkdown(adminActor, mdReq, "key_md_1");
         assertThat(mdCreated.slug()).isEqualTo("prompt-helper");
 
@@ -258,7 +267,7 @@ class SkillServiceExtendedTest {
         exec.setSkillVersionId("ver_1");
         exec.setRunId("run_1");
         exec.setScriptPath("scripts/run.py");
-        exec.setStatus("succeeded");
+        exec.setStatus(SkillExecutionStatus.SUCCEEDED);
         exec.setLogObjectKey("skill-logs/exec_1.log");
         exec.setCreatedAt(NOW);
         when(executionMapper.selectOne(any())).thenReturn(exec);
@@ -266,7 +275,7 @@ class SkillServiceExtendedTest {
         SkillEntity s1 = skill("sk_1", "s1", "company", "package", null);
         when(skillMapper.selectById("sk_1")).thenReturn(s1);
         SkillExecutionResponse resp = skillService.getExecution(adminActor, "call_1");
-        assertThat(resp.status()).isEqualTo("succeeded");
+        assertThat(resp.status()).isEqualTo(SkillExecutionStatus.SUCCEEDED);
 
         when(objectStorageService.getStream("skill-logs/exec_1.log"))
                 .thenReturn(new ByteArrayInputStream("log output".getBytes(StandardCharsets.UTF_8)));
@@ -283,7 +292,7 @@ class SkillServiceExtendedTest {
         when(versionMapper.selectOne(any())).thenReturn(null);
         SkillPersonalCreateRequest createReq = new SkillPersonalCreateRequest("My Note Skill", "Desc", "Guide");
         SkillAdminDetailsResponse created = personalSkillService.createPersonal(memberActor, createReq, "p_key_1");
-        assertThat(created.scope()).isEqualTo("personal");
+        assertThat(created.scope()).isEqualTo(VisibilityScope.PERSONAL);
         verify(skillMapper).insert(any(SkillEntity.class));
 
         SkillEntity pSkill = skill("sk_p1", "my-note", "personal", "markdown", "u_mem");

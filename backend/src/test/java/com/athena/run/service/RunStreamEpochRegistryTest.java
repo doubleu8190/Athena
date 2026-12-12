@@ -10,6 +10,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.athena.run.entity.RunEntity;
+import com.athena.run.enums.RunStatus;
 import com.athena.run.mapper.RunMapper;
 import java.time.Clock;
 import java.time.Instant;
@@ -42,7 +43,7 @@ class RunStreamEpochRegistryTest {
         current.setId("run_1");
         current.setWorkerId("worker_1");
         current.setExecutionEpoch(9L);
-        current.setStatus("running");
+        current.setStatus(RunStatus.RUNNING);
         current.setLeaseExpiresAt(NOW.plusSeconds(5));
         when(runMapper.selectByIdForUpdate("run_1")).thenReturn(current);
         when(redisTemplate.execute(any(RedisScript.class), anyList(), any(), any(), any(), any(), any()))
@@ -70,7 +71,7 @@ class RunStreamEpochRegistryTest {
         current.setId("run_1");
         current.setWorkerId("worker_2");
         current.setExecutionEpoch(10L);
-        current.setStatus("running");
+        current.setStatus(RunStatus.RUNNING);
         current.setLeaseExpiresAt(NOW.plusSeconds(5));
         when(runMapper.selectByIdForUpdate("run_1")).thenReturn(current);
 

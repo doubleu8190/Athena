@@ -1,8 +1,9 @@
 package com.athena.auth.model;
 
 import com.athena.common.Hashes;
+import com.athena.org.enums.AuthProvider;
 import com.athena.security.model.AuthUser;
-import com.athena.security.model.UserRole;
+import com.athena.security.enums.UserRole;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import java.time.Instant;
@@ -49,7 +50,7 @@ public final class AuthModels {
             String displayName,
             Instant createdAt,
             UserRole role,
-            String authProvider,
+            AuthProvider authProvider,
             String employeeNo,
             String jobTitle,
             String avatarUrl,

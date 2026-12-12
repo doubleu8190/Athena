@@ -14,6 +14,7 @@ import com.athena.sandbox.SandboxWorkspaceService;
 import com.athena.skill.entity.SkillEntity;
 import com.athena.skill.entity.SkillExecutionEntity;
 import com.athena.skill.entity.SkillVersionEntity;
+import com.athena.skill.enums.SkillExecutionStatus;
 import com.athena.skill.mapper.SkillExecutionMapper;
 import com.athena.skill.model.SkillModels;
 import com.athena.skill.model.SkillModels.SkillDependencyCheckResponse;
@@ -321,13 +322,13 @@ public class SkillScriptExecutor {
                 version.getDependencyCheck() != null
                         ? version.getDependencyCheck()
                         : SkillDependencyCheckResponse.defaultSatisfied(now));
-        record.setStatus("running");
+        record.setStatus(SkillExecutionStatus.RUNNING);
         record.setLogTruncated(false);
         record.setResultArtifacts(List.of());
         record.setCreatedAt(now);
         executionMapper.insert(record);
 
-        String finalStatus = "failed";
+        SkillExecutionStatus finalStatus = SkillExecutionStatus.FAILED;
         String errorCode = null;
         String capturedOutput = "";
         boolean truncated = false;
@@ -361,7 +362,7 @@ public class SkillScriptExecutor {
             } else if (result.exitCode() != 0) {
                 errorCode = "skill_execution_failed";
             } else {
-                finalStatus = "succeeded";
+                finalStatus = SkillExecutionStatus.SUCCEEDED;
             }
 
             if (workspaceService != null
@@ -419,7 +420,7 @@ public class SkillScriptExecutor {
                         ? capturedOutput.substring(0, MAX_OUTPUT_CHARS)
                         : capturedOutput;
         return new ScriptExecutionOutcome(
-                "succeeded".equals(finalStatus),
+                finalStatus == SkillExecutionStatus.SUCCEEDED,
                 executionId,
                 safeText,
                 errorCode,

@@ -4,6 +4,8 @@ import java.io.InputStream;
 import java.time.Instant;
 import java.util.List;
 import com.athena.file.entity.SessionFileEntity;
+import com.athena.file.enums.FileExtractionStatus;
+import com.athena.file.enums.SessionFileSource;
 
 /**
  * 会话文件 HTTP DTO 与流式下载模型。
@@ -15,12 +17,12 @@ public final class FileModels {
     public record SessionFileResponse(
             String id,
             String sessionId,
-            String source,
+            SessionFileSource source,
             String filename,
             String label,
             String mimeType,
             long sizeBytes,
-            String extractionStatus,
+            FileExtractionStatus extractionStatus,
             Long extractedTextBytes,
             String extractionErrorCode,
             Instant createdAt) {

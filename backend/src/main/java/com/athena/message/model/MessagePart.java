@@ -1,5 +1,6 @@
 package com.athena.message.model;
 
+import com.athena.message.enums.ToolResultStatus;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonSubTypes;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
@@ -70,7 +71,7 @@ public sealed interface MessagePart
     @JsonIgnoreProperties(ignoreUnknown = true)
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     record ToolResultPart(
-            String toolCallId, String status, String output, List<ArtifactRef> artifacts)
+            String toolCallId, ToolResultStatus status, String output, List<ArtifactRef> artifacts)
             implements MessagePart {
     }
 

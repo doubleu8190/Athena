@@ -19,7 +19,8 @@ public interface ToolExecutionBridge {
             String toolName,
             String argumentsJson,
             String toolCallRecordId,
-            ToolOptions options) {}
+            ToolOptions options) {
+    }
 
     record ToolInterceptTarget(boolean externalMcp, String sideEffectLevel) {
         public static final ToolInterceptTarget BUILTIN = new ToolInterceptTarget(false, null);

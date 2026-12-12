@@ -1,6 +1,7 @@
 package com.athena.message.entity;
 
 import com.athena.config.typehandler.JsonbMapTypeHandler;
+import com.athena.message.enums.ExecutionMessageRole;
 import com.athena.message.model.MessagePart;
 import com.athena.message.typehandler.MessagePartListTypeHandler;
 import com.baomidou.mybatisplus.annotation.TableField;
@@ -23,7 +24,7 @@ public class ExecutionMessageEntity {
     private String runId;
     private String threadId;
     private Long sequence;
-    private String role;
+    private ExecutionMessageRole role;
 
     @TableField(typeHandler = MessagePartListTypeHandler.class)
     private List<MessagePart> parts;
@@ -75,11 +76,11 @@ public class ExecutionMessageEntity {
         this.sequence = sequence;
     }
 
-    public String getRole() {
+    public ExecutionMessageRole getRole() {
         return role;
     }
 
-    public void setRole(String role) {
+    public void setRole(ExecutionMessageRole role) {
         this.role = role;
     }
 

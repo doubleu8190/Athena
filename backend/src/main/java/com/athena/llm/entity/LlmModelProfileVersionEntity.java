@@ -1,5 +1,7 @@
 package com.athena.llm.entity;
 
+import com.athena.llm.enums.LlmProtocol;
+import com.athena.llm.enums.TokenizerEncoding;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import java.time.Instant;
@@ -14,14 +16,14 @@ public class LlmModelProfileVersionEntity {
     private String id;
 
     private String name;
-    private String protocol;
+    private LlmProtocol protocol;
     private String baseUrl;
     private String model;
     private byte[] apiKeyCiphertext;
     private byte[] apiKeyNonce;
     private Integer apiKeyKeyVersion;
     private Integer contextWindowTokens;
-    private String tokenizerEncoding;
+    private TokenizerEncoding tokenizerEncoding;
     private Boolean supportsStream;
     private Boolean supportsTools;
     private Boolean supportsParallelToolCalls;
@@ -56,11 +58,11 @@ public class LlmModelProfileVersionEntity {
         this.name = name;
     }
 
-    public String getProtocol() {
+    public LlmProtocol getProtocol() {
         return protocol;
     }
 
-    public void setProtocol(String protocol) {
+    public void setProtocol(LlmProtocol protocol) {
         this.protocol = protocol;
     }
 
@@ -112,11 +114,11 @@ public class LlmModelProfileVersionEntity {
         this.contextWindowTokens = contextWindowTokens;
     }
 
-    public String getTokenizerEncoding() {
+    public TokenizerEncoding getTokenizerEncoding() {
         return tokenizerEncoding;
     }
 
-    public void setTokenizerEncoding(String tokenizerEncoding) {
+    public void setTokenizerEncoding(TokenizerEncoding tokenizerEncoding) {
         this.tokenizerEncoding = tokenizerEncoding;
     }
 

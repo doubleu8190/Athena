@@ -1,5 +1,9 @@
 package com.athena.subagent.service;
 
+
+
+import com.athena.org.enums.UserStatus;
+import com.athena.org.enums.AuthProvider;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -12,14 +16,14 @@ import static org.mockito.Mockito.when;
 
 import com.athena.access.model.AccessModels.ResolvedVisibilityConfig;
 import com.athena.access.service.AccessPolicyService;
-import com.athena.access.model.ResourceType;
-import com.athena.access.model.VisibilityScope;
+import com.athena.access.enums.ResourceType;
+import com.athena.access.enums.VisibilityScope;
 import com.athena.llm.mapper.LlmModelProfileVersionMapper;
 import com.athena.mcp.mapper.McpServerMapper;
 import com.athena.mcp.mapper.McpToolMapper;
 import com.athena.security.model.AuthContext;
 import com.athena.security.model.AuthUser;
-import com.athena.security.model.UserRole;
+import com.athena.security.enums.UserRole;
 import com.athena.subagent.model.SubagentModels.SubagentAvailableToolsResponse;
 import com.athena.subagent.model.SubagentModels.SubagentCreateRequest;
 import com.athena.subagent.model.SubagentModels.SubagentResponse;
@@ -64,9 +68,9 @@ class SubagentServiceTest {
                                 "usr_admin",
                                 "admin@athena.local",
                                 "超管",
-                                "active",
+                                UserStatus.ACTIVE,
                                 UserRole.SUPER_ADMIN,
-                                "local",
+                                AuthProvider.LOCAL,
                                 null,
                                 null,
                                 now,
@@ -87,7 +91,7 @@ class SubagentServiceTest {
                         true,
                         null,
                         null,
-                        "company",
+                        VisibilityScope.COMPANY,
                         null,
                         null);
         DomainException ex =
@@ -110,7 +114,7 @@ class SubagentServiceTest {
                         true,
                         null,
                         null,
-                        "company",
+                        VisibilityScope.COMPANY,
                         null,
                         null);
         DomainException ex =
@@ -125,7 +129,7 @@ class SubagentServiceTest {
         SubagentEntity existing = new SubagentEntity();
         existing.setId("sub_1");
         existing.setSlug("code-reviewer");
-        existing.setVisibilityScope("company");
+        existing.setVisibilityScope(VisibilityScope.COMPANY);
         existing.setVersion(5);
         when(subagentMapper.selectByIdForUpdate("sub_1")).thenReturn(existing);
 
@@ -184,7 +188,7 @@ class SubagentServiceTest {
                         true,
                         10,
                         120,
-                        "company",
+                        VisibilityScope.COMPANY,
                         null,
                         null);
         SubagentResponse created = service.createSubagent(adminAuth, req);

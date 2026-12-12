@@ -1,5 +1,11 @@
 package com.athena.systemprompt.controller;
 
+
+
+
+import com.athena.systemprompt.enums.SystemPromptKind;
+import com.athena.org.enums.UserStatus;
+import com.athena.org.enums.AuthProvider;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -12,7 +18,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.athena.security.model.AuthContext;
 import com.athena.security.filter.AuthPrecheckFilter;
 import com.athena.security.model.AuthUser;
-import com.athena.security.model.UserRole;
+import com.athena.security.enums.UserRole;
 import com.athena.systemprompt.model.SystemPromptModels.SystemPromptVersionListResponse;
 import com.athena.systemprompt.model.SystemPromptModels.SystemPromptVersionResponse;
 import com.athena.systemprompt.model.SystemPromptModels.SystemPromptVersionSummary;
@@ -59,9 +65,9 @@ class SystemPromptControllerTest {
                         "usr_sa",
                         "sa@corp.com",
                         "SuperAdmin",
-                        "active",
+                        UserStatus.ACTIVE,
                         UserRole.SUPER_ADMIN,
-                        "local",
+                        AuthProvider.LOCAL,
                         null,
                         null,
                         Instant.now(),
@@ -74,7 +80,7 @@ class SystemPromptControllerTest {
         AuthContext ctx = superAdminContext();
         Instant now = Instant.parse("2026-01-01T00:00:00Z");
         SystemPromptVersionResponse current = new SystemPromptVersionResponse(
-                "sysp_1", "main", "你是 Athena 助手", "usr_sa", now, null);
+                "sysp_1", SystemPromptKind.MAIN, "你是 Athena 助手", "usr_sa", now, null);
 
         when(systemPromptService.getCurrent(ctx, "main")).thenReturn(current);
         mvc.perform(
@@ -89,7 +95,7 @@ class SystemPromptControllerTest {
                         new SystemPromptVersionListResponse(
                                 List.of(
                                         new SystemPromptVersionSummary(
-                                                "sysp_1", "main", "usr_sa", now, null)),
+                                                "sysp_1", SystemPromptKind.MAIN, "usr_sa", now, null)),
                                 1,
                                 20,
                                 1));
@@ -109,7 +115,7 @@ class SystemPromptControllerTest {
                 .andExpect(jsonPath("$.content").value("你是 Athena 助手"));
 
         SystemPromptVersionResponse v2 = new SystemPromptVersionResponse(
-                "sysp_2", "main", "新提示词", "usr_sa", now, null);
+                "sysp_2", SystemPromptKind.MAIN, "新提示词", "usr_sa", now, null);
         when(systemPromptService.save(eq(ctx), eq("main"), any())).thenReturn(v2);
         mvc.perform(
                         post("/api/v1/admin/system-prompts/main/versions")
@@ -120,7 +126,7 @@ class SystemPromptControllerTest {
                 .andExpect(jsonPath("$.id").value("sysp_2"));
 
         SystemPromptVersionResponse v3 = new SystemPromptVersionResponse(
-                "sysp_3", "main", "你是 Athena 助手", "usr_sa", now, "sysp_1");
+                "sysp_3", SystemPromptKind.MAIN, "你是 Athena 助手", "usr_sa", now, "sysp_1");
         when(systemPromptService.restore(eq(ctx), eq("main"), any())).thenReturn(v3);
         mvc.perform(
                         post("/api/v1/admin/system-prompts/main/restore")

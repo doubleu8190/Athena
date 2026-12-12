@@ -4,11 +4,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.athena.config.JacksonConfig;
+import com.athena.eval.enums.EvalToolExecutionMode;
 import com.athena.eval.model.EvalRunModels.BudgetConfig;
 import com.athena.eval.model.EvalRunModels.JudgeConfig;
 import com.athena.eval.model.EvalRunModels.RunSummaryMetrics;
 import com.athena.eval.model.EvalRunModels.ExecutionOverrides;
 import com.athena.eval.worker.EvalExecutionOverrides;
+import com.athena.llm.enums.ReasoningEffort;
 import com.athena.web.DomainException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.math.BigDecimal;
@@ -27,7 +29,7 @@ class EvalRunModelsTest {
                         0.3,
                         0.9,
                         2048,
-                        "medium",
+                        ReasoningEffort.MEDIUM,
                         "override sys",
                         "override proj",
                         List.of(),
@@ -36,7 +38,7 @@ class EvalRunModelsTest {
                         5,
                         true,
                         0.4,
-                        "READ_ONLY_LIVE");
+                        EvalToolExecutionMode.READ_ONLY_LIVE);
         String overridesJson = JSONB.writeValueAsString(overrides);
         assertThat(overridesJson)
                 .contains("model_profile_id", "reasoning_effort", "skill_ids", "score_threshold",
@@ -84,13 +86,8 @@ class EvalRunModelsTest {
                                                 null, null, null, null)))
                 .isInstanceOf(DomainException.class);
 
-        assertThatThrownBy(
-                        () ->
-                                EvalExecutionOverrides.validate(
-                                        new ExecutionOverrides(
-                                                null, null, null, null, "ultra", null, null, null,
-                                                null, null, null, null, null)))
-                .isInstanceOf(DomainException.class);
+        assertThatThrownBy(() -> ReasoningEffort.fromValue("ultra"))
+                .isInstanceOf(IllegalArgumentException.class);
 
         assertThatThrownBy(
                         () ->
@@ -111,29 +108,12 @@ class EvalRunModelsTest {
                                                 null)))
                 .isInstanceOf(DomainException.class);
 
-        assertThatThrownBy(
-                        () ->
-                                EvalExecutionOverrides.validate(
-                                        new ExecutionOverrides(
-                                                null,
-                                                null,
-                                                null,
-                                                null,
-                                                null,
-                                                null,
-                                                null,
-                                                null,
-                                                null,
-                                                null,
-                                                null,
-                                                null,
-                                                null,
-                                                "INVALID_MODE")))
-                .isInstanceOf(DomainException.class);
+        assertThatThrownBy(() -> EvalToolExecutionMode.fromValue("INVALID_MODE"))
+                .isInstanceOf(IllegalArgumentException.class);
 
         EvalExecutionOverrides.validate(
                 new ExecutionOverrides(
                         null, null, null, null, null, null, null, null, null, null, null, null,
-                        null, "MOCK_EXTERNAL"));
+                        null, EvalToolExecutionMode.MOCK_EXTERNAL));
     }
 }

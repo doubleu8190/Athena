@@ -27,6 +27,9 @@ import com.athena.run.service.RunSnapshotService;
 import com.athena.storage.ObjectStorageService;
 import com.athena.eval.entity.EvalRunEntity;
 import com.athena.eval.entity.EvalTrialEntity;
+import com.athena.eval.enums.EvalApprovalAction;
+import com.athena.eval.enums.EvalRunStatus;
+import com.athena.eval.enums.EvalTrialStatus;
 import com.athena.eval.entity.EvalVersionCaseEntity;
 import com.athena.eval.grader.EvalGraderEngine;
 import com.athena.eval.grader.EvalGraderEngine.GradingOutcome;
@@ -43,6 +46,7 @@ import com.athena.message.mapper.ConversationMessageMapper;
 import com.athena.message.model.MessagePart;
 import com.athena.preference.mapper.UserMemoryMapper;
 import com.athena.run.entity.RunEntity;
+import com.athena.run.enums.RunStatus;
 import com.athena.run.mapper.RunMapper;
 import com.athena.run.mapper.RunToolCallMapper;
 import com.athena.run.model.RunModels.RunResponse;
@@ -93,7 +97,7 @@ class EvalTrialRunnerSubagentTest {
 
                 EvalRunEntity evalRun = new EvalRunEntity();
                 evalRun.setId("erun_1");
-                evalRun.setStatus("running");
+                evalRun.setStatus(EvalRunStatus.RUNNING);
                 evalRun.setTriggeredBy("admin_1");
                 when(evalRunMapper.selectById("erun_1")).thenReturn(evalRun);
 
@@ -121,13 +125,13 @@ class EvalTrialRunnerSubagentTest {
 
                 RunEntity parentRun = new RunEntity();
                 parentRun.setId("run_parent");
-                parentRun.setStatus("queued");
+                parentRun.setStatus(RunStatus.QUEUED);
                 parentRun.setUsage(RunUsage.of(100L, 40L, true));
 
                 RunEntity childRun = new RunEntity();
                 childRun.setId("run_child");
                 childRun.setParentRunId("run_parent");
-                childRun.setStatus("queued");
+                childRun.setStatus(RunStatus.QUEUED);
                 childRun.setUsage(RunUsage.of(30L, 20L, true));
 
                 when(runMapper.claimEvalRunById(eq("run_parent"), any(), any(), any(), any()))
@@ -146,14 +150,14 @@ class EvalTrialRunnerSubagentTest {
                                         RunEntity r = inv.getArgument(0);
                                         if ("run_parent".equals(r.getId())) {
                                                 if (parentExecCount.incrementAndGet() == 1) {
-                                                        r.setStatus("waiting_for_subagents");
+                                                        r.setStatus(RunStatus.WAITING_FOR_SUBAGENTS);
                                                 } else {
-                                                        r.setStatus("completed");
+                                                        r.setStatus(RunStatus.COMPLETED);
                                                 }
                                         } else if ("run_child".equals(r.getId())) {
-                                                r.setStatus("completed");
+                                                r.setStatus(RunStatus.COMPLETED);
                                                 // 模拟子 Run 结束后将父 Run 重新置为 queued
-                                                parentRun.setStatus("queued");
+                                                parentRun.setStatus(RunStatus.QUEUED);
                                         }
                                         return null;
                                 })
@@ -177,7 +181,7 @@ class EvalTrialRunnerSubagentTest {
                 assertThat(executionOptions).hasSize(3).allSatisfy(
                                 options -> assertThat(options).isSameAs(executionOptions.getFirst()));
 
-                assertThat(trial.getStatus()).isEqualTo("completed");
+                assertThat(trial.getStatus()).isEqualTo(EvalTrialStatus.COMPLETED);
                 assertThat(trial.getFinalPassed()).isTrue();
                 assertThat(trial.getInputTokens()).isEqualTo(130);
                 assertThat(trial.getOutputTokens()).isEqualTo(60);
@@ -220,7 +224,7 @@ class EvalTrialRunnerSubagentTest {
 
                 EvalRunEntity evalRun = new EvalRunEntity();
                 evalRun.setId("erun_timeout");
-                evalRun.setStatus("running");
+                evalRun.setStatus(EvalRunStatus.RUNNING);
                 evalRun.setTriggeredBy("admin_1");
                 when(evalRunMapper.selectById("erun_timeout")).thenReturn(evalRun);
 
@@ -255,7 +259,7 @@ class EvalTrialRunnerSubagentTest {
 
                 runner.executeTrial(trial);
 
-                assertThat(trial.getStatus()).isEqualTo("timeout");
+                assertThat(trial.getStatus()).isEqualTo(EvalTrialStatus.TIMEOUT);
                 assertThat(trial.getErrorMessage()).isEqualTo("eval_trial_timeout");
                 verify(runMapper)
                                 .failUnfinishedEvalRuns(eq("etrial_timeout"), eq("eval_trial_terminated"), any());
@@ -306,7 +310,7 @@ class EvalTrialRunnerSubagentTest {
 
                 EvalRunEntity evalRun = new EvalRunEntity();
                 evalRun.setId("erun_clamp");
-                evalRun.setStatus("running");
+                evalRun.setStatus(EvalRunStatus.RUNNING);
                 evalRun.setTriggeredBy("admin_1");
                 when(evalRunMapper.selectById("erun_clamp")).thenReturn(evalRun);
 
@@ -334,18 +338,18 @@ class EvalTrialRunnerSubagentTest {
 
                 RunEntity parentRun = new RunEntity();
                 parentRun.setId("run_parent");
-                parentRun.setStatus("queued");
+                parentRun.setStatus(RunStatus.QUEUED);
 
                 RunEntity shortChild = new RunEntity();
                 shortChild.setId("run_child_short");
                 shortChild.setParentRunId("run_parent");
-                shortChild.setStatus("queued");
+                shortChild.setStatus(RunStatus.QUEUED);
                 shortChild.setTimeoutSeconds(10);
 
                 RunEntity longChild = new RunEntity();
                 longChild.setId("run_child_long");
                 longChild.setParentRunId("run_parent");
-                longChild.setStatus("queued");
+                longChild.setStatus(RunStatus.QUEUED);
                 longChild.setTimeoutSeconds(300);
 
                 when(runMapper.claimEvalRunById(eq("run_parent"), any(), any(), any(), any()))
@@ -366,15 +370,15 @@ class EvalTrialRunnerSubagentTest {
                                         RunEntity r = inv.getArgument(0);
                                         if ("run_parent".equals(r.getId())) {
                                                 if (parentExecCount.incrementAndGet() == 1) {
-                                                        r.setStatus("waiting_for_subagents");
+                                                        r.setStatus(RunStatus.WAITING_FOR_SUBAGENTS);
                                                 } else {
-                                                        r.setStatus("completed");
+                                                        r.setStatus(RunStatus.COMPLETED);
                                                 }
                                         } else if ("run_child_short".equals(r.getId())) {
-                                                r.setStatus("completed");
+                                                r.setStatus(RunStatus.COMPLETED);
                                         } else if ("run_child_long".equals(r.getId())) {
-                                                r.setStatus("completed");
-                                                parentRun.setStatus("queued");
+                                                r.setStatus(RunStatus.COMPLETED);
+                                                parentRun.setStatus(RunStatus.QUEUED);
                                         }
                                         return null;
                                 })
@@ -396,7 +400,7 @@ class EvalTrialRunnerSubagentTest {
 
                 runner.executeTrial(trial);
 
-                assertThat(trial.getStatus()).isEqualTo("completed");
+                assertThat(trial.getStatus()).isEqualTo(EvalTrialStatus.COMPLETED);
                 assertThat(trial.getFinalPassed()).isTrue();
                 verify(runMapper)
                                 .claimEvalRunById(
@@ -447,7 +451,7 @@ class EvalTrialRunnerSubagentTest {
 
                 EvalRunEntity evalRun = new EvalRunEntity();
                 evalRun.setId("erun_sub_approval_fail");
-                evalRun.setStatus("running");
+                evalRun.setStatus(EvalRunStatus.RUNNING);
                 evalRun.setTriggeredBy("admin_1");
                 when(evalRunMapper.selectById("erun_sub_approval_fail")).thenReturn(evalRun);
 
@@ -464,7 +468,7 @@ class EvalTrialRunnerSubagentTest {
                                                 ContextSetup.EMPTY,
                                                 List.of(EvalTurn.user("委派子助手执行敏感操作")),
                                                 List.of(),
-                                                new ApprovalPolicy("fail", null, List.of(), List.of()),
+                                                new ApprovalPolicy(EvalApprovalAction.FAIL, null, List.of(), List.of()),
                                                 List.of()));
                 when(versionCaseMapper.selectById("evc_sub_approval_fail")).thenReturn(vc);
 
@@ -475,17 +479,17 @@ class EvalTrialRunnerSubagentTest {
 
                 RunEntity parentRun = new RunEntity();
                 parentRun.setId("run_parent");
-                parentRun.setStatus("queued");
+                parentRun.setStatus(RunStatus.QUEUED);
 
                 RunEntity childRun = new RunEntity();
                 childRun.setId("run_child");
                 childRun.setParentRunId("run_parent");
-                childRun.setStatus("queued");
+                childRun.setStatus(RunStatus.QUEUED);
 
                 when(runMapper.claimEvalRunById(eq("run_parent"), any(), any(), any(), any()))
-                                .thenAnswer(inv -> "queued".equals(parentRun.getStatus()) ? parentRun : null);
+                                .thenAnswer(inv -> parentRun.getStatus() == RunStatus.QUEUED ? parentRun : null);
                 when(runMapper.claimEvalRunById(eq("run_child"), any(), any(), any(), any()))
-                                .thenAnswer(inv -> "queued".equals(childRun.getStatus()) ? childRun : null);
+                                .thenAnswer(inv -> childRun.getStatus() == RunStatus.QUEUED ? childRun : null);
                 when(runMapper.selectById("run_parent")).thenReturn(parentRun);
                 when(runMapper.selectById("run_child")).thenReturn(childRun);
                 when(runMapper.listByParentRunId("run_parent")).thenReturn(List.of(childRun));
@@ -495,9 +499,9 @@ class EvalTrialRunnerSubagentTest {
                                 inv -> {
                                         RunEntity r = inv.getArgument(0);
                                         if ("run_parent".equals(r.getId())) {
-                                                r.setStatus("waiting_for_subagents");
+                                                r.setStatus(RunStatus.WAITING_FOR_SUBAGENTS);
                                         } else if ("run_child".equals(r.getId())) {
-                                                r.setStatus("waiting_for_approval");
+                                                r.setStatus(RunStatus.WAITING_FOR_APPROVAL);
                                         }
                                         return null;
                                 })
@@ -515,7 +519,7 @@ class EvalTrialRunnerSubagentTest {
 
                 runner.executeTrial(trial);
 
-                assertThat(trial.getStatus()).isEqualTo("failed");
+                assertThat(trial.getStatus()).isEqualTo(EvalTrialStatus.FAILED);
                 assertThat(trial.getErrorMessage()).isEqualTo("run_ended_with_status:waiting_for_approval");
                 verify(runMapper, org.mockito.Mockito.times(1))
                                 .claimEvalRunById(eq("run_parent"), any(), any(), any(), any());
@@ -558,7 +562,7 @@ class EvalTrialRunnerSubagentTest {
 
                 EvalRunEntity evalRun = new EvalRunEntity();
                 evalRun.setId("erun_sub_fail_resume");
-                evalRun.setStatus("running");
+                evalRun.setStatus(EvalRunStatus.RUNNING);
                 evalRun.setTriggeredBy("admin_1");
                 when(evalRunMapper.selectById("erun_sub_fail_resume")).thenReturn(evalRun);
 
@@ -586,17 +590,17 @@ class EvalTrialRunnerSubagentTest {
 
                 RunEntity parentRun = new RunEntity();
                 parentRun.setId("run_parent");
-                parentRun.setStatus("queued");
+                parentRun.setStatus(RunStatus.QUEUED);
 
                 RunEntity childRun = new RunEntity();
                 childRun.setId("run_child");
                 childRun.setParentRunId("run_parent");
-                childRun.setStatus("queued");
+                childRun.setStatus(RunStatus.QUEUED);
 
                 when(runMapper.claimEvalRunById(eq("run_parent"), any(), any(), any(), any()))
-                                .thenAnswer(inv -> "queued".equals(parentRun.getStatus()) ? parentRun : null);
+                                .thenAnswer(inv -> parentRun.getStatus() == RunStatus.QUEUED ? parentRun : null);
                 when(runMapper.claimEvalRunById(eq("run_child"), any(), any(), any(), any()))
-                                .thenAnswer(inv -> "queued".equals(childRun.getStatus()) ? childRun : null);
+                                .thenAnswer(inv -> childRun.getStatus() == RunStatus.QUEUED ? childRun : null);
                 when(runMapper.selectById("run_parent")).thenReturn(parentRun);
                 when(runMapper.selectById("run_child")).thenReturn(childRun);
                 when(runMapper.listByParentRunId("run_parent")).thenReturn(List.of(childRun));
@@ -607,15 +611,15 @@ class EvalTrialRunnerSubagentTest {
                                         RunEntity r = inv.getArgument(0);
                                         if ("run_parent".equals(r.getId())) {
                                                 if (parentExecCount.incrementAndGet() == 1) {
-                                                        r.setStatus("waiting_for_subagents");
+                                                        r.setStatus(RunStatus.WAITING_FOR_SUBAGENTS);
                                                 } else {
-                                                        r.setStatus("completed");
+                                                        r.setStatus(RunStatus.COMPLETED);
                                                 }
                                         } else if ("run_child".equals(r.getId())) {
-                                                r.setStatus("failed");
+                                                r.setStatus(RunStatus.FAILED);
                                                 r.setSafeErrorCode("llm_timeout");
                                                 // 子 Run 终结并回填结果后，父 Run 恢复为 queued
-                                                parentRun.setStatus("queued");
+                                                parentRun.setStatus(RunStatus.QUEUED);
                                         }
                                         return null;
                                 })
@@ -637,7 +641,7 @@ class EvalTrialRunnerSubagentTest {
 
                 runner.executeTrial(trial);
 
-                assertThat(trial.getStatus()).isEqualTo("completed");
+                assertThat(trial.getStatus()).isEqualTo(EvalTrialStatus.COMPLETED);
                 assertThat(trial.getFinalPassed()).isTrue();
                 verify(runMapper, org.mockito.Mockito.times(2))
                                 .claimEvalRunById(eq("run_parent"), any(), any(), any(), any());

@@ -1,5 +1,7 @@
 package com.athena.run.service;
 
+
+import com.athena.llm.enums.TokenizerEncoding;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -52,7 +54,7 @@ class AutoTitleServiceTest {
                                 "gpt-4o",
                                 "sk-1",
                                 128000,
-                                "o200k_base",
+                                TokenizerEncoding.O200K_BASE,
                                 true,
                                 true,
                                 false,

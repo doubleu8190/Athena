@@ -1,5 +1,8 @@
 package com.athena.knowledge.service;
 
+
+import com.athena.knowledge.enums.ChunkLocatorKind;
+import com.athena.access.enums.VisibilityScope;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -79,7 +82,7 @@ class KnowledgeSearchServiceTest {
         c.setTitle("Guide");
         c.setContent(text);
         c.setOrdinal(ordinal);
-        c.setLocator(new ChunkLocator("text"));
+        c.setLocator(new ChunkLocator(ChunkLocatorKind.TEXT));
         return c;
     }
 
@@ -143,13 +146,13 @@ class KnowledgeSearchServiceTest {
 
         // Default resolution: project > department > company
         when(knowledgeService.listProjectBases("u1", "p1")).thenReturn(List.of(
-                new KnowledgeBaseResponse("kb_proj", "Proj KB", null, "personal", null, List.of(), Instant.now(), Instant.now())));
+                new KnowledgeBaseResponse("kb_proj", "Proj KB", null, VisibilityScope.PERSONAL, null, List.of(), Instant.now(), Instant.now())));
         KnowledgeBaseEntity deptKb = new KnowledgeBaseEntity();
         deptKb.setId("kb_dept");
-        deptKb.setVisibilityScope("department");
+        deptKb.setVisibilityScope(VisibilityScope.DEPARTMENT);
         KnowledgeBaseEntity compKb = new KnowledgeBaseEntity();
         compKb.setId("kb_comp");
-        compKb.setVisibilityScope("company");
+        compKb.setVisibilityScope(VisibilityScope.COMPANY);
         when(baseMapper.selectList(any())).thenReturn(List.of(compKb, deptKb));
         when(knowledgeService.filterReadableBases("u1", List.of(compKb, deptKb))).thenReturn(List.of(compKb, deptKb));
 

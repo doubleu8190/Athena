@@ -11,15 +11,20 @@ import com.athena.llm.client.OpenAiStreamingClient.CompleteResult;
 import com.athena.llm.client.OpenAiStreamingClient.LlmClientException;
 import com.athena.llm.client.TokenCounter;
 import com.athena.llm.entity.LlmCompressionPolicyVersionEntity;
+import com.athena.llm.enums.TokenizerEncoding;
 import com.athena.llm.model.LlmModels.RuntimeModelProfile;
 import com.athena.llm.service.ModelProfileService;
 import com.athena.memory.service.MemoryService;
 import com.athena.message.entity.ConversationMessageEntity;
 import com.athena.message.entity.ExecutionMessageEntity;
+import com.athena.message.enums.ConversationMessageRole;
+import com.athena.message.enums.ConversationMessageStatus;
+import com.athena.message.enums.ExecutionMessageRole;
 import com.athena.message.mapper.ConversationMessageMapper;
 import com.athena.message.mapper.ExecutionMessageMapper;
 import com.athena.message.model.MessageModels;
 import com.athena.org.entity.UserEntity;
+import com.athena.org.enums.UserStatus;
 import com.athena.org.mapper.UserMapper;
 import com.athena.org.service.OrgService;
 import com.athena.preference.service.PreferenceService;
@@ -42,6 +47,7 @@ import com.athena.skill.entity.SkillEntity;
 import com.athena.skill.entity.SkillVersionEntity;
 import com.athena.skill.service.SkillService;
 import com.athena.systemprompt.entity.SystemPromptVersionEntity;
+import com.athena.systemprompt.enums.SystemPromptKind;
 import com.athena.systemprompt.mapper.SystemPromptVersionMapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import java.time.Clock;
@@ -207,7 +213,7 @@ public class RunContextAssembler {
         List<ExecutionMessageEntity> rows = executionMessageMapper.selectList(
                 new LambdaQueryWrapper<ExecutionMessageEntity>()
                         .eq(ExecutionMessageEntity::getRunId, runId)
-                        .eq(ExecutionMessageEntity::getRole, "assistant")
+                        .eq(ExecutionMessageEntity::getRole, ExecutionMessageRole.ASSISTANT)
                         .orderByAsc(ExecutionMessageEntity::getSequence));
         if (rows == null || rows.isEmpty()) {
             return 0L;
@@ -278,7 +284,7 @@ public class RunContextAssembler {
             }
         } else {
             SystemPromptVersionEntity mainPrompt = systemPromptVersionMapper
-                    .selectByIdAndKind(run.getMainPromptVersionId(), "main");
+                    .selectByIdAndKind(run.getMainPromptVersionId(), SystemPromptKind.MAIN);
             if (mainPrompt != null && mainPrompt.getContent() != null && !mainPrompt.getContent().isBlank()) {
                 parts.add(mainPrompt.getContent().strip());
             }
@@ -396,7 +402,7 @@ public class RunContextAssembler {
         }
         for (int i = history.size() - 1; i >= 0; i--) {
             ConversationMessageEntity msg = history.get(i);
-            if ("user".equalsIgnoreCase(msg.getRole())) {
+            if (msg.getRole() == ConversationMessageRole.USER) {
                 String text = MessageModels.extractText(msg.getParts());
                 if (text != null && !text.isBlank()) {
                     return text;
@@ -422,7 +428,7 @@ public class RunContextAssembler {
             return;
         }
         UserEntity user = userMapper.selectById(ownerId);
-        if (user == null || !"active".equals(user.getStatus()) || user.getDeletedAt() != null) {
+        if (user == null || user.getStatus() != UserStatus.ACTIVE || user.getDeletedAt() != null) {
             return;
         }
         StringBuilder sb = new StringBuilder("【当前登录用户】\n");
@@ -637,7 +643,7 @@ public class RunContextAssembler {
                         .gt(ConversationMessageEntity::getSequence, afterSeq)
                         .le(ConversationMessageEntity::getSequence,
                                 run.getContextCutoffSequence())
-                        .eq(ConversationMessageEntity::getStatus, "completed")
+                        .eq(ConversationMessageEntity::getStatus, ConversationMessageStatus.COMPLETED)
                         .apply(
                                 "EXISTS (SELECT 1 FROM runs r WHERE r.id = conversation_messages.run_id AND r.depth = 0)")
                         .orderByAsc(ConversationMessageEntity::getSequence));
@@ -659,7 +665,9 @@ public class RunContextAssembler {
                 run, session, latestSummary, pinnedMemoryContext, options, null);
         Map<String, List<RunToolCallEntity>> callsByRunId = loadToolCallsByRunId(history);
 
-        String encoding = runtime != null ? runtime.tokenizerEncoding() : "o200k_base";
+        String encoding = runtime != null && runtime.tokenizerEncoding() != null
+                ? runtime.tokenizerEncoding().value()
+                : TokenizerEncoding.O200K_BASE.value();
         int toolsTokens = ContextBudgetCalculator.countToolsTokens(tools, tokenCounter, encoding);
         LlmCompressionPolicyVersionEntity policy = modelProfileService
                 .getCompressionPolicyEntity(run.getCompressionPolicyVersionId());
@@ -815,7 +823,9 @@ public class RunContextAssembler {
                 result.add(ChatMessage.ofText("assistant", REFERENCE_CONTEXT_ACK));
             }
             ConversationMessageEntity m = history.get(i);
-            result.add(ChatMessage.ofText(m.getRole(), formatHistoryMessageText(m, callsByRunId)));
+            result.add(ChatMessage.ofText(
+                    m.getRole() != null ? m.getRole().value() : null,
+                    formatHistoryMessageText(m, callsByRunId)));
         }
         return result;
     }
@@ -841,7 +851,9 @@ public class RunContextAssembler {
         }
         for (ConversationMessageEntity m : history) {
             totalTokens += tokenCounter.countMessageTokens(
-                    m.getRole(), formatHistoryMessageText(m, callsByRunId), encoding);
+                    m.getRole() != null ? m.getRole().value() : null,
+                    formatHistoryMessageText(m, callsByRunId),
+                    encoding);
         }
         return totalTokens;
     }
@@ -861,7 +873,9 @@ public class RunContextAssembler {
         for (int i = history.size() - 1; i >= 0; i--) {
             ConversationMessageEntity m = history.get(i);
             int msgTokens = tokenCounter.countMessageTokens(
-                    m.getRole(), formatHistoryMessageText(m, callsByRunId), encoding);
+                    m.getRole() != null ? m.getRole().value() : null,
+                    formatHistoryMessageText(m, callsByRunId),
+                    encoding);
             if (i < maxSplitIdx && accumulated + msgTokens > recentBudgetTokens) {
                 break;
             }
@@ -873,12 +887,12 @@ public class RunContextAssembler {
         }
         // 对齐到 user 轮次边界：优先向后找最近的 user 消息，其次向前找
         for (int i = candidateIdx; i <= maxSplitIdx; i++) {
-            if ("user".equalsIgnoreCase(history.get(i).getRole())) {
+            if (history.get(i).getRole() == ConversationMessageRole.USER) {
                 return i;
             }
         }
         for (int i = candidateIdx - 1; i > 0; i--) {
-            if ("user".equalsIgnoreCase(history.get(i).getRole())) {
+            if (history.get(i).getRole() == ConversationMessageRole.USER) {
                 return i;
             }
         }
@@ -890,7 +904,7 @@ public class RunContextAssembler {
             return -1;
         }
         for (int i = history.size() - 1; i >= 0; i--) {
-            if ("user".equalsIgnoreCase(history.get(i).getRole())) {
+            if (history.get(i).getRole() == ConversationMessageRole.USER) {
                 return i;
             }
         }
@@ -903,7 +917,7 @@ public class RunContextAssembler {
             return 0;
         }
         for (int i = 1; i <= minKeepIdx; i++) {
-            if ("user".equalsIgnoreCase(history.get(i).getRole())) {
+            if (history.get(i).getRole() == ConversationMessageRole.USER) {
                 return i;
             }
         }
@@ -917,7 +931,7 @@ public class RunContextAssembler {
         }
         Set<String> runIds = new LinkedHashSet<>();
         for (ConversationMessageEntity m : history) {
-            if ("assistant".equals(m.getRole())
+            if (m.getRole() == ConversationMessageRole.ASSISTANT
                     && m.getRunId() != null
                     && !m.getRunId().isBlank()) {
                 runIds.add(m.getRunId());
@@ -948,7 +962,7 @@ public class RunContextAssembler {
     private static String formatHistoryMessageText(
             ConversationMessageEntity m, Map<String, List<RunToolCallEntity>> callsByRunId) {
         String text = MessageModels.extractText(m.getParts());
-        if (!"assistant".equals(m.getRole())
+        if (m.getRole() != ConversationMessageRole.ASSISTANT
                 || m.getRunId() == null
                 || callsByRunId == null
                 || callsByRunId.isEmpty()) {
@@ -969,7 +983,7 @@ public class RunContextAssembler {
                     .append(" | ")
                     .append(resolveToolDisplayName(call))
                     .append(" | ")
-                    .append(call.getStatus());
+                    .append(call.getStatus() != null ? call.getStatus().value() : null);
             if (call.getSafeErrorCode() != null && !call.getSafeErrorCode().isBlank()) {
                 sb.append(" | error=").append(call.getSafeErrorCode());
             }
@@ -989,7 +1003,7 @@ public class RunContextAssembler {
     private static boolean needsReferenceContextAck(List<ConversationMessageEntity> history) {
         return history == null
                 || history.isEmpty()
-                || !"assistant".equals(history.get(0).getRole());
+                || history.get(0).getRole() != ConversationMessageRole.ASSISTANT;
     }
 
     private record CompressionAttemptOutcome(
@@ -1010,7 +1024,7 @@ public class RunContextAssembler {
             RuntimeModelProfile compRuntime = modelProfileService.resolveRuntimeCredentials(
                     policy.getCompressionModelProfileId());
             SystemPromptVersionEntity compPrompt = systemPromptVersionMapper.selectByIdAndKind(
-                    run.getCompressionPromptVersionId(), "compression");
+                    run.getCompressionPromptVersionId(), SystemPromptKind.COMPRESSION);
             String baseSysText = compPrompt != null && compPrompt.getContent() != null
                     ? compPrompt.getContent().strip()
                     : "请将以下历史对话压缩为简洁准确的状态摘要，保留关键事实、决策与待办。";
@@ -1036,11 +1050,11 @@ public class RunContextAssembler {
             }
             for (ConversationMessageEntity m : toCompress) {
                 transcript
-                        .append(m.getRole())
+                        .append(m.getRole() != null ? m.getRole().value() : null)
                         .append(": ")
                         .append(MessageModels.extractText(m.getParts()))
                         .append("\n");
-                if ("assistant".equals(m.getRole()) && m.getRunId() != null) {
+                if (m.getRole() == ConversationMessageRole.ASSISTANT && m.getRunId() != null) {
                     List<RunToolCallEntity> calls = callsByRunId.get(m.getRunId());
                     if (calls != null && !calls.isEmpty()) {
                         for (RunToolCallEntity call : calls) {
@@ -1056,8 +1070,8 @@ public class RunContextAssembler {
 
             // 校验待压缩文本是否超出压缩模型自身可用输入窗口；超窗直接走分层降级，不做多轮分块
             int compUsableWindow = ContextBudgetCalculator.computeUsableInputWindow(compRuntime);
-            int compInputTokens = tokenCounter.countMessageTokens("system", sysText, compRuntime.tokenizerEncoding())
-                    + tokenCounter.countMessageTokens("user", wrappedTranscript, compRuntime.tokenizerEncoding());
+            int compInputTokens = tokenCounter.countMessageTokens("system", sysText, compRuntime.tokenizerEncoding().value())
+                    + tokenCounter.countMessageTokens("user", wrappedTranscript, compRuntime.tokenizerEncoding().value());
             if (compInputTokens > compUsableWindow) {
                 log.warn(
                         "context_compression_skipped_comp_window_exceeded run_id={} comp_input_tokens={} comp_usable_window={}",
@@ -1140,7 +1154,7 @@ public class RunContextAssembler {
             RuntimeModelProfile compRuntime = modelProfileService.resolveRuntimeCredentials(
                     policy.getCompressionModelProfileId());
             SystemPromptVersionEntity compPrompt = systemPromptVersionMapper.selectByIdAndKind(
-                    run.getCompressionPromptVersionId(), "compression");
+                    run.getCompressionPromptVersionId(), SystemPromptKind.COMPRESSION);
             String baseSysText = compPrompt != null && compPrompt.getContent() != null
                     ? compPrompt.getContent().strip()
                     : "请将以下执行轨迹压缩为简洁准确的状态摘要，保留关键发现、已执行变更与待办。";
@@ -1199,8 +1213,8 @@ public class RunContextAssembler {
                     transcript.toString());
 
             int compUsableWindow = ContextBudgetCalculator.computeUsableInputWindow(compRuntime);
-            int compInputTokens = tokenCounter.countMessageTokens("system", sysText, compRuntime.tokenizerEncoding())
-                    + tokenCounter.countMessageTokens("user", wrappedTranscript, compRuntime.tokenizerEncoding());
+            int compInputTokens = tokenCounter.countMessageTokens("system", sysText, compRuntime.tokenizerEncoding().value())
+                    + tokenCounter.countMessageTokens("user", wrappedTranscript, compRuntime.tokenizerEncoding().value());
             if (compInputTokens > compUsableWindow) {
                 log.warn(
                         "mid_run_compression_skipped_comp_window_exceeded run_id={} comp_input_tokens={} comp_usable_window={}",
@@ -1286,7 +1300,7 @@ public class RunContextAssembler {
         }
         Set<String> msgIds = new LinkedHashSet<>();
         for (ConversationMessageEntity m : toCompress) {
-            if (!"assistant".equals(m.getRole()) || m.getRunId() == null) {
+            if (m.getRole() != ConversationMessageRole.ASSISTANT || m.getRunId() == null) {
                 continue;
             }
             List<RunToolCallEntity> calls = callsByRunId.get(m.getRunId());
@@ -1329,7 +1343,7 @@ public class RunContextAssembler {
                 .append(" | tool=")
                 .append(resolveToolDisplayName(call))
                 .append(" | status=")
-                .append(call.getStatus());
+                .append(call.getStatus() != null ? call.getStatus().value() : null);
         if (call.getSafeErrorCode() != null && !call.getSafeErrorCode().isBlank()) {
             transcript.append(" | error=").append(call.getSafeErrorCode());
         }
@@ -1394,7 +1408,7 @@ public class RunContextAssembler {
                 ExecutionMessageEntity initialUser = executionMessageMapper.selectOne(
                         new LambdaQueryWrapper<ExecutionMessageEntity>()
                                 .eq(ExecutionMessageEntity::getRunId, runId)
-                                .eq(ExecutionMessageEntity::getRole, "user")
+                                .eq(ExecutionMessageEntity::getRole, ExecutionMessageRole.USER)
                                 .le(ExecutionMessageEntity::getSequence, afterSeq)
                                 .orderByAsc(ExecutionMessageEntity::getSequence)
                                 .last("LIMIT 1"));
@@ -1425,9 +1439,9 @@ public class RunContextAssembler {
                     afterSeq);
         }
 
-        List<String> roles = includeUserMessages
-                ? List.of("user", "assistant", "tool")
-                : List.of("assistant", "tool");
+        List<ExecutionMessageRole> roles = includeUserMessages
+                ? List.of(ExecutionMessageRole.USER, ExecutionMessageRole.ASSISTANT, ExecutionMessageRole.TOOL)
+                : List.of(ExecutionMessageRole.ASSISTANT, ExecutionMessageRole.TOOL);
         LambdaQueryWrapper<ExecutionMessageEntity> query = new LambdaQueryWrapper<ExecutionMessageEntity>()
                 .eq(ExecutionMessageEntity::getRunId, runId)
                 .in(ExecutionMessageEntity::getRole, roles);
@@ -1439,10 +1453,10 @@ public class RunContextAssembler {
         Set<String> seenToolResultIds = new HashSet<>();
         if (execRows != null) {
             for (ExecutionMessageEntity row : execRows) {
-                if ("user".equals(row.getRole())) {
+                if (row.getRole() == ExecutionMessageRole.USER) {
                     messages.add(
                             ChatMessage.ofText("user", MessageModels.extractText(row.getParts())));
-                } else if ("assistant".equals(row.getRole())) {
+                } else if (row.getRole() == ExecutionMessageRole.ASSISTANT) {
                     List<Map<String, Object>> toolCalls = MessageModels.extractToolCalls(row.getParts());
                     String text = MessageModels.extractText(row.getParts());
                     if (!toolCalls.isEmpty() || !text.isEmpty()) {
@@ -1453,7 +1467,7 @@ public class RunContextAssembler {
                                         null,
                                         toolCalls.isEmpty() ? null : toolCalls));
                     }
-                } else if ("tool".equals(row.getRole()) && row.getToolCallId() != null) {
+                } else if (row.getRole() == ExecutionMessageRole.TOOL && row.getToolCallId() != null) {
                     seenToolResultIds.add(row.getToolCallId());
                     messages.add(
                             ChatMessage.ofToolResult(

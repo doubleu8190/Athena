@@ -1,5 +1,6 @@
 package com.athena.knowledge.pipeline;
 
+import com.athena.knowledge.enums.TextBlockKind;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -139,7 +140,7 @@ class DocumentParserServiceExtendedTest {
         parser.validateUpload("spec.docx", docx);
         ParsedDocument docxDoc = parser.parse("spec.docx", docx);
         assertThat(docxDoc.blocks()).anySatisfy(b -> assertThat(b.text()).contains("Overview"));
-        assertThat(docxDoc.blocks()).anySatisfy(b -> assertThat(b.kind()).isEqualTo("table_row"));
+        assertThat(docxDoc.blocks()).anySatisfy(b -> assertThat(b.kind()).isEqualTo(TextBlockKind.TABLE_ROW));
 
         // XLSX
         byte[] xlsx = createXlsx();
@@ -153,7 +154,7 @@ class DocumentParserServiceExtendedTest {
         parser.validateUpload("deck.pptx", pptx);
         ParsedDocument pptxDoc = parser.parse("deck.pptx", pptx);
         assertThat(pptxDoc.blocks()).anySatisfy(b -> assertThat(b.text()).contains("Quarterly Review"));
-        assertThat(pptxDoc.blocks()).anySatisfy(b -> assertThat(b.kind()).isEqualTo("table_row"));
+        assertThat(pptxDoc.blocks()).anySatisfy(b -> assertThat(b.kind()).isEqualTo(TextBlockKind.TABLE_ROW));
 
         // PNG without OCR -> metadata block; JPG with OCR -> OCR blocks
         byte[] png = createImage("png");
@@ -174,7 +175,7 @@ class DocumentParserServiceExtendedTest {
     void parseMarkdown_handlesBomHeadingsAndUnclosedCodeFences() {
         byte[] md = "\uFEFF# Top\n## Sub\nText\n### Deep\n## Sibling\n```java\nint a = 1;\n".getBytes(StandardCharsets.UTF_8);
         ParsedDocument doc = parser.parse("doc.md", md);
-        assertThat(doc.blocks()).anySatisfy(b -> assertThat(b.kind()).isEqualTo("code"));
+        assertThat(doc.blocks()).anySatisfy(b -> assertThat(b.kind()).isEqualTo(TextBlockKind.CODE));
         assertThat(doc.blocks()).anySatisfy(b -> assertThat(b.locator().heading()).isEqualTo("Top > Sibling"));
     }
 

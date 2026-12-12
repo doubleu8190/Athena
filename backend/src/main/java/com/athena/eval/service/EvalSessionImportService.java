@@ -3,6 +3,7 @@ package com.athena.eval.service;
 import com.athena.common.Ids;
 import com.athena.config.JacksonConfig;
 import com.athena.eval.entity.EvalCaseDraftEntity;
+import com.athena.eval.enums.EvalCaseSeverity;
 import com.athena.eval.mapper.EvalCaseDraftMapper;
 import com.athena.eval.model.EvalCaseModels.ApprovalPolicy;
 import com.athena.eval.model.EvalCaseModels.ContextSetup;
@@ -17,15 +18,20 @@ import com.athena.eval.model.EvalModels.SessionImportResponse;
 import com.athena.eval.model.EvalModels.TrialMessageView;
 import com.athena.eval.service.EvalPiiRedactor.RedactionResult;
 import com.athena.message.entity.ConversationMessageEntity;
+import com.athena.message.enums.ConversationMessageRole;
+import com.athena.message.enums.ToolResultStatus;
 import com.athena.message.mapper.ConversationMessageMapper;
 import com.athena.message.model.MessagePart;
 import com.athena.message.model.MessagePart.TextPart;
 import com.athena.message.model.MessagePart.ToolCallPart;
 import com.athena.message.model.MessagePart.ToolResultPart;
 import com.athena.run.entity.RunToolCallEntity;
+import com.athena.run.enums.RunToolCallStatus;
+import com.athena.run.enums.ToolKind;
 import com.athena.run.mapper.RunToolCallMapper;
 import com.athena.security.model.AuthContext;
 import com.athena.session.entity.SessionEntity;
+import com.athena.session.enums.SessionOrigin;
 import com.athena.session.mapper.SessionMapper;
 import com.athena.web.DomainException;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -52,7 +58,6 @@ public class EvalSessionImportService {
 
     private static final int MAX_SUGGESTED_TOOL_GRADERS = 5;
     private static final int MAX_REFERENCE_ANSWER_LEN = 1200;
-    private static final Set<String> VALID_SEVERITIES = Set.of("critical", "normal", "smoke");
 
     private final EvalDatasetService datasetService;
     private final EvalCaseDraftMapper caseDraftMapper;
@@ -137,7 +142,7 @@ public class EvalSessionImportService {
             turns = preview.turns();
         }
 
-        String severity = normalizeSeverity(request.severity());
+        EvalCaseSeverity severity = normalizeSeverity(request.severity());
         Instant now = clock.instant();
 
         EvalCaseDraftEntity entity = new EvalCaseDraftEntity();
@@ -201,7 +206,7 @@ public class EvalSessionImportService {
         if (session == null || session.getDeletedAt() != null) {
             throw new DomainException(HttpStatus.NOT_FOUND, "session_not_found");
         }
-        if ("eval".equalsIgnoreCase(session.getOrigin())) {
+        if (session.getOrigin() == SessionOrigin.EVAL) {
             throw new DomainException(
                     HttpStatus.UNPROCESSABLE_ENTITY, "eval_session_origin_invalid");
         }
@@ -250,17 +255,17 @@ public class EvalSessionImportService {
             previewMessages.add(
                     new TrialMessageView(
                             msg.getId(),
-                            msg.getRole(),
+                            msg.getRole() != null ? msg.getRole().value() : null,
                             redactedText,
                             msg.getSequence(),
                             msg.getCreatedAt()));
 
-            if ("user".equalsIgnoreCase(msg.getRole()) && !redactedText.isBlank()) {
+            if (msg.getRole() == ConversationMessageRole.USER && !redactedText.isBlank()) {
                 Map<String, Object> turn = new LinkedHashMap<>();
                 turn.put("role", "user");
                 turn.put("content", redactedText);
                 turns.add(turn);
-            } else if ("assistant".equalsIgnoreCase(msg.getRole()) && !redactedText.isBlank()) {
+            } else if (msg.getRole() == ConversationMessageRole.ASSISTANT && !redactedText.isBlank()) {
                 lastAssistantReply = redactedText;
             }
         }
@@ -347,7 +352,7 @@ public class EvalSessionImportService {
         List<Object> mocks = new ArrayList<>();
         Set<String> seenRuleKeys = new LinkedHashSet<>();
         for (RunToolCallEntity tc : tcRows) {
-            if (!"mcp".equalsIgnoreCase(tc.getToolKind())) {
+            if (tc.getToolKind() != ToolKind.MCP) {
                 continue;
             }
             String toolName = tc.getFunctionName() != null ? tc.getFunctionName().trim() : null;
@@ -372,9 +377,8 @@ public class EvalSessionImportService {
             }
 
             boolean isError = tr != null
-                    ? ("error".equalsIgnoreCase(tr.status()) || "failed".equalsIgnoreCase(tr.status()))
-                    : ("failed".equalsIgnoreCase(tc.getStatus())
-                            || "error".equalsIgnoreCase(tc.getStatus())
+                    ? (tr.status() == ToolResultStatus.ERROR || tr.status() == ToolResultStatus.FAILED)
+                    : (tc.getStatus() == RunToolCallStatus.FAILED
                             || tc.getSafeErrorCode() != null);
             String rawOutput = tr != null
                     ? (tr.output() != null ? tr.output() : "")
@@ -481,15 +485,8 @@ public class EvalSessionImportService {
         return replaced.isEmpty() ? "case" : replaced;
     }
 
-    private static String normalizeSeverity(String raw) {
-        if (raw == null || raw.isBlank()) {
-            return "normal";
-        }
-        String normalized = raw.trim().toLowerCase();
-        if (!VALID_SEVERITIES.contains(normalized)) {
-            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "eval_case_severity_invalid");
-        }
-        return normalized;
+    private static EvalCaseSeverity normalizeSeverity(EvalCaseSeverity raw) {
+        return raw != null ? raw : EvalCaseSeverity.NORMAL;
     }
 
     private static String extractTextFromParts(List<MessagePart> parts) {

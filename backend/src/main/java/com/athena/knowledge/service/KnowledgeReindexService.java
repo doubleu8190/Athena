@@ -1,5 +1,6 @@
 package com.athena.knowledge.service;
 
+import com.athena.knowledge.enums.ChunkLocatorKind;
 import com.athena.config.JacksonConfig;
 import com.athena.knowledge.client.QdrantClient;
 import com.athena.knowledge.client.RemoteEmbeddingClient;
@@ -151,12 +152,12 @@ public class KnowledgeReindexService {
 
     private static ChunkLocator locator(String json) {
         if (json == null || json.isBlank()) {
-            return new ChunkLocator("text");
+            return new ChunkLocator(ChunkLocatorKind.TEXT);
         }
         try {
             ChunkLocator parsed =
                     JacksonConfig.sharedJsonMapper().readValue(json, ChunkLocator.class);
-            return parsed != null ? parsed : new ChunkLocator("text");
+            return parsed != null ? parsed : new ChunkLocator(ChunkLocatorKind.TEXT);
         } catch (Exception e) {
             throw new IllegalArgumentException("knowledge_locator_invalid");
         }

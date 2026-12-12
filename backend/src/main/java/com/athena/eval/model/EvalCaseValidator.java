@@ -1,5 +1,6 @@
 package com.athena.eval.model;
 
+import com.athena.eval.enums.EvalGraderType;
 import com.athena.eval.model.EvalCaseModels.ApprovalPolicy;
 import com.athena.eval.model.EvalCaseModels.ApprovalRule;
 import com.athena.eval.model.EvalCaseModels.AttachmentRef;
@@ -10,9 +11,7 @@ import com.athena.eval.model.EvalCaseModels.InitialMemory;
 import com.athena.eval.model.EvalCaseModels.ToolMockRule;
 import com.athena.web.DomainException;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
 import org.springframework.http.HttpStatus;
@@ -25,20 +24,6 @@ public final class EvalCaseValidator {
     public static final int MAX_CASE_KEY_LENGTH = 128;
     public static final int MAX_TITLE_LENGTH = 255;
     public static final int MAX_CATEGORY_LENGTH = 64;
-
-    private static final Set<String> VALID_MEMORY_SCOPES = Set.of("personal", "project");
-    private static final Set<String> VALID_MOCK_STATUSES = Set.of("success", "error", "failed");
-    private static final Set<String> VALID_APPROVAL_ACTIONS = Set.of("approve", "reject", "fail");
-    private static final Set<String> VALID_GRADER_TYPES = Set.of("rule", "llm_judge");
-    private static final Set<String> VALID_RULES =
-            Set.of(
-                    "contains_keywords",
-                    "not_contains",
-                    "regex_match",
-                    "tool_called",
-                    "tool_not_called",
-                    "max_latency_ms",
-                    "max_tokens");
 
     private EvalCaseValidator() {}
 
@@ -88,9 +73,7 @@ public final class EvalCaseValidator {
             }
         }
         for (InitialMemory memory : contextSetup.initialMemories()) {
-            if (memory == null
-                    || memory.content() == null
-                    || !VALID_MEMORY_SCOPES.contains(memory.scope())) {
+            if (memory == null || memory.content() == null || memory.scope() == null) {
                 throw invalid("eval_case_context_setup_invalid");
             }
         }
@@ -118,7 +101,7 @@ public final class EvalCaseValidator {
             if (mock == null
                     || mock.toolName() == null
                     || mock.response() == null
-                    || !VALID_MOCK_STATUSES.contains(mock.response().status())) {
+                    || mock.response().status() == null) {
                 throw invalid("eval_case_tool_mocks_invalid");
             }
             if (mock.match() != null && mock.match().argsRegex() != null) {
@@ -142,15 +125,8 @@ public final class EvalCaseValidator {
         if (policy == null) {
             return;
         }
-        if (policy.defaultAction() != null
-                && !VALID_APPROVAL_ACTIONS.contains(policy.defaultAction())) {
-            throw invalid("eval_case_approval_policy_invalid");
-        }
         for (ApprovalRule rule : policy.rules()) {
-            if (rule == null
-                    || rule.toolName() == null
-                    || rule.action() == null
-                    || !VALID_APPROVAL_ACTIONS.contains(rule.action())) {
+            if (rule == null || rule.toolName() == null || rule.action() == null) {
                 throw invalid("eval_case_approval_policy_invalid");
             }
         }
@@ -161,7 +137,9 @@ public final class EvalCaseValidator {
             return;
         }
         for (GraderSpec grader : graders) {
-            if (grader == null || !VALID_GRADER_TYPES.contains(grader.type())) {
+            if (grader == null
+                    || (grader.type() != EvalGraderType.RULE
+                            && grader.type() != EvalGraderType.LLM_JUDGE)) {
                 throw invalid("eval_case_graders_invalid");
             }
             if (grader.weight() != null
@@ -182,13 +160,12 @@ public final class EvalCaseValidator {
     }
 
     private static void validateRuleGrader(GraderSpec grader) {
-        String rule = grader.rule() != null ? grader.rule().toLowerCase(Locale.ROOT) : "";
-        if (!VALID_RULES.contains(rule)) {
+        if (grader.rule() == null) {
             throw invalid("eval_case_graders_invalid");
         }
         Map<String, Object> params = grader.safeParams();
-        switch (rule) {
-            case "regex_match" -> {
+        switch (grader.rule()) {
+            case REGEX_MATCH -> {
                 if (!(params.get("pattern") instanceof String pattern) || pattern.isEmpty()) {
                     throw invalid("eval_case_graders_invalid");
                 }
@@ -198,24 +175,24 @@ public final class EvalCaseValidator {
                     throw invalid("eval_case_graders_invalid");
                 }
             }
-            case "tool_called", "tool_not_called" -> {
+            case TOOL_CALLED, TOOL_NOT_CALLED -> {
                 if (!(params.get("tool_name") instanceof String toolName) || toolName.isBlank()) {
                     throw invalid("eval_case_graders_invalid");
                 }
             }
-            case "max_latency_ms" -> {
+            case MAX_LATENCY_MS -> {
                 if (params.containsKey("max_ms")
                         && (!(params.get("max_ms") instanceof Number n) || n.longValue() < 0)) {
                     throw invalid("eval_case_graders_invalid");
                 }
             }
-            case "max_tokens" -> {
+            case MAX_TOKENS -> {
                 if (params.containsKey("max_tokens")
                         && (!(params.get("max_tokens") instanceof Number n) || n.intValue() < 0)) {
                     throw invalid("eval_case_graders_invalid");
                 }
             }
-            default -> {
+            case CONTAINS_KEYWORDS, NOT_CONTAINS -> {
                 // contains_keywords / not_contains 允许空关键词列表，无需额外必填校验
             }
         }

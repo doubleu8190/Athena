@@ -8,12 +8,14 @@ import static org.mockito.Mockito.when;
 
 import com.athena.message.entity.ConversationMessageEntity;
 import com.athena.message.entity.ExecutionMessageEntity;
+import com.athena.message.enums.ConversationMessageRole;
 import com.athena.message.mapper.ConversationMessageMapper;
 import com.athena.message.mapper.ExecutionMessageMapper;
 import com.athena.message.model.MessagePart;
 import com.athena.message.model.MessagePart.OpenAiToolCall;
 import com.athena.run.entity.RunEntity;
 import com.athena.run.entity.RunToolCallEntity;
+import com.athena.run.enums.RunToolCallStatus;
 import com.athena.run.mapper.RunMapper;
 import com.athena.run.mapper.RunToolCallMapper;
 import com.athena.session.entity.SessionEntity;
@@ -68,13 +70,13 @@ class SessionHistoryRecallServiceTest {
         recallCall.setToolCallId("tc_recall");
         recallCall.setRunId("run_main");
         recallCall.setFunctionName("search_session_history");
-        recallCall.setStatus("succeeded");
+        recallCall.setStatus(RunToolCallStatus.COMPLETED);
 
         RunToolCallEntity subCall = new RunToolCallEntity();
         subCall.setToolCallId("tc_sub_1");
         subCall.setRunId("run_sub");
         subCall.setFunctionName("payroll__calc_tax");
-        subCall.setStatus("failed");
+        subCall.setStatus(RunToolCallStatus.FAILED);
         subCall.setSafeErrorCode("TAX_BATCH_LOCKED");
         subCall.setRequestedAt(Instant.parse("2026-12-08T10:00:00Z"));
 
@@ -82,7 +84,7 @@ class SessionHistoryRecallServiceTest {
         mainCall.setToolCallId("tc_main_1");
         mainCall.setRunId("run_main");
         mainCall.setFunctionName("hroa__query_employee");
-        mainCall.setStatus("succeeded");
+        mainCall.setStatus(RunToolCallStatus.COMPLETED);
         mainCall.setRequestedAt(Instant.parse("2026-12-08T09:50:00Z"));
 
         when(runToolCallMapper.selectList(any()))
@@ -113,7 +115,7 @@ class SessionHistoryRecallServiceTest {
         call.setToolCallId("tc_pay_1");
         call.setRunId("run_1");
         call.setFunctionName("payroll__calc");
-        call.setStatus("succeeded");
+        call.setStatus(RunToolCallStatus.COMPLETED);
         call.setCallMessageId("emsg_call_1");
         call.setResultMessageId("emsg_res_1");
         when(runToolCallMapper.selectList(any())).thenReturn(List.of(call));
@@ -129,7 +131,7 @@ class SessionHistoryRecallServiceTest {
         msg.setId("cmsg_1");
         msg.setRunId("run_1");
         msg.setSequence(3L);
-        msg.setRole("assistant");
+        msg.setRole(ConversationMessageRole.ASSISTANT);
         msg.setParts(MessagePart.textParts("批次 PAY-202612-008 已核算完成"));
         when(conversationMessageMapper.selectList(any())).thenReturn(List.of(msg));
 
@@ -154,7 +156,7 @@ class SessionHistoryRecallServiceTest {
         call.setRunId("run_sub_2");
         call.setToolCallId("tc_sub_2");
         call.setFunctionName("skill_execute");
-        call.setStatus("succeeded");
+        call.setStatus(RunToolCallStatus.COMPLETED);
         call.setCallMessageId("emsg_c2");
         call.setResultMessageId("emsg_r2");
         when(runToolCallMapper.selectList(any())).thenReturn(List.of(call));
@@ -251,7 +253,7 @@ class SessionHistoryRecallServiceTest {
             call.setToolCallId("tc_" + i);
             call.setRunId("run_1");
             call.setFunctionName("sandbox_execute");
-            call.setStatus("succeeded");
+            call.setStatus(RunToolCallStatus.COMPLETED);
             call.setResultMessageId("emsg_" + i);
             calls.add(call);
         }
@@ -271,7 +273,7 @@ class SessionHistoryRecallServiceTest {
             msg.setId("cmsg_" + i);
             msg.setRunId("run_1");
             msg.setSequence((long) (250 - i));
-            msg.setRole("assistant");
+            msg.setRole(ConversationMessageRole.ASSISTANT);
             msg.setParts(
                     MessagePart.textParts(
                             i == 249 ? "最早轮次记录 EARLY_TOKEN_EMP_249" : "普通记录 " + i));
@@ -300,7 +302,7 @@ class SessionHistoryRecallServiceTest {
         call.setRunId("run_1");
         call.setToolCallId("tc_big_args");
         call.setFunctionName("sandbox_execute");
-        call.setStatus("succeeded");
+        call.setStatus(RunToolCallStatus.COMPLETED);
         call.setCallMessageId("emsg_big_c");
         call.setResultMessageId("emsg_big_r");
         when(runToolCallMapper.selectList(any())).thenReturn(List.of(call));

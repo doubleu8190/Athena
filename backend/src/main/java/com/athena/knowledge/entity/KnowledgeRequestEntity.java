@@ -1,5 +1,6 @@
 package com.athena.knowledge.entity;
 
+import com.athena.knowledge.enums.KnowledgeRequestOperation;
 import com.baomidou.mybatisplus.annotation.TableName;
 import java.time.Instant;
 
@@ -10,7 +11,7 @@ import java.time.Instant;
 public class KnowledgeRequestEntity {
 
     private String ownerId;
-    private String operation;
+    private KnowledgeRequestOperation operation;
     private String requestKey;
     private String requestHash;
     private String documentId;
@@ -25,11 +26,11 @@ public class KnowledgeRequestEntity {
         this.ownerId = ownerId;
     }
 
-    public String getOperation() {
+    public KnowledgeRequestOperation getOperation() {
         return operation;
     }
 
-    public void setOperation(String operation) {
+    public void setOperation(KnowledgeRequestOperation operation) {
         this.operation = operation;
     }
 

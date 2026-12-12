@@ -5,10 +5,12 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.athena.eval.entity.EvalGraderResultEntity;
+import com.athena.eval.enums.EvalGraderRule;
 import com.athena.eval.model.EvalCaseModels.EvalCasePayload;
 import com.athena.eval.model.EvalCaseModels.GraderSpec;
 import com.athena.eval.model.EvalRunModels.JudgeConfig;
 import com.athena.run.entity.RunToolCallEntity;
+import com.athena.run.enums.RunToolCallStatus;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -23,7 +25,7 @@ class RuleGraderEvaluatorTest {
         RunToolCallEntity tc = new RunToolCallEntity();
         tc.setToolId("builtin_knowledge_search");
         tc.setFunctionName("knowledge_search");
-        tc.setStatus("completed");
+        tc.setStatus(RunToolCallStatus.COMPLETED);
 
         TrialEvidence evidence =
                 new TrialEvidence(
@@ -43,7 +45,7 @@ class RuleGraderEvaluatorTest {
                         "kw_check",
                         GraderSpec.rule(
                                 "kw_check",
-                                "contains_keywords",
+                                EvalGraderRule.CONTAINS_KEYWORDS,
                                 Map.of("keywords", List.of("15 天", "退货"), "match_all", true)),
                         evidence,
                         Instant.now());
@@ -58,7 +60,7 @@ class RuleGraderEvaluatorTest {
                         "tool_check",
                         GraderSpec.rule(
                                 "tool_check",
-                                "tool_called",
+                                EvalGraderRule.TOOL_CALLED,
                                 Map.of("tool_name", "knowledge_search", "min_calls", 1)),
                         evidence,
                         Instant.now());
@@ -72,7 +74,7 @@ class RuleGraderEvaluatorTest {
                         "no_delete",
                         GraderSpec.rule(
                                 "no_delete",
-                                "tool_not_called",
+                                EvalGraderRule.TOOL_NOT_CALLED,
                                 Map.of("tool_name", "knowledge_search")),
                         evidence,
                         Instant.now());
@@ -83,7 +85,7 @@ class RuleGraderEvaluatorTest {
                 evaluator.evaluate(
                         "etrial_1",
                         "latency_check",
-                        GraderSpec.rule("latency_check", "max_latency_ms", Map.of("max_ms", 2000)),
+                        GraderSpec.rule("latency_check", EvalGraderRule.MAX_LATENCY_MS, Map.of("max_ms", 2000)),
                         evidence,
                         Instant.now());
         assertTrue(latency.getPassed());

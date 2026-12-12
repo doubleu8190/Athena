@@ -1,5 +1,6 @@
 package com.athena.message.service;
 
+import com.athena.message.enums.ToolResultStatus;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -7,6 +8,8 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import com.athena.message.entity.ConversationMessageEntity;
+import com.athena.message.enums.ConversationMessageRole;
+import com.athena.message.enums.ConversationMessageStatus;
 import com.athena.message.mapper.ConversationMessageMapper;
 import com.athena.message.model.MessageModels;
 import com.athena.message.model.MessageModels.ConversationMessageListResponse;
@@ -43,14 +46,15 @@ class MessageServiceTest {
         service = new MessageService(messageMapper, sessionMapper);
     }
 
-    private static ConversationMessageEntity msg(String id, long seq, String role, String text) {
+    private static ConversationMessageEntity msg(
+            String id, long seq, ConversationMessageRole role, String text) {
         ConversationMessageEntity e = new ConversationMessageEntity();
         e.setId(id);
         e.setSessionId("sess_1");
         e.setRunId("run_1");
         e.setSequence(seq);
         e.setRole(role);
-        e.setStatus("completed");
+        e.setStatus(ConversationMessageStatus.COMPLETED);
         e.setHasReasoning(true);
         e.setParts(List.of(
                 new TextPart(text),
@@ -58,7 +62,7 @@ class MessageServiceTest {
                 new ToolCallPart("tc1", "search", Map.of("q", "abc")),
                 new ToolResultPart(
                         "tc1",
-                        "ok",
+                        ToolResultStatus.OK,
                         "done",
                         List.of(new ArtifactRef("f2", "out.csv", "Report", "text/csv", 100L)))));
         e.setMetadata(Map.of("internal", "hidden"));
@@ -88,7 +92,10 @@ class MessageServiceTest {
 
         when(sessionMapper.selectOne(any())).thenReturn(new SessionEntity());
         when(messageMapper.listMainRunMessages("sess_1", null, 3))
-                .thenReturn(List.of(msg("m3", 3, "assistant", "Hi"), msg("m2", 2, "user", "Hello"), msg("m1", 1, "user", "Old")));
+                .thenReturn(List.of(
+                        msg("m3", 3, ConversationMessageRole.ASSISTANT, "Hi"),
+                        msg("m2", 2, ConversationMessageRole.USER, "Hello"),
+                        msg("m1", 1, ConversationMessageRole.USER, "Old")));
 
         ConversationMessageListResponse resp = service.listConversation("sess_1", "u1", null, 2);
         assertThat(resp.items()).hasSize(2);
@@ -114,7 +121,7 @@ class MessageServiceTest {
                 .isInstanceOf(DomainException.class)
                 .hasMessage("stored_message_invalid");
         assertThatThrownBy(() -> MessageModels.projectParts(List.of(new ToolResultPart(
-                "tc1", "ok", null,
+                "tc1", ToolResultStatus.OK, null,
                 List.of(new ArtifactRef("f1", "a", null, "t", -1L))))))
                 .isInstanceOf(DomainException.class)
                 .hasMessage("stored_message_invalid");

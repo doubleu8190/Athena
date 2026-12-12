@@ -4,13 +4,15 @@ import com.athena.access.model.AccessModels.ResolvedVisibilityConfig;
 import com.athena.access.model.AccessModels.ResourceAccessTarget;
 import com.athena.access.model.AccessModels.VisibilityGrant;
 import com.athena.access.model.AccessModels.VisibilityGrantInput;
-import com.athena.access.model.ResourceType;
-import com.athena.access.model.VisibilityScope;
+import com.athena.access.enums.ResourceType;
+import com.athena.access.enums.VisibilityScope;
 import com.athena.access.service.AccessPolicyService;
 import com.athena.common.Hashes;
 import com.athena.common.Ids;
 import com.athena.knowledge.entity.KnowledgeBaseEntity;
 import com.athena.knowledge.entity.KnowledgeJobEntity;
+import com.athena.knowledge.enums.KnowledgeJobKind;
+import com.athena.knowledge.enums.KnowledgeJobState;
 import com.athena.knowledge.mapper.KnowledgeBaseMapper;
 import com.athena.knowledge.mapper.KnowledgeJobMapper;
 import com.athena.knowledge.mapper.ProjectKnowledgeBaseMapper;
@@ -101,7 +103,7 @@ public class KnowledgeService {
         entity.setOwnerId(owner);
         entity.setName(name);
         entity.setDescription(description);
-        entity.setVisibilityScope(resolved.visibilityScope().value());
+        entity.setVisibilityScope(resolved.visibilityScope());
         entity.setOwnerDepartmentId(resolved.ownerDepartmentId());
         entity.setCreatedAt(now);
         entity.setUpdatedAt(now);
@@ -133,7 +135,7 @@ public class KnowledgeService {
         LambdaQueryWrapper<KnowledgeBaseEntity> qw =
                 new LambdaQueryWrapper<KnowledgeBaseEntity>().isNull(KnowledgeBaseEntity::getDeletedAt);
         if (visibilityScope != null && !visibilityScope.isBlank()) {
-            qw.eq(KnowledgeBaseEntity::getVisibilityScope, VisibilityScope.fromValue(visibilityScope).value());
+            qw.eq(KnowledgeBaseEntity::getVisibilityScope, VisibilityScope.fromValue(visibilityScope));
         }
         if (ownerDepartmentId != null && !ownerDepartmentId.isBlank()) {
             qw.eq(KnowledgeBaseEntity::getOwnerDepartmentId, ownerDepartmentId.trim());
@@ -219,8 +221,8 @@ public class KnowledgeService {
 
         VisibilityScope targetScope =
                 req.isVisibilityScopeSet()
-                        ? VisibilityScope.fromValue(req.getVisibilityScope())
-                        : VisibilityScope.fromValue(current.getVisibilityScope());
+                        ? req.getVisibilityScope()
+                        : current.getVisibilityScope();
         String targetDept;
         if (!req.isOwnerDepartmentIdSet()) {
             targetDept =
@@ -248,7 +250,7 @@ public class KnowledgeService {
                         toAccessTarget(current),
                         !req.isVisibilityGrantsSet());
 
-        current.setVisibilityScope(resolved.visibilityScope().value());
+        current.setVisibilityScope(resolved.visibilityScope());
         current.setOwnerDepartmentId(resolved.ownerDepartmentId());
         baseMapper.updateById(current);
 
@@ -396,26 +398,30 @@ public class KnowledgeService {
     }
 
     void enqueueCleanupJob(String ownerId, String targetId, Instant now) {
-        enqueueIndexJob(ownerId, "cleanup", targetId, now);
+        enqueueIndexJob(ownerId, KnowledgeJobKind.CLEANUP, targetId, now);
     }
 
-    public void enqueueIndexJob(String ownerId, String kind, String targetId, Instant now) {
+    public void enqueueIndexJob(String ownerId, KnowledgeJobKind kind, String targetId, Instant now) {
         KnowledgeJobEntity job = new KnowledgeJobEntity();
         job.setId(Ids.newId("kjob"));
         job.setOwnerId(ownerId);
         job.setKind(kind);
         job.setTargetId(targetId);
-        job.setState("queued");
+        job.setState(KnowledgeJobState.QUEUED);
         job.setAttempt(0);
         job.setFencingToken(0);
         job.setNextAttemptAt(now);
         job.setCreatedAt(now);
         job.setUpdatedAt(now);
-        if ("reindex".equals(kind)) {
+        if (kind == KnowledgeJobKind.REINDEX) {
             jobMapper.enqueueReindex(job);
         } else {
             jobMapper.insert(job);
         }
+    }
+
+    public void enqueueIndexJob(String ownerId, String kind, String targetId, Instant now) {
+        enqueueIndexJob(ownerId, KnowledgeJobKind.fromValue(kind), targetId, now);
     }
 
     private static ResourceAccessTarget toAccessTarget(KnowledgeBaseEntity entity) {

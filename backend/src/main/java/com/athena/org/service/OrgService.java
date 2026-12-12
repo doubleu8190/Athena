@@ -5,6 +5,9 @@ import com.athena.auth.model.AuthModels.UserOrgMembership;
 import com.athena.auth.entity.AuthSessionEntity;
 import com.athena.auth.mapper.AuthSessionMapper;
 import com.athena.common.Ids;
+import com.athena.org.enums.AuthProvider;
+import com.athena.org.enums.DepartmentStatus;
+import com.athena.org.enums.UserStatus;
 import com.athena.org.model.OrgModels.DepartmentListResponse;
 import com.athena.org.model.OrgModels.DepartmentResponse;
 import com.athena.org.model.OrgModels.DeptAdminScopeResponse;
@@ -15,7 +18,7 @@ import com.athena.org.model.OrgModels.OrgUserResponse;
 import com.athena.org.model.OrgModels.RemoteDepartment;
 import com.athena.org.model.OrgModels.RemoteEmployee;
 import com.athena.security.model.AuthContext;
-import com.athena.security.model.UserRole;
+import com.athena.security.enums.UserRole;
 import com.athena.web.DomainException;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import java.time.Clock;
@@ -54,9 +57,6 @@ public class OrgService {
 
     public static final int MAX_DEPARTMENT_DEPTH = 64;
     public static final int MAX_DEPARTMENT_PATH_LENGTH = 2048;
-    private static final String STATUS_ACTIVE = "active";
-    private static final String STATUS_DISABLED = "disabled";
-    private static final String STATUS_ARCHIVED = "archived";
     private static final String MOCK_DEPT_EXTERNAL_PREFIX = "mock_dept_";
 
     private final UserMapper userMapper;
@@ -98,7 +98,7 @@ public class OrgService {
                 .orderByAsc(DepartmentEntity::getOrderIndex)
                 .orderByAsc(DepartmentEntity::getId);
         if (!includeArchived) {
-            query.eq(DepartmentEntity::getStatus, STATUS_ACTIVE);
+            query.eq(DepartmentEntity::getStatus, DepartmentStatus.ACTIVE);
         }
         List<DepartmentEntity> rows = departmentMapper.selectList(query);
         Map<String, Long> userCountMap = loadDepartmentActiveUserCounts();
@@ -145,8 +145,8 @@ public class OrgService {
             if (includeSubdepartments) {
                 LambdaQueryWrapper<DepartmentEntity> deptQuery = new LambdaQueryWrapper<DepartmentEntity>()
                         .likeRight(DepartmentEntity::getPath, targetDept.getPath());
-                if (STATUS_ACTIVE.equals(targetDept.getStatus())) {
-                    deptQuery.eq(DepartmentEntity::getStatus, STATUS_ACTIVE);
+                if (targetDept.getStatus() == DepartmentStatus.ACTIVE) {
+                    deptQuery.eq(DepartmentEntity::getStatus, DepartmentStatus.ACTIVE);
                 }
                 matchedDeptIds = departmentMapper.selectList(deptQuery).stream()
                         .map(DepartmentEntity::getId)
@@ -176,10 +176,10 @@ public class OrgService {
         }
         if (roleFilter != null && !roleFilter.isBlank()) {
             UserRole parsedRole = parseRoleOrThrow(roleFilter);
-            userQuery.eq(UserEntity::getRole, parsedRole.value());
+            userQuery.eq(UserEntity::getRole, parsedRole);
         }
         if (statusFilter != null && !statusFilter.isBlank()) {
-            String normalizedStatus = parseStatusOrThrow(statusFilter);
+            UserStatus normalizedStatus = parseStatusOrThrow(statusFilter);
             userQuery.eq(UserEntity::getStatus, normalizedStatus);
         }
         if (query != null && !query.isBlank()) {
@@ -218,11 +218,13 @@ public class OrgService {
     public OrgUserResponse updateUserRole(
             AuthContext actor,
             String userId,
-            String roleValue,
+            UserRole targetRole,
             List<ManagedDepartmentInput> managedDepartments) {
         requireActiveSuperAdmin(actor);
 
-        UserRole targetRole = parseRoleOrThrow(roleValue);
+        if (targetRole == null) {
+            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "user_role_invalid");
+        }
         List<ManagedDepartmentInput> effectiveScopes =
                 validateScopeInputs(targetRole, managedDepartments);
 
@@ -232,7 +234,7 @@ public class OrgService {
             List<DepartmentEntity> activeDepts = departmentMapper.selectList(
                     new LambdaQueryWrapper<DepartmentEntity>()
                             .in(DepartmentEntity::getId, requestedDeptIds)
-                            .eq(DepartmentEntity::getStatus, STATUS_ACTIVE));
+                            .eq(DepartmentEntity::getStatus, DepartmentStatus.ACTIVE));
             if (activeDepts.size() != requestedDeptIds.size()) {
                 throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "department_not_found");
             }
@@ -244,14 +246,14 @@ public class OrgService {
         }
 
         // 防止将系统内最后一位活跃超级管理员降权，导致管理后台锁死
-        if (UserRole.SUPER_ADMIN.value().equals(target.getRole())
-                && STATUS_ACTIVE.equals(target.getStatus())
+        if (target.getRole() == UserRole.SUPER_ADMIN
+                && target.getStatus() == UserStatus.ACTIVE
                 && targetRole != UserRole.SUPER_ADMIN) {
             ensureAnotherActiveSuperAdmin();
         }
 
         Instant now = clock.instant();
-        target.setRole(targetRole.value());
+        target.setRole(targetRole);
         target.setUpdatedAt(now);
         userMapper.updateById(target);
 
@@ -276,18 +278,20 @@ public class OrgService {
      * 启用或停用用户；停用时同事务吊销其全部活跃会话并保护最后一位活跃超管。
      */
     @Transactional(rollbackFor = Exception.class)
-    public OrgUserResponse updateUserStatus(AuthContext actor, String userId, String statusValue) {
+    public OrgUserResponse updateUserStatus(AuthContext actor, String userId, UserStatus targetStatus) {
         requireActiveSuperAdmin(actor);
-        String targetStatus = parseStatusOrThrow(statusValue);
+        if (targetStatus == null) {
+            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "user_status_invalid");
+        }
 
         UserEntity target = userMapper.selectByIdForUpdate(userId);
         if (target == null) {
             throw new DomainException(HttpStatus.NOT_FOUND, "user_not_found");
         }
 
-        if (STATUS_DISABLED.equals(targetStatus)
-                && UserRole.SUPER_ADMIN.value().equals(target.getRole())
-                && STATUS_ACTIVE.equals(target.getStatus())) {
+        if (targetStatus == UserStatus.DISABLED
+                && target.getRole() == UserRole.SUPER_ADMIN
+                && target.getStatus() == UserStatus.ACTIVE) {
             ensureAnotherActiveSuperAdmin();
         }
 
@@ -296,7 +300,7 @@ public class OrgService {
         target.setUpdatedAt(now);
         userMapper.updateById(target);
 
-        if (STATUS_DISABLED.equals(targetStatus)) {
+        if (targetStatus == UserStatus.DISABLED) {
             // 停用账号必须同事务批量吊销全部未撤销会话，确保既有 Cookie 立即失效
             authSessionMapper.revokeAllByUserId(target.getId(), now);
         }
@@ -352,7 +356,7 @@ public class OrgService {
 
         // 空名单熔断保护，防止飞书权限误配导致存量组织树被清空或全员误吊销
         boolean hasActiveNonMockDept = existingDepartments.stream()
-                .anyMatch(d -> STATUS_ACTIVE.equals(d.getStatus())
+                .anyMatch(d -> d.getStatus() == DepartmentStatus.ACTIVE
                         && d.getExternalId() != null
                         && !d.getExternalId().startsWith(MOCK_DEPT_EXTERNAL_PREFIX));
         if (orderedDepartments.isEmpty() && hasActiveNonMockDept) {
@@ -360,7 +364,7 @@ public class OrgService {
         }
 
         boolean hasActiveFeishuUser = nonDeletedUsers.stream()
-                .anyMatch(u -> "feishu".equals(u.getAuthProvider()) && STATUS_ACTIVE.equals(u.getStatus()));
+                .anyMatch(u -> u.getAuthProvider() == AuthProvider.FEISHU && u.getStatus() == UserStatus.ACTIVE);
         if (merged.active().isEmpty() && merged.inactive().isEmpty() && hasActiveFeishuUser) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "empty_remote_employees");
         }
@@ -399,7 +403,7 @@ public class OrgService {
             department.setPath(path);
             department.setName(remote.name());
             department.setOrderIndex(remote.orderIndex());
-            department.setStatus(STATUS_ACTIVE);
+            department.setStatus(DepartmentStatus.ACTIVE);
             department.setSyncedAt(now);
             department.setUpdatedAt(now);
             if (isNew) {
@@ -419,8 +423,8 @@ public class OrgService {
             String externalId = department.getExternalId();
             if (!syncedExternalIds.contains(externalId)
                     && (externalId == null || !externalId.startsWith(MOCK_DEPT_EXTERNAL_PREFIX))
-                    && !STATUS_ARCHIVED.equals(department.getStatus())) {
-                department.setStatus(STATUS_ARCHIVED);
+                    && department.getStatus() != DepartmentStatus.ARCHIVED) {
+                department.setStatus(DepartmentStatus.ARCHIVED);
                 department.setUpdatedAt(now);
                 departmentMapper.updateById(department);
                 archived++;
@@ -443,7 +447,7 @@ public class OrgService {
             if (user.getEmail() != null) {
                 emailOwners.put(user.getEmail(), user.getId());
             }
-            if ("feishu".equals(user.getAuthProvider()) && STATUS_ACTIVE.equals(user.getStatus())) {
+            if (user.getAuthProvider() == AuthProvider.FEISHU && user.getStatus() == UserStatus.ACTIVE) {
                 departed.put(user.getId(), user);
             }
         }
@@ -452,7 +456,7 @@ public class OrgService {
         int upserted = 0;
         for (RemoteEmployee employee : employees.active()) {
             UserEntity matched = matchEmployee(employee, byUnionId, byOpenId);
-            if (matched != null && !"feishu".equals(matched.getAuthProvider())) {
+            if (matched != null && matched.getAuthProvider() != AuthProvider.FEISHU) {
                 continue;
             }
             UserEntity user = upsertFeishuEmployee(employee, matched, emailOwners, now);
@@ -465,15 +469,15 @@ public class OrgService {
 
         for (RemoteEmployee employee : employees.inactive()) {
             UserEntity user = matchEmployee(employee, byUnionId, byOpenId);
-            if (user != null && "feishu".equals(user.getAuthProvider()) && !activeIds.contains(user.getId())) {
+            if (user != null && user.getAuthProvider() == AuthProvider.FEISHU && !activeIds.contains(user.getId())) {
                 departed.put(user.getId(), user);
             }
         }
         int disabled = 0;
         int sessionsRevoked = 0;
         for (UserEntity user : departed.values()) {
-            if (!STATUS_DISABLED.equals(user.getStatus())) {
-                user.setStatus(STATUS_DISABLED);
+            if (user.getStatus() != UserStatus.DISABLED) {
+                user.setStatus(UserStatus.DISABLED);
                 user.setLastSyncedAt(now);
                 user.setUpdatedAt(now);
                 userMapper.updateById(user);
@@ -500,8 +504,8 @@ public class OrgService {
         if (user == null) {
             user = new UserEntity();
             user.setId(Ids.newId("usr"));
-            user.setRole(UserRole.MEMBER.value());
-            user.setAuthProvider("feishu");
+            user.setRole(UserRole.MEMBER);
+            user.setAuthProvider(AuthProvider.FEISHU);
             user.setCreatedAt(now);
         }
         if (employee.unionId() != null) {
@@ -525,7 +529,7 @@ public class OrgService {
         user.setEmployeeNo(employee.employeeNo());
         user.setAvatarUrl(employee.avatarUrl());
         user.setJobTitle(employee.jobTitle());
-        user.setStatus(STATUS_ACTIVE);
+        user.setStatus(UserStatus.ACTIVE);
         user.setLastSyncedAt(now);
         user.setUpdatedAt(now);
         if (matched == null) {
@@ -575,7 +579,7 @@ public class OrgService {
         List<UserEntity> rows = userMapper.selectList(
                 new LambdaQueryWrapper<UserEntity>()
                         .eq(UserEntity::getAuthProvider, "mock")
-                        .eq(UserEntity::getStatus, STATUS_ACTIVE)
+                        .eq(UserEntity::getStatus, UserStatus.ACTIVE)
                         .isNull(UserEntity::getDeletedAt)
                         .orderByAsc(UserEntity::getEmployeeNo)
                         .orderByAsc(UserEntity::getId));
@@ -674,9 +678,9 @@ public class OrgService {
         UserEntity user = userMapper.selectOne(
                 new LambdaQueryWrapper<UserEntity>()
                         .eq(UserEntity::getId, actor.user().id())
-                        .eq(UserEntity::getStatus, STATUS_ACTIVE)
+                        .eq(UserEntity::getStatus, UserStatus.ACTIVE)
                         .isNull(UserEntity::getDeletedAt));
-        if (user == null || !UserRole.SUPER_ADMIN.value().equals(user.getRole())) {
+        if (user == null || user.getRole() != UserRole.SUPER_ADMIN) {
             throw new DomainException(HttpStatus.FORBIDDEN, "admin_required");
         }
     }
@@ -691,7 +695,7 @@ public class OrgService {
     private Map<String, Long> loadDepartmentActiveUserCounts() {
         List<UserEntity> activeUsers = userMapper.selectList(
                 new LambdaQueryWrapper<UserEntity>()
-                        .eq(UserEntity::getStatus, STATUS_ACTIVE)
+                        .eq(UserEntity::getStatus, UserStatus.ACTIVE)
                         .isNull(UserEntity::getDeletedAt));
         if (activeUsers.isEmpty()) {
             return Map.of();
@@ -720,7 +724,7 @@ public class OrgService {
         }
         List<DepartmentEntity> activeDepts = departmentMapper.selectList(
                 new LambdaQueryWrapper<DepartmentEntity>()
-                        .eq(DepartmentEntity::getStatus, STATUS_ACTIVE)
+                        .eq(DepartmentEntity::getStatus, DepartmentStatus.ACTIVE)
                         .orderByAsc(DepartmentEntity::getPath)
                         .orderByAsc(DepartmentEntity::getOrderIndex)
                         .orderByAsc(DepartmentEntity::getId));
@@ -772,7 +776,7 @@ public class OrgService {
                 row.getId(),
                 row.getEmail(),
                 row.getDisplayName(),
-                UserRole.fromValue(row.getRole()),
+                row.getRole(),
                 row.getStatus(),
                 row.getAuthProvider(),
                 row.getEmployeeNo(),
@@ -794,12 +798,12 @@ public class OrgService {
         }
     }
 
-    private static String parseStatusOrThrow(String raw) {
-        String normalized = raw != null ? raw.trim() : "";
-        if (!STATUS_ACTIVE.equals(normalized) && !STATUS_DISABLED.equals(normalized)) {
+    private static UserStatus parseStatusOrThrow(String raw) {
+        try {
+            return UserStatus.fromValue(raw != null ? raw.trim() : null);
+        } catch (IllegalArgumentException e) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "user_status_invalid");
         }
-        return normalized;
     }
 
     private static List<ManagedDepartmentInput> validateScopeInputs(

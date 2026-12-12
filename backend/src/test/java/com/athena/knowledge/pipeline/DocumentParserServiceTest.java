@@ -1,5 +1,7 @@
 package com.athena.knowledge.pipeline;
 
+import com.athena.knowledge.enums.TextBlockKind;
+import com.athena.knowledge.enums.ChunkLocatorKind;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -42,14 +44,14 @@ class DocumentParserServiceTest {
         byte[] txtBytes = "第一行内容\n第二行内容\n".getBytes(StandardCharsets.UTF_8);
         ParsedDocument txtDoc = parser.parse("notes.txt", txtBytes);
         assertEquals(2, txtDoc.blocks().size());
-        assertEquals("text", txtDoc.blocks().get(0).locator().kind());
+        assertEquals(ChunkLocatorKind.TEXT, txtDoc.blocks().get(0).locator().kind());
         assertEquals(1, txtDoc.blocks().get(0).locator().startLine());
 
         String md = "# 总览\n## 子章节\n正文段落\n```java\nint x = 1;\n```\n";
         ParsedDocument mdDoc = parser.parse("guide.md", md.getBytes(StandardCharsets.UTF_8));
         assertEquals(4, mdDoc.blocks().size());
         assertEquals("总览 > 子章节", mdDoc.blocks().get(2).locator().heading());
-        assertEquals("code", mdDoc.blocks().get(3).kind());
+        assertEquals(TextBlockKind.CODE, mdDoc.blocks().get(3).kind());
         assertTrue(mdDoc.blocks().get(3).text().contains("int x = 1;"));
     }
 

@@ -13,6 +13,7 @@ import com.athena.config.typehandler.JsonNodeTypeHandler;
 import com.athena.config.typehandler.JsonbListTypeHandler;
 import com.athena.config.typehandler.JsonbMapTypeHandler;
 import com.athena.config.typehandler.StringListJsonbTypeHandler;
+import com.baomidou.mybatisplus.core.handlers.MybatisEnumTypeHandler;
 
 /**
  * MyBatis-Plus 配置：注册 PostgreSQL 分页拦截器及 JSONB TypeHandler。
@@ -31,6 +32,7 @@ public class MyBatisPlusConfig {
     @Bean
     public ConfigurationCustomizer mybatisConfigurationCustomizer() {
         return configuration -> {
+            configuration.setDefaultEnumTypeHandler(MybatisEnumTypeHandler.class);
             TypeHandlerRegistry registry = configuration.getTypeHandlerRegistry();
             registry.register(JsonbMapTypeHandler.class);
             registry.register(JsonbListTypeHandler.class);

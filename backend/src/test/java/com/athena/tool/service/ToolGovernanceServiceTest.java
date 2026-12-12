@@ -1,5 +1,11 @@
 package com.athena.tool.service;
 
+
+
+
+import com.athena.tool.enums.ToolSideEffectLevel;
+import com.athena.org.enums.UserStatus;
+import com.athena.org.enums.AuthProvider;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -13,8 +19,8 @@ import static org.mockito.Mockito.when;
 
 import com.athena.access.model.AccessModels.ResourceAccessTarget;
 import com.athena.access.service.AccessPolicyService;
-import com.athena.access.model.ResourceType;
-import com.athena.access.model.VisibilityScope;
+import com.athena.access.enums.ResourceType;
+import com.athena.access.enums.VisibilityScope;
 import com.athena.auth.entity.AuthSessionEntity;
 import com.athena.auth.mapper.AuthSessionMapper;
 import com.athena.mcp.entity.McpServerEntity;
@@ -25,7 +31,7 @@ import com.athena.org.entity.UserEntity;
 import com.athena.org.mapper.UserMapper;
 import com.athena.security.model.AuthContext;
 import com.athena.security.model.AuthUser;
-import com.athena.security.model.UserRole;
+import com.athena.security.enums.UserRole;
 import com.athena.tool.model.ToolModels.AdminToolResponse;
 import com.athena.tool.model.ToolModels.ApprovalCardProjection;
 import com.athena.tool.model.ToolModels.FormattedToolArgument;
@@ -108,8 +114,8 @@ class ToolGovernanceServiceTest {
 
         UserEntity adminUser = new UserEntity();
         adminUser.setId("usr_sa");
-        adminUser.setRole("super_admin");
-        adminUser.setStatus("active");
+        adminUser.setRole(UserRole.SUPER_ADMIN);
+        adminUser.setStatus(UserStatus.ACTIVE);
         when(userMapper.selectOne(any())).thenReturn(adminUser);
     }
 
@@ -119,9 +125,9 @@ class ToolGovernanceServiceTest {
                         "usr_sa",
                         "sa@corp.com",
                         "SuperAdmin",
-                        "active",
+                        UserStatus.ACTIVE,
                         UserRole.SUPER_ADMIN,
-                        "local",
+                        AuthProvider.LOCAL,
                         null,
                         null,
                         now,
@@ -264,7 +270,7 @@ class ToolGovernanceServiceTest {
     void listPublicToolsFiltersByAccessPolicyAndEnabledStatus() {
         McpServerEntity s1 = new McpServerEntity();
         s1.setId("mcp_1");
-        s1.setVisibilityScope("company");
+        s1.setVisibilityScope(VisibilityScope.COMPANY);
         s1.setEnabled(true);
 
         when(serverMapper.selectList(any())).thenReturn(List.of(s1));
@@ -348,20 +354,31 @@ class ToolGovernanceServiceTest {
         locked.setServerId("srv_1");
         locked.setRemoteName("crm_get");
         locked.setFunctionName("mcp__crm_get");
-        locked.setSideEffectLevel("UNKNOWN");
+        locked.setSideEffectLevel(ToolSideEffectLevel.UNKNOWN);
         when(toolMapper.selectActiveByIdForUpdate("tool_se")).thenReturn(locked);
 
         ToolMetadataPatch patch = ToolMetadataPatch.fromJsonNode(
                 mapper.readTree("{\"side_effect_level\":\"READ_ONLY\"}"));
         AdminToolResponse res = service.updateToolMetadata(adminCtx(), "tool_se", patch);
-        assertEquals("READ_ONLY", res.sideEffectLevel());
-        assertEquals("READ_ONLY", locked.getSideEffectLevel());
+        assertEquals(ToolSideEffectLevel.READ_ONLY, res.sideEffectLevel());
+        assertEquals(ToolSideEffectLevel.READ_ONLY, locked.getSideEffectLevel());
 
-        ToolMetadataPatch invalidPatch = ToolMetadataPatch.fromJsonNode(
-                mapper.readTree("{\"side_effect_level\":\"DANGEROUS\"}"));
+        ToolMetadataPatch lowercasePatch = ToolMetadataPatch.fromJsonNode(
+                mapper.readTree("{\"side_effect_level\":\" read_only \"}"));
+        AdminToolResponse lowerRes = service.updateToolMetadata(adminCtx(), "tool_se", lowercasePatch);
+        assertEquals(ToolSideEffectLevel.READ_ONLY, lowerRes.sideEffectLevel());
+        assertEquals("\"READ_ONLY\"", mapper.writeValueAsString(lowerRes.sideEffectLevel()));
+
+        ToolMetadataPatch writePatch = ToolMetadataPatch.fromJsonNode(
+                mapper.readTree("{\"side_effect_level\":\"write\"}"));
+        AdminToolResponse writeRes = service.updateToolMetadata(adminCtx(), "tool_se", writePatch);
+        assertEquals(ToolSideEffectLevel.WRITE, writeRes.sideEffectLevel());
+        assertEquals("\"WRITE\"", mapper.writeValueAsString(writeRes.sideEffectLevel()));
+
         DomainException ex = assertThrows(
                 DomainException.class,
-                () -> service.updateToolMetadata(adminCtx(), "tool_se", invalidPatch));
+                () -> ToolMetadataPatch.fromJsonNode(
+                        mapper.readTree("{\"side_effect_level\":\"DANGEROUS\"}")));
         assertEquals(HttpStatus.UNPROCESSABLE_ENTITY, ex.getStatus());
         assertEquals("mcp_tool_metadata_invalid", ex.getCode());
     }

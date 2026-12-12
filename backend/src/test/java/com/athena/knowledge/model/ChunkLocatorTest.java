@@ -1,5 +1,6 @@
 package com.athena.knowledge.model;
 
+import com.athena.knowledge.enums.ChunkLocatorKind;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -68,10 +69,10 @@ class ChunkLocatorTest {
     @Test
     void defaultsBlankOrMissingKindToText() throws Exception {
         ChunkLocator emptyObj = JSONB_MAPPER.readValue("{}", ChunkLocator.class);
-        assertThat(emptyObj.kind()).isEqualTo("text");
+        assertThat(emptyObj.kind()).isEqualTo(ChunkLocatorKind.TEXT);
 
-        ChunkLocator blankKind = new ChunkLocator("  ");
-        assertThat(blankKind.kind()).isEqualTo("text");
+        ChunkLocator blankKind = new ChunkLocator((ChunkLocatorKind) null);
+        assertThat(blankKind.kind()).isEqualTo(ChunkLocatorKind.TEXT);
     }
 
     @Test

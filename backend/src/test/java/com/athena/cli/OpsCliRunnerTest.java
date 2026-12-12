@@ -1,5 +1,8 @@
 package com.athena.cli;
 
+
+import com.athena.org.enums.AuthProvider;
+import com.athena.org.enums.UserStatus;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
@@ -18,7 +21,7 @@ import com.athena.file.mapper.SessionFileMapper;
 import com.athena.org.model.OrgModels.FeishuSyncResponse;
 import com.athena.org.service.OrgService;
 import com.athena.security.model.AuthUser;
-import com.athena.security.model.UserRole;
+import com.athena.security.enums.UserRole;
 import com.athena.storage.ObjectStorageService;
 import com.athena.storage.ObjectStorageService.ObjectItem;
 import com.athena.web.DomainException;
@@ -253,6 +256,6 @@ class OpsCliRunnerTest {
 
     private static AuthUser sampleUser(String id, String email, UserRole role) {
         return new AuthUser(
-                id, email, "Test Admin", "active", role, "local", null, null, FIXED_NOW, FIXED_NOW);
+                id, email, "Test Admin", UserStatus.ACTIVE, role, AuthProvider.LOCAL, null, null, FIXED_NOW, FIXED_NOW);
     }
 }

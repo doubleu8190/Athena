@@ -9,6 +9,7 @@ import com.athena.run.entity.RunToolCallEntity;
 import com.athena.run.mapper.RunInputRequestMapper;
 import com.athena.run.mapper.RunMapper;
 import com.athena.run.mapper.RunToolCallMapper;
+import com.athena.run.enums.RunStatus;
 import com.athena.run.model.RunModels;
 import com.athena.run.model.RunModels.PendingSubagentApprovalResponse;
 import com.athena.run.model.RunModels.PendingSubagentInputResponse;
@@ -97,13 +98,13 @@ public class SubagentProjectionService {
                             subagentName,
                             taskIndex,
                             taskSummary,
-                            nonNull(child.getStatus()),
+                            child.getStatus(),
                             child.getSafeErrorCode(),
                             createdAt,
                             child.getFirstStartedAt(),
                             child.getFinishedAt()));
 
-            if (RunModels.STATUS_WAITING_FOR_INPUT.equals(child.getStatus())) {
+            if (child.getStatus() == RunStatus.WAITING_FOR_INPUT) {
                 RunInputRequestEntity pending =
                         runInputRequestMapper.selectPendingByRunId(child.getId());
                 if (pending != null) {
@@ -124,7 +125,7 @@ public class SubagentProjectionService {
                 }
             }
 
-            if (RunModels.STATUS_WAITING_FOR_APPROVAL.equals(child.getStatus())) {
+            if (child.getStatus() == RunStatus.WAITING_FOR_APPROVAL) {
                 List<RunToolCallEntity> approvals =
                         runToolCallMapper.selectPendingApprovals(child.getId());
                 if (approvals != null) {
@@ -185,7 +186,7 @@ public class SubagentProjectionService {
             result.add(
                     new RunInputInteractionResponse(
                             nonNull(row.getId()),
-                            nonNull(row.getStatus()),
+                            row.getStatus(),
                             questionText,
                             answerText,
                             createdAt,

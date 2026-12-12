@@ -4,7 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.athena.common.SecretCipherException;
-import com.athena.common.SecretPurpose;
+import com.athena.common.enums.SecretPurpose;
 import java.util.Base64;
 import java.util.Map;
 import org.junit.jupiter.api.Test;

@@ -1,5 +1,11 @@
 package com.athena.subagent.controller;
 
+
+
+
+import com.athena.access.enums.VisibilityScope;
+import com.athena.org.enums.UserStatus;
+import com.athena.org.enums.AuthProvider;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -16,7 +22,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.athena.security.model.AuthContext;
 import com.athena.security.filter.AuthPrecheckFilter;
 import com.athena.security.model.AuthUser;
-import com.athena.security.model.UserRole;
+import com.athena.security.enums.UserRole;
 import com.athena.subagent.model.SubagentModels.SubagentAvailableToolsResponse;
 import com.athena.subagent.model.SubagentModels.SubagentListResponse;
 import com.athena.subagent.model.SubagentModels.SubagentResponse;
@@ -61,9 +67,9 @@ class SubagentControllerTest {
                                 "usr_admin",
                                 "admin@athena.local",
                                 "超管",
-                                "active",
+                                UserStatus.ACTIVE,
                                 UserRole.SUPER_ADMIN,
-                                "local",
+                                AuthProvider.LOCAL,
                                 null,
                                 null,
                                 now,
@@ -83,7 +89,7 @@ class SubagentControllerTest {
                         null,
                         List.of("builtin_knowledge_search"),
                         true,
-                        "company",
+                        VisibilityScope.COMPANY,
                         null,
                         List.of(),
                         10,

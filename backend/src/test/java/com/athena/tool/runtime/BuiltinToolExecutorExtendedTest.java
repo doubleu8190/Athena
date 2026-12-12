@@ -11,7 +11,7 @@ import com.athena.file.model.FileModels.SessionFileListResponse;
 import com.athena.file.model.FileModels.SessionFileResponse;
 import com.athena.file.service.SessionFileService;
 import com.athena.preference.model.PreferenceModels.UserMemoryResponse;
-import com.athena.preference.model.UserMemorySource;
+import com.athena.preference.enums.UserMemorySource;
 import com.athena.run.worker.RunExecutionOptions.RetrievalOptions;
 import com.athena.run.worker.ToolExecutionBridge.ToolExecutionResult;
 import com.athena.tool.runtime.BuiltinToolExecutor.BuiltinExecutionContext;
@@ -82,7 +82,7 @@ class BuiltinToolExecutorExtendedTest {
                         "u1", "ok", "personal", null, "fact", false, UserMemorySource.CHAT_EXPLICIT, "sess_1", null))
                 .thenReturn(
                         new com.athena.memory.model.MemoryModels.SaveMemoryOutcome(
-                                com.athena.memory.model.MemoryModels.SaveMemoryStatus.CREATED, savedResp));
+                                com.athena.memory.enums.SaveMemoryStatus.CREATED, savedResp));
         ToolExecutionResult saved = executor.execute("memory_save", ctx, Map.of("content", "ok"));
         assertThat(saved.success()).isTrue();
     }
@@ -105,7 +105,7 @@ class BuiltinToolExecutorExtendedTest {
                 .isEqualTo("session_file_cursor_invalid");
 
         SessionFileResponse fileDto = new SessionFileResponse(
-                "f1", "sess_1", "upload", "a.txt", null, "text/plain", 10L, "none", null, null, NOW);
+                "f1", "sess_1", com.athena.file.enums.SessionFileSource.UPLOAD, "a.txt", null, "text/plain", 10L, com.athena.file.enums.FileExtractionStatus.NONE, null, null, NOW);
         when(sessionFileService.list("sess_1", "u1", null, 50))
                 .thenReturn(new SessionFileListResponse(List.of(fileDto), null));
         assertThat(executor.execute("list_session_files", ctx, Map.of()).success()).isTrue();

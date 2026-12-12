@@ -11,6 +11,12 @@ import com.athena.eval.entity.EvalDatasetVersionEntity;
 import com.athena.eval.entity.EvalGraderResultEntity;
 import com.athena.eval.entity.EvalRunEntity;
 import com.athena.eval.entity.EvalTrialEntity;
+import com.athena.eval.enums.EvalCaseSeverity;
+import com.athena.eval.enums.EvalGraderType;
+import com.athena.eval.enums.EvalRunStatus;
+import com.athena.eval.enums.EvalTrialStatus;
+import com.athena.eval.enums.EvalTriggerSource;
+import com.athena.run.enums.RunToolCallStatus;
 import com.athena.eval.model.EvalCaseModels.ApprovalPolicy;
 import com.athena.eval.model.EvalCaseModels.ContextSetup;
 import com.athena.eval.model.EvalCaseModels.EvalTurn;
@@ -99,7 +105,7 @@ public final class EvalModels {
                         String caseKey,
                         String title,
                         String category,
-                        String severity,
+                        EvalCaseSeverity severity,
                         Boolean enabled,
                         @Valid ContextSetup contextSetup,
                         List<@Valid EvalTurn> turns,
@@ -113,7 +119,7 @@ public final class EvalModels {
                         String caseKey,
                         String title,
                         String category,
-                        String severity,
+                        EvalCaseSeverity severity,
                         Boolean enabled,
                         @Valid ContextSetup contextSetup,
                         List<@Valid EvalTurn> turns,
@@ -129,7 +135,7 @@ public final class EvalModels {
                         String caseKey,
                         String title,
                         String category,
-                        String severity,
+                        EvalCaseSeverity severity,
                         Boolean enabled,
                         ContextSetup contextSetup,
                         List<EvalTurn> turns,
@@ -205,9 +211,9 @@ public final class EvalModels {
                         JudgeConfig judgeConfig,
                         Integer trialsPerCase,
                         BudgetConfig budgetConfig,
-                        String status,
+                        EvalRunStatus status,
                         RunSummaryMetrics summaryMetrics,
-                        String triggerSource,
+                        EvalTriggerSource triggerSource,
                         String gitCommit,
                         String triggeredBy,
                         Instant startedAt,
@@ -262,7 +268,7 @@ public final class EvalModels {
                         String id,
                         String trialId,
                         String graderName,
-                        String graderType,
+                        EvalGraderType graderType,
                         BigDecimal score,
                         BigDecimal maxScore,
                         Boolean passed,
@@ -298,7 +304,7 @@ public final class EvalModels {
                         Integer trialIndex,
                         String sessionId,
                         List<String> runIds,
-                        String status,
+                        EvalTrialStatus status,
                         Long latencyMs,
                         Long gradingLatencyMs,
                         Integer inputTokens,
@@ -357,7 +363,7 @@ public final class EvalModels {
                         String id,
                         String toolId,
                         String functionName,
-                        String status,
+                        RunToolCallStatus status,
                         Boolean mocked,
                         Map<String, Object> outcome,
                         Instant startedAt,
@@ -421,7 +427,7 @@ public final class EvalModels {
                         String caseKey,
                         String title,
                         String category,
-                        String severity,
+                        EvalCaseSeverity severity,
                         Map<String, Object> contextSetup,
                         List<Object> turns,
                         List<Object> toolMocks,

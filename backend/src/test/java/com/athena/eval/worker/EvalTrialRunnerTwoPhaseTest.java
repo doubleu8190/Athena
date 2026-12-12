@@ -16,6 +16,9 @@ import com.athena.storage.ObjectStorageService;
 import com.athena.eval.entity.EvalGraderResultEntity;
 import com.athena.eval.entity.EvalRunEntity;
 import com.athena.eval.entity.EvalTrialEntity;
+import com.athena.eval.enums.EvalGraderType;
+import com.athena.eval.enums.EvalRunStatus;
+import com.athena.eval.enums.EvalTrialStatus;
 import com.athena.eval.entity.EvalVersionCaseEntity;
 import com.athena.eval.grader.EvalGraderEngine;
 import com.athena.eval.grader.EvalGraderEngine.GradingOutcome;
@@ -39,10 +42,12 @@ import com.athena.llm.client.OpenAiStreamingClient.CompleteResult;
 import com.athena.llm.client.OpenAiStreamingClient.UsageInfo;
 import com.athena.llm.service.ModelProfileService;
 import com.athena.message.entity.ConversationMessageEntity;
+import com.athena.message.enums.ConversationMessageRole;
 import com.athena.message.mapper.ConversationMessageMapper;
 import com.athena.message.model.MessagePart;
 import com.athena.preference.mapper.UserMemoryMapper;
 import com.athena.run.entity.RunEntity;
+import com.athena.run.enums.RunStatus;
 import com.athena.run.mapper.RunMapper;
 import com.athena.run.mapper.RunToolCallMapper;
 import com.athena.run.model.RunModels.RunResponse;
@@ -114,7 +119,7 @@ class EvalTrialRunnerTwoPhaseTest {
         when(runMapper.claimEvalRunById(eq("run_1"), any(), any(), any(), any())).thenReturn(claimed);
         RunEntity completed = new RunEntity();
         completed.setId("run_1");
-        completed.setStatus("completed");
+        completed.setStatus(RunStatus.COMPLETED);
         completed.setUsage(new RunUsage(120L, 45L, 165L, true, List.of(), null, null));
         when(runMapper.selectById("run_1")).thenReturn(completed);
         when(toolCallMapper.selectList(any())).thenReturn(List.of());
@@ -127,7 +132,7 @@ class EvalTrialRunnerTwoPhaseTest {
 
         runner.executeTrialPhase(trial);
 
-        assertThat(trial.getStatus()).isEqualTo("awaiting_grading");
+        assertThat(trial.getStatus()).isEqualTo(EvalTrialStatus.AWAITING_GRADING);
         assertThat(trial.getFinishedAt()).isNull();
         assertThat(trial.getInputTokens()).isEqualTo(120);
         assertThat(trial.getOutputTokens()).isEqualTo(45);
@@ -175,13 +180,13 @@ class EvalTrialRunnerTwoPhaseTest {
         when(versionCaseMapper.selectById("evc_1")).thenReturn(baseCase());
 
         ConversationMessageEntity msg = new ConversationMessageEntity();
-        msg.setRole("assistant");
+        msg.setRole(ConversationMessageRole.ASSISTANT);
         msg.setParts(MessagePart.textParts("final answer"));
         when(messageMapper.selectList(any())).thenReturn(List.of(msg));
         when(toolCallMapper.selectList(any())).thenReturn(List.of());
 
         EvalGraderResultEntity grade = new EvalGraderResultEntity();
-        grade.setGraderType("llm_judge");
+        grade.setGraderType(EvalGraderType.LLM_JUDGE);
         grade.setScore(BigDecimal.ONE);
         grade.setPassed(true);
         grade.setEvidence(GraderEvidence.llmJudge(30, 10, 0.7, List.of()));
@@ -193,7 +198,7 @@ class EvalTrialRunnerTwoPhaseTest {
         trial.setEvalRunId("erun_1");
         trial.setVersionCaseId("evc_1");
         trial.setSessionId("sess_1");
-        trial.setStatus("grading");
+        trial.setStatus(EvalTrialStatus.GRADING);
         trial.setLatencyMs(999L);
         trial.setInputTokens(100);
         trial.setOutputTokens(50);
@@ -203,7 +208,7 @@ class EvalTrialRunnerTwoPhaseTest {
         ArgumentCaptor<TrialEvidence> evidenceCaptor = ArgumentCaptor.forClass(TrialEvidence.class);
         verify(graderEngine).evaluateAndPersist(evidenceCaptor.capture());
         assertThat(evidenceCaptor.getValue().deadline()).isEqualTo(NOW.plusSeconds(95));
-        assertThat(trial.getStatus()).isEqualTo("completed");
+        assertThat(trial.getStatus()).isEqualTo(EvalTrialStatus.COMPLETED);
         assertThat(trial.getLatencyMs()).isEqualTo(999L);
         assertThat(trial.getGradingLatencyMs()).isNotNull().isGreaterThanOrEqualTo(0L);
         assertThat(trial.getInputTokens()).isEqualTo(130);
@@ -261,12 +266,12 @@ class EvalTrialRunnerTwoPhaseTest {
         trial.setEvalRunId("erun_1");
         trial.setVersionCaseId("evc_1");
         trial.setSessionId("sess_1");
-        trial.setStatus("grading");
+        trial.setStatus(EvalTrialStatus.GRADING);
         trial.setLatencyMs(500L);
 
         runner.gradeTrialPhase(trial);
 
-        assertThat(trial.getStatus()).isEqualTo("timeout");
+        assertThat(trial.getStatus()).isEqualTo(EvalTrialStatus.TIMEOUT);
         assertThat(trial.getErrorMessage()).isEqualTo("eval_grading_timeout");
         assertThat(trial.getAutoScore()).isEqualByComparingTo(BigDecimal.ZERO);
         assertThat(trial.getFinalPassed()).isFalse();
@@ -303,7 +308,7 @@ class EvalTrialRunnerTwoPhaseTest {
         grader.evaluate(
                 "etrial_1",
                 "judge",
-                new GraderSpec("llm_judge", "judge", 1.0, null, null, null, "rubric", null, 0.7),
+                new GraderSpec(EvalGraderType.LLM_JUDGE, "judge", 1.0, null, null, null, "rubric", null, 0.7),
                 longDeadlineEvidence,
                 NOW);
 
@@ -328,7 +333,7 @@ class EvalTrialRunnerTwoPhaseTest {
                 grader.evaluate(
                         "etrial_1",
                         "judge",
-                        new GraderSpec("llm_judge", "judge", 1.0, null, null, null, "rubric", null, 0.7),
+                        new GraderSpec(EvalGraderType.LLM_JUDGE, "judge", 1.0, null, null, null, "rubric", null, 0.7),
                         expiredEvidence,
                         NOW);
         assertThat(expiredResult.getReasoning()).contains("eval_grading_timeout");
@@ -338,7 +343,7 @@ class EvalTrialRunnerTwoPhaseTest {
     private static EvalRunEntity baseRun(BudgetConfig budget) {
         EvalRunEntity run = new EvalRunEntity();
         run.setId("erun_1");
-        run.setStatus("running");
+        run.setStatus(EvalRunStatus.RUNNING);
         run.setTriggeredBy("admin_1");
         run.setBudgetConfig(budget != null ? budget : BudgetConfig.EMPTY);
         run.setJudgeConfig(JudgeConfig.EMPTY);

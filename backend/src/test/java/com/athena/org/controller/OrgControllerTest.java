@@ -1,5 +1,10 @@
 package com.athena.org.controller;
 
+
+
+import com.athena.org.enums.AuthProvider;
+import com.athena.org.enums.DepartmentStatus;
+import com.athena.org.enums.UserStatus;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -19,7 +24,7 @@ import com.athena.org.model.OrgModels.OrgUserResponse;
 import com.athena.security.model.AuthContext;
 import com.athena.security.filter.AuthPrecheckFilter;
 import com.athena.security.model.AuthUser;
-import com.athena.security.model.UserRole;
+import com.athena.security.enums.UserRole;
 import com.athena.web.DomainException;
 import com.athena.web.GlobalExceptionHandler;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -64,9 +69,9 @@ class OrgControllerTest {
                         "usr_super",
                         "super@corp.com",
                         "Super",
-                        "active",
+                        UserStatus.ACTIVE,
                         UserRole.SUPER_ADMIN,
-                        "local",
+                        AuthProvider.LOCAL,
                         null,
                         null,
                         Instant.now(),
@@ -88,7 +93,7 @@ class OrgControllerTest {
                                 "集团总部",
                                 "/dept_root/",
                                 1,
-                                "active",
+                                DepartmentStatus.ACTIVE,
                                 6L,
                                 now,
                                 now,
@@ -109,8 +114,8 @@ class OrgControllerTest {
                                 "u@corp.com",
                                 "员工1",
                                 UserRole.MEMBER,
-                                "active",
-                                "local",
+                                UserStatus.ACTIVE,
+                                AuthProvider.LOCAL,
                                 "E001",
                                 "工程师",
                                 null,
@@ -143,8 +148,8 @@ class OrgControllerTest {
                 "u2@corp.com",
                 "主管",
                 UserRole.DEPT_ADMIN,
-                "active",
-                "local",
+                UserStatus.ACTIVE,
+                AuthProvider.LOCAL,
                 null,
                 null,
                 null,
@@ -154,7 +159,7 @@ class OrgControllerTest {
                 List.of(),
                 List.of(),
                 List.of("dept_rd"));
-        when(orgService.updateUserRole(eq(actor), eq("usr_2"), eq("dept_admin"), any()))
+        when(orgService.updateUserRole(eq(actor), eq("usr_2"), eq(UserRole.DEPT_ADMIN), any()))
                 .thenReturn(updatedUser);
 
         mvc.perform(
@@ -166,7 +171,7 @@ class OrgControllerTest {
                 .andExpect(jsonPath("$.role").value("dept_admin"))
                 .andExpect(jsonPath("$.managed_department_ids[0]").value("dept_rd"));
 
-        when(orgService.updateUserStatus(actor, "usr_super", "disabled"))
+        when(orgService.updateUserStatus(actor, "usr_super", UserStatus.DISABLED))
                 .thenThrow(new DomainException(HttpStatus.CONFLICT, "last_super_admin_protected"));
 
         mvc.perform(

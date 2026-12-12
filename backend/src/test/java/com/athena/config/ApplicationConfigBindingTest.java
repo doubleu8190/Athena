@@ -1,5 +1,7 @@
 package com.athena.config;
 
+import com.athena.sandbox.enums.SandboxMode;
+import com.athena.security.enums.IdentitySpoofingPolicy;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -38,7 +40,7 @@ class ApplicationConfigBindingTest {
         assertEquals("redis://127.0.0.1:6379/0", props.getRedis().getUrl());
         assertTrue(
                 props.getMcp().getSecretKey() != null && !props.getMcp().getSecretKey().isBlank());
-        assertEquals("local", props.getSandbox().getMode());
+        assertEquals(SandboxMode.LOCAL, props.getSandbox().getMode());
         assertEquals("http://127.0.0.1:8090", props.getSandbox().getEndpoint());
         assertTrue(
                 props.getSandbox().getAuthToken() != null
@@ -71,7 +73,7 @@ class ApplicationConfigBindingTest {
         assertEquals(30L, props.getHttpClient().getWriteTimeoutSeconds());
         assertEquals(60L, props.getHttpClient().getReadTimeoutSeconds());
         assertTrue(props.getHttpClient().isRetryOnConnectionFailure());
-        assertEquals("override", props.getSecurity().getIdentitySpoofingPolicy());
+        assertEquals(IdentitySpoofingPolicy.OVERRIDE, props.getSecurity().getIdentitySpoofingPolicy());
         assertEquals(
                 "employee_no",
                 props.getSecurity().getIdentityBoundParams().get("operator_no"));
@@ -152,7 +154,7 @@ class ApplicationConfigBindingTest {
         assertEquals("PATH,HOME", props.getMcp().getStdioBaseEnvNames());
         assertEquals("/usr/bin/python3", props.getSkill().getPythonExecutable());
         assertEquals("/tmp/athena-skills", props.getSkill().getTempRoot());
-        assertEquals("remote", props.getSandbox().getMode());
+        assertEquals(SandboxMode.REMOTE, props.getSandbox().getMode());
         assertEquals("http://sandbox-gateway:8090", props.getSandbox().getEndpoint());
         assertEquals("sbx-token", props.getSandbox().getAuthToken());
         assertTrue(props.getSandbox().isToolEnabled());

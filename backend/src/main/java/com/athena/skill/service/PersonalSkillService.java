@@ -1,9 +1,12 @@
 package com.athena.skill.service;
 
+import com.athena.access.enums.VisibilityScope;
 import com.athena.common.Ids;
 import com.athena.security.model.AuthContext;
 import com.athena.skill.entity.SkillEntity;
 import com.athena.skill.entity.SkillVersionEntity;
+import com.athena.skill.enums.SkillFormat;
+import com.athena.skill.enums.SkillRequestOperation;
 import com.athena.skill.mapper.SkillMapper;
 import com.athena.skill.mapper.SkillVersionMapper;
 import com.athena.skill.model.SkillModels;
@@ -55,7 +58,7 @@ public class PersonalSkillService {
         List<SkillEntity> rows =
                 skillMapper.selectList(
                         new LambdaQueryWrapper<SkillEntity>()
-                                .eq(SkillEntity::getScope, SkillModels.SCOPE_PERSONAL)
+                                .eq(SkillEntity::getScope, VisibilityScope.PERSONAL)
                                 .eq(SkillEntity::getOwnerId, actor.user().id())
                                 .isNull(SkillEntity::getDeletedAt)
                                 .orderByDesc(SkillEntity::getUpdatedAt)
@@ -83,7 +86,7 @@ public class PersonalSkillService {
                 SkillService.computeFingerprint(
                         Map.of(
                                 "op",
-                                "personal_create",
+                                SkillRequestOperation.PERSONAL_CREATE.value(),
                                 "name",
                                 draft.name(),
                                 "description",
@@ -93,7 +96,7 @@ public class PersonalSkillService {
 
         // 幂等重放检查
         SkillVersionEntity existingOp =
-                skillService.findIdempotentVersion(userId, "personal_create", normKey, fingerprint);
+                skillService.findIdempotentVersion(userId, SkillRequestOperation.PERSONAL_CREATE, normKey, fingerprint);
         if (existingOp != null) {
             return skillService.buildAdminDetails(
                     skillService.requirePersonalSkill(userId, existingOp.getSkillId()));
@@ -111,14 +114,14 @@ public class PersonalSkillService {
         SkillEntity skill = new SkillEntity();
         skill.setId(skillId);
         skill.setSlug(slug);
-        skill.setScope(SkillModels.SCOPE_PERSONAL);
+        skill.setScope(VisibilityScope.PERSONAL);
         skill.setOwnerId(userId);
         skill.setOwnerDepartmentId(null);
         skill.setDeletedAt(null);
         skill.setCurrentVersionId(null);
         skill.setEnabled(true);
         skill.setScriptRequiresApproval(false);
-        skill.setFormat(SkillModels.FORMAT_MARKDOWN);
+        skill.setFormat(SkillFormat.MARKDOWN);
         skill.setFeatured(false);
         skill.setStarterPrompt(null);
         skill.setRevision(1);
@@ -137,7 +140,7 @@ public class PersonalSkillService {
                         manifest,
                         guideSha256,
                         userId,
-                        "personal_create",
+                        SkillRequestOperation.PERSONAL_CREATE,
                         normKey,
                         fingerprint,
                         null,
@@ -172,7 +175,7 @@ public class PersonalSkillService {
                 SkillService.computeFingerprint(
                         Map.of(
                                 "op",
-                                "personal_publish",
+                                SkillRequestOperation.PERSONAL_PUBLISH.value(),
                                 "skill_id",
                                 skillId,
                                 "name",
@@ -183,7 +186,7 @@ public class PersonalSkillService {
                                 draft.guide()));
 
         SkillVersionEntity existingOp =
-                skillService.findIdempotentVersion(userId, "personal_publish", normKey, fingerprint);
+                skillService.findIdempotentVersion(userId, SkillRequestOperation.PERSONAL_PUBLISH, normKey, fingerprint);
         if (existingOp != null) {
             return skillService.buildAdminDetails(
                     skillService.requirePersonalSkill(userId, existingOp.getSkillId()));
@@ -193,7 +196,7 @@ public class PersonalSkillService {
         SkillEntity skill = skillService.lockSkillForUpdate(skillId);
         if (skill == null
                 || skill.getDeletedAt() != null
-                || !SkillModels.SCOPE_PERSONAL.equals(skill.getScope())
+                || skill.getScope() != VisibilityScope.PERSONAL
                 || !userId.equals(skill.getOwnerId())) {
             throw new DomainException(HttpStatus.NOT_FOUND, "skill_not_found");
         }
@@ -218,7 +221,7 @@ public class PersonalSkillService {
                 manifest,
                 guideSha256,
                 userId,
-                "personal_publish",
+                SkillRequestOperation.PERSONAL_PUBLISH,
                 normKey,
                 fingerprint,
                 skillId,
@@ -241,7 +244,7 @@ public class PersonalSkillService {
         SkillEntity skill = skillService.lockSkillForUpdate(skillId);
         if (skill == null
                 || skill.getDeletedAt() != null
-                || !SkillModels.SCOPE_PERSONAL.equals(skill.getScope())
+                || skill.getScope() != VisibilityScope.PERSONAL
                 || !userId.equals(skill.getOwnerId())) {
             throw new DomainException(HttpStatus.NOT_FOUND, "skill_not_found");
         }
@@ -267,7 +270,7 @@ public class PersonalSkillService {
         SkillEntity skill = skillService.lockSkillForUpdate(skillId);
         if (skill == null
                 || skill.getDeletedAt() != null
-                || !SkillModels.SCOPE_PERSONAL.equals(skill.getScope())
+                || skill.getScope() != VisibilityScope.PERSONAL
                 || !userId.equals(skill.getOwnerId())) {
             throw new DomainException(HttpStatus.NOT_FOUND, "skill_not_found");
         }

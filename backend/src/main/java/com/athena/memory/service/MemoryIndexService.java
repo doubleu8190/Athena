@@ -242,9 +242,9 @@ public class MemoryIndexService {
                     new MemoryPoint(
                             entity.getId(),
                             entity.getUserId(),
-                            entity.getScope() != null ? entity.getScope() : "personal",
+                            entity.getScope() != null ? entity.getScope().value() : "personal",
                             entity.getProjectId(),
-                            entity.getCategory() != null ? entity.getCategory() : "fact",
+                            entity.getCategory() != null ? entity.getCategory().value() : "fact",
                             Boolean.TRUE.equals(entity.getPinned()),
                             indexText,
                             vector));

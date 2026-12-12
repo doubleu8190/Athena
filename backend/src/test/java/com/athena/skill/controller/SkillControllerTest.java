@@ -1,5 +1,13 @@
 package com.athena.skill.controller;
 
+
+
+
+
+import com.athena.skill.enums.SkillFormat;
+import com.athena.access.enums.VisibilityScope;
+import com.athena.org.enums.UserStatus;
+import com.athena.org.enums.AuthProvider;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
@@ -16,7 +24,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.athena.security.model.AuthContext;
 import com.athena.security.filter.AuthPrecheckFilter;
 import com.athena.security.model.AuthUser;
-import com.athena.security.model.UserRole;
+import com.athena.security.enums.UserRole;
 import com.athena.skill.model.SkillModels.SkillAdminDetailsResponse;
 import com.athena.skill.model.SkillModels.SkillListResponse;
 import com.athena.skill.model.SkillModels.SkillMarkdownParseResponse;
@@ -70,9 +78,9 @@ class SkillControllerTest {
                                 "usr_1",
                                 "u1@athena.local",
                                 "用户",
-                                "active",
+                                UserStatus.ACTIVE,
                                 UserRole.MEMBER,
-                                "local",
+                                AuthProvider.LOCAL,
                                 null,
                                 null,
                                 now,
@@ -83,7 +91,7 @@ class SkillControllerTest {
                 new SkillSummaryResponse(
                         "skill_1",
                         "weekly-report",
-                        "company",
+                        VisibilityScope.COMPANY,
                         "周报助手",
                         "生成周报",
                         "ver_1",
@@ -95,7 +103,7 @@ class SkillControllerTest {
                         null,
                         null,
                         List.of(),
-                        "markdown",
+                        SkillFormat.MARKDOWN,
                         false,
                         false,
                         null);
@@ -122,7 +130,7 @@ class SkillControllerTest {
                 new SkillAdminDetailsResponse(
                         "skill_p1",
                         "my-note",
-                        "personal",
+                        VisibilityScope.PERSONAL,
                         "个人技能",
                         "描述",
                         "ver_1",
@@ -134,7 +142,7 @@ class SkillControllerTest {
                         null,
                         null,
                         List.of(),
-                        "markdown",
+                        SkillFormat.MARKDOWN,
                         false,
                         false,
                         null,
@@ -166,9 +174,9 @@ class SkillControllerTest {
                                 "usr_admin",
                                 "admin@athena.local",
                                 "管理员",
-                                "active",
+                                UserStatus.ACTIVE,
                                 UserRole.SUPER_ADMIN,
-                                "local",
+                                AuthProvider.LOCAL,
                                 null,
                                 null,
                                 now,
@@ -179,7 +187,7 @@ class SkillControllerTest {
                 new SkillAdminDetailsResponse(
                         "skill_c1",
                         "corp-skill",
-                        "company",
+                        VisibilityScope.COMPANY,
                         "企业技能",
                         "描述",
                         "ver_1",
@@ -191,7 +199,7 @@ class SkillControllerTest {
                         null,
                         null,
                         List.of(),
-                        "package",
+                        SkillFormat.PACKAGE,
                         true,
                         false,
                         null,
@@ -229,9 +237,9 @@ class SkillControllerTest {
                                 "usr_admin",
                                 "admin@athena.local",
                                 "管理员",
-                                "active",
+                                UserStatus.ACTIVE,
                                 UserRole.SUPER_ADMIN,
-                                "local",
+                                AuthProvider.LOCAL,
                                 null,
                                 null,
                                 now,
@@ -242,7 +250,7 @@ class SkillControllerTest {
                 new SkillAdminDetailsResponse(
                         "skill_pkg_1",
                         "e2e-calc-skill",
-                        "company",
+                        VisibilityScope.COMPANY,
                         "计算技能",
                         "描述",
                         "ver_1",
@@ -254,7 +262,7 @@ class SkillControllerTest {
                         null,
                         null,
                         List.of(),
-                        "package",
+                        SkillFormat.PACKAGE,
                         true,
                         false,
                         null,

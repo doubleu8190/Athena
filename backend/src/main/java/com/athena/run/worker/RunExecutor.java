@@ -1,5 +1,9 @@
 package com.athena.run.worker;
 
+import com.athena.message.enums.ConversationMessageStatus;
+import com.athena.message.enums.ConversationMessageRole;
+import com.athena.run.enums.RunEventType;
+import com.athena.run.enums.RunStatus;
 import com.athena.common.Ids;
 import com.athena.config.AthenaProperties;
 import com.athena.llm.model.LlmModels.RuntimeModelProfile;
@@ -146,7 +150,7 @@ public class RunExecutor {
             eventPublisher.publish(
                     runId,
                     sessionId,
-                    "run_started",
+                    RunEventType.RUN_STARTED,
                     Map.of(
                             "run_id",
                             runId,
@@ -180,8 +184,8 @@ public class RunExecutor {
 
             List<RunToolCallEntity> approvedPending = runToolCallMapper.selectApprovedCalls(runId);
             if (!approvedPending.isEmpty()) {
-                ToolRoundOutcome approvedOutcome =
-                        toolRoundCoordinator.executeApprovedTools(run, approvedPending, toolOptions);
+                ToolRoundOutcome approvedOutcome = toolRoundCoordinator.executeApprovedTools(run, approvedPending,
+                        toolOptions);
                 if (approvedOutcome == ToolRoundOutcome.CANCELLED) {
                     markCancelled(run);
                     return;
@@ -205,7 +209,7 @@ public class RunExecutor {
                     compressionListener);
             int executionPrefixEndIndex = resolveExecutionPrefixEndIndex(messages);
             int toolsTokens = ContextBudgetCalculator.countToolsTokens(
-                    tools, contextAssembler.getTokenCounter(), modelProfile.tokenizerEncoding());
+                    tools, contextAssembler.getTokenCounter(), modelProfile.tokenizerEncoding().value());
             LlmCompressionPolicyVersionEntity compressionPolicy = contextAssembler.getModelProfileService() != null
                     ? contextAssembler.getModelProfileService()
                             .getCompressionPolicyEntity(run.getCompressionPolicyVersionId())
@@ -254,8 +258,8 @@ public class RunExecutor {
                 // 拆分单块空闲超时（requestTimeoutSeconds）与总超时（受 executionTimeoutSeconds 与任务剩余截止时间封顶）
                 int readTimeoutSec = Math.max(1, modelProfile.requestTimeoutSeconds());
                 int totalTimeoutSec = resolveStreamTotalTimeoutSeconds(run, modelProfile);
-                Boolean parallelToolCalls =
-                        tools != null && !tools.isEmpty() && modelProfile.supportsParallelToolCalls()
+                Boolean parallelToolCalls = tools != null && !tools.isEmpty()
+                        && modelProfile.supportsParallelToolCalls()
                                 ? Boolean.TRUE
                                 : null;
                 ChatCompletionRequest req = new ChatCompletionRequest(
@@ -354,9 +358,8 @@ public class RunExecutor {
                 }
 
                 // 处理工具调用轮次
-                ToolRoundOutcome roundOutcome =
-                        toolRoundCoordinator.executeRound(
-                                run, result, messages, round, toolOptions, circuitBreaker);
+                ToolRoundOutcome roundOutcome = toolRoundCoordinator.executeRound(
+                        run, result, messages, round, toolOptions, circuitBreaker);
                 if (roundOutcome == ToolRoundOutcome.WAITING_FOR_APPROVAL
                         || roundOutcome == ToolRoundOutcome.WAITING_FOR_SUBAGENTS
                         || roundOutcome == ToolRoundOutcome.LEASE_LOST) {
@@ -586,8 +589,8 @@ public class RunExecutor {
             ConversationMessageEntity convMsg = new ConversationMessageEntity();
             convMsg.setId(assistantMsgId);
             convMsg.setSessionId(sessionId);
-            convMsg.setRole("assistant");
-            convMsg.setStatus("completed");
+            convMsg.setRole(ConversationMessageRole.ASSISTANT);
+            convMsg.setStatus(ConversationMessageStatus.COMPLETED);
             convMsg.setSequence(nextConvSeq);
             convMsg.setParts(parts);
             convMsg.setReplyToMessageId(run.getTriggerMessageId());
@@ -628,7 +631,7 @@ public class RunExecutor {
                         "report_message_id",
                         assistantMsgId)
                 : Map.of("run_id", runId, "status", RunModels.STATUS_COMPLETED);
-        eventPublisher.publish(runId, sessionId, "run_completed", completedPayload);
+        eventPublisher.publish(runId, sessionId, RunEventType.RUN_COMPLETED, completedPayload);
 
         if (subagentRun) {
             subagentRunCoordinator.onSubRunTerminal(
@@ -664,7 +667,7 @@ public class RunExecutor {
         eventPublisher.publish(
                 run.getId(),
                 run.getSessionId(),
-                "run_cancelled",
+                RunEventType.RUN_CANCELLED,
                 Map.of("run_id", run.getId(), "status", RunModels.STATUS_CANCELLED));
         if (isSubagentRun(run)) {
             subagentRunCoordinator.onSubRunTerminal(
@@ -692,7 +695,7 @@ public class RunExecutor {
         eventPublisher.publish(
                 run.getId(),
                 run.getSessionId(),
-                "run_failed",
+                RunEventType.RUN_FAILED,
                 Map.of(
                         "run_id",
                         run.getId(),
@@ -722,7 +725,7 @@ public class RunExecutor {
     }
 
     private boolean isCancellingOrCancelled(String runId) {
-        String status = runMapper.selectStatusById(runId);
+        RunStatus status = runMapper.selectStatusById(runId);
         return RunModels.STATUS_CANCELLING.equals(status)
                 || RunModels.STATUS_CANCELLED.equals(status);
     }
@@ -740,7 +743,7 @@ public class RunExecutor {
                 eventPublisher.publish(
                         runId,
                         sessionId,
-                        "context_compression_started",
+                        RunEventType.CONTEXT_COMPRESSION_STARTED,
                         Map.of(
                                 "scope", scope,
                                 "tier", tier,
@@ -759,7 +762,7 @@ public class RunExecutor {
                 eventPublisher.publish(
                         runId,
                         sessionId,
-                        "context_compression_completed",
+                        RunEventType.CONTEXT_COMPRESSION_COMPLETED,
                         Map.of(
                                 "scope", scope,
                                 "tier", tier,

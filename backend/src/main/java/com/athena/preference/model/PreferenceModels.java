@@ -1,5 +1,8 @@
 package com.athena.preference.model;
 
+import com.athena.memory.enums.MemoryCategory;
+import com.athena.memory.enums.MemoryScope;
+import com.athena.preference.enums.UserMemorySource;
 import com.athena.web.DomainException;
 import jakarta.validation.constraints.NotNull;
 import java.time.Instant;
@@ -30,9 +33,9 @@ public final class PreferenceModels {
 
     public record CreateUserMemoryRequest(
             @NotNull String content,
-            String scope,
+            MemoryScope scope,
             String projectId,
-            String category,
+            MemoryCategory category,
             Boolean pinned) {
 
         public CreateUserMemoryRequest(String content) {
@@ -42,7 +45,7 @@ public final class PreferenceModels {
 
     public record UpdateUserMemoryRequest(
             String content,
-            String category,
+            MemoryCategory category,
             Boolean pinned) {
 
         public UpdateUserMemoryRequest(String content) {
@@ -53,10 +56,10 @@ public final class PreferenceModels {
     public record UserMemoryResponse(
             String id,
             String content,
-            String scope,
+            MemoryScope scope,
             String projectId,
             String projectName,
-            String category,
+            MemoryCategory category,
             boolean pinned,
             UserMemorySource source,
             String sourceSessionId,
@@ -69,7 +72,7 @@ public final class PreferenceModels {
                 UserMemorySource source,
                 Instant createdAt,
                 Instant updatedAt) {
-            this(id, content, "personal", null, null, "preference", true, source, null, createdAt, updatedAt);
+            this(id, content, MemoryScope.PERSONAL, null, null, MemoryCategory.PREFERENCE, true, source, null, createdAt, updatedAt);
         }
     }
 

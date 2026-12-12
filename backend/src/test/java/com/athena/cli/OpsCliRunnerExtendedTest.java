@@ -1,5 +1,7 @@
 package com.athena.cli;
 
+
+import com.athena.org.enums.UserStatus;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -15,7 +17,7 @@ import com.athena.file.mapper.SessionFileMapper;
 import com.athena.org.model.OrgModels.FeishuSyncResponse;
 import com.athena.org.service.OrgService;
 import com.athena.security.model.AuthUser;
-import com.athena.security.model.UserRole;
+import com.athena.security.enums.UserRole;
 import com.athena.storage.ObjectStorageService;
 import com.athena.storage.ObjectStorageService.ObjectItem;
 import com.athena.web.DomainException;
@@ -56,7 +58,7 @@ class OpsCliRunnerExtendedTest {
         assertThat(runner.execute(new DefaultApplicationArguments("--athena.cli=unknown"))).isEqualTo(2);
 
         // bootstrap-super-admin via --password-stdin
-        AuthUser admin = new AuthUser("usr_1", "admin@test.com", "Admin", "active", UserRole.SUPER_ADMIN, null, null, null, NOW, NOW);
+        AuthUser admin = new AuthUser("usr_1", "admin@test.com", "Admin", UserStatus.ACTIVE, UserRole.SUPER_ADMIN, null, null, null, NOW, NOW);
         when(authService.bootstrapSuperAdmin("admin@test.com", "SecretPass1234!", "Admin"))
                 .thenReturn(new BootstrapSuperAdminResult(admin, true));
         int rc = runner.execute(new DefaultApplicationArguments(

@@ -1,5 +1,11 @@
 package com.athena.systemprompt.service;
 
+
+
+
+import com.athena.systemprompt.enums.SystemPromptKind;
+import com.athena.org.enums.UserStatus;
+import com.athena.org.enums.AuthProvider;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -14,9 +20,10 @@ import com.athena.org.entity.UserEntity;
 import com.athena.org.mapper.UserMapper;
 import com.athena.security.model.AuthContext;
 import com.athena.security.model.AuthUser;
-import com.athena.security.model.UserRole;
+import com.athena.security.enums.UserRole;
 import com.athena.systemprompt.entity.SystemPromptSettingEntity;
 import com.athena.systemprompt.entity.SystemPromptVersionEntity;
+import com.athena.systemprompt.enums.SystemPromptKind;
 import com.athena.systemprompt.mapper.SystemPromptSettingMapper;
 import com.athena.systemprompt.mapper.SystemPromptVersionMapper;
 import com.athena.systemprompt.model.SystemPromptModels.SystemPromptRestoreRequest;
@@ -61,7 +68,7 @@ class SystemPromptServiceTest {
         service = new SystemPromptService(
                 versionMapper, settingMapper, authSessionMapper, userMapper, Clock.fixed(NOW, ZoneOffset.UTC));
         adminActor = new AuthContext(
-                new AuthUser("u_admin", "a@b.com", "Admin", "active", UserRole.SUPER_ADMIN, "local", null, null, NOW, NOW),
+                new AuthUser("u_admin", "a@b.com", "Admin", UserStatus.ACTIVE, UserRole.SUPER_ADMIN, AuthProvider.LOCAL, null, null, NOW, NOW),
                 "ses_1");
     }
 
@@ -71,15 +78,15 @@ class SystemPromptServiceTest {
         when(authSessionMapper.selectOne(any())).thenReturn(ses);
         UserEntity user = new UserEntity();
         user.setId("u_admin");
-        user.setRole("super_admin");
-        user.setStatus("active");
+        user.setRole(UserRole.SUPER_ADMIN);
+        user.setStatus(UserStatus.ACTIVE);
         when(userMapper.selectOne(any())).thenReturn(user);
     }
 
     private static SystemPromptVersionEntity ver(String id, String kind, String content) {
         SystemPromptVersionEntity v = new SystemPromptVersionEntity();
         v.setId(id);
-        v.setKind(kind);
+        v.setKind(SystemPromptKind.fromValue(kind));
         v.setContent(content);
         v.setCreatedBy("u_admin");
         v.setCreatedAt(NOW);
@@ -89,7 +96,7 @@ class SystemPromptServiceTest {
     @Test
     void requireSuperAdmin_rejectsNonAdminOrInvalidSession() {
         AuthContext member = new AuthContext(
-                new AuthUser("u1", "m@b.com", "M", "active", UserRole.MEMBER, "local", null, null, NOW, NOW), "s1");
+                new AuthUser("u1", "m@b.com", "M", UserStatus.ACTIVE, UserRole.MEMBER, AuthProvider.LOCAL, null, null, NOW, NOW), "s1");
         assertThatThrownBy(() -> service.getCurrent(member, "main"))
                 .isInstanceOf(DomainException.class)
                 .hasMessage("admin_required");
@@ -107,16 +114,16 @@ class SystemPromptServiceTest {
                 .isInstanceOf(DomainException.class)
                 .hasMessage("system_prompt_invalid");
 
-        when(settingMapper.selectById("main")).thenReturn(null);
+        when(settingMapper.selectById(SystemPromptKind.MAIN)).thenReturn(null);
         assertThatThrownBy(() -> service.getCurrent(adminActor, "main"))
                 .isInstanceOf(DomainException.class)
                 .hasMessage("system_prompt_unavailable");
 
         SystemPromptSettingEntity setting = new SystemPromptSettingEntity();
-        setting.setKind("main");
+        setting.setKind(SystemPromptKind.MAIN);
         setting.setCurrentVersionId("sysp_1");
-        when(settingMapper.selectById("main")).thenReturn(setting);
-        when(versionMapper.selectByIdAndKind("sysp_1", "main")).thenReturn(ver("sysp_1", "main", "You are Athena."));
+        when(settingMapper.selectById(SystemPromptKind.MAIN)).thenReturn(setting);
+        when(versionMapper.selectByIdAndKind("sysp_1", SystemPromptKind.MAIN)).thenReturn(ver("sysp_1", "main", "You are Athena."));
         assertThat(service.getCurrent(adminActor, "main").content()).isEqualTo("You are Athena.");
 
         // listVersions
@@ -135,7 +142,7 @@ class SystemPromptServiceTest {
         assertThatThrownBy(() -> service.getVersion(adminActor, "main", ""))
                 .isInstanceOf(DomainException.class)
                 .hasMessage("system_prompt_version_invalid");
-        when(versionMapper.selectByIdAndKind("sysp_missing", "main")).thenReturn(null);
+        when(versionMapper.selectByIdAndKind("sysp_missing", SystemPromptKind.MAIN)).thenReturn(null);
         assertThatThrownBy(() -> service.getVersion(adminActor, "main", "sysp_missing"))
                 .isInstanceOf(DomainException.class)
                 .hasMessage("system_prompt_not_found");
@@ -150,10 +157,10 @@ class SystemPromptServiceTest {
                 .hasMessage("system_prompt_invalid");
 
         SystemPromptSettingEntity setting = new SystemPromptSettingEntity();
-        setting.setKind("main");
+        setting.setKind(SystemPromptKind.MAIN);
         setting.setCurrentVersionId("sysp_1");
-        when(settingMapper.selectByKindForUpdate("main")).thenReturn(setting);
-        when(versionMapper.selectByIdAndKind("sysp_1", "main")).thenReturn(ver("sysp_1", "main", "Old prompt"));
+        when(settingMapper.selectByKindForUpdate(SystemPromptKind.MAIN)).thenReturn(setting);
+        when(versionMapper.selectByIdAndKind("sysp_1", SystemPromptKind.MAIN)).thenReturn(ver("sysp_1", "main", "Old prompt"));
 
         // CAS mismatch
         assertThatThrownBy(() -> service.save(adminActor, "main", new SystemPromptSaveRequest("New", "sysp_stale")))
@@ -178,12 +185,12 @@ class SystemPromptServiceTest {
                 .isInstanceOf(DomainException.class)
                 .hasMessage("system_prompt_version_conflict");
 
-        when(versionMapper.selectByIdAndKind("sysp_0", "main")).thenReturn(null);
+        when(versionMapper.selectByIdAndKind("sysp_0", SystemPromptKind.MAIN)).thenReturn(null);
         assertThatThrownBy(() -> service.restore(adminActor, "main", new SystemPromptRestoreRequest("sysp_0", "sysp_1")))
                 .isInstanceOf(DomainException.class)
                 .hasMessage("system_prompt_not_found");
 
-        when(versionMapper.selectByIdAndKind("sysp_0", "main")).thenReturn(ver("sysp_0", "main", "Restored content"));
+        when(versionMapper.selectByIdAndKind("sysp_0", SystemPromptKind.MAIN)).thenReturn(ver("sysp_0", "main", "Restored content"));
         SystemPromptVersionResponse restored = service.restore(adminActor, "main", new SystemPromptRestoreRequest("sysp_0", "sysp_1"));
         assertThat(restored.content()).isEqualTo("Restored content");
         assertThat(restored.restoredFromVersionId()).isEqualTo("sysp_0");

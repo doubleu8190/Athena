@@ -4,7 +4,9 @@ import com.athena.config.AthenaProperties;
 import com.athena.config.AthenaProperties.SecurityProperties;
 import com.athena.config.JacksonConfig;
 import com.athena.org.entity.UserEntity;
+import com.athena.org.enums.UserStatus;
 import com.athena.org.mapper.UserMapper;
+import com.athena.security.enums.IdentitySpoofingPolicy;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.ArrayList;
@@ -125,12 +127,12 @@ public class McpIdentityArgumentBinder {
         }
 
         UserEntity user = userMapper.selectById(ownerId);
-        if (user == null || !"active".equals(user.getStatus()) || user.getDeletedAt() != null) {
+        if (user == null || user.getStatus() != UserStatus.ACTIVE || user.getDeletedAt() != null) {
             return BindResult.error("user_not_found", "当前登录用户无效或已停用，无法执行该工具。");
         }
 
         Set<String> requiredFields = extractRequiredFields(originalSchema);
-        boolean rejectOnSpoofing = "reject".equalsIgnoreCase(resolveSpoofingPolicy());
+        boolean rejectOnSpoofing = resolveSpoofingPolicy() == IdentitySpoofingPolicy.REJECT;
 
         for (Map.Entry<String, String> entry : matchedParams.entrySet()) {
             String paramName = entry.getKey();
@@ -206,7 +208,7 @@ public class McpIdentityArgumentBinder {
             return arguments;
         }
         UserEntity user = userMapper.selectById(ownerId);
-        if (user == null || !"active".equals(user.getStatus()) || user.getDeletedAt() != null) {
+        if (user == null || user.getStatus() != UserStatus.ACTIVE || user.getDeletedAt() != null) {
             return arguments;
         }
         Map<String, Object> updated =
@@ -228,10 +230,10 @@ public class McpIdentityArgumentBinder {
         return sec.getIdentityBoundParams();
     }
 
-    private String resolveSpoofingPolicy() {
+    private IdentitySpoofingPolicy resolveSpoofingPolicy() {
         SecurityProperties sec = athenaProperties.getSecurity();
         if (sec == null || sec.getIdentitySpoofingPolicy() == null) {
-            return "override";
+            return IdentitySpoofingPolicy.OVERRIDE;
         }
         return sec.getIdentitySpoofingPolicy();
     }

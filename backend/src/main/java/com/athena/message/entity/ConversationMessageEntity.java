@@ -1,6 +1,8 @@
 package com.athena.message.entity;
 
 import com.athena.config.typehandler.JsonbMapTypeHandler;
+import com.athena.message.enums.ConversationMessageRole;
+import com.athena.message.enums.ConversationMessageStatus;
 import com.athena.message.model.MessagePart;
 import com.athena.message.typehandler.MessagePartListTypeHandler;
 import com.baomidou.mybatisplus.annotation.TableField;
@@ -31,8 +33,8 @@ public class ConversationMessageEntity {
     private String id;
 
     private String sessionId;
-    private String role;
-    private String status;
+    private ConversationMessageRole role;
+    private ConversationMessageStatus status;
     private Long sequence;
 
     @TableField(typeHandler = MessagePartListTypeHandler.class)
@@ -64,19 +66,19 @@ public class ConversationMessageEntity {
         this.sessionId = sessionId;
     }
 
-    public String getRole() {
+    public ConversationMessageRole getRole() {
         return role;
     }
 
-    public void setRole(String role) {
+    public void setRole(ConversationMessageRole role) {
         this.role = role;
     }
 
-    public String getStatus() {
+    public ConversationMessageStatus getStatus() {
         return status;
     }
 
-    public void setStatus(String status) {
+    public void setStatus(ConversationMessageStatus status) {
         this.status = status;
     }
 

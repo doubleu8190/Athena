@@ -1,5 +1,7 @@
 package com.athena.skill.entity;
 
+import com.athena.access.enums.VisibilityScope;
+import com.athena.skill.enums.SkillFormat;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import java.time.Instant;
@@ -14,14 +16,14 @@ public class SkillEntity {
     private String id;
 
     private String slug;
-    private String scope;
+    private VisibilityScope scope;
     private String ownerId;
     private String ownerDepartmentId;
     private Instant deletedAt;
     private String currentVersionId;
     private Boolean enabled;
     private Boolean scriptRequiresApproval;
-    private String format;
+    private SkillFormat format;
     private Boolean featured;
     private String starterPrompt;
     private Integer revision;
@@ -45,11 +47,11 @@ public class SkillEntity {
         this.slug = slug;
     }
 
-    public String getScope() {
+    public VisibilityScope getScope() {
         return scope;
     }
 
-    public void setScope(String scope) {
+    public void setScope(VisibilityScope scope) {
         this.scope = scope;
     }
 
@@ -101,11 +103,11 @@ public class SkillEntity {
         this.scriptRequiresApproval = scriptRequiresApproval;
     }
 
-    public String getFormat() {
+    public SkillFormat getFormat() {
         return format;
     }
 
-    public void setFormat(String format) {
+    public void setFormat(SkillFormat format) {
         this.format = format;
     }
 

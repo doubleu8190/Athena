@@ -1,5 +1,9 @@
 package com.athena.file.service;
 
+
+
+import com.athena.file.enums.SessionFileSource;
+import com.athena.file.enums.FileExtractionStatus;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -12,6 +16,7 @@ import static org.mockito.Mockito.when;
 
 import com.athena.common.TestTransactionTemplates;
 import com.athena.file.entity.SessionFileEntity;
+import com.athena.file.enums.SessionFileSource;
 import com.athena.file.mapper.SessionFileMapper;
 import com.athena.file.model.FileModels.SessionFileResponse;
 import com.athena.session.entity.SessionEntity;
@@ -66,7 +71,7 @@ class SessionFileServiceArtifactTest {
                         0,
                         "report.csv",
                         "a,b\n1,2\n".getBytes(StandardCharsets.UTF_8));
-        assertEquals("artifact", csvRes.source());
+        assertEquals(SessionFileSource.ARTIFACT, csvRes.source());
         assertEquals("text/csv", csvRes.mimeType());
         assertEquals("report.csv", csvRes.filename());
 
@@ -118,11 +123,11 @@ class SessionFileServiceArtifactTest {
         existing.setId("file_existing");
         existing.setSessionId("sess_1");
         existing.setOwnerId("usr_1");
-        existing.setSource("artifact");
+        existing.setSource(SessionFileSource.ARTIFACT);
         existing.setFilename("out.txt");
         existing.setMimeType("text/plain");
         existing.setSizeBytes(4L);
-        existing.setExtractionStatus("none");
+        existing.setExtractionStatus(FileExtractionStatus.NONE);
         existing.setCreatedAt(now);
         when(sessionFileMapper.findByArtifactOrigin("rtcall_4", 0)).thenReturn(existing);
 

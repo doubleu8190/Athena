@@ -1,5 +1,7 @@
 package com.athena.knowledge.entity;
 
+import com.athena.knowledge.enums.KnowledgeJobKind;
+import com.athena.knowledge.enums.KnowledgeJobState;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
@@ -15,9 +17,9 @@ public class KnowledgeJobEntity {
     private String id;
 
     private String ownerId;
-    private String kind;
+    private KnowledgeJobKind kind;
     private String targetId;
-    private String state;
+    private KnowledgeJobState state;
     private Integer attempt;
     private Instant leaseUntil;
     private Integer fencingToken;
@@ -42,11 +44,11 @@ public class KnowledgeJobEntity {
         this.ownerId = ownerId;
     }
 
-    public String getKind() {
+    public KnowledgeJobKind getKind() {
         return kind;
     }
 
-    public void setKind(String kind) {
+    public void setKind(KnowledgeJobKind kind) {
         this.kind = kind;
     }
 
@@ -58,11 +60,11 @@ public class KnowledgeJobEntity {
         this.targetId = targetId;
     }
 
-    public String getState() {
+    public KnowledgeJobState getState() {
         return state;
     }
 
-    public void setState(String state) {
+    public void setState(KnowledgeJobState state) {
         this.state = state;
     }
 

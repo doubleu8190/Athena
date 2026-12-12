@@ -1,11 +1,13 @@
 package com.athena.eval.worker;
 
+import com.athena.eval.enums.EvalToolExecutionMode;
 import com.athena.eval.model.EvalCaseModels.ToolMockMatch;
 import com.athena.eval.model.EvalCaseModels.ToolMockResponse;
 import com.athena.eval.model.EvalCaseModels.ToolMockRule;
 import com.athena.run.worker.ToolExecutionBridge.ToolExecutionResult;
 import com.athena.run.worker.ToolExecutionBridge.ToolInterceptTarget;
 import com.athena.run.worker.ToolExecutionBridge.ToolInterceptor;
+import com.athena.tool.enums.ToolSideEffectLevel;
 import com.athena.tool.model.ToolModels;
 import java.math.BigDecimal;
 import java.math.BigInteger;
@@ -20,19 +22,18 @@ import java.util.regex.PatternSyntaxException;
 
 final class EvalToolMockDecorator implements ToolInterceptor {
 
-    static final String MODE_MOCK_EXTERNAL = "MOCK_EXTERNAL";
-    static final String MODE_READ_ONLY_LIVE = "READ_ONLY_LIVE";
-    static final String MODE_LIVE_WITH_MOCK = "LIVE_WITH_MOCK";
-
     private final List<CompiledRule> rules;
-    private final String toolExecutionMode;
+    private final EvalToolExecutionMode toolExecutionMode;
 
     EvalToolMockDecorator(List<ToolMockRule> mocks) {
-        this(mocks, MODE_LIVE_WITH_MOCK);
+        this(mocks, EvalToolExecutionMode.LIVE_WITH_MOCK);
     }
 
-    EvalToolMockDecorator(List<ToolMockRule> mocks, String toolExecutionMode) {
-        this.toolExecutionMode = normalizeMode(toolExecutionMode);
+    EvalToolMockDecorator(List<ToolMockRule> mocks, EvalToolExecutionMode toolExecutionMode) {
+        // Fail-Closed: 未指定策略时按最严格的 MOCK_EXTERNAL 处理
+        this.toolExecutionMode = toolExecutionMode != null
+                ? toolExecutionMode
+                : EvalToolExecutionMode.MOCK_EXTERNAL;
         if (mocks == null || mocks.isEmpty()) {
             this.rules = List.of();
             return;
@@ -74,22 +75,24 @@ final class EvalToolMockDecorator implements ToolInterceptor {
         if (target == null || !target.externalMcp()) {
             return null;
         }
-        if (MODE_LIVE_WITH_MOCK.equals(toolExecutionMode)) {
+        if (toolExecutionMode == EvalToolExecutionMode.LIVE_WITH_MOCK) {
             return null;
         }
-        String effectiveLevel = ToolModels.normalizeSideEffectLevel(target.sideEffectLevel());
-        if (MODE_READ_ONLY_LIVE.equals(toolExecutionMode)
-                && ToolModels.SIDE_EFFECT_READ_ONLY.equals(effectiveLevel)) {
+        ToolSideEffectLevel effectiveLevel = target.sideEffectLevel() != null
+                ? ToolSideEffectLevel.fromValue(target.sideEffectLevel())
+                : ToolSideEffectLevel.UNKNOWN;
+        if (toolExecutionMode == EvalToolExecutionMode.READ_ONLY_LIVE
+                && ToolModels.SIDE_EFFECT_READ_ONLY == effectiveLevel) {
             return null;
         }
         return ToolExecutionResult.error(
                 "eval_tool_execution_blocked",
                 "评测工具执行策略 ("
-                        + toolExecutionMode
+                        + toolExecutionMode.value()
                         + ") 禁止真实调用未 Mock 的外部 MCP 工具: "
                         + name
                         + " (side_effect_level="
-                        + effectiveLevel
+                        + effectiveLevel.value()
                         + ")");
     }
 
@@ -102,28 +105,16 @@ final class EvalToolMockDecorator implements ToolInterceptor {
         return null;
     }
 
-    private static String normalizeMode(String rawMode) {
-        if (rawMode == null || rawMode.isBlank()) {
-            return MODE_MOCK_EXTERNAL;
-        }
-        String normalized = rawMode.trim().toUpperCase(java.util.Locale.ROOT);
-        if (MODE_MOCK_EXTERNAL.equals(normalized)
-                || MODE_READ_ONLY_LIVE.equals(normalized)
-                || MODE_LIVE_WITH_MOCK.equals(normalized)) {
-            return normalized;
-        }
-        // Fail-Closed: 非法或未识别策略按最严格的 MOCK_EXTERNAL 处理
-        return MODE_MOCK_EXTERNAL;
-    }
-
     private static ToolExecutionResult buildMockedResult(ToolMockResponse response) {
         String output = response.output();
+        if (response.status() == null) {
+            throw new IllegalArgumentException("eval_tool_mock_status_invalid");
+        }
         ToolExecutionResult result = switch (response.status()) {
-            case "success" -> ToolExecutionResult.ok(
+            case SUCCESS -> ToolExecutionResult.ok(
                     output, Map.of("status", "success", "summary", output, "truncated", false));
-            case "error", "failed" -> ToolExecutionResult.error(
+            case ERROR, FAILED -> ToolExecutionResult.error(
                     response.effectiveErrorCode(), output);
-            default -> throw new IllegalArgumentException("eval_tool_mock_status_invalid");
         };
         return new ToolExecutionResult(
                 result.success(),

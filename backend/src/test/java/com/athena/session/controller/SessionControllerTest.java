@@ -1,5 +1,9 @@
 package com.athena.session.controller;
 
+
+
+import com.athena.org.enums.UserStatus;
+import com.athena.org.enums.AuthProvider;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
@@ -17,7 +21,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.athena.security.model.AuthContext;
 import com.athena.security.filter.AuthPrecheckFilter;
 import com.athena.security.model.AuthUser;
-import com.athena.security.model.UserRole;
+import com.athena.security.enums.UserRole;
 import com.athena.session.model.SessionModels.SessionListResponse;
 import com.athena.session.model.SessionModels.SessionResponse;
 import com.athena.web.DomainException;
@@ -64,9 +68,9 @@ class SessionControllerTest {
                         "usr_m1",
                         "m1@corp.com",
                         "Member",
-                        "active",
+                        UserStatus.ACTIVE,
                         UserRole.MEMBER,
-                        "local",
+                        AuthProvider.LOCAL,
                         null,
                         null,
                         Instant.now(),

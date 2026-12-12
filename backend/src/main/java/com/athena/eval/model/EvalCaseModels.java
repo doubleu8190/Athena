@@ -5,10 +5,15 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 
 import com.athena.eval.entity.EvalCaseDraftEntity;
+import com.athena.eval.enums.EvalApprovalAction;
+import com.athena.eval.enums.EvalCaseSeverity;
+import com.athena.eval.enums.EvalGraderRule;
+import com.athena.eval.enums.EvalGraderType;
+import com.athena.eval.enums.EvalMockStatus;
+import com.athena.memory.enums.MemoryScope;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.core.JsonParser;
@@ -47,7 +52,7 @@ public final class EvalCaseModels {
             String caseKey,
             String title,
             String category,
-            String severity,
+            EvalCaseSeverity severity,
             @Valid ContextSetup contextSetup,
             List<@Valid EvalTurn> turns,
             List<@Valid ToolMockRule> toolMocks,
@@ -135,14 +140,13 @@ public final class EvalCaseModels {
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record InitialMemory(
             @NotBlank String content,
-            @Pattern(regexp = "^(?i)(personal|project)$", message = "scope must be personal or project") String scope,
+            MemoryScope scope,
             String category,
             Boolean pinned) {
 
         public InitialMemory {
             content = normalizeBlank(content);
-            String normalizedScope = normalizeBlank(scope);
-            scope = normalizedScope != null ? normalizedScope.toLowerCase(Locale.ROOT) : "personal";
+            scope = scope != null ? scope : MemoryScope.PERSONAL;
             String normalizedCategory = normalizeBlank(category);
             category = normalizedCategory != null ? normalizedCategory : "fact";
             pinned = pinned != null ? pinned : Boolean.FALSE;
@@ -218,13 +222,12 @@ public final class EvalCaseModels {
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record ToolMockResponse(
-            @Pattern(regexp = "^(success|error|failed)$", message = "status must be success, error, or failed") String status,
+            EvalMockStatus status,
             String output,
             String errorCode) {
 
         public ToolMockResponse {
-            String normalizedStatus = normalizeBlank(status);
-            status = normalizedStatus != null ? normalizedStatus : "success";
+            status = status != null ? status : EvalMockStatus.SUCCESS;
             output = output != null ? output : "";
             errorCode = normalizeBlank(errorCode);
         }
@@ -241,7 +244,7 @@ public final class EvalCaseModels {
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record ApprovalPolicy(
-            @Pattern(regexp = "^(approve|reject|fail)$", message = "default_action must be approve, reject, or fail") String defaultAction,
+            EvalApprovalAction defaultAction,
             String defaultInputAnswer,
             List<String> inputAnswers,
             List<@Valid ApprovalRule> rules) {
@@ -249,14 +252,13 @@ public final class EvalCaseModels {
         public static final ApprovalPolicy EMPTY = new ApprovalPolicy(null, null, List.of(), List.of());
 
         public ApprovalPolicy {
-            defaultAction = normalizeBlank(defaultAction);
             defaultInputAnswer = normalizeBlank(defaultInputAnswer);
             inputAnswers = copyNonBlankStrings(inputAnswers);
             rules = copyList(rules);
         }
 
-        public String effectiveDefaultAction() {
-            return defaultAction != null ? defaultAction : "fail";
+        public EvalApprovalAction effectiveDefaultAction() {
+            return defaultAction != null ? defaultAction : EvalApprovalAction.FAIL;
         }
     }
 
@@ -268,12 +270,11 @@ public final class EvalCaseModels {
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record ApprovalRule(
             @NotBlank String toolName,
-            @NotBlank @Pattern(regexp = "^(approve|reject|fail)$", message = "action must be approve, reject, or fail") String action,
+            @NotNull EvalApprovalAction action,
             String comment) {
 
         public ApprovalRule {
             toolName = normalizeBlank(toolName);
-            action = normalizeBlank(action);
             comment = comment != null ? comment : "";
         }
     }
@@ -284,11 +285,12 @@ public final class EvalCaseModels {
     @JsonIgnoreProperties(ignoreUnknown = true)
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     @JsonInclude(JsonInclude.Include.NON_NULL)
+    @JsonDeserialize(using = GraderSpecDeserializer.class)
     public record GraderSpec(
-            @Pattern(regexp = "^(?i)(rule|llm_judge)$", message = "type must be rule or llm_judge") String type,
+            EvalGraderType type,
             String name,
             @DecimalMin(value = "0.0", inclusive = false, message = "weight must be > 0") Double weight,
-            String rule,
+            EvalGraderRule rule,
             Map<String, Object> params,
             String modelProfileId,
             String rubric,
@@ -296,10 +298,8 @@ public final class EvalCaseModels {
             @DecimalMin("0.0") @DecimalMax("1.0") Double passThreshold) {
 
         public GraderSpec {
-            String normalizedType = normalizeBlank(type);
-            type = normalizedType != null ? normalizedType.toLowerCase(Locale.ROOT) : "rule";
+            type = type != null ? type : EvalGraderType.RULE;
             name = normalizeBlank(name);
-            rule = normalizeBlank(rule);
             params = params != null ? copyMap(params) : null;
             modelProfileId = normalizeBlank(modelProfileId);
             rubric = normalizeBlank(rubric);
@@ -307,11 +307,11 @@ public final class EvalCaseModels {
         }
 
         public boolean isLlmJudge() {
-            return "llm_judge".equalsIgnoreCase(type);
+            return type == EvalGraderType.LLM_JUDGE;
         }
 
         public String effectiveName(int index) {
-            return name != null ? name : type + "_" + (index + 1);
+            return name != null ? name : (type != null ? type.value() : EvalGraderType.RULE.value()) + "_" + (index + 1);
         }
 
         public double effectiveWeight() {
@@ -326,12 +326,12 @@ public final class EvalCaseModels {
             return params != null ? params : Map.of();
         }
 
-        public static GraderSpec rule(String name, String rule, Map<String, Object> params) {
-            return new GraderSpec("rule", name, null, rule, params, null, null, null, null);
+        public static GraderSpec rule(String name, EvalGraderRule rule, Map<String, Object> params) {
+            return new GraderSpec(EvalGraderType.RULE, name, null, rule, params, null, null, null, null);
         }
 
         public static GraderSpec llmJudge(String name, String rubric) {
-            return new GraderSpec("llm_judge", name, null, null, null, null, rubric, null, null);
+            return new GraderSpec(EvalGraderType.LLM_JUDGE, name, null, null, null, null, rubric, null, null);
         }
     }
 
@@ -422,6 +422,67 @@ public final class EvalCaseModels {
         }
     }
 
+    static final class GraderSpecDeserializer extends StdDeserializer<GraderSpec> {
+
+        GraderSpecDeserializer() {
+            super(GraderSpec.class);
+        }
+
+        @Override
+        public GraderSpec deserialize(JsonParser p, DeserializationContext ctxt)
+                throws IOException {
+            if (p.currentToken() != JsonToken.START_OBJECT) {
+                throw MismatchedInputException.from(p, GraderSpec.class, "eval_grader_invalid");
+            }
+            JsonNode node = p.getCodec().readTree(p);
+            EvalGraderType type = EvalGraderType.RULE;
+            String rawType = readOptionalText(node, "type", p);
+            if (rawType != null && !rawType.isBlank()) {
+                try {
+                    EvalGraderType parsedType = EvalGraderType.fromValue(rawType);
+                    if (parsedType != null) {
+                        type = parsedType;
+                    }
+                } catch (IllegalArgumentException ex) {
+                    throw ctxt.weirdStringException(
+                            rawType, EvalGraderType.class, ex.getMessage());
+                }
+            }
+
+            String name = readOptionalText(node, "name", p);
+            Double weight = readOptionalDouble(node, "weight", ctxt);
+
+            EvalGraderRule rule = null;
+            if (type == EvalGraderType.RULE) {
+                String rawRule = readOptionalText(node, "rule", p);
+                if (rawRule != null && !rawRule.isBlank()) {
+                    try {
+                        rule = EvalGraderRule.fromValue(rawRule);
+                    } catch (IllegalArgumentException ex) {
+                        throw ctxt.weirdStringException(
+                                rawRule, EvalGraderRule.class, ex.getMessage());
+                    }
+                }
+            }
+
+            Map<String, Object> params = readOptionalMap(node, "params", p, ctxt);
+            String modelProfileId = readOptionalText(node, "model_profile_id", p);
+            String rubric = readOptionalText(node, "rubric", p);
+            String referenceAnswer = readOptionalText(node, "reference_answer", p);
+            Double passThreshold = readOptionalDouble(node, "pass_threshold", ctxt);
+            return new GraderSpec(
+                    type,
+                    name,
+                    weight,
+                    rule,
+                    params,
+                    modelProfileId,
+                    rubric,
+                    referenceAnswer,
+                    passThreshold);
+        }
+    }
+
     private static String readOptionalText(JsonNode node, String field, JsonParser p)
             throws IOException {
         JsonNode value = node.get(field);
@@ -433,5 +494,29 @@ public final class EvalCaseModels {
                     p, String.class, "Expected string for field: " + field);
         }
         return value.asText();
+    }
+
+    private static Double readOptionalDouble(
+            JsonNode node, String field, DeserializationContext ctxt) throws IOException {
+        JsonNode value = node.get(field);
+        if (value == null || value.isNull()) {
+            return null;
+        }
+        return ctxt.readTreeAsValue(value, Double.class);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> readOptionalMap(
+            JsonNode node, String field, JsonParser p, DeserializationContext ctxt)
+            throws IOException {
+        JsonNode value = node.get(field);
+        if (value == null || value.isNull()) {
+            return null;
+        }
+        if (!value.isObject()) {
+            throw MismatchedInputException.from(
+                    p, Map.class, "Expected object for field: " + field);
+        }
+        return ctxt.readTreeAsValue(value, Map.class);
     }
 }

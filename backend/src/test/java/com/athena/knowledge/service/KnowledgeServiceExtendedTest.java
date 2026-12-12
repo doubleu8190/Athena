@@ -12,10 +12,11 @@ import static org.mockito.Mockito.when;
 import com.athena.access.model.AccessModels.ResolvedVisibilityConfig;
 import com.athena.access.model.AccessModels.ResourceAccessTarget;
 import com.athena.access.model.AccessModels.VisibilityGrantInput;
-import com.athena.access.model.GrantTargetType;
-import com.athena.access.model.ResourceType;
-import com.athena.access.model.VisibilityScope;
+import com.athena.access.enums.GrantTargetType;
+import com.athena.access.enums.ResourceType;
+import com.athena.access.enums.VisibilityScope;
 import com.athena.access.service.AccessPolicyService;
+import com.athena.access.enums.VisibilityScope;
 import com.athena.knowledge.entity.KnowledgeBaseEntity;
 import com.athena.knowledge.entity.KnowledgeJobEntity;
 import com.athena.knowledge.mapper.KnowledgeBaseMapper;
@@ -72,7 +73,7 @@ class KnowledgeServiceExtendedTest {
         e.setOwnerId(ownerId);
         e.setName(name);
         e.setDescription("Desc");
-        e.setVisibilityScope(scope);
+        e.setVisibilityScope(VisibilityScope.fromValue(scope));
         e.setOwnerDepartmentId(deptId);
         e.setCreatedAt(NOW);
         e.setUpdatedAt(NOW);
@@ -88,8 +89,8 @@ class KnowledgeServiceExtendedTest {
         when(accessPolicyService.replaceResourceGrants(eq(ResourceType.KNOWLEDGE_BASE), any(), any())).thenReturn(List.of());
 
         KnowledgeBaseRequest req = new KnowledgeBaseRequest(
-                "Engineering Docs", "Internal wiki", "department", "dept_1",
-                List.of(new VisibilityGrantRequest("department", "dept_1", true)));
+                "Engineering Docs", "Internal wiki", VisibilityScope.DEPARTMENT, "dept_1",
+                List.of(new VisibilityGrantRequest(GrantTargetType.DEPARTMENT, "dept_1", true)));
         KnowledgeBaseResponse created = service.createBase("u1", req);
         assertThat(created.name()).isEqualTo("Engineering Docs");
         verify(baseMapper).insert(any(KnowledgeBaseEntity.class));
@@ -134,13 +135,13 @@ class KnowledgeServiceExtendedTest {
 
         // updateBase visibility patch
         KnowledgeBasePatchRequest visPatch = new KnowledgeBasePatchRequest();
-        visPatch.setVisibilityScope("company");
+        visPatch.setVisibilityScope(VisibilityScope.COMPANY);
         visPatch.setOwnerDepartmentId(null);
         visPatch.setVisibilityGrants(List.of());
         when(accessPolicyService.resolveAndValidateVisibility(any(), eq(ResourceType.KNOWLEDGE_BASE), eq(VisibilityScope.COMPANY), any(), any(), eq(false), any(), eq(false)))
                 .thenReturn(new ResolvedVisibilityConfig(VisibilityScope.COMPANY, null, List.of()));
         KnowledgeBaseResponse updatedVis = service.updateBase("u1", "kb_1", visPatch);
-        assertThat(updatedVis.visibilityScope()).isEqualTo("company");
+        assertThat(updatedVis.visibilityScope()).isEqualTo(VisibilityScope.COMPANY);
 
         // deleteBase
         service.deleteBase("u1", "kb_1");
@@ -184,5 +185,49 @@ class KnowledgeServiceExtendedTest {
         Set<String> ids = service.filterReadableBaseIds("u1", List.of("kb_1"));
         assertThat(ids).containsExactly("kb_1");
         assertThat(service.filterReadableBaseIds("u1", List.of())).isEmpty();
+    }
+
+    @Test
+    void blankVisibilityScopeAppliesCreateDefaultAndRejectsPatch() throws Exception {
+        com.fasterxml.jackson.databind.ObjectMapper mapper =
+                com.athena.config.JacksonConfig.sharedJsonMapper()
+                        .copy()
+                        .setPropertyNamingStrategy(
+                                com.fasterxml.jackson.databind.PropertyNamingStrategies.SNAKE_CASE);
+
+        KnowledgeBaseRequest kbReq =
+                mapper.readValue(
+                        """
+                        {"name":"My KB","visibility_scope":""}
+                        """,
+                        KnowledgeBaseRequest.class);
+        assertThat(kbReq.visibilityScope()).isNull();
+        assertThat(kbReq.resolvedScope()).isEqualTo(VisibilityScope.PERSONAL);
+
+        KnowledgeBaseRequest fullWidthSpaceKbReq =
+                mapper.readValue(
+                        "{\"name\":\"My KB\",\"visibility_scope\":\"\u3000\"}",
+                        KnowledgeBaseRequest.class);
+        assertThat(fullWidthSpaceKbReq.visibilityScope()).isNull();
+        assertThat(fullWidthSpaceKbReq.resolvedScope()).isEqualTo(VisibilityScope.PERSONAL);
+
+        com.athena.mcp.model.McpModels.McpServerCreateRequest mcpReq =
+                mapper.readValue(
+                        "{\"name\":\"srv\",\"transport\":\"stdio\",\"command\":\"/bin/echo\",\"visibility_scope\":\"\u3000\"}",
+                        com.athena.mcp.model.McpModels.McpServerCreateRequest.class);
+        assertThat(mcpReq.visibilityScope()).isNull();
+        assertThat(mcpReq.parsedVisibilityScope()).isEqualTo(VisibilityScope.COMPANY);
+
+        KnowledgeBasePatchRequest patchReq =
+                mapper.readValue(
+                        """
+                        {"visibility_scope":""}
+                        """,
+                        KnowledgeBasePatchRequest.class);
+        assertThat(patchReq.isVisibilityScopeSet()).isTrue();
+        assertThat(patchReq.getVisibilityScope()).isNull();
+        assertThatThrownBy(() -> service.updateBase("u1", "kb_1", patchReq))
+                .isInstanceOf(DomainException.class)
+                .hasMessage("visibility_scope_invalid");
     }
 }

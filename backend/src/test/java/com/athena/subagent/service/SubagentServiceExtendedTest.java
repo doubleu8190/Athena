@@ -1,5 +1,9 @@
 package com.athena.subagent.service;
 
+
+
+import com.athena.org.enums.UserStatus;
+import com.athena.org.enums.AuthProvider;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -12,9 +16,9 @@ import com.athena.access.model.AccessModels.ResolvedVisibilityConfig;
 import com.athena.access.model.AccessModels.ResourceAccessTarget;
 import com.athena.access.model.AccessModels.UserAccessSnapshot;
 import com.athena.access.model.AccessModels.VisibilityGrantInput;
-import com.athena.access.model.GrantTargetType;
-import com.athena.access.model.ResourceType;
-import com.athena.access.model.VisibilityScope;
+import com.athena.access.enums.GrantTargetType;
+import com.athena.access.enums.ResourceType;
+import com.athena.access.enums.VisibilityScope;
 import com.athena.access.service.AccessPolicyService;
 import com.athena.llm.entity.LlmModelProfileVersionEntity;
 import com.athena.llm.mapper.LlmModelProfileVersionMapper;
@@ -24,7 +28,7 @@ import com.athena.mcp.mapper.McpServerMapper;
 import com.athena.mcp.mapper.McpToolMapper;
 import com.athena.security.model.AuthContext;
 import com.athena.security.model.AuthUser;
-import com.athena.security.model.UserRole;
+import com.athena.security.enums.UserRole;
 import com.athena.subagent.entity.SubagentEntity;
 import com.athena.subagent.mapper.SubagentMapper;
 import com.athena.subagent.model.SubagentModels.SubagentAvailableToolsResponse;
@@ -66,10 +70,10 @@ class SubagentServiceExtendedTest {
         service = new SubagentService(
                 subagentMapper, mcpServerMapper, mcpToolMapper, modelProfileMapper, accessPolicyService);
         adminActor = new AuthContext(
-                new AuthUser("u_admin", "a@b.com", "Admin", "active", UserRole.SUPER_ADMIN, "local", null, null, NOW, NOW),
+                new AuthUser("u_admin", "a@b.com", "Admin", UserStatus.ACTIVE, UserRole.SUPER_ADMIN, AuthProvider.LOCAL, null, null, NOW, NOW),
                 "ses_1");
         memberActor = new AuthContext(
-                new AuthUser("u_mem", "m@b.com", "M", "active", UserRole.MEMBER, "local", null, null, NOW, NOW),
+                new AuthUser("u_mem", "m@b.com", "M", UserStatus.ACTIVE, UserRole.MEMBER, AuthProvider.LOCAL, null, null, NOW, NOW),
                 "ses_2");
     }
 
@@ -82,7 +86,7 @@ class SubagentServiceExtendedTest {
         e.setSystemPrompt("Be thorough.");
         e.setAllowedToolIds(List.of(BuiltinToolExecutor.KNOWLEDGE_SEARCH_TOOL_ID));
         e.setEnabled(true);
-        e.setVisibilityScope(scope);
+        e.setVisibilityScope(VisibilityScope.fromValue(scope));
         e.setVersion(1);
         e.setCreatedBy("u_admin");
         e.setCreatedAt(NOW);
@@ -110,7 +114,7 @@ class SubagentServiceExtendedTest {
         McpServerEntity srv = new McpServerEntity();
         srv.setId("srv_1");
         srv.setName("HR MCP");
-        srv.setVisibilityScope("company");
+        srv.setVisibilityScope(VisibilityScope.COMPANY);
         when(mcpServerMapper.selectList(any())).thenReturn(List.of(srv));
         when(accessPolicyService.filterReadableTargets(eq("u_admin"), eq(ResourceType.MCP_SERVER), any()))
                 .thenReturn(List.of(new ResourceAccessTarget(ResourceType.MCP_SERVER, "srv_1", VisibilityScope.COMPANY, null, null)));
@@ -156,7 +160,7 @@ class SubagentServiceExtendedTest {
                 true,
                 10,
                 60,
-                "department",
+                VisibilityScope.DEPARTMENT,
                 "dept_1",
                 null);
         SubagentResponse created = service.createSubagent(adminActor, createReq);
@@ -188,7 +192,7 @@ class SubagentServiceExtendedTest {
         when(accessPolicyService.resolveAndValidateVisibility(any(), eq(ResourceType.SUBAGENT), any(), any(), any(), eq(false), any(), eq(true)))
                 .thenReturn(new ResolvedVisibilityConfig(VisibilityScope.COMPANY, null, List.of()));
         SubagentResponse updated = service.updateSubagent(adminActor, "sub_1", new SubagentUpdateRequest(
-                1, "research-v2", "New Name", "New Desc", "New Prompt", "", List.of(), 8, 90, "company", null, null));
+                1, "research-v2", "New Name", "New Desc", "New Prompt", "", List.of(), 8, 90, VisibilityScope.COMPANY, null, null));
         assertThat(updated.slug()).isEqualTo("research-v2");
         assertThat(updated.version()).isEqualTo(2);
         verify(accessPolicyService).deleteResourceGrants(ResourceType.SUBAGENT, "sub_1");
@@ -220,7 +224,7 @@ class SubagentServiceExtendedTest {
         when(subagentMapper.insert(any(SubagentEntity.class))).thenThrow(new DataIntegrityViolationException("dup"));
 
         SubagentCreateRequest req = new SubagentCreateRequest(
-                "valid-slug", "Name", "Desc", "Prompt", null, List.of(), true, null, null, "company", null, null);
+                "valid-slug", "Name", "Desc", "Prompt", null, List.of(), true, null, null, VisibilityScope.COMPANY, null, null);
         assertThatThrownBy(() -> service.createSubagent(adminActor, req))
                 .isInstanceOf(DomainException.class)
                 .hasMessage("subagent_slug_conflict");

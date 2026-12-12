@@ -1,5 +1,6 @@
 package com.athena.run.worker;
 
+import com.athena.llm.enums.ReasoningEffort;
 import com.athena.run.worker.ToolExecutionBridge.ToolInterceptor;
 import java.util.Set;
 import java.util.function.IntPredicate;
@@ -14,7 +15,7 @@ public record RunExecutionOptions(
     public static final RunExecutionOptions DEFAULT = new RunExecutionOptions(
             new ModelOptions(null, null, null, null), PromptOptions.DEFAULT, ToolOptions.DEFAULT, size -> true);
 
-    public record ModelOptions(Integer maxTokens, Double temperature, Double topP, String reasoningEffort) {}
+    public record ModelOptions(Integer maxTokens, Double temperature, Double topP, ReasoningEffort reasoningEffort) {}
 
     public record PromptOptions(String systemPrompt, String projectInstructions, Set<String> skillIds) {
         public static final PromptOptions DEFAULT = new PromptOptions(null, null, null);

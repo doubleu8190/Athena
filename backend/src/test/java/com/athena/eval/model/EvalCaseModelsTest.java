@@ -5,7 +5,12 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.athena.config.JacksonConfig;
+import com.athena.eval.enums.EvalApprovalAction;
+import com.athena.eval.enums.EvalGraderRule;
+import com.athena.eval.enums.EvalGraderType;
+import com.athena.eval.enums.EvalMockStatus;
 import com.athena.eval.model.EvalCaseModels.ApprovalPolicy;
+import com.athena.memory.enums.MemoryScope;
 import com.athena.eval.model.EvalCaseModels.ApprovalRule;
 import com.athena.eval.model.EvalCaseModels.AttachmentRef;
 import com.athena.eval.model.EvalCaseModels.ContextSetup;
@@ -72,14 +77,14 @@ class EvalCaseModelsTest {
         assertThat(payload.contextSetup().attachments())
                 .containsExactly(new AttachmentRef("sfile_1"), new AttachmentRef("sfile_2"));
         assertThat(payload.contextSetup().initialMemories())
-                .containsExactly(new InitialMemory("偏好简短回复", "personal", "fact", true));
+                .containsExactly(new InitialMemory("偏好简短回复", MemoryScope.PERSONAL, "fact", true));
         assertThat(payload.turns())
                 .containsExactly(
                         EvalTurn.user("超过15天能退货吗？"),
                         EvalTurn.onWaitingForInput("确认订单号 ORD-1"));
         assertThat(payload.toolMocks()).hasSize(1);
         assertThat(payload.approvalPolicy().rules())
-                .containsExactly(new ApprovalRule("sandbox_execute", "approve", "ok"));
+                .containsExactly(new ApprovalRule("sandbox_execute", EvalApprovalAction.APPROVE, "ok"));
         assertThat(payload.graders()).hasSize(2);
 
         String serialized = JSONB.writeValueAsString(payload);
@@ -88,6 +93,33 @@ class EvalCaseModelsTest {
                 .doesNotContain("legacy_extra_field");
         EvalCasePayload reparsed = JSONB.readValue(serialized, EvalCasePayload.class);
         assertThat(reparsed).isEqualTo(payload);
+    }
+
+    @Test
+    void deserializesLlmJudgeWithArbitraryLegacyRuleWhileRejectingInvalidRuleGrader()
+            throws Exception {
+        GraderSpec llmJudge =
+                JSONB.readValue(
+                        """
+                        {"type":"llm_judge","rule":"custom","rubric":"test","weight":"1.5","pass_threshold":"0.7"}
+                        """,
+                        GraderSpec.class);
+        assertThat(llmJudge.type()).isEqualTo(EvalGraderType.LLM_JUDGE);
+        assertThat(llmJudge.rule()).isNull();
+        assertThat(llmJudge.rubric()).isEqualTo("test");
+        assertThat(llmJudge.weight()).isEqualTo(1.5);
+        assertThat(llmJudge.passThreshold()).isEqualTo(0.7);
+        assertThatCode(() -> EvalCaseValidator.validateGraders(List.of(llmJudge)))
+                .doesNotThrowAnyException();
+
+        assertThatThrownBy(
+                        () ->
+                                JSONB.readValue(
+                                        """
+                                        {"type":"rule","rule":"custom"}
+                                        """,
+                                        GraderSpec.class))
+                .isInstanceOf(com.fasterxml.jackson.databind.exc.InvalidFormatException.class);
     }
 
     @Test
@@ -132,22 +164,14 @@ class EvalCaseModelsTest {
                                                         new ToolMockMatch(
                                                                 null, Map.of("id", "[invalid")),
                                                         new ToolMockResponse(
-                                                                "success", "ok", null)))))
+                                                                EvalMockStatus.SUCCESS, "ok", null)))))
                 .isInstanceOf(DomainException.class);
 
-        assertThatThrownBy(
-                        () ->
-                                EvalCaseValidator.validateApprovalPolicy(
-                                        new ApprovalPolicy("allow_all", null, List.of(), List.of())))
-                .isInstanceOf(DomainException.class);
+        assertThatThrownBy(() -> EvalApprovalAction.fromValue("allow_all"))
+                .isInstanceOf(IllegalArgumentException.class);
 
-        assertThatThrownBy(
-                        () ->
-                                EvalCaseValidator.validateGraders(
-                                        List.of(
-                                                GraderSpec.rule(
-                                                        "bad_rule", "non_existent_rule", Map.of()))))
-                .isInstanceOf(DomainException.class);
+        assertThatThrownBy(() -> EvalGraderRule.fromValue("non_existent_rule"))
+                .isInstanceOf(IllegalArgumentException.class);
 
         assertThatThrownBy(
                         () ->
@@ -155,7 +179,7 @@ class EvalCaseModelsTest {
                                         List.of(
                                                 GraderSpec.rule(
                                                         "bad_regex",
-                                                        "regex_match",
+                                                        EvalGraderRule.REGEX_MATCH,
                                                         Map.of("pattern", "[unclosed")))))
                 .isInstanceOf(DomainException.class);
 
@@ -164,7 +188,7 @@ class EvalCaseModelsTest {
                                 EvalCaseValidator.validateGraders(
                                         List.of(
                                                 new GraderSpec(
-                                                        "llm_judge",
+                                                        EvalGraderType.LLM_JUDGE,
                                                         "judge",
                                                         1.0,
                                                         null,

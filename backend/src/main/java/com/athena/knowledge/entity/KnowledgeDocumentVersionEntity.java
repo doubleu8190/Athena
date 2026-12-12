@@ -1,6 +1,7 @@
 package com.athena.knowledge.entity;
 
 import com.athena.config.typehandler.StringListJsonbTypeHandler;
+import com.athena.knowledge.enums.DocumentState;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
@@ -23,7 +24,7 @@ public class KnowledgeDocumentVersionEntity {
     private String sourceText;
     private String contentHash;
     private String profileId;
-    private String state;
+    private DocumentState state;
     private String errorCode;
 
     @TableField(typeHandler = StringListJsonbTypeHandler.class)
@@ -89,11 +90,11 @@ public class KnowledgeDocumentVersionEntity {
         this.profileId = profileId;
     }
 
-    public String getState() {
+    public DocumentState getState() {
         return state;
     }
 
-    public void setState(String state) {
+    public void setState(DocumentState state) {
         this.state = state;
     }
 

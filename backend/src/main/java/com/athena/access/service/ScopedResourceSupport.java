@@ -1,10 +1,10 @@
 package com.athena.access.service;
 
 import com.athena.access.model.AccessModels.ResourceAccessTarget;
-import com.athena.access.model.ResourceType;
-import com.athena.access.model.VisibilityScope;
+import com.athena.access.enums.ResourceType;
+import com.athena.access.enums.VisibilityScope;
 import com.athena.security.model.AuthContext;
-import com.athena.security.model.UserRole;
+import com.athena.security.enums.UserRole;
 import com.athena.web.DomainException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -71,6 +71,20 @@ public final class ScopedResourceSupport {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, errorCode);
         }
         return trimmed;
+    }
+
+    public static ResourceAccessTarget accessTarget(
+            ResourceType type,
+            String id,
+            VisibilityScope visibilityScope,
+            String ownerUserId,
+            String ownerDepartmentId) {
+        return new ResourceAccessTarget(
+                type,
+                id,
+                visibilityScope,
+                ownerUserId,
+                ownerDepartmentId);
     }
 
     public static ResourceAccessTarget accessTarget(

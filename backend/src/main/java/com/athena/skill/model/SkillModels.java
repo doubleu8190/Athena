@@ -2,11 +2,15 @@ package com.athena.skill.model;
 
 import com.athena.access.model.AccessModels.VisibilityGrant;
 import com.athena.access.model.AccessModels.VisibilityGrantInput;
-import com.athena.access.model.GrantTargetType;
+import com.athena.access.enums.GrantTargetType;
+import com.athena.access.enums.VisibilityScope;
 import com.athena.sandbox.SandboxModels.SavedArtifactInfo;
 import com.athena.skill.entity.SkillEntity;
 import com.athena.skill.entity.SkillExecutionEntity;
 import com.athena.skill.entity.SkillVersionEntity;
+import com.athena.skill.enums.SkillDependencyCheckStatus;
+import com.athena.skill.enums.SkillExecutionStatus;
+import com.athena.skill.enums.SkillFormat;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
 import com.fasterxml.jackson.databind.annotation.JsonNaming;
@@ -73,7 +77,7 @@ public final class SkillModels {
 
     public record VisibilityGrantDto(
             String id,
-            String targetType,
+            GrantTargetType targetType,
             String targetId,
             boolean includeSubdepartments,
             Instant createdAt) {
@@ -81,7 +85,7 @@ public final class SkillModels {
         public static VisibilityGrantDto fromDomain(VisibilityGrant grant) {
             return new VisibilityGrantDto(
                     grant.id(),
-                    grant.targetType().value(),
+                    grant.targetType(),
                     grant.targetId(),
                     grant.includeSubdepartments(),
                     grant.createdAt());
@@ -89,13 +93,13 @@ public final class SkillModels {
     }
 
     public record VisibilityGrantRequestDto(
-            @NotBlank String targetType,
+            @NotNull GrantTargetType targetType,
             @NotBlank String targetId,
             Boolean includeSubdepartments) {
 
         public VisibilityGrantInput toDomain() {
             return new VisibilityGrantInput(
-                    GrantTargetType.fromValue(targetType),
+                    targetType,
                     targetId,
                     Boolean.TRUE.equals(includeSubdepartments));
         }
@@ -114,14 +118,14 @@ public final class SkillModels {
     @JsonIgnoreProperties(ignoreUnknown = true)
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     public record SkillDependencyCheckResponse(
-            String status,
+            SkillDependencyCheckStatus status,
             String pythonVersion,
             String pythonImplementation,
             Instant checkedAt,
             List<SkillDependencyItemResponse> items) {
 
         public SkillDependencyCheckResponse {
-            status = (status == null || status.isBlank()) ? "satisfied" : status;
+            status = status != null ? status : SkillDependencyCheckStatus.SATISFIED;
             pythonVersion = (pythonVersion == null || pythonVersion.isBlank()) ? "unknown" : pythonVersion;
             pythonImplementation =
                     (pythonImplementation == null || pythonImplementation.isBlank())
@@ -133,7 +137,11 @@ public final class SkillModels {
 
         public static SkillDependencyCheckResponse defaultSatisfied(Instant now) {
             return new SkillDependencyCheckResponse(
-                    "satisfied", "3.12", "CPython", now != null ? now : Instant.now(), List.of());
+                    SkillDependencyCheckStatus.SATISFIED,
+                    "3.12",
+                    "CPython",
+                    now != null ? now : Instant.now(),
+                    List.of());
         }
     }
 
@@ -192,7 +200,7 @@ public final class SkillModels {
     public record SkillSummaryResponse(
             String id,
             String slug,
-            String scope,
+            VisibilityScope scope,
             String name,
             String description,
             String currentVersionId,
@@ -204,7 +212,7 @@ public final class SkillModels {
             SkillDependencyCheckResponse dependencyCheck,
             String ownerDepartmentId,
             List<VisibilityGrantDto> visibilityGrants,
-            String format,
+            SkillFormat format,
             boolean hasScripts,
             boolean featured,
             String starterPrompt) {
@@ -247,7 +255,7 @@ public final class SkillModels {
     public record SkillAdminDetailsResponse(
             String id,
             String slug,
-            String scope,
+            VisibilityScope scope,
             String name,
             String description,
             String currentVersionId,
@@ -259,7 +267,7 @@ public final class SkillModels {
             SkillDependencyCheckResponse dependencyCheck,
             String ownerDepartmentId,
             List<VisibilityGrantDto> visibilityGrants,
-            String format,
+            SkillFormat format,
             boolean hasScripts,
             boolean featured,
             String starterPrompt,
@@ -314,7 +322,7 @@ public final class SkillModels {
             @NotNull String name,
             @NotNull String description,
             @NotNull String guide,
-            String scope,
+            VisibilityScope scope,
             String ownerDepartmentId,
             List<VisibilityGrantRequestDto> visibilityGrants,
             String slug,
@@ -353,7 +361,7 @@ public final class SkillModels {
             List<String> inputFileIds,
             String pythonVersion,
             SkillDependencyCheckResponse dependencyCheck,
-            String status,
+            SkillExecutionStatus status,
             boolean logAvailable,
             boolean logTruncated,
             String logErrorCode,

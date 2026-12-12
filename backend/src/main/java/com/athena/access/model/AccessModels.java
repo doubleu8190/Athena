@@ -1,6 +1,9 @@
 package com.athena.access.model;
 
-import com.athena.security.model.UserRole;
+import com.athena.access.enums.GrantTargetType;
+import com.athena.access.enums.ResourceType;
+import com.athena.access.enums.VisibilityScope;
+import com.athena.security.enums.UserRole;
 import java.time.Instant;
 import java.util.List;
 import java.util.Set;

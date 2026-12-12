@@ -1,7 +1,7 @@
 package com.athena.org.service;
 
 import com.athena.config.AthenaProperties;
-import com.athena.security.model.UserRole;
+import com.athena.security.enums.UserRole;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import java.time.Instant;
 import java.util.HashSet;
@@ -17,6 +17,9 @@ import com.athena.org.entity.DepartmentEntity;
 import com.athena.org.entity.DeptAdminScopeEntity;
 import com.athena.org.entity.UserDepartmentEntity;
 import com.athena.org.entity.UserEntity;
+import com.athena.org.enums.AuthProvider;
+import com.athena.org.enums.DepartmentStatus;
+import com.athena.org.enums.UserStatus;
 import com.athena.org.mapper.DepartmentMapper;
 import com.athena.org.mapper.DeptAdminScopeMapper;
 import com.athena.org.mapper.UserDepartmentMapper;
@@ -120,7 +123,7 @@ public class MockOrgSeeder implements ApplicationRunner {
             dept.setName(seed.name());
             dept.setPath(seed.path());
             dept.setOrderIndex(seed.orderIndex());
-            dept.setStatus("active");
+            dept.setStatus(DepartmentStatus.ACTIVE);
             dept.setSyncedAt(now);
             dept.setCreatedAt(now);
             dept.setUpdatedAt(now);
@@ -136,9 +139,9 @@ public class MockOrgSeeder implements ApplicationRunner {
             user.setId(seed.id());
             user.setEmail(seed.email());
             user.setDisplayName(seed.displayName());
-            user.setStatus("active");
-            user.setRole(seed.role().value());
-            user.setAuthProvider("mock");
+            user.setStatus(UserStatus.ACTIVE);
+            user.setRole(seed.role());
+            user.setAuthProvider(AuthProvider.MOCK);
             user.setEmployeeNo(seed.employeeNo());
             user.setJobTitle(seed.jobTitle());
             user.setLastSyncedAt(now);

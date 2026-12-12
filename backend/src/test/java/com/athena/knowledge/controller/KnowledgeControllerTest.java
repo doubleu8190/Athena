@@ -1,5 +1,11 @@
 package com.athena.knowledge.controller;
 
+
+
+
+import com.athena.access.enums.VisibilityScope;
+import com.athena.org.enums.UserStatus;
+import com.athena.org.enums.AuthProvider;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -16,7 +22,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.athena.knowledge.model.KnowledgeModels.ChunkLocator;
-import com.athena.knowledge.model.KnowledgeModels.DocumentState;
+import com.athena.knowledge.enums.DocumentState;
 import com.athena.knowledge.model.KnowledgeModels.KnowledgeBaseResponse;
 import com.athena.knowledge.model.KnowledgeModels.KnowledgeImportResponse;
 import com.athena.knowledge.model.KnowledgeModels.SearchHit;
@@ -28,7 +34,7 @@ import com.athena.knowledge.service.KnowledgeService;
 import com.athena.security.model.AuthContext;
 import com.athena.security.filter.AuthPrecheckFilter;
 import com.athena.security.model.AuthUser;
-import com.athena.security.model.UserRole;
+import com.athena.security.enums.UserRole;
 import com.athena.web.GlobalExceptionHandler;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
@@ -84,9 +90,9 @@ class KnowledgeControllerTest {
                         "usr_m1",
                         "m1@corp.com",
                         "Member",
-                        "active",
+                        UserStatus.ACTIVE,
                         UserRole.MEMBER,
-                        "local",
+                        AuthProvider.LOCAL,
                         null,
                         null,
                         Instant.now(),
@@ -105,7 +111,7 @@ class KnowledgeControllerTest {
                                 "kb_1",
                                 "制度库",
                                 "公司规范",
-                                "personal",
+                                VisibilityScope.PERSONAL,
                                 null,
                                 List.of(),
                                 now,

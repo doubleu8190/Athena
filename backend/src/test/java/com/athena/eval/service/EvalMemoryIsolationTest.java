@@ -1,5 +1,9 @@
 package com.athena.eval.service;
 
+
+
+import com.athena.memory.enums.MemoryScope;
+import com.athena.memory.enums.MemoryCategory;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
@@ -8,7 +12,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.athena.memory.model.MemoryModels.SaveMemoryOutcome;
-import com.athena.memory.model.MemoryModels.SaveMemoryStatus;
+import com.athena.memory.enums.SaveMemoryStatus;
 import com.athena.memory.model.MemoryModels.SearchMemoriesOutcome;
 import com.athena.memory.service.MemoryIndexService;
 import com.athena.memory.service.MemoryService;
@@ -17,7 +21,7 @@ import com.athena.org.mapper.UserMapper;
 import com.athena.preference.entity.UserMemoryEntity;
 import com.athena.preference.mapper.UserMemoryMapper;
 import com.athena.preference.mapper.UserWorkProfileMapper;
-import com.athena.preference.model.UserMemorySource;
+import com.athena.preference.enums.UserMemorySource;
 import com.athena.project.mapper.ProjectMapper;
 import java.time.Clock;
 import java.time.Instant;
@@ -88,11 +92,11 @@ class EvalMemoryIsolationTest {
         UserMemoryEntity row = new UserMemoryEntity();
         row.setId("umem_eval_1");
         row.setUserId("user_admin");
-        row.setScope("personal");
-        row.setCategory("fact");
+        row.setScope(MemoryScope.PERSONAL);
+        row.setCategory(MemoryCategory.FACT);
         row.setPinned(false);
         row.setContent("评测隔离事实");
-        row.setSource("manual");
+        row.setSource(UserMemorySource.MANUAL);
         row.setEvalTrialId("etrial_123");
         row.setCreatedAt(NOW);
         row.setUpdatedAt(NOW);

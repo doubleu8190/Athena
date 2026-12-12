@@ -1,5 +1,7 @@
 package com.athena.eval.controller;
 
+import com.athena.eval.enums.EvalTrialStatus;
+import com.athena.eval.enums.EvalTriggerSource;
 import com.athena.eval.model.EvalModels.BaselineRequest;
 import com.athena.eval.model.EvalModels.CaseCreateRequest;
 import com.athena.eval.model.EvalModels.CaseListResponse;
@@ -168,7 +170,7 @@ public class EvalAdminController {
     public ResponseEntity<EvalRunResponse> createRun(
             HttpServletRequest request, @Valid @RequestBody EvalRunCreateRequest body) {
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(runService.createRun(requireAuth(request), body, "web"));
+                .body(runService.createRun(requireAuth(request), body, EvalTriggerSource.WEB));
     }
 
     @GetMapping("/runs/{run_id}")
@@ -201,7 +203,7 @@ public class EvalAdminController {
     public EvalTrialListResponse listTrials(
             HttpServletRequest request,
             @PathVariable("run_id") String runId,
-            @RequestParam(name = "status", required = false) String status,
+            @RequestParam(name = "status", required = false) EvalTrialStatus status,
             @RequestParam(name = "page", defaultValue = "1") int page,
             @RequestParam(name = "page_size", defaultValue = "50") int pageSize) {
         return runService.listTrials(requireAuth(request), runId, status, page, pageSize);

@@ -15,6 +15,12 @@ import com.athena.run.entity.RunEntity;
 import com.athena.run.entity.RunEventEntity;
 import com.athena.run.entity.RunInputRequestEntity;
 import com.athena.run.entity.RunToolCallEntity;
+import com.athena.run.enums.ApprovalDecision;
+import com.athena.run.enums.RunEventType;
+import com.athena.run.enums.RunInputRequestStatus;
+import com.athena.run.enums.RunStatus;
+import com.athena.run.enums.RunToolCallStatus;
+import com.athena.run.enums.ToolKind;
 import com.athena.run.model.RunSnapshotModels.RunSkillSnapshot;
 import com.athena.run.model.RunSnapshotModels.RunUsage;
 import com.athena.tool.model.ToolModels;
@@ -27,19 +33,19 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
  */
 public final class RunModels {
 
-    public static final String STATUS_QUEUED = "queued";
-    public static final String STATUS_RUNNING = "running";
-    public static final String STATUS_WAITING_FOR_INPUT = "waiting_for_input";
-    public static final String STATUS_WAITING_FOR_APPROVAL = "waiting_for_approval";
-    public static final String STATUS_WAITING_FOR_SUBAGENTS = "waiting_for_subagents";
-    public static final String STATUS_CANCELLING = "cancelling";
-    public static final String STATUS_COMPLETED = "completed";
-    public static final String STATUS_FAILED = "failed";
-    public static final String STATUS_CANCELLED = "cancelled";
+    public static final RunStatus STATUS_QUEUED = RunStatus.QUEUED;
+    public static final RunStatus STATUS_RUNNING = RunStatus.RUNNING;
+    public static final RunStatus STATUS_WAITING_FOR_INPUT = RunStatus.WAITING_FOR_INPUT;
+    public static final RunStatus STATUS_WAITING_FOR_APPROVAL = RunStatus.WAITING_FOR_APPROVAL;
+    public static final RunStatus STATUS_WAITING_FOR_SUBAGENTS = RunStatus.WAITING_FOR_SUBAGENTS;
+    public static final RunStatus STATUS_CANCELLING = RunStatus.CANCELLING;
+    public static final RunStatus STATUS_COMPLETED = RunStatus.COMPLETED;
+    public static final RunStatus STATUS_FAILED = RunStatus.FAILED;
+    public static final RunStatus STATUS_CANCELLED = RunStatus.CANCELLED;
 
-    public static final Set<String> TERMINAL_STATUSES = Set.of(STATUS_COMPLETED, STATUS_FAILED, STATUS_CANCELLED);
+    public static final Set<RunStatus> TERMINAL_STATUSES = Set.of(STATUS_COMPLETED, STATUS_FAILED, STATUS_CANCELLED);
 
-    public static final Set<String> ACTIVE_STATUSES = Set.of(
+    public static final Set<RunStatus> ACTIVE_STATUSES = Set.of(
             STATUS_QUEUED,
             STATUS_RUNNING,
             STATUS_WAITING_FOR_INPUT,
@@ -76,9 +82,9 @@ public final class RunModels {
 
     @JsonIgnoreProperties(ignoreUnknown = false)
     public record RunToolApprovalRequest(
-            String requestId, String decision, String expectedScriptSha256) {
+            String requestId, ApprovalDecision decision, String expectedScriptSha256) {
 
-        public RunToolApprovalRequest(String requestId, String decision) {
+        public RunToolApprovalRequest(String requestId, ApprovalDecision decision) {
             this(requestId, decision, null);
         }
     }
@@ -135,7 +141,7 @@ public final class RunModels {
     }
 
     public record RunInputRequestResponse(
-            String id, String questionMessageId, String status, Instant createdAt) {
+            String id, String questionMessageId, RunInputRequestStatus status, Instant createdAt) {
 
         public static RunInputRequestResponse fromEntity(RunInputRequestEntity entity) {
             if (entity == null) {
@@ -154,7 +160,7 @@ public final class RunModels {
             String batchMessageId,
             long ordinal,
             String functionName,
-            String toolKind,
+            ToolKind toolKind,
             Instant requestedAt,
             Map<String, Object> safeSkillProjection,
             Map<String, Object> safeSandboxProjection,
@@ -198,7 +204,7 @@ public final class RunModels {
             String subagentName,
             int taskIndex,
             String taskSummary,
-            String status,
+            RunStatus status,
             String safeErrorCode,
             Instant createdAt,
             Instant firstStartedAt,
@@ -231,7 +237,7 @@ public final class RunModels {
             String approvalSummary,
             List<Map<String, Object>> formattedArguments,
             int hiddenArgumentCount,
-            String toolKind,
+            ToolKind toolKind,
             Instant requestedAt,
             Map<String, Object> safeSkillProjection,
             Map<String, Object> safeSandboxProjection) {
@@ -239,7 +245,7 @@ public final class RunModels {
 
     public record RunInputInteractionResponse(
             String inputRequestId,
-            String status,
+            RunInputRequestStatus status,
             String questionText,
             String answerText,
             Instant createdAt,
@@ -249,7 +255,7 @@ public final class RunModels {
     public record RunResponse(
             String id,
             String sessionId,
-            String status,
+            RunStatus status,
             String triggerMessageId,
             long contextCutoffSequence,
             String retryOfRunId,
@@ -345,7 +351,7 @@ public final class RunModels {
     }
 
     public record RunEventResponse(
-            String id, String runId, long sequence, String type, Instant createdAt, Map<String, Object> payload) {
+            String id, String runId, long sequence, RunEventType type, Instant createdAt, Map<String, Object> payload) {
 
         public static RunEventResponse fromEntity(RunEventEntity row) {
             return new RunEventResponse(
@@ -367,10 +373,10 @@ public final class RunModels {
             long ordinal,
             int roundNo,
             String toolId,
-            String toolKind,
+            ToolKind toolKind,
             String functionName,
             String displayName,
-            String status,
+            RunToolCallStatus status,
             Instant startedAt,
             Instant finishedAt,
             Long durationMs,
@@ -408,10 +414,10 @@ public final class RunModels {
             long ordinal,
             int roundNo,
             String toolId,
-            String toolKind,
+            ToolKind toolKind,
             String functionName,
             String displayName,
-            String status,
+            RunToolCallStatus status,
             Instant startedAt,
             Instant finishedAt,
             Long durationMs,

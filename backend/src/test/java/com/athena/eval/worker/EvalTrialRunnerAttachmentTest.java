@@ -19,6 +19,8 @@ import com.athena.memory.service.MemoryService;
 import com.athena.run.service.RunSnapshotService;
 import com.athena.eval.entity.EvalRunEntity;
 import com.athena.eval.entity.EvalTrialEntity;
+import com.athena.eval.enums.EvalRunStatus;
+import com.athena.eval.enums.EvalTrialStatus;
 import com.athena.eval.entity.EvalVersionCaseEntity;
 import com.athena.eval.grader.EvalGraderEngine;
 import com.athena.eval.mapper.EvalRunMapper;
@@ -77,7 +79,7 @@ class EvalTrialRunnerAttachmentTest {
 
                 EvalRunEntity run = new EvalRunEntity();
                 run.setId("erun_1");
-                run.setStatus("running");
+                run.setStatus(EvalRunStatus.RUNNING);
                 run.setTriggeredBy("admin_1");
                 when(evalRunMapper.selectById("erun_1")).thenReturn(run);
 
@@ -124,7 +126,7 @@ class EvalTrialRunnerAttachmentTest {
                 runner.executeTrial(trial);
 
                 verify(evalTrialMapper, atLeastOnce()).updateById(trial);
-                assertThat(trial.getStatus()).isEqualTo("failed");
+                assertThat(trial.getStatus()).isEqualTo(EvalTrialStatus.FAILED);
                 assertThat(trial.getErrorMessage()).contains("eval_attachment_not_found");
         }
 }

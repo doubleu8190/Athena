@@ -14,7 +14,9 @@ import com.athena.org.entity.UserDepartmentEntity;
 import com.athena.org.mapper.UserDepartmentMapper;
 import com.athena.org.entity.UserEntity;
 import com.athena.org.mapper.UserMapper;
-import com.athena.security.model.UserRole;
+import com.athena.org.enums.DepartmentStatus;
+import com.athena.org.enums.UserStatus;
+import com.athena.security.enums.UserRole;
 import com.athena.web.DomainException;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import java.time.Instant;
@@ -33,17 +35,15 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import com.athena.access.entity.ResourceVisibilityGrantEntity;
 import com.athena.access.mapper.ResourceVisibilityGrantMapper;
-import com.athena.access.model.GrantTargetType;
-import com.athena.access.model.ResourceType;
-import com.athena.access.model.VisibilityScope;
+import com.athena.access.enums.GrantTargetType;
+import com.athena.access.enums.ResourceType;
+import com.athena.access.enums.VisibilityScope;
 
 /**
  * 统一三层权限引擎应用服务：实时鉴权、可读资源过滤与可见性配置校验。
  */
 @Service
 public class AccessPolicyService {
-
-    private static final String STATUS_ACTIVE = "active";
 
     private final UserMapper userMapper;
     private final DepartmentMapper departmentMapper;
@@ -80,8 +80,8 @@ public class AccessPolicyService {
             return null;
         }
 
-        UserRole role = UserRole.fromValue(user.getRole());
-        boolean isActive = STATUS_ACTIVE.equals(user.getStatus());
+        UserRole role = user.getRole();
+        boolean isActive = user.getStatus() == UserStatus.ACTIVE;
         if (!isActive) {
             return new UserAccessSnapshot(
                     user.getId(), role, false, Set.of(), Set.of(), Set.of(), Set.of());
@@ -101,7 +101,7 @@ public class AccessPolicyService {
             List<DepartmentEntity> activeMemberDepts = departmentMapper.selectList(
                     new LambdaQueryWrapper<DepartmentEntity>()
                             .in(DepartmentEntity::getId, memberDeptIds)
-                            .eq(DepartmentEntity::getStatus, STATUS_ACTIVE));
+                            .eq(DepartmentEntity::getStatus, DepartmentStatus.ACTIVE));
             for (DepartmentEntity dept : activeMemberDepts) {
                 directIds.add(dept.getId());
                 candidateAncestors.add(dept.getId());
@@ -117,7 +117,7 @@ public class AccessPolicyService {
             List<DepartmentEntity> activeExtra = departmentMapper.selectList(
                     new LambdaQueryWrapper<DepartmentEntity>()
                             .in(DepartmentEntity::getId, extraAncestors)
-                            .eq(DepartmentEntity::getStatus, STATUS_ACTIVE));
+                            .eq(DepartmentEntity::getStatus, DepartmentStatus.ACTIVE));
             for (DepartmentEntity dept : activeExtra) {
                 ancestorIds.add(dept.getId());
             }
@@ -137,7 +137,7 @@ public class AccessPolicyService {
                 List<DepartmentEntity> activeScopedDepts = departmentMapper.selectList(
                         new LambdaQueryWrapper<DepartmentEntity>()
                                 .in(DepartmentEntity::getId, scopeFlags.keySet())
-                                .eq(DepartmentEntity::getStatus, STATUS_ACTIVE));
+                                .eq(DepartmentEntity::getStatus, DepartmentStatus.ACTIVE));
                 List<String> subtreePaths = new ArrayList<>();
                 for (DepartmentEntity dept : activeScopedDepts) {
                     managedIds.add(dept.getId());
@@ -151,7 +151,7 @@ public class AccessPolicyService {
                 if (!subtreePaths.isEmpty()) {
                     List<DepartmentEntity> allActive = departmentMapper.selectList(
                             new LambdaQueryWrapper<DepartmentEntity>()
-                                    .eq(DepartmentEntity::getStatus, STATUS_ACTIVE));
+                                    .eq(DepartmentEntity::getStatus, DepartmentStatus.ACTIVE));
                     for (DepartmentEntity dept : allActive) {
                         String path = dept.getPath();
                         if (path == null) {
@@ -398,9 +398,9 @@ public class AccessPolicyService {
         for (VisibilityGrantInput input : grants) {
             ResourceVisibilityGrantEntity entity = new ResourceVisibilityGrantEntity();
             entity.setId(Ids.newId("rvg"));
-            entity.setResourceType(resourceType.value());
+            entity.setResourceType(resourceType);
             entity.setResourceId(resourceId);
-            entity.setTargetType(input.targetType().value());
+            entity.setTargetType(input.targetType());
             entity.setTargetId(input.targetId());
             entity.setIncludeSubdepartments(input.includeSubdepartments());
             entity.setCreatedAt(now);
@@ -414,14 +414,14 @@ public class AccessPolicyService {
     public void deleteResourceGrants(ResourceType resourceType, String resourceId) {
         grantMapper.delete(
                 new LambdaQueryWrapper<ResourceVisibilityGrantEntity>()
-                        .eq(ResourceVisibilityGrantEntity::getResourceType, resourceType.value())
+                        .eq(ResourceVisibilityGrantEntity::getResourceType, resourceType)
                         .eq(ResourceVisibilityGrantEntity::getResourceId, resourceId));
     }
 
     public List<VisibilityGrant> listGrants(ResourceType resourceType, String resourceId) {
         List<ResourceVisibilityGrantEntity> rows = grantMapper.selectList(
                 new LambdaQueryWrapper<ResourceVisibilityGrantEntity>()
-                        .eq(ResourceVisibilityGrantEntity::getResourceType, resourceType.value())
+                        .eq(ResourceVisibilityGrantEntity::getResourceType, resourceType)
                         .eq(ResourceVisibilityGrantEntity::getResourceId, resourceId));
         return rows.stream().map(AccessPolicyService::toModel).toList();
     }
@@ -434,7 +434,7 @@ public class AccessPolicyService {
         }
         List<ResourceVisibilityGrantEntity> rows = grantMapper.selectList(
                 new LambdaQueryWrapper<ResourceVisibilityGrantEntity>()
-                        .eq(ResourceVisibilityGrantEntity::getResourceType, resourceType.value())
+                        .eq(ResourceVisibilityGrantEntity::getResourceType, resourceType)
                         .in(ResourceVisibilityGrantEntity::getResourceId, resourceIds));
         Map<String, List<VisibilityGrant>> result = new LinkedHashMap<>();
         for (ResourceVisibilityGrantEntity row : rows) {
@@ -527,7 +527,7 @@ public class AccessPolicyService {
         List<DepartmentEntity> rows = departmentMapper.selectList(
                 new LambdaQueryWrapper<DepartmentEntity>()
                         .in(DepartmentEntity::getId, deptIds)
-                        .eq(DepartmentEntity::getStatus, STATUS_ACTIVE));
+                        .eq(DepartmentEntity::getStatus, DepartmentStatus.ACTIVE));
         Set<String> active = new HashSet<>();
         for (DepartmentEntity row : rows) {
             active.add(row.getId());
@@ -538,9 +538,9 @@ public class AccessPolicyService {
     private static VisibilityGrant toModel(ResourceVisibilityGrantEntity entity) {
         return new VisibilityGrant(
                 entity.getId(),
-                ResourceType.fromValue(entity.getResourceType()),
+                entity.getResourceType(),
                 entity.getResourceId(),
-                GrantTargetType.fromValue(entity.getTargetType()),
+                entity.getTargetType(),
                 entity.getTargetId(),
                 Boolean.TRUE.equals(entity.getIncludeSubdepartments()),
                 entity.getCreatedAt());

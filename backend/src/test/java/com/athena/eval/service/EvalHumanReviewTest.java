@@ -1,5 +1,9 @@
 package com.athena.eval.service;
 
+
+
+import com.athena.org.enums.UserStatus;
+import com.athena.org.enums.AuthProvider;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -14,6 +18,9 @@ import com.athena.eval.entity.EvalGraderResultEntity;
 import com.athena.eval.entity.EvalRunEntity;
 import com.athena.eval.entity.EvalTrialEntity;
 import com.athena.eval.entity.EvalVersionCaseEntity;
+import com.athena.eval.enums.EvalGraderType;
+import com.athena.eval.enums.EvalRunStatus;
+import com.athena.eval.enums.EvalTrialStatus;
 import com.athena.eval.mapper.EvalGraderResultMapper;
 import com.athena.eval.mapper.EvalRunMapper;
 import com.athena.eval.mapper.EvalTrialMapper;
@@ -24,7 +31,7 @@ import com.athena.message.mapper.ConversationMessageMapper;
 import com.athena.run.mapper.RunToolCallMapper;
 import com.athena.security.model.AuthContext;
 import com.athena.security.model.AuthUser;
-import com.athena.security.model.UserRole;
+import com.athena.security.enums.UserRole;
 import com.athena.web.DomainException;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import java.math.BigDecimal;
@@ -71,9 +78,9 @@ class EvalHumanReviewTest {
                                 "usr_admin",
                                 "admin@athena.local",
                                 "Admin",
-                                "active",
+                                UserStatus.ACTIVE,
                                 UserRole.SUPER_ADMIN,
-                                "local",
+                                AuthProvider.LOCAL,
                                 null,
                                 null,
                                 NOW,
@@ -89,7 +96,7 @@ class EvalHumanReviewTest {
         trial.setCaseId("ecase_1");
         trial.setVersionCaseId("evc_1");
         trial.setTrialIndex(1);
-        trial.setStatus("completed");
+        trial.setStatus(EvalTrialStatus.COMPLETED);
         trial.setAutoScore(new BigDecimal("0.4000"));
         trial.setAutoPassed(false);
         trial.setFinalPassed(false);
@@ -103,7 +110,7 @@ class EvalHumanReviewTest {
         trial2.setCaseId("ecase_2");
         trial2.setVersionCaseId("evc_2");
         trial2.setTrialIndex(1);
-        trial2.setStatus("completed");
+        trial2.setStatus(EvalTrialStatus.COMPLETED);
         trial2.setAutoScore(new BigDecimal("1.0000"));
         trial2.setAutoPassed(true);
         trial2.setHumanOverrideScore(new BigDecimal("1.0000"));
@@ -115,7 +122,7 @@ class EvalHumanReviewTest {
 
         EvalRunEntity run = new EvalRunEntity();
         run.setId("erun_1");
-        run.setStatus("completed");
+        run.setStatus(EvalRunStatus.COMPLETED);
         run.setFinishedAt(NOW);
 
         EvalVersionCaseEntity vc = new EvalVersionCaseEntity();
@@ -145,7 +152,7 @@ class EvalHumanReviewTest {
         ArgumentCaptor<EvalGraderResultEntity> grCaptor =
                 ArgumentCaptor.forClass(EvalGraderResultEntity.class);
         verify(graderResultMapper).insert(grCaptor.capture());
-        assertEquals("human", grCaptor.getValue().getGraderType());
+        assertEquals(EvalGraderType.HUMAN, grCaptor.getValue().getGraderType());
         assertEquals("usr_admin", grCaptor.getValue().getReviewerId());
         org.junit.jupiter.api.Assertions.assertNotNull(grCaptor.getValue().getEvidence());
 
@@ -158,7 +165,7 @@ class EvalHumanReviewTest {
     void rejectsReviewForNonTerminalTrialAndInvalidFilter() {
         EvalTrialEntity pending = new EvalTrialEntity();
         pending.setId("etrial_p");
-        pending.setStatus("running");
+        pending.setStatus(EvalTrialStatus.RUNNING);
         when(evalTrialMapper.selectById("etrial_p")).thenReturn(pending);
 
         DomainException conflict =

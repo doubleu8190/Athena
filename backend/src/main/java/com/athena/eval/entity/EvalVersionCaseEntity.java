@@ -1,5 +1,6 @@
 package com.athena.eval.entity;
 
+import com.athena.eval.enums.EvalCaseSeverity;
 import com.athena.eval.model.EvalCaseModels.EvalCasePayload;
 import com.athena.eval.typehandler.EvalCasePayloadTypeHandler;
 import com.baomidou.mybatisplus.annotation.IdType;
@@ -21,7 +22,7 @@ public class EvalVersionCaseEntity {
     private String caseKey;
     private String title;
     private String category;
-    private String severity;
+    private EvalCaseSeverity severity;
     private Integer sortOrder;
 
     @TableField(value = "payload_json", typeHandler = EvalCasePayloadTypeHandler.class)
@@ -75,11 +76,11 @@ public class EvalVersionCaseEntity {
         this.category = category;
     }
 
-    public String getSeverity() {
+    public EvalCaseSeverity getSeverity() {
         return severity;
     }
 
-    public void setSeverity(String severity) {
+    public void setSeverity(EvalCaseSeverity severity) {
         this.severity = severity;
     }
 

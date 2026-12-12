@@ -2,6 +2,8 @@ package com.athena.skill.entity;
 
 import com.athena.config.typehandler.StringListJsonbTypeHandler;
 import com.athena.sandbox.SandboxModels.SavedArtifactInfo;
+import com.athena.skill.entity.SkillExecutionEntity;
+import com.athena.skill.enums.SkillExecutionStatus;
 import com.athena.skill.model.SkillModels.SkillDependencyCheckResponse;
 import com.athena.skill.typehandler.SavedArtifactListTypeHandler;
 import com.athena.skill.typehandler.SkillDependencyCheckTypeHandler;
@@ -36,7 +38,7 @@ public class SkillExecutionEntity {
     @TableField(typeHandler = SkillDependencyCheckTypeHandler.class)
     private SkillDependencyCheckResponse dependencyCheck;
 
-    private String status;
+    private SkillExecutionStatus status;
     private String logObjectKey;
     private Boolean logTruncated;
     private String logErrorCode;
@@ -137,11 +139,11 @@ public class SkillExecutionEntity {
         this.dependencyCheck = dependencyCheck;
     }
 
-    public String getStatus() {
+    public SkillExecutionStatus getStatus() {
         return status;
     }
 
-    public void setStatus(String status) {
+    public void setStatus(SkillExecutionStatus status) {
         this.status = status;
     }
 

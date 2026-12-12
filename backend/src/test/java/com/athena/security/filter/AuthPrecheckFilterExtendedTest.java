@@ -1,5 +1,7 @@
 package com.athena.security.filter;
 
+
+import com.athena.org.enums.UserStatus;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -12,7 +14,7 @@ import com.athena.config.AthenaProperties;
 import com.athena.security.model.AuthContext;
 import com.athena.security.model.AuthUser;
 import com.athena.security.model.Authenticator;
-import com.athena.security.model.UserRole;
+import com.athena.security.enums.UserRole;
 import com.athena.web.DomainException;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.http.Cookie;
@@ -92,8 +94,8 @@ class AuthPrecheckFilterExtendedTest {
                 .isInstanceOf(IllegalStateException.class);
 
         // 7. Skill manager path: MEMBER -> 403, DEPT_ADMIN -> 200; general admin path: DEPT_ADMIN -> 403
-        AuthContext memberCtx = new AuthContext(new AuthUser("u1", "m@t.com", "M", "active", UserRole.MEMBER, null, null, null, now, now), "as_1");
-        AuthContext deptCtx = new AuthContext(new AuthUser("u2", "d@t.com", "D", "active", UserRole.DEPT_ADMIN, null, null, null, now, now), "as_2");
+        AuthContext memberCtx = new AuthContext(new AuthUser("u1", "m@t.com", "M", UserStatus.ACTIVE, UserRole.MEMBER, null, null, null, now, now), "as_1");
+        AuthContext deptCtx = new AuthContext(new AuthUser("u2", "d@t.com", "D", UserStatus.ACTIVE, UserRole.DEPT_ADMIN, null, null, null, now, now), "as_2");
         when(authenticator.authenticate("tok_m")).thenReturn(memberCtx);
         when(authenticator.authenticate("tok_d")).thenReturn(deptCtx);
 

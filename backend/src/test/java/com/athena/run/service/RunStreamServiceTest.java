@@ -1,5 +1,7 @@
 package com.athena.run.service;
 
+import com.athena.run.enums.RunEventType;
+import com.athena.run.enums.ToolKind;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -194,7 +196,7 @@ class RunStreamServiceTest {
         pendingCall.setCallMessageId("emsg_1");
         pendingCall.setOrdinal(1L);
         pendingCall.setFunctionName("crm__search");
-        pendingCall.setToolKind("mcp");
+        pendingCall.setToolKind(ToolKind.MCP);
         pendingCall.setRequestedAt(now);
 
         when(runMapper.selectByIdSessionOwner("run_parent", "ses_1", "usr_1"))
@@ -271,7 +273,7 @@ class RunStreamServiceTest {
         ev4.setRunId("run_1");
         ev4.setSessionId("ses_1");
         ev4.setSequence(4L);
-        ev4.setType("run_step");
+        ev4.setType(RunEventType.RUN_STARTED);
         ev4.setPayload(Map.of("k", 1));
         ev4.setCreatedAt(now);
         when(runEventMapper.listAfterSequence("run_1", "ses_1", 3L, 100)).thenReturn(List.of(ev4));
@@ -367,7 +369,7 @@ class RunStreamServiceTest {
         ev9.setRunId("run_1");
         ev9.setSessionId("ses_1");
         ev9.setSequence(9L);
-        ev9.setType("tool_call_completed");
+        ev9.setType(RunEventType.TOOL_CALL_FINISHED);
         ev9.setPayload(Map.of("tool", "search"));
         ev9.setCreatedAt(now);
 
@@ -376,7 +378,7 @@ class RunStreamServiceTest {
         ev10.setRunId("run_1");
         ev10.setSessionId("ses_1");
         ev10.setSequence(10L);
-        ev10.setType("run_reasoning_round_saved");
+        ev10.setType(RunEventType.RUN_REASONING_ROUND_SAVED);
         ev10.setPayload(Map.of("round_no", 1));
         ev10.setCreatedAt(now);
 
@@ -467,7 +469,7 @@ class RunStreamServiceTest {
         ev4.setRunId("run_1");
         ev4.setSessionId("ses_1");
         ev4.setSequence(4L);
-        ev4.setType("run_step");
+        ev4.setType(RunEventType.RUN_STARTED);
         ev4.setPayload(Map.of());
         ev4.setCreatedAt(now);
 
@@ -476,7 +478,7 @@ class RunStreamServiceTest {
         ev5.setRunId("run_1");
         ev5.setSessionId("ses_1");
         ev5.setSequence(5L);
-        ev5.setType("run_step");
+        ev5.setType(RunEventType.RUN_STARTED);
         ev5.setPayload(Map.of());
         ev5.setCreatedAt(now);
 
@@ -543,7 +545,7 @@ class RunStreamServiceTest {
                         running, true, null, List.of(1, 2), "strminst_1");
 
         assertEquals("reconcile", payload.get("snapshot_mode"));
-        assertEquals(RunModels.STATUS_RUNNING, payload.get("status"));
+        assertEquals("running", payload.get("status"));
         assertEquals(7L, payload.get("event_sequence"));
         assertEquals(List.of(1, 2), payload.get("saved_reasoning_rounds"));
         assertFalse(payload.containsKey("messages"));

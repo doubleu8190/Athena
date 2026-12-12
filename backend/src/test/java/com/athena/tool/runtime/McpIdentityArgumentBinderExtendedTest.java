@@ -1,5 +1,8 @@
 package com.athena.tool.runtime;
 
+
+import com.athena.security.enums.IdentitySpoofingPolicy;
+import com.athena.org.enums.UserStatus;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -49,7 +52,7 @@ class McpIdentityArgumentBinderExtendedTest {
         user.setEmail("alice@corp.com");
         user.setDisplayName("Alice");
         user.setEmployeeNo(null); // missing optional employee_no
-        user.setStatus("active");
+        user.setStatus(UserStatus.ACTIVE);
         when(userMapper.selectById("usr_1")).thenReturn(user);
 
         // applyForDisplay populates uid, mail, uname
@@ -70,7 +73,7 @@ class McpIdentityArgumentBinderExtendedTest {
         assertThat(stripped.ok()).isTrue();
         assertThat(stripped.effectiveArgumentsJson()).doesNotContain("SPOOF");
 
-        properties.getSecurity().setIdentitySpoofingPolicy("reject");
+        properties.getSecurity().setIdentitySpoofingPolicy(IdentitySpoofingPolicy.REJECT);
         BindResult rejected = binder.bindArgumentsJson(
                 "run_1", "usr_1", "tool_1", schema, "{\"operator_no\":\"SPOOF\",\"reason\":\"ok\"}");
         assertThat(rejected.ok()).isFalse();
@@ -81,7 +84,7 @@ class McpIdentityArgumentBinderExtendedTest {
         assertThat(invalidJson.ok()).isTrue();
 
         // Inactive user returns user_not_found
-        user.setStatus("disabled");
+        user.setStatus(UserStatus.DISABLED);
         BindResult disabledRes = binder.bindArgumentsJson("run_1", "usr_1", "tool_1", schema, "{}");
         assertThat(disabledRes.ok()).isFalse();
         assertThat(disabledRes.errorCode()).isEqualTo("user_not_found");

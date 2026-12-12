@@ -1,5 +1,6 @@
 package com.athena.run.service;
 
+import com.athena.run.enums.RunEventType;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -13,9 +14,12 @@ import static org.mockito.Mockito.when;
 import com.athena.config.AthenaProperties;
 import com.athena.config.RedisStreamConfig.BlockingRedisConnectionProvider;
 import com.athena.message.entity.ConversationMessageEntity;
+import com.athena.message.enums.ConversationMessageRole;
+import com.athena.message.enums.ConversationMessageStatus;
 import com.athena.message.mapper.ConversationMessageMapper;
 import com.athena.message.model.MessagePart;
 import com.athena.run.entity.RunEntity;
+import com.athena.run.enums.RunStatus;
 import com.athena.run.entity.RunEventEntity;
 import com.athena.run.mapper.RunEventMapper;
 import com.athena.run.mapper.RunMapper;
@@ -74,7 +78,7 @@ class RunStreamServiceExtendedTest {
         when(runReasoningMapper.listRoundNumbers(any())).thenReturn(List.of());
     }
 
-    private static RunEntity run(String status, long seq) {
+    private static RunEntity run(RunStatus status, long seq) {
         RunEntity r = new RunEntity();
         r.setId("run_1");
         r.setSessionId("ses_1");
@@ -119,8 +123,8 @@ class RunStreamServiceExtendedTest {
         ConversationMessageEntity msg1 = new ConversationMessageEntity();
         msg1.setId("msg_a");
         msg1.setSessionId("ses_1");
-        msg1.setRole("assistant");
-        msg1.setStatus("completed");
+        msg1.setRole(ConversationMessageRole.ASSISTANT);
+        msg1.setStatus(ConversationMessageStatus.COMPLETED);
         msg1.setSequence(2L);
         msg1.setRunId("run_1");
         msg1.setParts(MessagePart.textParts("hello"));
@@ -134,7 +138,7 @@ class RunStreamServiceExtendedTest {
         ev.setRunId("run_1");
         ev.setSessionId("ses_1");
         ev.setSequence(1L);
-        ev.setType("run_completed");
+        ev.setType(RunEventType.RUN_COMPLETED);
         ev.setPayload(Map.of("ok", true));
         ev.setCreatedAt(NOW);
         when(runEventMapper.listAfterSequence("run_1", "ses_1", 0L, 501))
@@ -145,7 +149,7 @@ class RunStreamServiceExtendedTest {
                 service.buildSnapshotPayload(
                         completed, "ses_1", "reset", true, null, List.of(), "strminst_1");
         assertThat(snap.get("assistant_message_id")).isEqualTo("msg_a");
-        assertThat(snap.get("status")).isEqualTo(RunModels.STATUS_COMPLETED);
+        assertThat(snap.get("status")).isEqualTo("completed");
         assertThat(snap.get("messages_complete")).isEqualTo(true);
         assertThat(snap.get("events_complete")).isEqualTo(true);
 

@@ -2,7 +2,7 @@ package com.athena.tool.service;
 
 import com.athena.access.model.AccessModels.ResourceAccessTarget;
 import com.athena.access.service.AccessPolicyService;
-import com.athena.access.model.ResourceType;
+import com.athena.access.enums.ResourceType;
 import com.athena.auth.entity.AuthSessionEntity;
 import com.athena.auth.mapper.AuthSessionMapper;
 import com.athena.mcp.entity.McpServerEntity;
@@ -10,9 +10,11 @@ import com.athena.mcp.mapper.McpServerMapper;
 import com.athena.mcp.entity.McpToolEntity;
 import com.athena.mcp.mapper.McpToolMapper;
 import com.athena.org.entity.UserEntity;
+import com.athena.org.enums.UserStatus;
 import com.athena.org.mapper.UserMapper;
+import com.athena.tool.enums.ToolSideEffectLevel;
 import com.athena.security.model.AuthContext;
-import com.athena.security.model.UserRole;
+import com.athena.security.enums.UserRole;
 import com.athena.tool.model.ToolModels.AdminToolListResponse;
 import com.athena.tool.model.ToolModels.AdminToolResponse;
 import com.athena.tool.model.ToolModels.PublicToolListResponse;
@@ -215,7 +217,7 @@ public class ToolGovernanceService {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_tool_policy_invalid");
         }
 
-        String normalizedSideEffectLevel =
+        ToolSideEffectLevel normalizedSideEffectLevel =
                 patch.sideEffectLevelSet()
                         ? ToolModels.validateSideEffectLevel(patch.sideEffectLevel())
                         : null;
@@ -357,12 +359,12 @@ public class ToolGovernanceService {
                 userMapper.selectOne(
                         new LambdaQueryWrapper<UserEntity>()
                                 .eq(UserEntity::getId, actor.user().id())
-                                .eq(UserEntity::getStatus, "active")
+                                .eq(UserEntity::getStatus, UserStatus.ACTIVE)
                                 .isNull(UserEntity::getDeletedAt));
         if (user == null) {
             throw new DomainException(HttpStatus.UNAUTHORIZED, "mcp_session_invalid");
         }
-        if (requireSuperAdmin && !UserRole.SUPER_ADMIN.value().equals(user.getRole())) {
+        if (requireSuperAdmin && user.getRole() != UserRole.SUPER_ADMIN) {
             throw new DomainException(forbiddenStatus, forbiddenCode);
         }
     }

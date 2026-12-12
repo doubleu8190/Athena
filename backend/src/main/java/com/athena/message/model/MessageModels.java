@@ -1,6 +1,8 @@
 package com.athena.message.model;
 
 import com.athena.message.entity.ConversationMessageEntity;
+import com.athena.message.enums.ConversationMessageRole;
+import com.athena.message.enums.ConversationMessageStatus;
 import com.athena.message.model.MessagePart.ArtifactRef;
 import com.athena.message.model.MessagePart.FileRefPart;
 import com.athena.message.model.MessagePart.OpenAiToolCall;
@@ -30,8 +32,8 @@ public final class MessageModels {
     public record ConversationMessageResponse(
             String id,
             String sessionId,
-            String role,
-            String status,
+            ConversationMessageRole role,
+            ConversationMessageStatus status,
             long sequence,
             List<Map<String, Object>> parts,
             String replyToMessageId,
@@ -93,7 +95,7 @@ public final class MessageModels {
                 case ToolResultPart p -> {
                     part.put("type", "tool_result");
                     part.put("tool_call_id", requireNonNull(p.toolCallId()));
-                    part.put("status", requireNonNull(p.status()));
+                    part.put("status", requireNonNull(p.status().value()));
                     part.put("output", p.output());
                     part.put("artifacts", projectArtifacts(p.artifacts()));
                 }

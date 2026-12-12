@@ -1,9 +1,10 @@
 package com.athena.sandbox;
 
+import com.athena.sandbox.enums.SandboxMode;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.athena.access.model.AccessModels.VisibilityGrant;
-import com.athena.access.model.GrantTargetType;
+import com.athena.access.enums.GrantTargetType;
 import com.athena.config.AthenaProperties;
 import com.athena.config.MyBatisPlusConfig;
 import com.athena.config.TimeConfig;
@@ -26,7 +27,7 @@ class DelegatingSandboxExecutionClientTest {
         assertThat(client.isRemote()).isFalse();
         assertThat(client.isIsolatedRuntimeAvailable()).isFalse();
 
-        props.getSandbox().setMode("remote");
+        props.getSandbox().setMode(SandboxMode.REMOTE);
         assertThat(client.isRemote()).isTrue();
         assertThat(client.isIsolatedRuntimeAvailable()).isFalse();
         props.getSandbox().setEndpoint("http://sandbox:8080");
@@ -97,11 +98,11 @@ class DelegatingSandboxExecutionClientTest {
 
         // VisibilityGrant DTOs
         GrantTargetType targetType = GrantTargetType.values()[0];
-        com.athena.access.model.ResourceType resType = com.athena.access.model.ResourceType.values()[0];
+        com.athena.access.enums.ResourceType resType = com.athena.access.enums.ResourceType.values()[0];
         VisibilityGrant g = new VisibilityGrant("g_1", resType, "res_1", targetType, "usr_1", false, now);
         assertThat(KnowledgeModels.VisibilityGrantResponse.fromDomain(g).targetId()).isEqualTo("usr_1");
         assertThat(SkillModels.VisibilityGrantDto.fromDomain(g).targetId()).isEqualTo("usr_1");
-        assertThat(new SkillModels.VisibilityGrantRequestDto(targetType.value(), "usr_1", false).toDomain().targetId())
+        assertThat(new SkillModels.VisibilityGrantRequestDto(targetType, "usr_1", false).toDomain().targetId())
                 .isEqualTo("usr_1");
 
         // LlmModels scenario normalization

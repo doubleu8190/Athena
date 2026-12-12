@@ -1,6 +1,8 @@
 package com.athena.knowledge.pipeline;
 
 import com.athena.config.AthenaProperties;
+import com.athena.knowledge.enums.ChunkLocatorKind;
+import com.athena.knowledge.enums.TextBlockKind;
 import com.athena.knowledge.model.KnowledgeModels;
 import com.athena.knowledge.model.KnowledgeModels.ChunkLocator;
 import com.athena.knowledge.model.KnowledgeModels.ParsedDocument;
@@ -185,7 +187,10 @@ public class DocumentParserService {
     private ParsedDocument parsePlainText(String text, String ext) {
         List<TextBlock> blocks = new ArrayList<>();
         String[] lines = text.split("\\R", -1);
-        String kind = ".txt".equals(ext) ? "text" : ext.substring(1);
+        ChunkLocatorKind kind =
+                ".txt".equals(ext)
+                        ? ChunkLocatorKind.TEXT
+                        : ChunkLocatorKind.fromValue(ext.substring(1));
         for (int i = 0; i < lines.length; i++) {
             String cleaned = cleanTocDotLeaders(lines[i]).stripTrailing();
             if (!cleaned.trim().isEmpty()) {
@@ -224,8 +229,8 @@ public class DocumentParserService {
                         blocks.add(
                                 new TextBlock(
                                         codeText,
-                                        new ChunkLocator("md", null, fenceStartLine, lineNo, currentHeading, null, null, null, null, null),
-                                        "code"));
+                                        new ChunkLocator(ChunkLocatorKind.MD, null, fenceStartLine, lineNo, currentHeading, null, null, null, null, null),
+                                        TextBlockKind.CODE));
                     }
                     inFence = false;
                     fenceLines.clear();
@@ -260,7 +265,7 @@ public class DocumentParserService {
                 blocks.add(
                         new TextBlock(
                                 title,
-                                new ChunkLocator("md", null, lineNo, lineNo, currentHeading, null, null, null, null, null)));
+                                new ChunkLocator(ChunkLocatorKind.MD, null, lineNo, lineNo, currentHeading, null, null, null, null, null)));
                 continue;
             }
 
@@ -269,7 +274,7 @@ public class DocumentParserService {
                 blocks.add(
                         new TextBlock(
                                 cleaned,
-                                new ChunkLocator("md", null, lineNo, lineNo, currentHeading, null, null, null, null, null)));
+                                new ChunkLocator(ChunkLocatorKind.MD, null, lineNo, lineNo, currentHeading, null, null, null, null, null)));
             }
         }
         if (inFence && !fenceLines.isEmpty()) {
@@ -278,8 +283,8 @@ public class DocumentParserService {
                 blocks.add(
                         new TextBlock(
                                 codeText,
-                                new ChunkLocator("md", null, fenceStartLine, lines.length, currentHeading, null, null, null, null, null),
-                                "code"));
+                                new ChunkLocator(ChunkLocatorKind.MD, null, fenceStartLine, lines.length, currentHeading, null, null, null, null, null),
+                                TextBlockKind.CODE));
             }
         }
         return new ParsedDocument(blocks);
@@ -355,7 +360,7 @@ public class DocumentParserService {
                     blocks.add(
                             new TextBlock(
                                     pageText,
-                                    new ChunkLocator("pdf", pageNo, null, null, null, null, null, null, null, null)));
+                                    new ChunkLocator(ChunkLocatorKind.PDF, pageNo, null, null, null, null, null, null, null, null)));
                 }
             }
             return new ParsedDocument(blocks);
@@ -549,8 +554,8 @@ public class DocumentParserService {
                         blocks.add(
                                 new TextBlock(
                                         joined,
-                                        new ChunkLocator("pptx", null, null, null, null, null, null, Math.max(1, currentSlide), null, null),
-                                        "table_row"));
+                                        new ChunkLocator(ChunkLocatorKind.PPTX, null, null, null, null, null, null, Math.max(1, currentSlide), null, null),
+                                        TextBlockKind.TABLE_ROW));
                     }
                     inRow = false;
                 } else if (!inRow && ("p".equals(tag) || "br".equals(tag) || "li".equals(tag))) {
@@ -563,7 +568,7 @@ public class DocumentParserService {
                         blocks.add(
                                 new TextBlock(
                                         text,
-                                        new ChunkLocator("pptx", null, null, null, null, null, null, Math.max(1, currentSlide), null, null)));
+                                        new ChunkLocator(ChunkLocatorKind.PPTX, null, null, null, null, null, null, Math.max(1, currentSlide), null, null)));
                     }
                     currentText.setLength(0);
                 }
@@ -583,8 +588,8 @@ public class DocumentParserService {
                         blocks.add(
                                 new TextBlock(
                                         joined,
-                                        new ChunkLocator("xlsx", null, sheetRowIndex, sheetRowIndex, null, currentSheet, "R" + sheetRowIndex, null, null, null),
-                                        "table_row"));
+                                        new ChunkLocator(ChunkLocatorKind.XLSX, null, sheetRowIndex, sheetRowIndex, null, currentSheet, "R" + sheetRowIndex, null, null, null),
+                                        TextBlockKind.TABLE_ROW));
                     }
                     inRow = false;
                 }
@@ -599,8 +604,8 @@ public class DocumentParserService {
                         blocks.add(
                                 new TextBlock(
                                         joined,
-                                        new ChunkLocator("docx", null, null, null, currentHeading, null, null, null, null, null),
-                                        "table_row"));
+                                        new ChunkLocator(ChunkLocatorKind.DOCX, null, null, null, currentHeading, null, null, null, null, null),
+                                        TextBlockKind.TABLE_ROW));
                     }
                     inRow = false;
                 } else if (tag.matches("h[1-6]")) {
@@ -610,7 +615,7 @@ public class DocumentParserService {
                         blocks.add(
                                 new TextBlock(
                                         h,
-                                        new ChunkLocator("docx", null, null, null, currentHeading, null, null, null, null, null)));
+                                        new ChunkLocator(ChunkLocatorKind.DOCX, null, null, null, currentHeading, null, null, null, null, null)));
                     }
                     currentText.setLength(0);
                 } else if ("p".equals(tag) && !inRow) {
@@ -619,7 +624,7 @@ public class DocumentParserService {
                         blocks.add(
                                 new TextBlock(
                                         p,
-                                        new ChunkLocator("docx", null, null, null, currentHeading, null, null, null, null, null)));
+                                        new ChunkLocator(ChunkLocatorKind.DOCX, null, null, null, currentHeading, null, null, null, null, null)));
                     }
                     currentText.setLength(0);
                 }
@@ -748,7 +753,7 @@ public class DocumentParserService {
                             new TextBlock(
                                     desc,
                                     new ChunkLocator(
-                                            "image", null, null, null, null, null, null, null, null, null))));
+                                            ChunkLocatorKind.IMAGE, null, null, null, null, null, null, null, null, null))));
         } catch (DomainException e) {
             throw e;
         } catch (IOException e) {

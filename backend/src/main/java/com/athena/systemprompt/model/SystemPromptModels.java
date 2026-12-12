@@ -7,6 +7,7 @@ import jakarta.validation.constraints.Size;
 import java.time.Instant;
 import java.util.List;
 import com.athena.systemprompt.entity.SystemPromptVersionEntity;
+import com.athena.systemprompt.enums.SystemPromptKind;
 
 /**
  * 管理员系统提示词 HTTP DTO 模型。
@@ -37,7 +38,7 @@ public final class SystemPromptModels {
 
     public record SystemPromptVersionResponse(
             String id,
-            String kind,
+            SystemPromptKind kind,
             String content,
             String createdBy,
             Instant createdAt,
@@ -56,7 +57,7 @@ public final class SystemPromptModels {
 
     public record SystemPromptVersionSummary(
             String id,
-            String kind,
+            SystemPromptKind kind,
             String createdBy,
             Instant createdAt,
             String restoredFromVersionId) {

@@ -1,16 +1,27 @@
 package com.athena.run.service;
 
+import com.athena.run.enums.RunEventType;
 import com.athena.common.Ids;
 import com.athena.llm.entity.LlmCompressionPolicyVersionEntity;
 import com.athena.llm.model.LlmModels.ModelSnapshot;
 import com.athena.llm.service.ModelProfileService;
 import com.athena.mcp.entity.McpToolEntity;
 import com.athena.message.entity.ConversationMessageEntity;
+import com.athena.message.enums.ConversationMessageRole;
+import com.athena.message.enums.ConversationMessageStatus;
+import com.athena.message.enums.ExecutionMessageRole;
 import com.athena.message.mapper.ConversationMessageMapper;
 import com.athena.message.model.MessagePart;
 import com.athena.message.service.ExecutionMessageWriter;
 import com.athena.project.entity.ProjectEntity;
 import com.athena.project.mapper.ProjectMapper;
+import com.athena.run.enums.ApprovalDecision;
+import com.athena.run.enums.RunInputRequestStatus;
+import com.athena.run.enums.RunRequestOperation;
+import com.athena.run.enums.RunStatus;
+import com.athena.run.enums.RunToolCallStatus;
+import com.athena.session.enums.SessionOrigin;
+import com.athena.systemprompt.enums.SystemPromptKind;
 import com.athena.run.model.RunModels.DecodedCursor;
 import com.athena.run.model.RunModels.RunAnswerRequest;
 import com.athena.run.model.RunModels.RunEventListResponse;
@@ -140,7 +151,7 @@ public class RunService {
             String ownerId,
             String authSessionId,
             RunSubmitRequest req) {
-        return createRunInternal(sessionId, ownerId, authSessionId, req, "user", null);
+        return createRunInternal(sessionId, ownerId, authSessionId, req, SessionOrigin.USER, null);
     }
 
     /**
@@ -152,7 +163,7 @@ public class RunService {
             String ownerId,
             String evalTrialId,
             RunSubmitRequest req) {
-        return createRunInternal(sessionId, ownerId, null, req, "eval", evalTrialId);
+        return createRunInternal(sessionId, ownerId, null, req, SessionOrigin.EVAL, evalTrialId);
     }
 
     private RunResponse createRunInternal(
@@ -160,7 +171,7 @@ public class RunService {
             String ownerId,
             String authSessionId,
             RunSubmitRequest req,
-            String origin,
+            SessionOrigin origin,
             String evalTrialId) {
         if (req == null
                 || req.requestId() == null
@@ -191,7 +202,7 @@ public class RunService {
         String fingerprint = RunModels.sha256Hex(fpRaw.toString());
 
         RunResponse replay = findIdempotentReplay(
-                ownerId, sessionId, "submit", req.requestId(), fingerprint, null);
+                ownerId, sessionId, RunRequestOperation.SUBMIT, req.requestId(), fingerprint, null);
         if (replay != null) {
             return replay;
         }
@@ -205,8 +216,8 @@ public class RunService {
 
         // 固化脱敏模型快照（绝不含 api_key）
         ModelSnapshot modelSnapshot = modelProfileService.buildModelSnapshot(req.modelProfileId());
-        String mainPromptVersionId = resolvePromptVersionId("main");
-        String compressionPromptVersionId = resolvePromptVersionId("compression");
+        String mainPromptVersionId = resolvePromptVersionId(SystemPromptKind.MAIN);
+        String compressionPromptVersionId = resolvePromptVersionId(SystemPromptKind.COMPRESSION);
         LlmCompressionPolicyVersionEntity compressionPolicy = modelProfileService.getCurrentCompressionPolicyEntity();
 
         Instant now = clock.instant();
@@ -214,7 +225,7 @@ public class RunService {
         AppendedUserMessage userMsg = appendSessionUserMessage(session, runId, req.text(), null, null, now);
 
         executionMessageWriter.writeParts(
-                null, sessionId, runId, "user", userMsg.parts(), null, userMsg.messageId(), now);
+                null, sessionId, runId, ExecutionMessageRole.USER, userMsg.parts(), null, userMsg.messageId(), now);
 
         RunEntity run = RunEntity.newQueued(
                 runId,
@@ -240,13 +251,13 @@ public class RunService {
         runSnapshotService.saveSnapshot(run);
 
         recordRunRequest(
-                ownerId, sessionId, "submit", req.requestId(), fingerprint, Map.of("run_id", runId), now);
+                ownerId, sessionId, RunRequestOperation.SUBMIT, req.requestId(), fingerprint, Map.of("run_id", runId), now);
 
         eventPublisher.publish(
                 runId,
                 sessionId,
-                "run_queued",
-                Map.of("run_id", runId, "status", RunModels.STATUS_QUEUED));
+                RunEventType.RUN_QUEUED,
+                Map.of("run_id", runId, "status", RunStatus.QUEUED.value()));
 
         return toRunResponse(runMapper.selectByIdSessionOwner(runId, sessionId, ownerId), false);
     }
@@ -301,16 +312,15 @@ public class RunService {
         if (run == null) {
             throw new DomainException(HttpStatus.NOT_FOUND, "run_not_found");
         }
-        String status = run.getStatus();
-        if (RunModels.TERMINAL_STATUSES.contains(status)
-                || RunModels.STATUS_CANCELLING.equals(status)) {
+        RunStatus status = run.getStatus();
+        if (status != null && (status.isTerminal() || status == RunStatus.CANCELLING)) {
             return toRunResponse(run, false);
         }
 
         Instant now = clock.instant();
         boolean isRootRun = run.getDepth() == null || run.getDepth() == 0;
-        if (RunModels.STATUS_RUNNING.equals(status)) {
-            run.setStatus(RunModels.STATUS_CANCELLING);
+        if (status == RunStatus.RUNNING) {
+            run.setStatus(RunStatus.CANCELLING);
             run.setCancelRequestedAt(now);
             run.setUpdatedAt(now);
             // 仅局部更新状态字段，严禁回写内存旧 event_sequence 覆盖原子递增结果
@@ -320,19 +330,19 @@ public class RunService {
                             .eq("id", runId)
                             .eq("session_id", sessionId)
                             .eq("owner_id", ownerId)
-                            .set("status", RunModels.STATUS_CANCELLING)
+                            .set("status", RunStatus.CANCELLING.value())
                             .set("cancel_requested_at", now)
                             .set("updated_at", now));
             eventPublisher.publish(
                     runId,
                     sessionId,
-                    "run_cancelling",
-                    Map.of("run_id", runId, "status", RunModels.STATUS_CANCELLING));
+                    RunEventType.RUN_CANCELLING,
+                    Map.of("run_id", runId, "status", RunStatus.CANCELLING.value()));
             if (isRootRun) {
                 subagentRunCoordinator.cascadeCancelChildren(run, now);
             }
         } else {
-            run.setStatus(RunModels.STATUS_CANCELLED);
+            run.setStatus(RunStatus.CANCELLED);
             run.setCancelRequestedAt(now);
             run.setFinishedAt(now);
             run.setUpdatedAt(now);
@@ -342,7 +352,7 @@ public class RunService {
                             .eq("id", runId)
                             .eq("session_id", sessionId)
                             .eq("owner_id", ownerId)
-                            .set("status", RunModels.STATUS_CANCELLED)
+                            .set("status", RunStatus.CANCELLED.value())
                             .set("cancel_requested_at", now)
                             .set("finished_at", now)
                             .set("updated_at", now));
@@ -353,12 +363,12 @@ public class RunService {
             eventPublisher.publish(
                     runId,
                     sessionId,
-                    "run_cancelled",
-                    Map.of("run_id", runId, "status", RunModels.STATUS_CANCELLED));
+                    RunEventType.RUN_CANCELLED,
+                    Map.of("run_id", runId, "status", RunStatus.CANCELLED.value()));
             if (run.getParentRunId() != null && !run.getParentRunId().isBlank()) {
                 runAfterCommit(
                         () -> subagentRunCoordinator.onSubRunTerminal(
-                                run, RunModels.STATUS_CANCELLED, null, "run_cancelled"));
+                                run, RunStatus.CANCELLED, null, "run_cancelled"));
             }
         }
         return toRunResponse(runMapper.selectByIdSessionOwner(runId, sessionId, ownerId), false);
@@ -389,7 +399,7 @@ public class RunService {
         boolean confirmUnknown = Boolean.TRUE.equals(req.confirmUnknown());
         String fingerprint = RunModels.sha256Hex("retry|" + runId + "|" + confirmUnknown);
         RunResponse replay = findIdempotentReplay(
-                ownerId, sessionId, "retry", req.requestId(), fingerprint, null);
+                ownerId, sessionId, RunRequestOperation.RETRY, req.requestId(), fingerprint, null);
         if (replay != null) {
             return replay;
         }
@@ -403,7 +413,7 @@ public class RunService {
         if (latest == null || !runId.equals(latest.getId())) {
             throw new DomainException(HttpStatus.CONFLICT, "run_not_latest");
         }
-        if (!RunModels.STATUS_FAILED.equals(source.getStatus())) {
+        if (source.getStatus() != RunStatus.FAILED) {
             throw new DomainException(HttpStatus.CONFLICT, "run_not_failed");
         }
         if (sessionMapper.countActiveRuns(sessionId) > 0) {
@@ -440,13 +450,13 @@ public class RunService {
         runSnapshotService.saveSnapshot(newRun);
 
         recordRunRequest(
-                ownerId, sessionId, "retry", req.requestId(), fingerprint, Map.of("run_id", newRunId), now);
+                ownerId, sessionId, RunRequestOperation.RETRY, req.requestId(), fingerprint, Map.of("run_id", newRunId), now);
 
         eventPublisher.publish(
                 newRunId,
                 sessionId,
-                "run_queued",
-                Map.of("run_id", newRunId, "status", RunModels.STATUS_QUEUED));
+                RunEventType.RUN_QUEUED,
+                Map.of("run_id", newRunId, "status", RunStatus.QUEUED.value()));
 
         return toRunResponse(
                 runMapper.selectByIdSessionOwner(newRunId, sessionId, ownerId), false);
@@ -478,7 +488,7 @@ public class RunService {
 
         String fingerprint = RunModels.sha256Hex("answer|" + runId + "|" + inputRequestId + "|" + req.text());
         RunResponse replay = findIdempotentReplay(
-                ownerId, sessionId, "answer", req.requestId(), fingerprint, runId);
+                ownerId, sessionId, RunRequestOperation.ANSWER, req.requestId(), fingerprint, runId);
         if (replay != null) {
             return replay;
         }
@@ -487,7 +497,7 @@ public class RunService {
         if (run == null) {
             throw new DomainException(HttpStatus.NOT_FOUND, "run_not_found");
         }
-        if (!RunModels.STATUS_WAITING_FOR_INPUT.equals(run.getStatus())) {
+        if (run.getStatus() != RunStatus.WAITING_FOR_INPUT) {
             throw new DomainException(HttpStatus.CONFLICT, "run_not_waiting_for_input");
         }
 
@@ -496,7 +506,7 @@ public class RunService {
         if (inputReq == null) {
             throw new DomainException(HttpStatus.NOT_FOUND, "input_request_not_found");
         }
-        if (!"pending".equals(inputReq.getStatus())) {
+        if (inputReq.getStatus() != RunInputRequestStatus.PENDING) {
             throw new DomainException(HttpStatus.CONFLICT, "input_request_not_pending");
         }
 
@@ -510,7 +520,7 @@ public class RunService {
                 now);
         String answerMsgId = answerMsg.messageId();
 
-        inputReq.setStatus("answered");
+        inputReq.setStatus(RunInputRequestStatus.ANSWERED);
         inputReq.setAnswerMessageId(answerMsgId);
         inputReq.setAnsweredAt(now);
         runInputRequestMapper.updateById(inputReq);
@@ -518,7 +528,7 @@ public class RunService {
         boolean isSubagent = run.getDepth() != null && run.getDepth() > 0;
         if (isSubagent) {
             executionMessageWriter.writeParts(
-                    null, sessionId, runId, "user", answerMsg.parts(), null, answerMsgId, now);
+                    null, sessionId, runId, ExecutionMessageRole.USER, answerMsg.parts(), null, answerMsgId, now);
         }
 
         // 仅局部更新入队与上下文截断字段，避免全字段 updateById 覆盖 event_sequence
@@ -528,30 +538,30 @@ public class RunService {
                         .eq("id", runId)
                         .eq("session_id", sessionId)
                         .eq("owner_id", ownerId)
-                        .set("status", RunModels.STATUS_QUEUED)
+                        .set("status", RunStatus.QUEUED.value())
                         .set("context_cutoff_sequence", answerMsg.sequence())
                         .set("queued_at", now)
                         .set("updated_at", now));
 
         recordRunRequest(
-                ownerId, sessionId, "answer", req.requestId(), fingerprint, Map.of("run_id", runId), now);
+                ownerId, sessionId, RunRequestOperation.ANSWER, req.requestId(), fingerprint, Map.of("run_id", runId), now);
 
         eventPublisher.publish(
                 runId,
                 sessionId,
-                "input_request_answered",
+                RunEventType.INPUT_REQUEST_ANSWERED,
                 Map.of("input_request_id", inputRequestId, "answer_message_id", answerMsgId));
         eventPublisher.publish(
                 runId,
                 sessionId,
-                "run_queued",
-                Map.of("run_id", runId, "status", RunModels.STATUS_QUEUED));
+                RunEventType.RUN_QUEUED,
+                Map.of("run_id", runId, "status", RunStatus.QUEUED.value()));
         if (isSubagent
                 && run.getParentRunId() != null
                 && !run.getParentRunId().isBlank()) {
             runAfterCommit(
                     () -> subagentRunCoordinator.notifyParentSubagentStatusChanged(
-                            run, RunModels.STATUS_QUEUED));
+                            run, RunStatus.QUEUED));
         }
 
         return toRunResponse(runMapper.selectByIdSessionOwner(runId, sessionId, ownerId), false);
@@ -626,7 +636,7 @@ public class RunService {
         if (req == null
                 || req.requestId() == null
                 || req.requestId().isBlank()
-                || (!"approve".equals(req.decision()) && !"reject".equals(req.decision()))) {
+                || req.decision() == null) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "run_approval_invalid");
         }
 
@@ -639,12 +649,12 @@ public class RunService {
                         + "|"
                         + callId
                         + "|"
-                        + req.decision()
+                        + req.decision().value()
                         + (expectedScriptSha.isEmpty() ? "" : "|" + expectedScriptSha));
         RunResponse replay = findIdempotentReplay(
                 ownerId,
                 sessionId,
-                "decide_tool_approval",
+                RunRequestOperation.DECIDE_TOOL_APPROVAL,
                 req.requestId(),
                 fingerprint,
                 runId);
@@ -656,7 +666,7 @@ public class RunService {
         if (run == null) {
             throw new DomainException(HttpStatus.NOT_FOUND, "run_not_found");
         }
-        if (!RunModels.STATUS_WAITING_FOR_APPROVAL.equals(run.getStatus())) {
+        if (run.getStatus() != RunStatus.WAITING_FOR_APPROVAL) {
             throw new DomainException(HttpStatus.CONFLICT, "run_not_waiting_for_approval");
         }
 
@@ -664,12 +674,12 @@ public class RunService {
         if (call == null) {
             throw new DomainException(HttpStatus.NOT_FOUND, "tool_call_not_found");
         }
-        if (!"pending_approval".equals(call.getStatus())) {
+        if (call.getStatus() != RunToolCallStatus.PENDING_APPROVAL) {
             throw new DomainException(HttpStatus.CONFLICT, "tool_call_not_pending_approval");
         }
 
         Instant now = clock.instant();
-        boolean approved = "approve".equals(req.decision());
+        boolean approved = req.decision() == ApprovalDecision.APPROVE;
         if (approved && ToolCallProjectionHelper.isSandboxExecuteCall(call)) {
             String actualSha = toolCallProjectionHelper.computeExpectedSandboxApprovalHash(run, call);
             if (actualSha == null
@@ -680,7 +690,7 @@ public class RunService {
         }
         call.setApprovalDecision(req.decision());
         call.setApprovalDecidedAt(now);
-        call.setStatus(approved ? "approved" : "cancelled");
+        call.setStatus(approved ? RunToolCallStatus.APPROVED : RunToolCallStatus.CANCELLED);
         if (!approved) {
             call.setFinishedAt(now);
             call.setSafeErrorCode("tool_approval_rejected");
@@ -694,7 +704,7 @@ public class RunService {
         recordRunRequest(
                 ownerId,
                 sessionId,
-                "decide_tool_approval",
+                RunRequestOperation.DECIDE_TOOL_APPROVAL,
                 req.requestId(),
                 fingerprint,
                 Map.of("run_id", runId, "call_id", callId),
@@ -703,12 +713,12 @@ public class RunService {
         eventPublisher.publish(
                 runId,
                 sessionId,
-                "tool_approval_decided",
-                Map.of("call_id", callId, "decision", req.decision()));
+                RunEventType.TOOL_APPROVAL_DECIDED,
+                Map.of("call_id", callId, "decision", req.decision().value()));
 
         List<RunToolCallEntity> remaining = runToolCallMapper.selectPendingApprovals(runId);
         if (remaining.isEmpty()) {
-            run.setStatus(RunModels.STATUS_QUEUED);
+            run.setStatus(RunStatus.QUEUED);
             run.setQueuedAt(now);
             run.setUpdatedAt(now);
             // 仅局部更新状态与入队时间，严禁在 eventPublisher.publish 之后调用 updateById(run) 回退
@@ -719,20 +729,20 @@ public class RunService {
                             .eq("id", runId)
                             .eq("session_id", sessionId)
                             .eq("owner_id", ownerId)
-                            .set("status", RunModels.STATUS_QUEUED)
+                            .set("status", RunStatus.QUEUED.value())
                             .set("queued_at", now)
                             .set("updated_at", now));
             eventPublisher.publish(
                     runId,
                     sessionId,
-                    "run_queued",
-                    Map.of("run_id", runId, "status", RunModels.STATUS_QUEUED));
+                    RunEventType.RUN_QUEUED,
+                    Map.of("run_id", runId, "status", RunStatus.QUEUED.value()));
         }
 
         if (run.getParentRunId() != null && !run.getParentRunId().isBlank()) {
-            String nextChildStatus = remaining.isEmpty()
-                    ? RunModels.STATUS_QUEUED
-                    : RunModels.STATUS_WAITING_FOR_APPROVAL;
+            RunStatus nextChildStatus = remaining.isEmpty()
+                    ? RunStatus.QUEUED
+                    : RunStatus.WAITING_FOR_APPROVAL;
             runAfterCommit(
                     () -> subagentRunCoordinator.notifyParentSubagentStatusChanged(
                             run, nextChildStatus));
@@ -747,11 +757,12 @@ public class RunService {
     private RunResponse findIdempotentReplay(
             String ownerId,
             String sessionId,
-            String operation,
+            RunRequestOperation operation,
             String requestId,
             String fingerprint,
             String fallbackRunId) {
-        RunRequestEntity existingReq = runRequestMapper.selectByScopeKey(ownerId, sessionId, operation, requestId);
+        RunRequestEntity existingReq = runRequestMapper.selectByScopeKey(
+                ownerId, sessionId, operation.value(), requestId);
         if (existingReq == null) {
             return null;
         }
@@ -773,7 +784,7 @@ public class RunService {
     private void recordRunRequest(
             String ownerId,
             String sessionId,
-            String operation,
+            RunRequestOperation operation,
             String requestId,
             String fingerprint,
             Map<String, Object> result,
@@ -808,8 +819,8 @@ public class RunService {
         ConversationMessageEntity convMsg = new ConversationMessageEntity();
         convMsg.setId(messageId);
         convMsg.setSessionId(session.getId());
-        convMsg.setRole("user");
-        convMsg.setStatus("completed");
+        convMsg.setRole(ConversationMessageRole.USER);
+        convMsg.setStatus(ConversationMessageStatus.COMPLETED);
         convMsg.setSequence(nextSeq);
         convMsg.setParts(parts);
         convMsg.setReplyToMessageId(replyToMessageId);
@@ -926,7 +937,7 @@ public class RunService {
         return new RunSkillSnapshot(1, selectedSkillIds, skillEntries);
     }
 
-    private String resolvePromptVersionId(String kind) {
+    private String resolvePromptVersionId(SystemPromptKind kind) {
         SystemPromptSettingEntity setting = systemPromptSettingMapper.selectById(kind);
         if (setting == null || setting.getCurrentVersionId() == null) {
             throw new DomainException(HttpStatus.SERVICE_UNAVAILABLE, "system_prompt_unavailable");
@@ -939,7 +950,7 @@ public class RunService {
             runSnapshotService.hydrate(run);
         }
         RunInputRequestEntity pendingInput = runInputRequestMapper.selectPendingByRunId(run.getId());
-        List<RunToolCallEntity> pendingApprovals = RunModels.STATUS_WAITING_FOR_APPROVAL.equals(run.getStatus())
+        List<RunToolCallEntity> pendingApprovals = run.getStatus() == RunStatus.WAITING_FOR_APPROVAL
                 ? runToolCallMapper.selectPendingApprovals(run.getId())
                 : List.of();
         List<RunPendingToolApprovalResponse> projected = pendingApprovals.stream()

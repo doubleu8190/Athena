@@ -1,5 +1,9 @@
 package com.athena.tool.controller;
 
+
+
+import com.athena.org.enums.UserStatus;
+import com.athena.org.enums.AuthProvider;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -13,7 +17,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.athena.security.model.AuthContext;
 import com.athena.security.filter.AuthPrecheckFilter;
 import com.athena.security.model.AuthUser;
-import com.athena.security.model.UserRole;
+import com.athena.security.enums.UserRole;
 import com.athena.tool.model.ToolModels.AdminToolListResponse;
 import com.athena.tool.model.ToolModels.AdminToolResponse;
 import com.athena.tool.model.ToolModels.PublicToolListResponse;
@@ -61,9 +65,9 @@ class ToolControllerTest {
                         "usr_sa",
                         "sa@corp.com",
                         "SuperAdmin",
-                        "active",
+                        UserStatus.ACTIVE,
                         UserRole.SUPER_ADMIN,
-                        "local",
+                        AuthProvider.LOCAL,
                         null,
                         null,
                         now,

@@ -1,5 +1,9 @@
 package com.athena.run.service;
 
+
+
+import com.athena.skill.enums.SkillFormat;
+import com.athena.llm.enums.TokenizerEncoding;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -29,6 +33,11 @@ import com.athena.message.service.ExecutionMessageWriter;
 import com.athena.project.entity.ProjectEntity;
 import com.athena.project.mapper.ProjectMapper;
 import com.athena.run.entity.RunInputRequestEntity;
+import com.athena.run.enums.ApprovalDecision;
+import com.athena.run.enums.RunEventType;
+import com.athena.run.enums.RunInputRequestStatus;
+import com.athena.run.enums.RunToolCallStatus;
+import com.athena.run.enums.ToolKind;
 import com.athena.run.model.RunModels.RunAnswerRequest;
 import com.athena.run.model.RunModels.RunPendingToolApprovalResponse;
 import com.athena.run.model.RunModels.RunResponse;
@@ -42,6 +51,7 @@ import com.athena.skill.entity.SkillEntity;
 import com.athena.skill.entity.SkillVersionEntity;
 import com.athena.skill.service.SkillService;
 import com.athena.systemprompt.entity.SystemPromptSettingEntity;
+import com.athena.systemprompt.enums.SystemPromptKind;
 import com.athena.systemprompt.mapper.SystemPromptSettingMapper;
 import com.athena.tool.service.ToolApprovalFormatter;
 import com.athena.web.DomainException;
@@ -228,7 +238,7 @@ class RunServiceTest {
                                 true,
                                 1,
                                 128000,
-                                "o200k_base",
+                                TokenizerEncoding.O200K_BASE,
                                 true,
                                 true,
                                 false,
@@ -241,8 +251,8 @@ class RunServiceTest {
         mainSetting.setCurrentVersionId("sysp_main_1");
         SystemPromptSettingEntity compSetting = new SystemPromptSettingEntity();
         compSetting.setCurrentVersionId("sysp_comp_1");
-        when(systemPromptSettingMapper.selectById("main")).thenReturn(mainSetting);
-        when(systemPromptSettingMapper.selectById("compression")).thenReturn(compSetting);
+        when(systemPromptSettingMapper.selectById(SystemPromptKind.MAIN)).thenReturn(mainSetting);
+        when(systemPromptSettingMapper.selectById(SystemPromptKind.COMPRESSION)).thenReturn(compSetting);
         when(runMapper.selectByIdSessionOwner(any(), any(), any()))
                 .thenAnswer(
                         inv -> {
@@ -304,7 +314,7 @@ class RunServiceTest {
         call.setRunId("run_2");
         call.setSessionId("ses_1");
         call.setToolCallId("call_1");
-        call.setStatus("pending_approval");
+        call.setStatus(RunToolCallStatus.PENDING_APPROVAL);
 
         when(runMapper.selectByIdSessionOwnerForUpdate("run_2", "ses_1", "usr_1"))
                 .thenReturn(waiting);
@@ -319,15 +329,15 @@ class RunServiceTest {
                         "usr_1",
                         "run_2",
                         "call_1",
-                        new RunToolApprovalRequest("req_app_1", "approve"));
-        assertEquals("approved", call.getStatus());
-        assertEquals("approve", call.getApprovalDecision());
+                        new RunToolApprovalRequest("req_app_1", ApprovalDecision.APPROVE));
+        assertEquals(RunToolCallStatus.APPROVED, call.getStatus());
+        assertEquals(ApprovalDecision.APPROVE, call.getApprovalDecision());
         assertEquals(RunModels.STATUS_QUEUED, resumed.status());
         // 严禁调用 updateById(waiting) 回写旧 event_sequence
         verify(runMapper, never()).updateById(any(RunEntity.class));
         verify(runMapper, org.mockito.Mockito.times(2)).update(isNull(), any());
-        verify(eventPublisher).publish(eq("run_2"), eq("ses_1"), eq("tool_approval_decided"), any());
-        verify(eventPublisher).publish(eq("run_2"), eq("ses_1"), eq("run_queued"), any());
+        verify(eventPublisher).publish(eq("run_2"), eq("ses_1"), eq(RunEventType.TOOL_APPROVAL_DECIDED), any());
+        verify(eventPublisher).publish(eq("run_2"), eq("ses_1"), eq(RunEventType.RUN_QUEUED), any());
     }
 
     @Test
@@ -351,10 +361,10 @@ class RunServiceTest {
         call.setSessionId("ses_1");
         call.setToolCallId("call_mcp_1");
         call.setToolId("mcptool_1");
-        call.setToolKind("mcp");
+        call.setToolKind(ToolKind.MCP);
         call.setFunctionName("restart_service");
         call.setCallMessageId("emsg_1");
-        call.setStatus("pending_approval");
+        call.setStatus(RunToolCallStatus.PENDING_APPROVAL);
         call.setOutcome(
                 Map.of(
                         "status",
@@ -436,9 +446,9 @@ class RunServiceTest {
         call.setSessionId("ses_1");
         call.setToolCallId("call_rej");
         call.setToolId("builtin_web_search");
-        call.setToolKind("builtin");
+        call.setToolKind(ToolKind.BUILTIN);
         call.setFunctionName("web_search");
-        call.setStatus("pending_approval");
+        call.setStatus(RunToolCallStatus.PENDING_APPROVAL);
         call.setOrdinal(1L);
 
         when(runMapper.selectByIdSessionOwnerForUpdate("run_rej", "ses_1", "usr_1"))
@@ -456,9 +466,9 @@ class RunServiceTest {
                 "usr_1",
                 "run_rej",
                 "call_rej",
-                new RunToolApprovalRequest("req_rej", "reject"));
+                new RunToolApprovalRequest("req_rej", ApprovalDecision.REJECT));
 
-        assertEquals("cancelled", call.getStatus());
+        assertEquals(RunToolCallStatus.CANCELLED, call.getStatus());
         assertNotNull(call.getOutcome());
         assertEquals("cancelled", call.getOutcome().get("status"));
         assertEquals(
@@ -527,9 +537,9 @@ class RunServiceTest {
         subApprovalCall.setToolCallId("call_mcp_sub");
         subApprovalCall.setCallMessageId("emsg_sub_1");
         subApprovalCall.setOrdinal(1L);
-        subApprovalCall.setToolKind("mcp");
+        subApprovalCall.setToolKind(ToolKind.MCP);
         subApprovalCall.setFunctionName("crm__query");
-        subApprovalCall.setStatus("pending_approval");
+        subApprovalCall.setStatus(RunToolCallStatus.PENDING_APPROVAL);
         subApprovalCall.setRequestedAt(now);
 
         RunInputRequestEntity subInputReq = new RunInputRequestEntity();
@@ -537,7 +547,7 @@ class RunServiceTest {
         subInputReq.setRunId("sub_2");
         subInputReq.setSessionId("ses_1");
         subInputReq.setQuestionMessageId("msg_q_2");
-        subInputReq.setStatus("pending");
+        subInputReq.setStatus(RunInputRequestStatus.PENDING);
         subInputReq.setCreatedAt(now);
 
         ConversationMessageEntity qMsg = new ConversationMessageEntity();
@@ -580,7 +590,7 @@ class RunServiceTest {
                 "usr_1",
                 "sub_1",
                 "call_mcp_sub",
-                new RunToolApprovalRequest("req_sub_app", "approve"));
+                new RunToolApprovalRequest("req_sub_app", ApprovalDecision.APPROVE));
         verify(coordinator).notifyParentSubagentStatusChanged(childApproval, RunModels.STATUS_QUEUED);
 
         // 3. 子 Run 回答提问 -> 写入子 Run execution_messages 并通知父 Run
@@ -702,7 +712,7 @@ class RunServiceTest {
         SkillEntity visibleSkill = new SkillEntity();
         visibleSkill.setId("skill_1");
         visibleSkill.setSlug("hr-audit");
-        visibleSkill.setFormat("package");
+        visibleSkill.setFormat(SkillFormat.PACKAGE);
         visibleSkill.setEnabled(true);
         visibleSkill.setScriptRequiresApproval(true);
         visibleSkill.setCurrentVersionId("ver_1");
@@ -726,7 +736,7 @@ class RunServiceTest {
                                 true,
                                 1,
                                 128000,
-                                "o200k_base",
+                                TokenizerEncoding.O200K_BASE,
                                 true,
                                 true,
                                 false,
@@ -739,8 +749,8 @@ class RunServiceTest {
         mainSetting.setCurrentVersionId("sysp_main_1");
         SystemPromptSettingEntity compSetting = new SystemPromptSettingEntity();
         compSetting.setCurrentVersionId("sysp_comp_1");
-        when(systemPromptSettingMapper.selectById("main")).thenReturn(mainSetting);
-        when(systemPromptSettingMapper.selectById("compression")).thenReturn(compSetting);
+        when(systemPromptSettingMapper.selectById(SystemPromptKind.MAIN)).thenReturn(mainSetting);
+        when(systemPromptSettingMapper.selectById(SystemPromptKind.COMPRESSION)).thenReturn(compSetting);
         when(sessionMapper.countActiveRuns("ses_1")).thenReturn(0L);
         when(localRunMapper.selectByIdSessionOwner(any(), any(), any()))
                 .thenAnswer(
@@ -838,10 +848,10 @@ class RunServiceTest {
         call.setSessionId("ses_1");
         call.setToolCallId("call_sbx_1");
         call.setToolId("builtin_sandbox_execute");
-        call.setToolKind("builtin");
+        call.setToolKind(ToolKind.BUILTIN);
         call.setFunctionName("sandbox_execute");
         call.setCallMessageId("emsg_sbx");
-        call.setStatus("pending_approval");
+        call.setStatus(RunToolCallStatus.PENDING_APPROVAL);
 
         when(runMapper.selectByIdSessionOwnerForUpdate("run_sbx", "ses_1", "usr_1"))
                 .thenReturn(waiting);
@@ -860,7 +870,7 @@ class RunServiceTest {
                                         "usr_1",
                                         "run_sbx",
                                         "call_sbx_1",
-                                        new RunToolApprovalRequest("req_sbx_missing", "approve")));
+                                        new RunToolApprovalRequest("req_sbx_missing", ApprovalDecision.APPROVE)));
         assertEquals(HttpStatus.CONFLICT, missingHashEx.getStatus());
         assertEquals("sandbox_approval_hash_mismatch", missingHashEx.getCode());
 
@@ -874,7 +884,7 @@ class RunServiceTest {
                                         "run_sbx",
                                         "call_sbx_1",
                                         new RunToolApprovalRequest(
-                                                "req_sbx_wrong", "approve", "0".repeat(64))));
+                                                "req_sbx_wrong", ApprovalDecision.APPROVE, "0".repeat(64))));
         assertEquals(HttpStatus.CONFLICT, wrongHashEx.getStatus());
         assertEquals("sandbox_approval_hash_mismatch", wrongHashEx.getCode());
 
@@ -888,8 +898,8 @@ class RunServiceTest {
                         "usr_1",
                         "run_sbx",
                         "call_sbx_1",
-                        new RunToolApprovalRequest("req_sbx_ok", "approve", expectedSha));
-        assertEquals("approved", call.getStatus());
+                        new RunToolApprovalRequest("req_sbx_ok", ApprovalDecision.APPROVE, expectedSha));
+        assertEquals(RunToolCallStatus.APPROVED, call.getStatus());
         assertEquals(RunModels.STATUS_QUEUED, resumed.status());
     }
 }

@@ -1,5 +1,8 @@
 package com.athena.org.entity;
 
+import com.athena.org.enums.AuthProvider;
+import com.athena.org.enums.UserStatus;
+import com.athena.security.enums.UserRole;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
@@ -17,9 +20,9 @@ public class UserEntity {
     private String email;
     private String passwordHash;
     private String displayName;
-    private String status;
-    private String role;
-    private String authProvider;
+    private UserStatus status;
+    private UserRole role;
+    private AuthProvider authProvider;
     private String externalUnionId;
     private String externalOpenId;
     private String employeeNo;
@@ -62,27 +65,27 @@ public class UserEntity {
         this.displayName = displayName;
     }
 
-    public String getStatus() {
+    public UserStatus getStatus() {
         return status;
     }
 
-    public void setStatus(String status) {
+    public void setStatus(UserStatus status) {
         this.status = status;
     }
 
-    public String getRole() {
+    public UserRole getRole() {
         return role;
     }
 
-    public void setRole(String role) {
+    public void setRole(UserRole role) {
         this.role = role;
     }
 
-    public String getAuthProvider() {
+    public AuthProvider getAuthProvider() {
         return authProvider;
     }
 
-    public void setAuthProvider(String authProvider) {
+    public void setAuthProvider(AuthProvider authProvider) {
         this.authProvider = authProvider;
     }
 

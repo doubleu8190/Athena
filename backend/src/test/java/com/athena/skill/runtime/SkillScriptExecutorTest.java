@@ -40,6 +40,7 @@ import com.athena.skill.entity.SkillEntity;
 import com.athena.skill.entity.SkillExecutionEntity;
 import com.athena.skill.entity.SkillVersionEntity;
 import com.athena.skill.mapper.SkillExecutionMapper;
+import com.athena.skill.enums.SkillDependencyCheckStatus;
 import com.athena.skill.model.SkillModels.SkillDependencyCheckResponse;
 import com.athena.skill.model.SkillModels.SkillDependencyItemResponse;
 import com.athena.skill.typehandler.SavedArtifactListTypeHandler;
@@ -321,7 +322,7 @@ class SkillScriptExecutorTest {
         Instant checkedAt = Instant.parse("2026-12-10T10:00:00Z");
         SkillDependencyCheckResponse check =
                 new SkillDependencyCheckResponse(
-                        "satisfied",
+                        SkillDependencyCheckStatus.SATISFIED,
                         "3.12",
                         "CPython",
                         checkedAt,
@@ -349,7 +350,7 @@ class SkillScriptExecutorTest {
                 .thenReturn("{\"status\":\"satisfied\",\"legacy_extra\":1}");
         SkillDependencyCheckResponse legacy =
                 depHandler.getNullableResult(depRs, "dependency_check");
-        assertEquals("satisfied", legacy.status());
+        assertEquals(SkillDependencyCheckStatus.SATISFIED, legacy.status());
         assertEquals("unknown", legacy.pythonVersion());
         assertEquals("CPython", legacy.pythonImplementation());
         assertEquals(List.of(), legacy.items());

@@ -1,5 +1,13 @@
 package com.athena.llm.service;
 
+
+
+
+
+import com.athena.llm.enums.TokenizerEncoding;
+import com.athena.llm.enums.LlmProtocol;
+import com.athena.org.enums.UserStatus;
+import com.athena.org.enums.AuthProvider;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -9,7 +17,7 @@ import static org.mockito.Mockito.when;
 
 import com.athena.auth.entity.AuthSessionEntity;
 import com.athena.auth.mapper.AuthSessionMapper;
-import com.athena.common.SecretPurpose;
+import com.athena.common.enums.SecretPurpose;
 import com.athena.llm.entity.LlmCompressionPolicyVersionEntity;
 import com.athena.llm.entity.LlmCurrentCompressionPolicyEntity;
 import com.athena.llm.entity.LlmDefaultModelProfileEntity;
@@ -32,7 +40,7 @@ import com.athena.org.mapper.UserMapper;
 import com.athena.security.crypto.SecretCipher;
 import com.athena.security.model.AuthContext;
 import com.athena.security.model.AuthUser;
-import com.athena.security.model.UserRole;
+import com.athena.security.enums.UserRole;
 import com.athena.web.DomainException;
 import java.time.Clock;
 import java.time.Instant;
@@ -79,7 +87,7 @@ class ModelProfileServiceExtendedTest {
                 secretCipher,
                 Clock.fixed(NOW, ZoneOffset.UTC));
         adminActor = new AuthContext(
-                new AuthUser("u_admin", "a@b.com", "Admin", "active", UserRole.SUPER_ADMIN, "local", null, null, NOW, NOW),
+                new AuthUser("u_admin", "a@b.com", "Admin", UserStatus.ACTIVE, UserRole.SUPER_ADMIN, AuthProvider.LOCAL, null, null, NOW, NOW),
                 "ses_1");
     }
 
@@ -89,8 +97,8 @@ class ModelProfileServiceExtendedTest {
         when(authSessionMapper.selectOne(any())).thenReturn(ses);
         UserEntity user = new UserEntity();
         user.setId("u_admin");
-        user.setRole("super_admin");
-        user.setStatus("active");
+        user.setRole(UserRole.SUPER_ADMIN);
+        user.setStatus(UserStatus.ACTIVE);
         when(userMapper.selectOne(any())).thenReturn(user);
     }
 
@@ -99,14 +107,14 @@ class ModelProfileServiceExtendedTest {
         LlmModelProfileVersionEntity e = new LlmModelProfileVersionEntity();
         e.setId(id);
         e.setName("GPT-4o");
-        e.setProtocol("chat_completions");
+        e.setProtocol(LlmProtocol.CHAT_COMPLETIONS);
         e.setBaseUrl("https://api.openai.com/v1");
         e.setModel("gpt-4o");
         e.setApiKeyCiphertext(sealed.ciphertext());
         e.setApiKeyNonce(sealed.nonce());
         e.setApiKeyKeyVersion(sealed.keyVersion());
         e.setContextWindowTokens(128000);
-        e.setTokenizerEncoding("o200k_base");
+        e.setTokenizerEncoding(TokenizerEncoding.O200K_BASE);
         e.setSupportsStream(true);
         e.setSupportsTools(true);
         e.setSupportsParallelToolCalls(true);
@@ -228,7 +236,7 @@ class ModelProfileServiceExtendedTest {
         stubAdmin();
         ModelProfileCreateRequest createReq = new ModelProfileCreateRequest(
                 "Claude", "https://api.example.com/v1", "claude-3", "sk-initial-key",
-                200000, "cl100k_base", true, true, true, 4096, 60, 300, 4, 0.5, true, "Coding", "Code tasks", false);
+                200000, TokenizerEncoding.CL100K_BASE, true, true, true, 4096, 60, 300, 4, 0.5, true, "Coding", "Code tasks", false);
         ModelProfileResponse created = service.create(adminActor, createReq);
         assertThat(created.name()).isEqualTo("Claude");
         verify(profileMapper).insert(any(LlmModelProfileVersionEntity.class));

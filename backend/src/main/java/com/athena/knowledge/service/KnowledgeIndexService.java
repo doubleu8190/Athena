@@ -1,5 +1,6 @@
 package com.athena.knowledge.service;
 
+import com.athena.knowledge.enums.ChunkLocatorKind;
 import com.athena.config.JacksonConfig;
 import com.athena.knowledge.client.QdrantClient;
 import com.athena.knowledge.client.RemoteEmbeddingClient;
@@ -35,7 +36,7 @@ public class KnowledgeIndexService {
         var saved = stages.load(versionId);
         boolean reusable = saved.size() == rows.size() && saved.stream().allMatch(s -> title.equals(s.indexedTitle()));
         List<String> texts = rows.stream().map(c -> TextChunker.buildIndexText(c.getContent(),
-                c.getLocator() != null ? c.getLocator() : new ChunkLocator("text"), title)).toList();
+                c.getLocator() != null ? c.getLocator() : new ChunkLocator(ChunkLocatorKind.TEXT), title)).toList();
         List<float[]> vectors =
                 !reusable && embeddings.isConfigured() && embeddings.profileId().equals(profileId)
                         ? embeddings.embed(texts)

@@ -1,5 +1,11 @@
 package com.athena.mcp.service;
 
+
+
+
+import com.athena.mcp.enums.McpTransport;
+import com.athena.org.enums.UserStatus;
+import com.athena.org.enums.AuthProvider;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -17,11 +23,11 @@ import static org.mockito.Mockito.when;
 
 import com.athena.access.model.AccessModels.ResolvedVisibilityConfig;
 import com.athena.access.service.AccessPolicyService;
-import com.athena.access.model.ResourceType;
-import com.athena.access.model.VisibilityScope;
+import com.athena.access.enums.ResourceType;
+import com.athena.access.enums.VisibilityScope;
 import com.athena.auth.entity.AuthSessionEntity;
 import com.athena.auth.mapper.AuthSessionMapper;
-import com.athena.common.SecretPurpose;
+import com.athena.common.enums.SecretPurpose;
 import com.athena.config.JacksonConfig;
 import com.athena.mcp.model.McpModels.DiscoveredMcpTool;
 import com.athena.mcp.model.McpModels.McpSecretMetadataResponse;
@@ -37,7 +43,7 @@ import com.athena.org.mapper.UserMapper;
 import com.athena.security.model.AuthContext;
 import com.athena.security.model.AuthUser;
 import com.athena.security.crypto.SecretCipher;
-import com.athena.security.model.UserRole;
+import com.athena.security.enums.UserRole;
 import com.athena.web.DomainException;
 import com.fasterxml.jackson.databind.JsonMappingException;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -147,8 +153,8 @@ class McpServiceTest {
 
         UserEntity adminUser = new UserEntity();
         adminUser.setId("usr_sa");
-        adminUser.setRole("super_admin");
-        adminUser.setStatus("active");
+        adminUser.setRole(UserRole.SUPER_ADMIN);
+        adminUser.setStatus(UserStatus.ACTIVE);
         when(userMapper.selectOne(any())).thenReturn(adminUser);
     }
 
@@ -158,9 +164,9 @@ class McpServiceTest {
                         "usr_sa",
                         "sa@corp.com",
                         "SuperAdmin",
-                        "active",
+                        UserStatus.ACTIVE,
                         UserRole.SUPER_ADMIN,
-                        "local",
+                        AuthProvider.LOCAL,
                         null,
                         null,
                         now,
@@ -228,13 +234,13 @@ class McpServiceTest {
         McpServerCreateRequest createReq =
                 new McpServerCreateRequest(
                         "Docs MCP",
-                        "streamable_http",
+                        McpTransport.STREAMABLE_HTTP,
                         "https://mcp.corp.internal/rpc",
                         null,
                         null,
                         null,
                         Map.of("Authorization", "Bearer top-secret", "X-Tenant", "t1"),
-                        "company",
+                        VisibilityScope.COMPANY,
                         null,
                         null);
         McpServerResponse created = service.registerMcp(adminCtx(), createReq);
@@ -302,7 +308,7 @@ class McpServiceTest {
         McpServerEntity server = new McpServerEntity();
         server.setId("mcp_00000000000000000000000000000001");
         server.setName("HR MCP");
-        server.setTransport("stdio");
+        server.setTransport(McpTransport.STDIO);
         server.setConfig(new StdioConfig("/usr/bin/python3", List.of("srv.py"), null));
         SecretCipher.SealedSecrets sealed =
                 secretCipher.seal(
@@ -314,7 +320,7 @@ class McpServiceTest {
         server.setKeyVersion(sealed.keyVersion());
         server.setConfigVersion(3);
         server.setEnabled(true);
-        server.setVisibilityScope("company");
+        server.setVisibilityScope(VisibilityScope.COMPANY);
 
         McpToolEntity survivingTool = new McpToolEntity();
         survivingTool.setId("tool_11111111111111111111111111111111");
@@ -381,14 +387,14 @@ class McpServiceTest {
         McpServerEntity active = new McpServerEntity();
         active.setId("mcp_01");
         active.setName("SharedName");
-        active.setTransport("streamable_http");
+        active.setTransport(McpTransport.STREAMABLE_HTTP);
         active.setConfig(new StreamableHttpConfig("https://mcp.example.com/rpc"));
         active.setSecretsCiphertext(new byte[] {1, 2});
         active.setSecretsNonce(new byte[12]);
         active.setKeyVersion(1);
         active.setConfigVersion(1);
         active.setEnabled(true);
-        active.setVisibilityScope("company");
+        active.setVisibilityScope(VisibilityScope.COMPANY);
 
         when(serverMapper.selectActiveByIdForUpdate("mcp_01")).thenReturn(active);
         service.unregisterMcp(adminCtx(), "mcp_01");
@@ -419,13 +425,13 @@ class McpServiceTest {
                                         adminCtx(),
                                         new McpServerCreateRequest(
                                                 "SharedName",
-                                                "streamable_http",
+                                                McpTransport.STREAMABLE_HTTP,
                                                 "https://mcp.example.com/rpc",
                                                 null,
                                                 null,
                                                 null,
                                                 Map.of(),
-                                                "company",
+                                                VisibilityScope.COMPANY,
                                                 null,
                                                 null)));
         assertEquals(HttpStatus.CONFLICT, conflict.getStatus());
@@ -440,9 +446,9 @@ class McpServiceTest {
                                 "usr_m",
                                 "m@corp.com",
                                 "Member",
-                                "active",
+                                UserStatus.ACTIVE,
                                 UserRole.MEMBER,
-                                "local",
+                                AuthProvider.LOCAL,
                                 null,
                                 null,
                                 now,
@@ -485,7 +491,7 @@ class McpServiceTest {
         McpServerEntity stored = new McpServerEntity();
         stored.setId("mcp_dept_1");
         stored.setName("DeptOps");
-        stored.setTransport("stdio");
+        stored.setTransport(McpTransport.STDIO);
         stored.setConfig(
                 new StdioConfig("/usr/bin/python3", List.of("/app/mcp_servers/demo.py"), null));
         SecretCipher.SealedSecrets sealed =
@@ -496,7 +502,7 @@ class McpServiceTest {
         stored.setKeyVersion(sealed.keyVersion());
         stored.setConfigVersion(1);
         stored.setEnabled(true);
-        stored.setVisibilityScope("department");
+        stored.setVisibilityScope(VisibilityScope.DEPARTMENT);
         stored.setOwnerDepartmentId("dept_hr");
 
         when(serverMapper.selectOne(any())).thenReturn(stored);
@@ -527,7 +533,7 @@ class McpServiceTest {
         McpServerResponse patched = service.patchMcp(adminCtx(), stored.getId(), patch);
 
         assertEquals(2, patched.configVersion());
-        assertEquals("company", patched.visibilityScope());
+        assertEquals(VisibilityScope.COMPANY, patched.visibilityScope());
         assertNull(patched.ownerDepartmentId());
         assertTrue(patched.secrets().isEmpty());
         assertNull(stored.getOwnerDepartmentId());
@@ -575,7 +581,7 @@ class McpServiceTest {
     @Test
     void mcpServerEntityRequireConfigValidatesTransportConsistency() {
         McpServerEntity entity = new McpServerEntity();
-        entity.setTransport("streamable_http");
+        entity.setTransport(McpTransport.STREAMABLE_HTTP);
         entity.setConfig(new StdioConfig("/usr/bin/python3", List.of("srv.py"), null));
 
         DomainException mismatch = assertThrows(DomainException.class, entity::requireConfig);

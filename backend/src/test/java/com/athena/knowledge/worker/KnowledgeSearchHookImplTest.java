@@ -1,5 +1,6 @@
 package com.athena.knowledge.worker;
 
+import com.athena.knowledge.enums.ChunkLocatorKind;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -70,7 +71,7 @@ class KnowledgeSearchHookImplTest {
 
         SearchHit hit = new SearchHit(
                 "chk_1", "doc_1", "ver_1", "Guide", "Answer text",
-                List.of(new ChunkLocator("text")), List.of("semantic"), 0.9, 0, List.of("chk_1"), "kb_1");
+                List.of(new ChunkLocator(ChunkLocatorKind.TEXT)), List.of("semantic"), 0.9, 0, List.of("chk_1"), "kb_1");
         when(searchService.search("u1", List.of("kb_1"), "how to deploy", 3, 2000, true))
                 .thenReturn(new SearchResult(List.of(hit), List.of("semantic"), List.of()));
 

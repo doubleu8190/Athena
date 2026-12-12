@@ -1,5 +1,15 @@
 package com.athena.skill.controller;
 
+
+
+
+
+
+import com.athena.skill.enums.SkillFormat;
+import com.athena.skill.enums.SkillExecutionStatus;
+import com.athena.access.enums.VisibilityScope;
+import com.athena.org.enums.UserStatus;
+import com.athena.org.enums.AuthProvider;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -15,7 +25,7 @@ import com.athena.config.JacksonConfig;
 import com.athena.security.filter.AuthPrecheckFilter;
 import com.athena.security.model.AuthContext;
 import com.athena.security.model.AuthUser;
-import com.athena.security.model.UserRole;
+import com.athena.security.enums.UserRole;
 import com.athena.skill.entity.SkillEntity;
 import com.athena.skill.entity.SkillExecutionEntity;
 import com.athena.skill.entity.SkillVersionEntity;
@@ -63,7 +73,7 @@ class SkillControllerExtendedTest {
                 .setMessageConverters(new MappingJackson2HttpMessageConverter(webMapper))
                 .build();
         auth = new AuthContext(
-                new AuthUser("u1", "a@b.com", "Admin", "active", UserRole.SUPER_ADMIN, "local", null, null, NOW, NOW),
+                new AuthUser("u1", "a@b.com", "Admin", UserStatus.ACTIVE, UserRole.SUPER_ADMIN, AuthProvider.LOCAL, null, null, NOW, NOW),
                 "ses_1");
     }
 
@@ -72,8 +82,8 @@ class SkillControllerExtendedTest {
         SkillEntity sk = new SkillEntity();
         sk.setId("sk_1");
         sk.setSlug("slug-1");
-        sk.setScope("company");
-        sk.setFormat("markdown");
+        sk.setScope(VisibilityScope.COMPANY);
+        sk.setFormat(SkillFormat.MARKDOWN);
         sk.setCurrentVersionId("ver_1");
         sk.setEnabled(true);
         sk.setScriptRequiresApproval(false);
@@ -102,7 +112,7 @@ class SkillControllerExtendedTest {
         execEntity.setSkillVersionId("ver_1");
         execEntity.setRunId("run_1");
         execEntity.setScriptPath("scripts/a.py");
-        execEntity.setStatus("succeeded");
+        execEntity.setStatus(SkillExecutionStatus.SUCCEEDED);
         execEntity.setCreatedAt(NOW);
 
         SkillListResponse emptyList = new SkillListResponse(List.of());

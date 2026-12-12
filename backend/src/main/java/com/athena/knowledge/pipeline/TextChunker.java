@@ -1,5 +1,7 @@
 package com.athena.knowledge.pipeline;
 
+import com.athena.knowledge.enums.ChunkLocatorKind;
+import com.athena.knowledge.enums.TextBlockKind;
 import com.athena.knowledge.model.KnowledgeModels.ChunkLocator;
 import com.athena.knowledge.model.KnowledgeModels.TextBlock;
 import com.athena.llm.client.TokenCounter;
@@ -38,9 +40,9 @@ public class TextChunker {
     public record ChunkPiece(String content, ChunkLocator locator, int tokenCount) {}
 
     private record RegionKey(
-            String kind, Integer page, String heading, Integer slide, String sheet, String mediaId) {}
+            ChunkLocatorKind kind, Integer page, String heading, Integer slide, String sheet, String mediaId) {}
 
-    private record TableKey(String kind, String sheet, String shape) {}
+    private record TableKey(ChunkLocatorKind kind, String sheet, String shape) {}
 
     private final class ChunkBuffer {
         final StringBuilder text = new StringBuilder();
@@ -116,8 +118,10 @@ public class TextChunker {
                 continue;
             }
             ChunkLocator locator = block.locator();
-            boolean isCode = "code".equals(block.kind());
-            boolean isTableRow = "table_row".equals(block.kind()) || "xlsx".equals(locator.kind());
+            boolean isCode = block.kind() == TextBlockKind.CODE;
+            boolean isTableRow =
+                    block.kind() == TextBlockKind.TABLE_ROW
+                            || locator.kind() == ChunkLocatorKind.XLSX;
 
             if (isCode) {
                 buf.flushTo(output);

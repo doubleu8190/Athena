@@ -23,7 +23,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 import com.athena.security.model.AuthContext;
 import com.athena.security.model.Authenticator;
-import com.athena.security.model.UserRole;
+import com.athena.security.enums.UserRole;
 
 /**
  * 全局前置同源校验与登录态鉴权过滤器。

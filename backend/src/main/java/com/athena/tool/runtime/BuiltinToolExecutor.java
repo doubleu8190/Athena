@@ -5,12 +5,13 @@ import com.athena.file.model.FileModels.SessionFileContentResponse;
 import com.athena.file.model.FileModels.SessionFileListResponse;
 import com.athena.file.model.FileModels.SessionFileResponse;
 import com.athena.file.service.SessionFileService;
+import com.athena.memory.enums.SaveMemoryStatus;
 import com.athena.memory.model.MemoryModels;
 import com.athena.memory.model.MemoryModels.SaveMemoryOutcome;
 import com.athena.memory.model.MemoryModels.SearchMemoriesOutcome;
 import com.athena.memory.service.MemoryService;
 import com.athena.preference.model.PreferenceModels.UserMemoryResponse;
-import com.athena.preference.model.UserMemorySource;
+import com.athena.preference.enums.UserMemorySource;
 import com.athena.run.service.SessionHistoryRecallService;
 import com.athena.run.worker.RunExecutionOptions.RetrievalOptions;
 import com.athena.run.worker.ToolExecutionBridge.ToolExecutionResult;
@@ -159,7 +160,7 @@ public class BuiltinToolExecutor {
             Map<String, Object> data = toMemoryDataMap(memory);
             data.put("save_status", outcome.status().value());
             String msg =
-                    outcome.status() == MemoryModels.SaveMemoryStatus.UNCHANGED
+                    outcome.status() == SaveMemoryStatus.UNCHANGED
                             ? "相同内容的记忆已存在，未重复创建。"
                             : "已保存用户的长期记忆。";
             return okResult("user_memory_saved", msg, data);
@@ -272,14 +273,14 @@ public class BuiltinToolExecutor {
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("id", memory.id());
         data.put("content", memory.content());
-        data.put("scope", memory.scope());
+        data.put("scope", memory.scope() != null ? memory.scope().value() : null);
         if (memory.projectId() != null) {
             data.put("project_id", memory.projectId());
         }
         if (memory.projectName() != null) {
             data.put("project_name", memory.projectName());
         }
-        data.put("category", memory.category());
+        data.put("category", memory.category() != null ? memory.category().value() : null);
         data.put("pinned", memory.pinned());
         data.put("source", memory.source() != null ? memory.source().value() : null);
         data.put("created_at", memory.createdAt() != null ? memory.createdAt().toString() : null);

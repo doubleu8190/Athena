@@ -17,6 +17,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 import com.athena.run.entity.RunEntity;
+import com.athena.run.enums.RunStatus;
 import com.athena.run.mapper.RunMapper;
 import com.athena.run.model.RunModels;
 import com.athena.run.service.RunEventPublisher;
@@ -162,7 +163,7 @@ public class RunWorkerScheduler {
     }
 
     private void notifyReclaimedSubRuns(
-            List<RunEntity> reclaimedRuns, String status, String errorCode, String logEvent) {
+            List<RunEntity> reclaimedRuns, RunStatus status, String errorCode, String logEvent) {
         if (reclaimedRuns == null || reclaimedRuns.isEmpty()) {
             return;
         }

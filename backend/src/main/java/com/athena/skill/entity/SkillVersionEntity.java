@@ -2,6 +2,7 @@ package com.athena.skill.entity;
 
 import com.athena.config.typehandler.JsonbMapTypeHandler;
 import com.athena.config.typehandler.StringListJsonbTypeHandler;
+import com.athena.skill.enums.SkillRequestOperation;
 import com.athena.skill.model.SkillModels.SkillDependencyCheckResponse;
 import com.athena.skill.typehandler.SkillDependencyCheckTypeHandler;
 import com.baomidou.mybatisplus.annotation.TableField;
@@ -38,7 +39,7 @@ public class SkillVersionEntity {
     private SkillDependencyCheckResponse dependencyCheck;
 
     private String createdBy;
-    private String requestOperation;
+    private SkillRequestOperation requestOperation;
     private String idempotencyKey;
     private String requestFingerprint;
     private String requestTargetSkillId;
@@ -132,11 +133,11 @@ public class SkillVersionEntity {
         this.createdBy = createdBy;
     }
 
-    public String getRequestOperation() {
+    public SkillRequestOperation getRequestOperation() {
         return requestOperation;
     }
 
-    public void setRequestOperation(String requestOperation) {
+    public void setRequestOperation(SkillRequestOperation requestOperation) {
         this.requestOperation = requestOperation;
     }
 

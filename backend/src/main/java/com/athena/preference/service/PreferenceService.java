@@ -23,7 +23,7 @@ import com.athena.preference.entity.UserWorkProfileEntity;
 import com.athena.preference.mapper.UserMemoryMapper;
 import com.athena.preference.mapper.UserWorkProfileMapper;
 import com.athena.preference.model.PreferenceModels;
-import com.athena.preference.model.UserMemorySource;
+import com.athena.preference.enums.UserMemorySource;
 
 /**
  * 个人工作偏好与显式记忆应用服务。
@@ -250,7 +250,7 @@ public class PreferenceService {
         return new UserMemoryResponse(
                 row.getId(),
                 row.getContent(),
-                UserMemorySource.fromValue(row.getSource()),
+                row.getSource(),
                 row.getCreatedAt(),
                 row.getUpdatedAt());
     }

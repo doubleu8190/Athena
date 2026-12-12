@@ -2,6 +2,7 @@ package com.athena.mcp.entity;
 
 import com.athena.config.typehandler.JsonbMapTypeHandler;
 import com.athena.config.typehandler.JsonbStringMapTypeHandler;
+import com.athena.tool.enums.ToolSideEffectLevel;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
@@ -26,7 +27,7 @@ public class McpToolEntity {
     private Map<String, Object> inputSchemaJson;
 
     private Boolean requiresApproval;
-    private String sideEffectLevel;
+    private ToolSideEffectLevel sideEffectLevel;
     private String displayName;
     private String approvalSummaryTemplate;
 
@@ -94,11 +95,11 @@ public class McpToolEntity {
         this.requiresApproval = requiresApproval;
     }
 
-    public String getSideEffectLevel() {
+    public ToolSideEffectLevel getSideEffectLevel() {
         return sideEffectLevel;
     }
 
-    public void setSideEffectLevel(String sideEffectLevel) {
+    public void setSideEffectLevel(ToolSideEffectLevel sideEffectLevel) {
         this.sideEffectLevel = sideEffectLevel;
     }
 

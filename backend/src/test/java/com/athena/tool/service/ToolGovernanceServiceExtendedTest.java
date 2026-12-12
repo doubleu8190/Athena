@@ -1,5 +1,10 @@
 package com.athena.tool.service;
 
+
+
+import com.athena.org.enums.UserStatus;
+import com.athena.security.enums.UserRole;
+import com.athena.org.enums.AuthProvider;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -9,8 +14,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.athena.access.model.AccessModels.ResourceAccessTarget;
-import com.athena.access.model.ResourceType;
-import com.athena.access.model.VisibilityScope;
+import com.athena.access.enums.ResourceType;
+import com.athena.access.enums.VisibilityScope;
 import com.athena.access.service.AccessPolicyService;
 import com.athena.auth.entity.AuthSessionEntity;
 import com.athena.auth.mapper.AuthSessionMapper;
@@ -23,7 +28,7 @@ import com.athena.org.entity.UserEntity;
 import com.athena.org.mapper.UserMapper;
 import com.athena.security.model.AuthContext;
 import com.athena.security.model.AuthUser;
-import com.athena.security.model.UserRole;
+import com.athena.security.enums.UserRole;
 import com.athena.tool.model.ToolModels.AdminToolListResponse;
 import com.athena.tool.model.ToolModels.AdminToolResponse;
 import com.athena.tool.model.ToolModels.PublicToolListResponse;
@@ -69,10 +74,10 @@ class ToolGovernanceServiceExtendedTest {
                 Clock.fixed(NOW, ZoneOffset.UTC));
 
         adminActor = new AuthContext(
-                new AuthUser("u_admin", "a@b.com", "Admin", "active", UserRole.SUPER_ADMIN, "local", null, null, NOW, NOW),
+                new AuthUser("u_admin", "a@b.com", "Admin", UserStatus.ACTIVE, UserRole.SUPER_ADMIN, AuthProvider.LOCAL, null, null, NOW, NOW),
                 "ses_1");
         memberActor = new AuthContext(
-                new AuthUser("u_mem", "m@b.com", "M", "active", UserRole.MEMBER, "local", null, null, NOW, NOW),
+                new AuthUser("u_mem", "m@b.com", "M", UserStatus.ACTIVE, UserRole.MEMBER, AuthProvider.LOCAL, null, null, NOW, NOW),
                 "ses_2");
     }
 
@@ -82,8 +87,8 @@ class ToolGovernanceServiceExtendedTest {
         when(authSessionMapper.selectOne(any())).thenReturn(ses);
         UserEntity user = new UserEntity();
         user.setId(userId);
-        user.setRole(role);
-        user.setStatus("active");
+        user.setRole(UserRole.fromValue(role));
+        user.setStatus(UserStatus.ACTIVE);
         when(userMapper.selectOne(any())).thenReturn(user);
     }
 
@@ -91,7 +96,7 @@ class ToolGovernanceServiceExtendedTest {
         McpServerEntity s = new McpServerEntity();
         s.setId(id);
         s.setName("HR");
-        s.setVisibilityScope("company");
+        s.setVisibilityScope(VisibilityScope.COMPANY);
         s.setEnabled(true);
         return s;
     }

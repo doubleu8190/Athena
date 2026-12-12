@@ -1,5 +1,8 @@
 package com.athena.config;
 
+import com.athena.eval.enums.EvalToolExecutionMode;
+import com.athena.sandbox.enums.SandboxMode;
+import com.athena.security.enums.IdentitySpoofingPolicy;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.LinkedHashMap;
@@ -322,7 +325,7 @@ public class AthenaProperties {
      * 即时代码执行工具（sandbox_execute）仅在 mode=remote 且配置有效隔离网关 endpoint 与 authToken 时才开放。
      */
     public static class SandboxProperties {
-        private String mode = "local";
+        private SandboxMode mode = SandboxMode.LOCAL;
         private String endpoint;
         private String authToken;
         private boolean toolEnabled = true;
@@ -334,12 +337,12 @@ public class AthenaProperties {
         private long maxArtifactsTotalBytes = 50L * 1024 * 1024;
         private int maxArtifacts = 10;
 
-        public String getMode() {
+        public SandboxMode getMode() {
             return mode;
         }
 
-        public void setMode(String mode) {
-            this.mode = mode;
+        public void setMode(SandboxMode mode) {
+            this.mode = mode != null ? mode : SandboxMode.LOCAL;
         }
 
         public String getEndpoint() {
@@ -1034,7 +1037,7 @@ public class AthenaProperties {
 
     public static class SecurityProperties {
         private Map<String, String> identityBoundParams = defaultIdentityBoundParams();
-        private String identitySpoofingPolicy = "override";
+        private IdentitySpoofingPolicy identitySpoofingPolicy = IdentitySpoofingPolicy.OVERRIDE;
 
         private static Map<String, String> defaultIdentityBoundParams() {
             Map<String, String> map = new LinkedHashMap<>();
@@ -1056,15 +1059,15 @@ public class AthenaProperties {
                             : new LinkedHashMap<>();
         }
 
-        public String getIdentitySpoofingPolicy() {
+        public IdentitySpoofingPolicy getIdentitySpoofingPolicy() {
             return identitySpoofingPolicy;
         }
 
-        public void setIdentitySpoofingPolicy(String identitySpoofingPolicy) {
+        public void setIdentitySpoofingPolicy(IdentitySpoofingPolicy identitySpoofingPolicy) {
             this.identitySpoofingPolicy =
-                    identitySpoofingPolicy != null && !identitySpoofingPolicy.isBlank()
-                            ? identitySpoofingPolicy.trim()
-                            : "override";
+                    identitySpoofingPolicy != null
+                            ? identitySpoofingPolicy
+                            : IdentitySpoofingPolicy.OVERRIDE;
         }
     }
 
@@ -1168,7 +1171,7 @@ public class AthenaProperties {
         private int defaultGradingTimeoutSeconds = 120;
         private BigDecimal inputCostPer1mTokensUsd = BigDecimal.ZERO;
         private BigDecimal outputCostPer1mTokensUsd = BigDecimal.ZERO;
-        private String defaultToolExecutionMode = "MOCK_EXTERNAL";
+        private EvalToolExecutionMode defaultToolExecutionMode = EvalToolExecutionMode.MOCK_EXTERNAL;
 
         public boolean isEnabled() {
             return enabled;
@@ -1234,12 +1237,14 @@ public class AthenaProperties {
             this.outputCostPer1mTokensUsd = outputCostPer1mTokensUsd;
         }
 
-        public String getDefaultToolExecutionMode() {
+        public EvalToolExecutionMode getDefaultToolExecutionMode() {
             return defaultToolExecutionMode;
         }
 
-        public void setDefaultToolExecutionMode(String defaultToolExecutionMode) {
-            this.defaultToolExecutionMode = defaultToolExecutionMode;
+        public void setDefaultToolExecutionMode(EvalToolExecutionMode defaultToolExecutionMode) {
+            this.defaultToolExecutionMode = defaultToolExecutionMode != null
+                    ? defaultToolExecutionMode
+                    : EvalToolExecutionMode.MOCK_EXTERNAL;
         }
     }
 

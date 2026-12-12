@@ -1,5 +1,6 @@
 package com.athena.session.entity;
 
+import com.athena.session.enums.SessionOrigin;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import java.time.Instant;
@@ -20,7 +21,7 @@ public class SessionEntity {
     private Instant createdAt;
     private Instant updatedAt;
     private Instant deletedAt;
-    private String origin;
+    private SessionOrigin origin;
     private String evalTrialId;
 
     public String getId() {
@@ -87,11 +88,11 @@ public class SessionEntity {
         this.deletedAt = deletedAt;
     }
 
-    public String getOrigin() {
+    public SessionOrigin getOrigin() {
         return origin;
     }
 
-    public void setOrigin(String origin) {
+    public void setOrigin(SessionOrigin origin) {
         this.origin = origin;
     }
 

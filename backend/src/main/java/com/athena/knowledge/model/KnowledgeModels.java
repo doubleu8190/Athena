@@ -2,8 +2,8 @@ package com.athena.knowledge.model;
 
 import com.athena.access.model.AccessModels.VisibilityGrant;
 import com.athena.access.model.AccessModels.VisibilityGrantInput;
-import com.athena.access.model.GrantTargetType;
-import com.athena.access.model.VisibilityScope;
+import com.athena.access.enums.GrantTargetType;
+import com.athena.access.enums.VisibilityScope;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonSetter;
@@ -20,6 +20,9 @@ import java.util.List;
 import com.athena.knowledge.entity.KnowledgeBaseEntity;
 import com.athena.knowledge.entity.KnowledgeDocumentEntity;
 import com.athena.knowledge.entity.KnowledgeDocumentVersionEntity;
+import com.athena.knowledge.enums.ChunkLocatorKind;
+import com.athena.knowledge.enums.DocumentState;
+import com.athena.knowledge.enums.TextBlockKind;
 
 /**
  * 知识库领域模型与 HTTP 请求/响应 DTO 集合。
@@ -36,43 +39,13 @@ public final class KnowledgeModels {
     public static final double DEFAULT_SEMANTIC_MIN_SCORE = 0.35;
 
     /**
-     * 文档版本处理状态枚举。
-     */
-    public enum DocumentState {
-        QUEUED("queued"),
-        PROCESSING("processing"),
-        READY("ready"),
-        FAILED("failed");
-
-        private final String value;
-
-        DocumentState(String value) {
-            this.value = value;
-        }
-
-        @JsonValue
-        public String value() {
-            return value;
-        }
-
-        public static DocumentState fromValue(String raw) {
-            for (DocumentState s : values()) {
-                if (s.value.equals(raw)) {
-                    return s;
-                }
-            }
-            return QUEUED;
-        }
-    }
-
-    /**
      * 知识片段在原始资料中的定位信息。
      */
     @JsonIgnoreProperties(ignoreUnknown = true)
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record ChunkLocator(
-            String kind,
+            ChunkLocatorKind kind,
             Integer page,
             Integer startLine,
             Integer endLine,
@@ -84,46 +57,52 @@ public final class KnowledgeModels {
             String mediaId) {
 
         public ChunkLocator {
-            if (kind == null || kind.isBlank()) {
-                kind = "text";
+            if (kind == null) {
+                kind = ChunkLocatorKind.TEXT;
             }
         }
 
-        public ChunkLocator(String kind) {
+        public ChunkLocator(ChunkLocatorKind kind) {
             this(kind, null, null, null, null, null, null, null, null, null);
         }
 
         public static ChunkLocator textLine(int startLine, int endLine) {
-            return new ChunkLocator("text", null, startLine, endLine, null, null, null, null, null, null);
+            return new ChunkLocator(ChunkLocatorKind.TEXT, null, startLine, endLine, null, null, null, null, null, null);
         }
 
         public static ChunkLocator markdown(int startLine, int endLine, String heading) {
-            return new ChunkLocator("markdown", null, startLine, endLine, heading, null, null, null, null, null);
+            return new ChunkLocator(ChunkLocatorKind.MARKDOWN, null, startLine, endLine, heading, null, null, null, null, null);
         }
 
         public static ChunkLocator pdfPage(int page) {
-            return new ChunkLocator("pdf", page, null, null, null, null, null, null, null, null);
+            return new ChunkLocator(ChunkLocatorKind.PDF, page, null, null, null, null, null, null, null, null);
         }
 
         public static ChunkLocator officeSheet(String sheet, String cellRange) {
-            return new ChunkLocator("xlsx", null, null, null, null, sheet, cellRange, null, null, null);
+            return new ChunkLocator(ChunkLocatorKind.XLSX, null, null, null, null, sheet, cellRange, null, null, null);
         }
 
         public static ChunkLocator pptSlide(int slide, String shape) {
-            return new ChunkLocator("pptx", null, null, null, null, null, null, slide, shape, null);
+            return new ChunkLocator(ChunkLocatorKind.PPTX, null, null, null, null, null, null, slide, shape, null);
         }
 
         public static ChunkLocator ocr(Integer page, String mediaId) {
-            return new ChunkLocator("ocr", page, null, null, null, null, null, null, null, mediaId);
+            return new ChunkLocator(ChunkLocatorKind.OCR, page, null, null, null, null, null, null, null, mediaId);
         }
     }
 
     /**
      * 解析器输出的有序文本块。
      */
-    public record TextBlock(String text, ChunkLocator locator, String kind) {
+    public record TextBlock(String text, ChunkLocator locator, TextBlockKind kind) {
+        public TextBlock {
+            if (kind == null) {
+                kind = TextBlockKind.TEXT;
+            }
+        }
+
         public TextBlock(String text, ChunkLocator locator) {
-            this(text, locator, "text");
+            this(text, locator, TextBlockKind.TEXT);
         }
     }
 
@@ -168,13 +147,13 @@ public final class KnowledgeModels {
      * 可见性授权请求项。
      */
     public record VisibilityGrantRequest(
-            @NotBlank String targetType,
+            @jakarta.validation.constraints.NotNull GrantTargetType targetType,
             @NotBlank @Size(min = 1, max = 64) String targetId,
             Boolean includeSubdepartments) {
 
         public VisibilityGrantInput toInput() {
             return new VisibilityGrantInput(
-                    GrantTargetType.fromValue(targetType),
+                    targetType,
                     targetId,
                     Boolean.TRUE.equals(includeSubdepartments));
         }
@@ -185,7 +164,7 @@ public final class KnowledgeModels {
      */
     public record VisibilityGrantResponse(
             String id,
-            String targetType,
+            GrantTargetType targetType,
             String targetId,
             boolean includeSubdepartments,
             Instant createdAt) {
@@ -193,7 +172,7 @@ public final class KnowledgeModels {
         public static VisibilityGrantResponse fromDomain(VisibilityGrant g) {
             return new VisibilityGrantResponse(
                     g.id(),
-                    g.targetType().value(),
+                    g.targetType(),
                     g.targetId(),
                     g.includeSubdepartments(),
                     g.createdAt());
@@ -206,15 +185,12 @@ public final class KnowledgeModels {
     public record KnowledgeBaseRequest(
             @NotBlank @Size(min = 1, max = 120) String name,
             @Size(max = 500) String description,
-            String visibilityScope,
+            VisibilityScope visibilityScope,
             @Size(min = 1, max = 64) String ownerDepartmentId,
             @Valid List<VisibilityGrantRequest> visibilityGrants) {
 
         public VisibilityScope resolvedScope() {
-            if (visibilityScope == null || visibilityScope.isBlank()) {
-                return VisibilityScope.PERSONAL;
-            }
-            return VisibilityScope.fromValue(visibilityScope);
+            return visibilityScope != null ? visibilityScope : VisibilityScope.PERSONAL;
         }
     }
 
@@ -228,7 +204,7 @@ public final class KnowledgeModels {
         @Size(max = 500)
         private String description;
 
-        private String visibilityScope;
+        private VisibilityScope visibilityScope;
         private boolean visibilityScopeSet;
 
         @Size(min = 1, max = 64)
@@ -257,12 +233,12 @@ public final class KnowledgeModels {
             this.description = description;
         }
 
-        public String getVisibilityScope() {
+        public VisibilityScope getVisibilityScope() {
             return visibilityScope;
         }
 
         @JsonSetter("visibility_scope")
-        public void setVisibilityScope(String visibilityScope) {
+        public void setVisibilityScope(VisibilityScope visibilityScope) {
             this.visibilityScope = visibilityScope;
             this.visibilityScopeSet = true;
         }
@@ -307,7 +283,7 @@ public final class KnowledgeModels {
             String id,
             String name,
             String description,
-            String visibilityScope,
+            VisibilityScope visibilityScope,
             String ownerDepartmentId,
             List<VisibilityGrantResponse> visibilityGrants,
             Instant createdAt,
@@ -367,7 +343,7 @@ public final class KnowledgeModels {
             return new KnowledgeVersionResponse(
                     e.getId(),
                     e.getDocumentId(),
-                    DocumentState.fromValue(e.getState()),
+                    e.getState(),
                     e.getErrorCode(),
                     e.getWarnings() != null ? e.getWarnings() : List.of(),
                     e.getChunkCount() != null ? e.getChunkCount() : 0,

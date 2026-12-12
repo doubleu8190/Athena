@@ -13,6 +13,7 @@ import com.athena.message.entity.ConversationMessageEntity;
 import com.athena.message.mapper.ConversationMessageMapper;
 import com.athena.message.model.MessagePart;
 import com.athena.run.entity.RunInputRequestEntity;
+import com.athena.run.enums.RunInputRequestStatus;
 import com.athena.run.mapper.RunInputRequestMapper;
 import com.athena.run.mapper.RunMapper;
 import com.athena.run.mapper.RunToolCallMapper;
@@ -77,7 +78,7 @@ class AutoTitleAndProjectionTest {
 
         RunInputRequestEntity req = new RunInputRequestEntity();
         req.setId("req_1");
-        req.setStatus("answered");
+        req.setStatus(RunInputRequestStatus.ANSWERED);
         req.setQuestionMessageId("msg_q");
         req.setAnswerMessageId("msg_a");
         req.setCreatedAt(Instant.parse("2026-12-05T10:00:00Z"));

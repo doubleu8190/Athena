@@ -78,10 +78,9 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
         }
         String name = context.toolName().trim();
         RunEntity currentRun = resolveAndHydrateRun(run, context.runId());
-        boolean isSubagentRun =
-                currentRun != null
-                        && currentRun.getDepth() != null
-                        && currentRun.getDepth() > 0;
+        boolean isSubagentRun = currentRun != null
+                && currentRun.getDepth() != null
+                && currentRun.getDepth() > 0;
         if (isSubagentRun && SubagentModels.FORBIDDEN_TOOL_IDS.contains(name)) {
             return PreparedToolCall.failed(
                     SubagentModels.DISPATCH_SUBAGENTS_TOOL_ID,
@@ -89,8 +88,7 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
                     false,
                     ToolExecutionResult.error("subagent_tool_forbidden", "子智能体禁止嵌套委派。"));
         }
-        Set<String> subagentAllowedIds =
-                isSubagentRun ? resolveSubagentAllowedToolIds(currentRun) : Set.of();
+        Set<String> subagentAllowedIds = isSubagentRun ? resolveSubagentAllowedToolIds(currentRun) : Set.of();
 
         for (ToolProvider provider : providers) {
             if (provider.supports(name)) {
@@ -113,26 +111,23 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
         if (!prepared.isValid()) {
             return prepared.validationError();
         }
-        ToolOptions options =
-                executionContext != null && executionContext.options() != null
-                        ? executionContext.options()
-                        : ToolOptions.DEFAULT;
+        ToolOptions options = executionContext != null && executionContext.options() != null
+                ? executionContext.options()
+                : ToolOptions.DEFAULT;
         if (options.interceptor() != null) {
             try {
-                ToolExecutionResult intercepted =
-                        options.interceptor()
-                                .intercept(
-                                        prepared.normalizedName(),
-                                        prepared.arguments(),
-                                        prepared.interceptTarget());
+                ToolExecutionResult intercepted = options.interceptor()
+                        .intercept(
+                                prepared.normalizedName(),
+                                prepared.arguments(),
+                                prepared.interceptTarget());
                 if (intercepted != null) {
                     return intercepted;
                 }
             } catch (IllegalArgumentException ex) {
-                String code =
-                        ex.getMessage() != null && !ex.getMessage().isBlank()
-                                ? ex.getMessage()
-                                : "tool_interceptor_invalid";
+                String code = ex.getMessage() != null && !ex.getMessage().isBlank()
+                        ? ex.getMessage()
+                        : "tool_interceptor_invalid";
                 return ToolExecutionResult.error(code, "工具拦截规则配置无效。");
             }
         }
@@ -146,10 +141,9 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
     }
 
     private RunEntity resolveAndHydrateRun(RunEntity runOverride, String runId) {
-        RunEntity currentRun =
-                runOverride != null
-                        ? runOverride
-                        : (runId != null ? runMapper.selectById(runId) : null);
+        RunEntity currentRun = runOverride != null
+                ? runOverride
+                : (runId != null ? runMapper.selectById(runId) : null);
         if (currentRun != null && currentRun.getModelSnapshot() == null) {
             runSnapshotService.hydrate(currentRun);
         }

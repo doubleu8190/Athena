@@ -11,6 +11,7 @@ import com.athena.message.mapper.ExecutionMessageMapper;
 import com.athena.message.model.MessagePart;
 import com.athena.message.model.MessagePart.OpenAiToolCall;
 import com.athena.run.entity.RunToolCallEntity;
+import com.athena.run.enums.ToolKind;
 import com.athena.tool.model.ToolModels.ApprovalCardProjection;
 import com.athena.tool.service.ToolApprovalFormatter;
 import java.util.List;
@@ -44,7 +45,7 @@ class ToolCallProjectionHelperTest {
 
         RunToolCallEntity call1 = new RunToolCallEntity();
         call1.setToolId("builtin_sandbox_execute");
-        call1.setToolKind("builtin");
+        call1.setToolKind(ToolKind.BUILTIN);
         call1.setFunctionName("sandbox_execute");
         call1.setToolCallId("tc_1");
         call1.setCallMessageId("msg_1");
@@ -97,7 +98,7 @@ class ToolCallProjectionHelperTest {
         runWithFiles.setInputFileIds(List.of("file_1"));
         RunToolCallEntity callLong = new RunToolCallEntity();
         callLong.setToolId("builtin_sandbox_execute");
-        callLong.setToolKind("builtin");
+        callLong.setToolKind(ToolKind.BUILTIN);
         callLong.setFunctionName("sandbox_execute");
         callLong.setToolCallId("tc_long");
         callLong.setCallMessageId("msg_long");
@@ -126,7 +127,7 @@ class ToolCallProjectionHelperTest {
 
         RunToolCallEntity call2 = new RunToolCallEntity();
         call2.setToolId("builtin_sandbox_execute");
-        call2.setToolKind("builtin");
+        call2.setToolKind(ToolKind.BUILTIN);
         call2.setFunctionName("sandbox_execute");
         call2.setToolCallId("tc_2");
         call2.setCallMessageId("msg_2");

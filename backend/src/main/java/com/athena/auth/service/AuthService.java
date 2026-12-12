@@ -9,6 +9,8 @@ import com.athena.auth.model.AuthModels.UserResponse;
 import com.athena.common.Ids;
 import com.athena.config.AthenaProperties;
 import com.athena.org.client.FeishuClient;
+import com.athena.org.enums.AuthProvider;
+import com.athena.org.enums.UserStatus;
 import com.athena.org.model.OrgModels.FeishuUserIdentity;
 import com.athena.org.model.OrgModels.OrgUserResponse;
 import com.athena.org.service.OrgService;
@@ -18,7 +20,7 @@ import com.athena.security.crypto.Argon2PasswordHasher;
 import com.athena.security.model.AuthContext;
 import com.athena.security.model.AuthUser;
 import com.athena.security.model.Authenticator;
-import com.athena.security.model.UserRole;
+import com.athena.security.enums.UserRole;
 import com.athena.web.DomainException;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import java.security.SecureRandom;
@@ -127,7 +129,7 @@ public class AuthService implements Authenticator {
         UserEntity user = userMapper.selectOne(
                 new LambdaQueryWrapper<UserEntity>()
                         .eq(UserEntity::getId, session.getUserId())
-                        .eq(UserEntity::getStatus, "active")
+                        .eq(UserEntity::getStatus, UserStatus.ACTIVE)
                         .isNull(UserEntity::getDeletedAt));
         if (user == null) {
             return null;
@@ -163,7 +165,7 @@ public class AuthService implements Authenticator {
         UserEntity user = userMapper.selectOne(
                 new LambdaQueryWrapper<UserEntity>()
                         .eq(UserEntity::getId, userId)
-                        .eq(UserEntity::getStatus, "active")
+                        .eq(UserEntity::getStatus, UserStatus.ACTIVE)
                         .isNull(UserEntity::getDeletedAt));
         return user != null ? toAuthUser(user) : null;
     }
@@ -201,14 +203,14 @@ public class AuthService implements Authenticator {
                         .eq(UserEntity::getEmail, normalizedEmail)
                         .isNull(UserEntity::getDeletedAt));
         if (user == null
-                || !"local".equals(user.getAuthProvider())
+                || user.getAuthProvider() != AuthProvider.LOCAL
                 || user.getPasswordHash() == null) {
             passwordHasher.verifyPassword(password, passwordHasher.getDummyHash());
             throw new DomainException(HttpStatus.UNAUTHORIZED, "invalid_credentials");
         }
 
         boolean matches = passwordHasher.verifyPassword(password, user.getPasswordHash());
-        if (!matches || !"active".equals(user.getStatus())) {
+        if (!matches || user.getStatus() != UserStatus.ACTIVE) {
             throw new DomainException(HttpStatus.UNAUTHORIZED, "invalid_credentials");
         }
 
@@ -267,9 +269,9 @@ public class AuthService implements Authenticator {
         UserEntity syncedUser = transactionTemplate.execute(status -> {
             UserEntity existing = findFeishuUserForUpdate(identity.unionId(), identity.openId());
             if (existing != null) {
-                if (!"active".equals(existing.getStatus())
+                if (existing.getStatus() != UserStatus.ACTIVE
                         || existing.getDeletedAt() != null
-                        || !"feishu".equals(existing.getAuthProvider())) {
+                        || existing.getAuthProvider() != AuthProvider.FEISHU) {
                     authSessionMapper.revokeAllByUserId(existing.getId(), now);
                     return null;
                 }
@@ -311,9 +313,9 @@ public class AuthService implements Authenticator {
             created.setId(Ids.newId("usr"));
             created.setEmail(safeEmail);
             created.setDisplayName(normalizeOptionalDisplayName(identity.name()));
-            created.setStatus("active");
-            created.setRole(UserRole.MEMBER.value());
-            created.setAuthProvider("feishu");
+            created.setStatus(UserStatus.ACTIVE);
+            created.setRole(UserRole.MEMBER);
+            created.setAuthProvider(AuthProvider.FEISHU);
             created.setExternalUnionId(identity.unionId());
             created.setExternalOpenId(identity.openId());
             created.setEmployeeNo(identity.employeeNo());
@@ -354,7 +356,7 @@ public class AuthService implements Authenticator {
             throw new DomainException(HttpStatus.UNAUTHORIZED, "not_authenticated");
         }
         UserEntity user = userMapper.selectByIdForUpdate(auth.user().id());
-        if (user == null || !"active".equals(user.getStatus())) {
+        if (user == null || user.getStatus() != UserStatus.ACTIVE) {
             throw new DomainException(HttpStatus.UNAUTHORIZED, "not_authenticated");
         }
         user.setDisplayName(normalizedName);
@@ -370,10 +372,10 @@ public class AuthService implements Authenticator {
     @Transactional(rollbackFor = Exception.class)
     public void changePassword(AuthContext auth, String currentPassword, String newPassword) {
         UserEntity user = userMapper.selectByIdForUpdate(auth.user().id());
-        if (user == null || !"active".equals(user.getStatus())) {
+        if (user == null || user.getStatus() != UserStatus.ACTIVE) {
             throw new DomainException(HttpStatus.UNAUTHORIZED, "not_authenticated");
         }
-        if (!"local".equals(user.getAuthProvider()) || user.getPasswordHash() == null) {
+        if (user.getAuthProvider() != AuthProvider.LOCAL || user.getPasswordHash() == null) {
             throw new DomainException(HttpStatus.BAD_REQUEST, "password_change_not_supported");
         }
 
@@ -436,11 +438,11 @@ public class AuthService implements Authenticator {
         }
         UserEntity user = userMapper.selectById(cleanedId);
         if (user == null
-                || !"mock".equals(user.getAuthProvider())
+                || user.getAuthProvider() != AuthProvider.MOCK
                 || user.getDeletedAt() != null) {
             throw new DomainException(HttpStatus.NOT_FOUND, "mock_user_not_found");
         }
-        if (!"active".equals(user.getStatus())) {
+        if (user.getStatus() != UserStatus.ACTIVE) {
             throw new DomainException(HttpStatus.UNAUTHORIZED, "invalid_credentials");
         }
         return issueSessionForUser(user, DEFAULT_SESSION_SECONDS);
@@ -465,12 +467,12 @@ public class AuthService implements Authenticator {
                         .isNull(UserEntity::getDeletedAt)
                         .last("LIMIT 1 FOR UPDATE"));
         if (existing != null) {
-            if (!"local".equals(existing.getAuthProvider())) {
+            if (existing.getAuthProvider() != AuthProvider.LOCAL) {
                 throw new DomainException(HttpStatus.CONFLICT, "admin_promotion_unavailable");
             }
             existing.setPasswordHash(passwordHash);
-            existing.setRole(UserRole.SUPER_ADMIN.value());
-            existing.setStatus("active");
+            existing.setRole(UserRole.SUPER_ADMIN);
+            existing.setStatus(UserStatus.ACTIVE);
             if (normalizedDisplayName != null) {
                 existing.setDisplayName(normalizedDisplayName);
             } else if (existing.getDisplayName() == null || existing.getDisplayName().isBlank()) {
@@ -488,9 +490,9 @@ public class AuthService implements Authenticator {
         created.setEmail(normalizedEmail);
         created.setPasswordHash(passwordHash);
         created.setDisplayName(normalizedDisplayName != null ? normalizedDisplayName : "Super Admin");
-        created.setStatus("active");
-        created.setRole(UserRole.SUPER_ADMIN.value());
-        created.setAuthProvider("local");
+        created.setStatus(UserStatus.ACTIVE);
+        created.setRole(UserRole.SUPER_ADMIN);
+        created.setAuthProvider(AuthProvider.LOCAL);
         created.setCreatedAt(now);
         created.setUpdatedAt(now);
         userMapper.insert(created);
@@ -525,10 +527,10 @@ public class AuthService implements Authenticator {
                             .last("LIMIT 1 FOR UPDATE"));
         }
 
-        if (user == null || !"active".equals(user.getStatus())) {
+        if (user == null || user.getStatus() != UserStatus.ACTIVE) {
             throw new DomainException(HttpStatus.CONFLICT, "admin_promotion_unavailable");
         }
-        user.setRole(UserRole.SUPER_ADMIN.value());
+        user.setRole(UserRole.SUPER_ADMIN);
         user.setUpdatedAt(clock.instant());
         userMapper.updateById(user);
         return toAuthUser(user);
@@ -611,7 +613,7 @@ public class AuthService implements Authenticator {
                 user.getEmail(),
                 user.getDisplayName(),
                 user.getStatus(),
-                UserRole.fromValue(user.getRole()),
+                user.getRole(),
                 user.getAuthProvider(),
                 user.getAvatarUrl(),
                 user.getJobTitle(),

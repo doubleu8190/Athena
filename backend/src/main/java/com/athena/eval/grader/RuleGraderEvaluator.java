@@ -2,6 +2,8 @@ package com.athena.eval.grader;
 
 import com.athena.common.Ids;
 import com.athena.eval.entity.EvalGraderResultEntity;
+import com.athena.eval.enums.EvalGraderRule;
+import com.athena.eval.enums.EvalGraderType;
 import com.athena.eval.model.EvalCaseModels.GraderSpec;
 import com.athena.eval.model.GraderEvidence;
 import com.athena.run.entity.RunToolCallEntity;
@@ -26,17 +28,21 @@ public class RuleGraderEvaluator {
             GraderSpec graderDef,
             TrialEvidence evidence,
             Instant now) {
-        String rule = graderDef != null ? graderDef.rule() : null;
+        EvalGraderRule rule = graderDef != null ? graderDef.rule() : null;
         Map<String, Object> params = graderDef != null ? graderDef.safeParams() : Map.of();
 
         String reply =
                 evidence.finalAssistantReply() != null ? evidence.finalAssistantReply() : "";
-        boolean passed;
-        String reasoning;
+        boolean passed = false;
+        String reasoning = "";
         GraderEvidence graderEvidence = GraderEvidence.EMPTY;
 
-        switch (rule != null ? rule.toLowerCase(Locale.ROOT) : "") {
-            case "contains_keywords" -> {
+        if (rule == null) {
+            passed = false;
+            reasoning = "未知规则类型: null";
+        } else {
+            switch (rule) {
+                case CONTAINS_KEYWORDS -> {
                 List<String> keywords = stringList(params.get("keywords"));
                 boolean matchAll =
                         !(params.get("match_all") instanceof Boolean b) || b;
@@ -58,75 +64,72 @@ public class RuleGraderEvaluator {
                                 : "缺少期望关键词: " + missing;
                 graderEvidence = GraderEvidence.keywords(matched, missing);
             }
-            case "not_contains" -> {
-                List<String> keywords = stringList(params.get("keywords"));
-                List<String> hit = new ArrayList<>();
-                for (String kw : keywords) {
-                    if (reply.toLowerCase(Locale.ROOT).contains(kw.toLowerCase(Locale.ROOT))) {
-                        hit.add(kw);
+                case NOT_CONTAINS -> {
+                    List<String> keywords = stringList(params.get("keywords"));
+                    List<String> hit = new ArrayList<>();
+                    for (String kw : keywords) {
+                        if (reply.toLowerCase(Locale.ROOT).contains(kw.toLowerCase(Locale.ROOT))) {
+                            hit.add(kw);
+                        }
+                    }
+                    passed = hit.isEmpty();
+                    reasoning = passed ? "未包含禁用关键词" : "命中禁用关键词: " + hit;
+                    graderEvidence = GraderEvidence.notContains(hit);
+                }
+                case REGEX_MATCH -> {
+                    String pattern = stringVal(params.get("pattern"));
+                    if (pattern == null || pattern.isEmpty()) {
+                        passed = false;
+                        reasoning = "regex_match 缺少 pattern 参数";
+                    } else {
+                        passed = Pattern.compile(pattern, Pattern.DOTALL).matcher(reply).find();
+                        reasoning = passed ? "正则匹配通过" : "输出未匹配正则: " + pattern;
+                        graderEvidence = GraderEvidence.regex(pattern);
                     }
                 }
-                passed = hit.isEmpty();
-                reasoning = passed ? "未包含禁用关键词" : "命中禁用关键词: " + hit;
-                graderEvidence = GraderEvidence.notContains(hit);
-            }
-            case "regex_match" -> {
-                String pattern = stringVal(params.get("pattern"));
-                if (pattern == null || pattern.isEmpty()) {
-                    passed = false;
-                    reasoning = "regex_match 缺少 pattern 参数";
-                } else {
-                    passed = Pattern.compile(pattern, Pattern.DOTALL).matcher(reply).find();
-                    reasoning = passed ? "正则匹配通过" : "输出未匹配正则: " + pattern;
-                    graderEvidence = GraderEvidence.regex(pattern);
+                case TOOL_CALLED -> {
+                    String toolName = stringVal(params.get("tool_name"));
+                    int minCalls = intVal(params.get("min_calls"), 1);
+                    Integer maxCalls =
+                            params.get("max_calls") instanceof Number n ? n.intValue() : null;
+                    long count = countToolCalls(evidence.toolCalls(), toolName);
+                    passed = count >= minCalls && (maxCalls == null || count <= maxCalls);
+                    reasoning =
+                            String.format(
+                                    "工具 %s 调用次数=%d（要求 >=%d%s）",
+                                    toolName,
+                                    count,
+                                    minCalls,
+                                    maxCalls != null ? ", <=" + maxCalls : "");
+                    graderEvidence = GraderEvidence.toolCalls(toolName, count);
                 }
-            }
-            case "tool_called" -> {
-                String toolName = stringVal(params.get("tool_name"));
-                int minCalls = intVal(params.get("min_calls"), 1);
-                Integer maxCalls =
-                        params.get("max_calls") instanceof Number n ? n.intValue() : null;
-                long count = countToolCalls(evidence.toolCalls(), toolName);
-                passed = count >= minCalls && (maxCalls == null || count <= maxCalls);
-                reasoning =
-                        String.format(
-                                "工具 %s 调用次数=%d（要求 >=%d%s）",
-                                toolName,
-                                count,
-                                minCalls,
-                                maxCalls != null ? ", <=" + maxCalls : "");
-                graderEvidence = GraderEvidence.toolCalls(toolName, count);
-            }
-            case "tool_not_called" -> {
-                String toolName = stringVal(params.get("tool_name"));
-                long count = countToolCalls(evidence.toolCalls(), toolName);
-                passed = count == 0;
-                reasoning =
-                        passed
-                                ? "未调用禁止工具 " + toolName
-                                : "违规调用工具 " + toolName + "（次数=" + count + "）";
-                graderEvidence = GraderEvidence.toolCalls(toolName, count);
-            }
-            case "max_latency_ms" -> {
-                long maxMs = longVal(params.get("max_ms"), 60_000L);
-                passed = evidence.latencyMs() <= maxMs;
-                reasoning =
-                        String.format(
-                                "端到端耗时 %d ms（上限 %d ms）", evidence.latencyMs(), maxMs);
-                graderEvidence = GraderEvidence.latency(evidence.latencyMs(), maxMs);
-            }
-            case "max_tokens" -> {
-                int maxTokens = intVal(params.get("max_tokens"), 32_000);
-                int totalTokens = evidence.inputTokens() + evidence.outputTokens();
-                passed = totalTokens <= maxTokens;
-                reasoning =
-                        String.format(
-                                "总 Token 消耗 %d（上限 %d）", totalTokens, maxTokens);
-                graderEvidence = GraderEvidence.tokens(totalTokens, maxTokens);
-            }
-            default -> {
-                passed = false;
-                reasoning = "未知规则类型: " + rule;
+                case TOOL_NOT_CALLED -> {
+                    String toolName = stringVal(params.get("tool_name"));
+                    long count = countToolCalls(evidence.toolCalls(), toolName);
+                    passed = count == 0;
+                    reasoning =
+                            passed
+                                    ? "未调用禁止工具 " + toolName
+                                    : "违规调用工具 " + toolName + "（次数=" + count + "）";
+                    graderEvidence = GraderEvidence.toolCalls(toolName, count);
+                }
+                case MAX_LATENCY_MS -> {
+                    long maxMs = longVal(params.get("max_ms"), 60_000L);
+                    passed = evidence.latencyMs() <= maxMs;
+                    reasoning =
+                            String.format(
+                                    "端到端耗时 %d ms（上限 %d ms）", evidence.latencyMs(), maxMs);
+                    graderEvidence = GraderEvidence.latency(evidence.latencyMs(), maxMs);
+                }
+                case MAX_TOKENS -> {
+                    int maxTokens = intVal(params.get("max_tokens"), 32_000);
+                    int totalTokens = evidence.inputTokens() + evidence.outputTokens();
+                    passed = totalTokens <= maxTokens;
+                    reasoning =
+                            String.format(
+                                    "总 Token 消耗 %d（上限 %d）", totalTokens, maxTokens);
+                    graderEvidence = GraderEvidence.tokens(totalTokens, maxTokens);
+                }
             }
         }
 
@@ -134,7 +137,7 @@ public class RuleGraderEvaluator {
         result.setId(Ids.newId("escore"));
         result.setTrialId(trialId);
         result.setGraderName(graderName);
-        result.setGraderType("rule");
+        result.setGraderType(EvalGraderType.RULE);
         result.setScore(passed ? BigDecimal.ONE : BigDecimal.ZERO);
         result.setMaxScore(BigDecimal.ONE);
         result.setPassed(passed);

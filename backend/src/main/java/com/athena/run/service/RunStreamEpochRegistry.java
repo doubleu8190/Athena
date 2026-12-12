@@ -4,6 +4,7 @@ import com.athena.common.Ids;
 import com.athena.config.AthenaProperties;
 import com.athena.config.AthenaProperties.RunStreamProperties;
 import com.athena.run.entity.RunEntity;
+import com.athena.run.enums.RunStatus;
 import com.athena.run.mapper.RunMapper;
 import java.time.Clock;
 import java.time.Duration;
@@ -130,7 +131,7 @@ public class RunStreamEpochRegistry {
         }
         RunEntity current = runMapper.selectByIdForUpdate(runId);
         if (current == null
-                || !"running".equals(current.getStatus())
+                || current.getStatus() != RunStatus.RUNNING
                 || !workerId.equals(current.getWorkerId())
                 || current.getExecutionEpoch() == null
                 || current.getExecutionEpoch() != executionEpoch

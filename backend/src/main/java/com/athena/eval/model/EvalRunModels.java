@@ -1,5 +1,7 @@
 package com.athena.eval.model;
 
+import com.athena.eval.enums.EvalToolExecutionMode;
+import com.athena.llm.enums.ReasoningEffort;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
@@ -9,7 +11,6 @@ import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.Pattern;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -35,7 +36,7 @@ public final class EvalRunModels {
             @DecimalMin("0.0") @DecimalMax("2.0") Double temperature,
             @DecimalMin("0.0") @DecimalMax("1.0") Double topP,
             @Min(1) Integer maxTokens,
-            @Pattern(regexp = "^(none|minimal|low|medium|high|xhigh)$", message = "reasoning_effort must be none, minimal, low, medium, high, or xhigh") String reasoningEffort,
+            ReasoningEffort reasoningEffort,
             String systemPromptOverride,
             String projectInstructionsOverride,
             List<@NotBlank String> skillIds,
@@ -44,7 +45,7 @@ public final class EvalRunModels {
             @Min(1) @Max(20) Integer topK,
             Boolean rerankEnabled,
             @DecimalMin("0.0") @DecimalMax("1.0") Double scoreThreshold,
-            @Pattern(regexp = "^(MOCK_EXTERNAL|READ_ONLY_LIVE|LIVE_WITH_MOCK)$", message = "tool_execution_mode must be MOCK_EXTERNAL, READ_ONLY_LIVE, or LIVE_WITH_MOCK") String toolExecutionMode) {
+            EvalToolExecutionMode toolExecutionMode) {
 
         public static final ExecutionOverrides EMPTY = new ExecutionOverrides(
                 null, null, null, null, null, null, null, null, null, null, null, null,
@@ -55,7 +56,7 @@ public final class EvalRunModels {
                 Double temperature,
                 Double topP,
                 Integer maxTokens,
-                String reasoningEffort,
+                ReasoningEffort reasoningEffort,
                 String systemPromptOverride,
                 String projectInstructionsOverride,
                 List<String> skillIds,
@@ -83,7 +84,6 @@ public final class EvalRunModels {
 
         public ExecutionOverrides {
             modelProfileId = normalizeBlank(modelProfileId);
-            toolExecutionMode = normalizeBlank(toolExecutionMode);
             skillIds = copyNullableList(skillIds);
             mcpServerIds = copyNullableList(mcpServerIds);
             subagentIds = copyNullableList(subagentIds);

@@ -1,10 +1,10 @@
 package com.athena.mcp.entity;
 
 import com.athena.access.model.AccessModels.ResourceAccessTarget;
-import com.athena.access.model.ResourceType;
-import com.athena.access.model.VisibilityScope;
+import com.athena.access.enums.ResourceType;
+import com.athena.access.enums.VisibilityScope;
+import com.athena.mcp.enums.McpTransport;
 import com.athena.mcp.model.McpModels.McpServerConfig;
-import com.athena.mcp.model.McpModels.McpTransport;
 import com.athena.mcp.typehandler.McpServerConfigTypeHandler;
 import com.athena.web.DomainException;
 import com.baomidou.mybatisplus.annotation.FieldStrategy;
@@ -24,7 +24,7 @@ public class McpServerEntity {
     private String id;
 
     private String name;
-    private String transport;
+    private McpTransport transport;
 
     @TableField(value = "config_json", typeHandler = McpServerConfigTypeHandler.class)
     private McpServerConfig config;
@@ -40,7 +40,7 @@ public class McpServerEntity {
 
     private Integer configVersion;
     private Boolean enabled;
-    private String visibilityScope;
+    private VisibilityScope visibilityScope;
 
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String ownerDepartmentId;
@@ -52,7 +52,7 @@ public class McpServerEntity {
 
     public ResourceAccessTarget toAccessTarget() {
         return new ResourceAccessTarget(
-                ResourceType.MCP_SERVER, id, VisibilityScope.fromValue(visibilityScope), null, ownerDepartmentId);
+                ResourceType.MCP_SERVER, id, visibilityScope, null, ownerDepartmentId);
     }
 
     public String getId() {
@@ -71,11 +71,11 @@ public class McpServerEntity {
         this.name = name;
     }
 
-    public String getTransport() {
+    public McpTransport getTransport() {
         return transport;
     }
 
-    public void setTransport(String transport) {
+    public void setTransport(McpTransport transport) {
         this.transport = transport;
     }
 
@@ -94,13 +94,7 @@ public class McpServerEntity {
         if (transport == null || config == null) {
             throw new DomainException(HttpStatus.INTERNAL_SERVER_ERROR, "mcp_config_invalid");
         }
-        McpTransport expected;
-        try {
-            expected = McpTransport.fromValue(transport);
-        } catch (DomainException e) {
-            throw new DomainException(HttpStatus.INTERNAL_SERVER_ERROR, "mcp_config_invalid");
-        }
-        if (config.transport() != expected) {
+        if (config.transport() != transport) {
             throw new DomainException(HttpStatus.INTERNAL_SERVER_ERROR, "mcp_config_invalid");
         }
         return config;
@@ -146,11 +140,11 @@ public class McpServerEntity {
         this.enabled = enabled;
     }
 
-    public String getVisibilityScope() {
+    public VisibilityScope getVisibilityScope() {
         return visibilityScope;
     }
 
-    public void setVisibilityScope(String visibilityScope) {
+    public void setVisibilityScope(VisibilityScope visibilityScope) {
         this.visibilityScope = visibilityScope;
     }
 

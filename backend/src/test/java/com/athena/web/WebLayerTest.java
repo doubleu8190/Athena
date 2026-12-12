@@ -1,5 +1,9 @@
 package com.athena.web;
 
+
+
+import com.athena.org.enums.UserStatus;
+import com.athena.org.enums.AuthProvider;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -11,7 +15,7 @@ import com.athena.security.filter.AuthPrecheckFilter;
 import com.athena.security.model.AuthUser;
 import com.athena.security.model.Authenticator;
 import com.athena.security.filter.UploadAdmissionFilter;
-import com.athena.security.model.UserRole;
+import com.athena.security.enums.UserRole;
 import jakarta.servlet.http.Cookie;
 import java.time.Instant;
 import org.junit.jupiter.api.Test;
@@ -74,9 +78,9 @@ class WebLayerTest {
                                         "usr_1",
                                         "m@corp.com",
                                         "Member",
-                                        "active",
+                                        UserStatus.ACTIVE,
                                         UserRole.MEMBER,
-                                        "local",
+                                        AuthProvider.LOCAL,
                                         null,
                                         null,
                                         Instant.now(),

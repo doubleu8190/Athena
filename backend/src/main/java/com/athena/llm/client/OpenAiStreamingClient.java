@@ -2,6 +2,7 @@ package com.athena.llm.client;
 
 import com.athena.config.HttpClientConfig;
 import com.athena.config.JacksonConfig;
+import com.athena.llm.enums.ReasoningEffort;
 import com.athena.llm.model.LlmModels.RuntimeModelProfile;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.openai.client.OpenAIClient;
@@ -106,7 +107,7 @@ public class OpenAiStreamingClient {
             Integer timeoutSeconds,
             Integer totalTimeoutSeconds,
             Double topP,
-            String reasoningEffort,
+            ReasoningEffort reasoningEffort,
             Boolean parallelToolCalls) {
 
         public ChatCompletionRequest(
@@ -118,7 +119,7 @@ public class OpenAiStreamingClient {
                 Integer timeoutSeconds,
                 Integer totalTimeoutSeconds,
                 Double topP,
-                String reasoningEffort) {
+                ReasoningEffort reasoningEffort) {
             this(
                     messages,
                     tools,
@@ -555,7 +556,7 @@ public class OpenAiStreamingClient {
             b.topP(req.topP());
         }
         if (req.reasoningEffort() != null) {
-            b.putAdditionalBodyProperty("reasoning_effort", JsonValue.from(req.reasoningEffort()));
+            b.putAdditionalBodyProperty("reasoning_effort", JsonValue.from(req.reasoningEffort().value()));
         }
         if (stream) {
             b.streamOptions(ChatCompletionStreamOptions.builder().includeUsage(true).build());

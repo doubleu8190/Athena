@@ -1,5 +1,13 @@
 package com.athena.mcp.controller;
 
+
+
+
+
+import com.athena.mcp.enums.McpTransport;
+import com.athena.access.enums.VisibilityScope;
+import com.athena.org.enums.UserStatus;
+import com.athena.org.enums.AuthProvider;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -21,7 +29,7 @@ import com.athena.mcp.model.McpModels.McpServerResponse;
 import com.athena.security.model.AuthContext;
 import com.athena.security.filter.AuthPrecheckFilter;
 import com.athena.security.model.AuthUser;
-import com.athena.security.model.UserRole;
+import com.athena.security.enums.UserRole;
 import com.athena.tool.model.ToolModels.AdminToolListResponse;
 import com.athena.tool.model.ToolModels.AdminToolResponse;
 import com.athena.web.GlobalExceptionHandler;
@@ -67,9 +75,9 @@ class McpControllerTest {
                         "usr_sa",
                         "sa@corp.com",
                         "SuperAdmin",
-                        "active",
+                        UserStatus.ACTIVE,
                         UserRole.SUPER_ADMIN,
-                        "local",
+                        AuthProvider.LOCAL,
                         null,
                         null,
                         now,
@@ -81,12 +89,12 @@ class McpControllerTest {
         return new McpServerResponse(
                 "mcp_01",
                 "CRM MCP",
-                "streamable_http",
+                McpTransport.STREAMABLE_HTTP,
                 new McpHttpConfigResponse("https://crm.internal/mcp"),
                 List.of(new McpSecretMetadataResponse("Authorization", true)),
                 version,
                 enabled,
-                "company",
+                VisibilityScope.COMPANY,
                 null,
                 List.of(),
                 "usr_sa",

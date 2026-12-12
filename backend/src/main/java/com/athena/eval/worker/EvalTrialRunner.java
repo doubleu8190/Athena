@@ -17,6 +17,11 @@ import com.athena.config.AthenaProperties;
 import com.athena.eval.entity.EvalRunEntity;
 import com.athena.eval.entity.EvalTrialEntity;
 import com.athena.eval.entity.EvalVersionCaseEntity;
+import com.athena.eval.enums.EvalGraderType;
+import com.athena.eval.enums.EvalRunStatus;
+import com.athena.eval.enums.EvalToolExecutionMode;
+import com.athena.eval.enums.EvalTrialStatus;
+import com.athena.memory.enums.MemoryScope;
 import com.athena.eval.grader.EvalGraderEngine;
 import com.athena.eval.grader.EvalGraderEngine.GradingOutcome;
 import com.athena.eval.grader.TrialEvidence;
@@ -35,16 +40,20 @@ import com.athena.eval.model.EvalTrialModels.InterruptDecision;
 import com.athena.eval.model.EvalTrialModels.TrajectorySummary;
 import com.athena.eval.service.EvalRunService;
 import com.athena.file.entity.SessionFileEntity;
+import com.athena.file.enums.FileExtractionStatus;
+import com.athena.file.enums.SessionFileSource;
 import com.athena.file.mapper.SessionFileMapper;
 import com.athena.memory.service.MemoryService;
 import com.athena.message.entity.ConversationMessageEntity;
+import com.athena.message.enums.ConversationMessageRole;
 import com.athena.message.mapper.ConversationMessageMapper;
 import com.athena.message.model.MessageModels;
 import com.athena.preference.entity.UserMemoryEntity;
 import com.athena.preference.mapper.UserMemoryMapper;
-import com.athena.preference.model.UserMemorySource;
+import com.athena.preference.enums.UserMemorySource;
 import com.athena.run.entity.RunEntity;
 import com.athena.run.entity.RunToolCallEntity;
+import com.athena.run.enums.RunStatus;
 import com.athena.run.mapper.RunMapper;
 import com.athena.run.mapper.RunToolCallMapper;
 import com.athena.run.model.RunModels;
@@ -56,6 +65,7 @@ import com.athena.run.service.RunSnapshotService;
 import com.athena.run.worker.RunExecutionOptions;
 import com.athena.run.worker.RunExecutor;
 import com.athena.session.entity.SessionEntity;
+import com.athena.session.enums.SessionOrigin;
 import com.athena.session.mapper.SessionMapper;
 import com.athena.storage.ObjectStorageService;
 import com.athena.web.DomainException;
@@ -132,7 +142,7 @@ public class EvalTrialRunner {
 
     public void executeTrial(EvalTrialEntity trial) {
         executeTrialPhase(trial);
-        if (trial != null && "awaiting_grading".equals(trial.getStatus())) {
+        if (trial != null && trial.getStatus() == EvalTrialStatus.AWAITING_GRADING) {
             gradeTrialPhase(trial);
         }
     }
@@ -149,12 +159,12 @@ public class EvalTrialRunner {
         try (AutoCloseable ignored = RunEventPublisher.suppressRealtimeForCurrentThread()) {
             EvalRunEntity evalRun = evalRunMapper.selectById(evalRunId);
             if (evalRun == null
-                    || "cancelled".equals(evalRun.getStatus())
-                    || "budget_exceeded".equals(evalRun.getStatus())) {
+                    || evalRun.getStatus() == EvalRunStatus.CANCELLED
+                    || evalRun.getStatus() == EvalRunStatus.BUDGET_EXCEEDED) {
                 markTrialCancelled(trial);
                 return;
             }
-            if ("queued".equals(evalRun.getStatus())) {
+            if (evalRun.getStatus() == EvalRunStatus.QUEUED) {
                 evalRunMapper.markStarted(evalRunId, trialStarted);
             }
             EvalVersionCaseEntity versionCase = versionCaseMapper.selectById(trial.getVersionCaseId());
@@ -172,11 +182,11 @@ public class EvalTrialRunner {
             String projectId = contextSetup.projectId();
             BudgetConfig budget = evalRun.getBudgetConfig();
             Integer maxToolCalls = budget != null ? budget.maxToolCalls() : null;
-            String defaultToolMode =
+            EvalToolExecutionMode defaultToolMode =
                     properties.getEval().getDefaultToolExecutionMode() != null
                             ? properties.getEval().getDefaultToolExecutionMode()
-                            : EvalToolMockDecorator.MODE_MOCK_EXTERNAL;
-            String effectiveToolMode =
+                            : EvalToolExecutionMode.MOCK_EXTERNAL;
+            EvalToolExecutionMode effectiveToolMode =
                     executionOverrides.toolExecutionMode() != null
                             ? executionOverrides.toolExecutionMode()
                             : defaultToolMode;
@@ -202,7 +212,7 @@ public class EvalTrialRunner {
             session.setTitle("[Eval] " + versionCase.getCaseKey() + " #" + trial.getTrialIndex());
             session.setProjectId(projectId);
             session.setLastMessageSequence(0L);
-            session.setOrigin("eval");
+            session.setOrigin(SessionOrigin.EVAL);
             session.setEvalTrialId(trialId);
             session.setCreatedAt(now);
             session.setUpdatedAt(now);
@@ -296,7 +306,7 @@ public class EvalTrialRunner {
                 lastError = "eval_trial_timeout";
             }
             if (lastError != null) {
-                trial.setStatus("eval_trial_timeout".equals(lastError) ? "timeout" : "failed");
+                trial.setStatus("eval_trial_timeout".equals(lastError) ? EvalTrialStatus.TIMEOUT : EvalTrialStatus.FAILED);
                 trial.setAutoScore(BigDecimal.ZERO);
                 trial.setAutoPassed(false);
                 trial.setFinalPassed(false);
@@ -306,7 +316,7 @@ public class EvalTrialRunner {
                 return;
             }
 
-            trial.setStatus("awaiting_grading");
+            trial.setStatus(EvalTrialStatus.AWAITING_GRADING);
             evalTrialMapper.updateById(trial);
         } catch (Exception ex) {
             log.warn("eval_trial_execution_failed trial_id={} err={}", trialId, ex.getMessage(), ex);
@@ -330,8 +340,8 @@ public class EvalTrialRunner {
         try {
             EvalRunEntity evalRun = evalRunMapper.selectById(evalRunId);
             if (evalRun == null
-                    || "cancelled".equals(evalRun.getStatus())
-                    || "budget_exceeded".equals(evalRun.getStatus())) {
+                    || evalRun.getStatus() == EvalRunStatus.CANCELLED
+                    || evalRun.getStatus() == EvalRunStatus.BUDGET_EXCEEDED) {
                 markTrialCancelled(trial);
                 return;
             }
@@ -376,7 +386,7 @@ public class EvalTrialRunner {
                     gradingDeadline);
             GradingOutcome outcome = graderEngine.evaluateAndPersist(evidence);
             for (var grade : outcome.results()) {
-                if ("llm_judge".equals(grade.getGraderType()) && grade.getEvidence() != null) {
+                if (grade.getGraderType() == EvalGraderType.LLM_JUDGE && grade.getEvidence() != null) {
                     totalInputTokens += grade.getEvidence().safeInputTokens();
                     totalOutputTokens += grade.getEvidence().safeOutputTokens();
                 }
@@ -391,7 +401,7 @@ public class EvalTrialRunner {
                             && outcome.graderErrorMessage() != null
                             && outcome.graderErrorMessage().contains("eval_grading_timeout"));
             if (timedOut) {
-                trial.setStatus("timeout");
+                trial.setStatus(EvalTrialStatus.TIMEOUT);
                 trial.setAutoScore(BigDecimal.ZERO);
                 trial.setAutoPassed(false);
                 trial.setFinalPassed(false);
@@ -401,7 +411,7 @@ public class EvalTrialRunner {
                 return;
             }
             if (outcome.hasGraderError()) {
-                trial.setStatus("failed");
+                trial.setStatus(EvalTrialStatus.FAILED);
                 trial.setAutoScore(outcome.autoScore());
                 trial.setAutoPassed(false);
                 trial.setFinalPassed(false);
@@ -411,7 +421,7 @@ public class EvalTrialRunner {
                 return;
             }
 
-            trial.setStatus("completed");
+            trial.setStatus(EvalTrialStatus.COMPLETED);
             trial.setAutoScore(outcome.autoScore());
             trial.setAutoPassed(outcome.autoPassed());
             trial.setFinalPassed(outcome.autoPassed());
@@ -460,12 +470,12 @@ public class EvalTrialRunner {
                 return "eval_run_disappeared";
             }
             if (clock.instant().isBefore(deadline)
-                    && ("waiting_for_approval".equals(current.getStatus())
-                            || "waiting_for_input".equals(current.getStatus()))
+                    && (current.getStatus() == RunStatus.WAITING_FOR_APPROVAL
+                            || current.getStatus() == RunStatus.WAITING_FOR_INPUT)
                     && interrupts.resolve(current, approvalPolicy, inputAnswers, decisions)) {
                 continue;
             }
-            if (!"waiting_for_subagents".equals(current.getStatus())) {
+            if (current.getStatus() != RunStatus.WAITING_FOR_SUBAGENTS) {
                 if (current.getUsage() != null) {
                     tokenTotals[0] += intVal(current.getUsage().inputTokens());
                     tokenTotals[1] += intVal(current.getUsage().outputTokens());
@@ -473,11 +483,11 @@ public class EvalTrialRunner {
                 if (!clock.instant().isBefore(deadline)) {
                     return "eval_trial_timeout";
                 }
-                if ("completed".equals(current.getStatus())) {
+                if (current.getStatus() == RunStatus.COMPLETED) {
                     return null;
                 }
                 return "run_ended_with_status:"
-                        + current.getStatus()
+                        + (current.getStatus() != null ? current.getStatus().value() : null)
                         + (current.getSafeErrorCode() != null
                                 ? "(" + current.getSafeErrorCode() + ")"
                                 : "");
@@ -489,7 +499,7 @@ public class EvalTrialRunner {
             String lastChildError = null;
             if (children != null) {
                 for (RunEntity child : children) {
-                    if ("queued".equals(child.getStatus())) {
+                    if (child.getStatus() == RunStatus.QUEUED) {
                         Instant childDeadline = resolveRunDeadline(
                                 clock.instant(), deadline, child.getTimeoutSeconds());
                         String childError = executeEvalRunToTerminal(
@@ -512,21 +522,21 @@ public class EvalTrialRunner {
             if (afterChildren == null) {
                 return "eval_run_disappeared";
             }
-            if ("queued".equals(afterChildren.getStatus())) {
+            if (afterChildren.getStatus() == RunStatus.QUEUED) {
                 continue;
             }
-            if ("completed".equals(afterChildren.getStatus())) {
+            if (afterChildren.getStatus() == RunStatus.COMPLETED) {
                 if (afterChildren.getUsage() != null) {
                     tokenTotals[0] += intVal(afterChildren.getUsage().inputTokens());
                     tokenTotals[1] += intVal(afterChildren.getUsage().outputTokens());
                 }
                 return null;
             }
-            if (lastChildError != null && "waiting_for_subagents".equals(afterChildren.getStatus())) {
+            if (lastChildError != null && afterChildren.getStatus() == RunStatus.WAITING_FOR_SUBAGENTS) {
                 return lastChildError;
             }
             return "run_ended_with_status:"
-                    + afterChildren.getStatus()
+                    + (afterChildren.getStatus() != null ? afterChildren.getStatus().value() : null)
                     + (afterChildren.getSafeErrorCode() != null
                             ? "(" + afterChildren.getSafeErrorCode() + ")"
                             : "");
@@ -538,7 +548,9 @@ public class EvalTrialRunner {
             return true;
         }
         RunEntity latestChild = runMapper.selectById(childRunId);
-        return latestChild == null || !RunModels.TERMINAL_STATUSES.contains(latestChild.getStatus());
+        return latestChild == null
+                || latestChild.getStatus() == null
+                || !latestChild.getStatus().isTerminal();
     }
 
     private static BigDecimal estimateCost(BudgetConfig budget, int inputTokens, int outputTokens) {
@@ -578,11 +590,11 @@ public class EvalTrialRunner {
             if (memory == null || memory.content() == null) {
                 continue;
             }
-            String memProjectId = "project".equalsIgnoreCase(memory.scope()) ? projectId : null;
+            String memProjectId = memory.scope() == MemoryScope.PROJECT ? projectId : null;
             memoryService.saveMemory(
                     ownerId,
                     memory.content(),
-                    memory.scope(),
+                    memory.scope() != null ? memory.scope().value() : MemoryScope.PERSONAL.value(),
                     memProjectId,
                     memory.category(),
                     memory.pinned(),
@@ -623,8 +635,8 @@ public class EvalTrialRunner {
 
             String newExtractedKey = null;
             Long newExtractedBytes = null;
-            String extractionStatus = "none";
-            if ("ready".equals(source.getExtractionStatus())
+            FileExtractionStatus extractionStatus = FileExtractionStatus.NONE;
+            if (source.getExtractionStatus() == FileExtractionStatus.READY
                     && source.getExtractedTextKey() != null
                     && !source.getExtractedTextKey().isBlank()) {
                 int maxTextBytes = source.getExtractedTextBytes() != null
@@ -637,14 +649,14 @@ public class EvalTrialRunner {
                 objectStorageService.putBytes(
                         newExtractedKey, textBytes, "text/plain; charset=utf-8");
                 newExtractedBytes = (long) textBytes.length;
-                extractionStatus = "ready";
+                extractionStatus = FileExtractionStatus.READY;
             }
 
             SessionFileEntity cloned = new SessionFileEntity();
             cloned.setId(newFileId);
             cloned.setSessionId(evalSessionId);
             cloned.setOwnerId(ownerId);
-            cloned.setSource("upload");
+            cloned.setSource(SessionFileSource.UPLOAD);
             cloned.setFilename(source.getFilename());
             cloned.setLabel(source.getLabel());
             cloned.setMimeType(source.getMimeType());
@@ -664,13 +676,13 @@ public class EvalTrialRunner {
     }
 
     private void markTrialCancelled(EvalTrialEntity trial) {
-        trial.setStatus("cancelled");
+        trial.setStatus(EvalTrialStatus.CANCELLED);
         trial.setFinishedAt(clock.instant());
         evalTrialMapper.updateById(trial);
     }
 
     private void markTrialFailed(EvalTrialEntity trial, String error, long startNs) {
-        trial.setStatus("failed");
+        trial.setStatus(EvalTrialStatus.FAILED);
         trial.setLatencyMs((System.nanoTime() - startNs) / 1_000_000L);
         trial.setAutoScore(BigDecimal.ZERO);
         trial.setAutoPassed(false);
@@ -681,7 +693,7 @@ public class EvalTrialRunner {
     }
 
     private void markGradingFailed(EvalTrialEntity trial, String error, long gradingStartNs) {
-        trial.setStatus("failed");
+        trial.setStatus(EvalTrialStatus.FAILED);
         trial.setGradingLatencyMs((System.nanoTime() - gradingStartNs) / 1_000_000L);
         trial.setAutoScore(BigDecimal.ZERO);
         trial.setAutoPassed(false);
@@ -719,7 +731,7 @@ public class EvalTrialRunner {
         List<ConversationMessageEntity> msgs = messageMapper.selectList(
                 new LambdaQueryWrapper<ConversationMessageEntity>()
                         .eq(ConversationMessageEntity::getSessionId, sessionId)
-                        .eq(ConversationMessageEntity::getRole, "assistant")
+                        .eq(ConversationMessageEntity::getRole, ConversationMessageRole.ASSISTANT)
                         .orderByDesc(ConversationMessageEntity::getSequence));
         if (msgs.isEmpty()) {
             return "";

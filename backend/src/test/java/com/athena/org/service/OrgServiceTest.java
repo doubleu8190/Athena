@@ -1,5 +1,11 @@
 package com.athena.org.service;
 
+
+
+import com.athena.org.enums.AuthProvider;
+import com.athena.org.enums.DepartmentStatus;
+import com.athena.org.enums.UserStatus;
+import com.athena.org.enums.AuthProvider;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -32,7 +38,7 @@ import com.athena.org.model.OrgModels.RemoteDepartment;
 import com.athena.org.model.OrgModels.RemoteEmployee;
 import com.athena.security.model.AuthContext;
 import com.athena.security.model.AuthUser;
-import com.athena.security.model.UserRole;
+import com.athena.security.enums.UserRole;
 import com.athena.web.DomainException;
 import java.time.Clock;
 import java.time.Instant;
@@ -80,9 +86,9 @@ class OrgServiceTest {
                 "usr_admin",
                 "admin@athena.local",
                 "Admin",
-                "active",
+                UserStatus.ACTIVE,
                 UserRole.SUPER_ADMIN,
-                "local",
+                AuthProvider.LOCAL,
                 null,
                 "CTO",
                 NOW,
@@ -107,9 +113,9 @@ class OrgServiceTest {
         u.setId(id);
         u.setEmail(email);
         u.setDisplayName(name);
-        u.setStatus(status);
-        u.setRole(role);
-        u.setAuthProvider(provider);
+        u.setStatus(UserStatus.fromValue(status));
+        u.setRole(UserRole.fromValue(role));
+        u.setAuthProvider(AuthProvider.fromValue(provider));
         u.setEmployeeNo("E-" + id);
         u.setJobTitle("Engineer");
         u.setAvatarUrl("https://avatar.example/" + id);
@@ -128,7 +134,7 @@ class OrgServiceTest {
         d.setName(name);
         d.setPath(path);
         d.setOrderIndex(orderIndex);
-        d.setStatus(status);
+        d.setStatus(DepartmentStatus.fromValue(status));
         d.setSyncedAt(NOW);
         d.setCreatedAt(NOW);
         d.setUpdatedAt(NOW);
@@ -296,35 +302,35 @@ class OrgServiceTest {
     @Test
     void updateUserRole_validatesRoleScopesDepartmentAndUserExistence() {
         stubActiveSuperAdmin();
-        assertThatThrownBy(() -> orgService.updateUserRole(superAdminActor, "u1", "invalid", null))
+        assertThatThrownBy(() -> orgService.updateUserRole(superAdminActor, "u1", null, null))
                 .isInstanceOf(DomainException.class)
                 .hasMessage("user_role_invalid");
 
-        assertThatThrownBy(() -> orgService.updateUserRole(superAdminActor, "u1", "dept_admin", List.of()))
+        assertThatThrownBy(() -> orgService.updateUserRole(superAdminActor, "u1", UserRole.DEPT_ADMIN, List.of()))
                 .isInstanceOf(DomainException.class)
                 .hasMessage("dept_admin_departments_required");
 
         assertThatThrownBy(() -> orgService.updateUserRole(
-                        superAdminActor, "u1", "dept_admin", List.of(new ManagedDepartmentInput("  ", true))))
+                        superAdminActor, "u1", UserRole.DEPT_ADMIN, List.of(new ManagedDepartmentInput("  ", true))))
                 .isInstanceOf(DomainException.class)
                 .hasMessage("dept_admin_departments_required");
 
         assertThatThrownBy(() -> orgService.updateUserRole(
                         superAdminActor,
                         "u1",
-                        "dept_admin",
+                        UserRole.DEPT_ADMIN,
                         List.of(new ManagedDepartmentInput("d1", true), new ManagedDepartmentInput("d1", false))))
                 .isInstanceOf(DomainException.class)
                 .hasMessage("duplicate_department_scope");
 
         when(departmentMapper.selectList(any())).thenReturn(List.of());
         assertThatThrownBy(() -> orgService.updateUserRole(
-                        superAdminActor, "u1", "dept_admin", List.of(new ManagedDepartmentInput("d1", true))))
+                        superAdminActor, "u1", UserRole.DEPT_ADMIN, List.of(new ManagedDepartmentInput("d1", true))))
                 .isInstanceOf(DomainException.class)
                 .hasMessage("department_not_found");
 
         when(userMapper.selectByIdForUpdate("u_missing")).thenReturn(null);
-        assertThatThrownBy(() -> orgService.updateUserRole(superAdminActor, "u_missing", "member", null))
+        assertThatThrownBy(() -> orgService.updateUserRole(superAdminActor, "u_missing", UserRole.MEMBER, null))
                 .isInstanceOf(DomainException.class)
                 .hasMessage("user_not_found");
     }
@@ -336,7 +342,7 @@ class OrgServiceTest {
         when(userMapper.selectByIdForUpdate("usr_admin")).thenReturn(target);
         when(userMapper.countActiveSuperAdminsForUpdate()).thenReturn(1L);
 
-        assertThatThrownBy(() -> orgService.updateUserRole(superAdminActor, "usr_admin", "member", null))
+        assertThatThrownBy(() -> orgService.updateUserRole(superAdminActor, "usr_admin", UserRole.MEMBER, null))
                 .isInstanceOf(DomainException.class)
                 .hasMessage("last_super_admin_protected")
                 .extracting(e -> ((DomainException) e).getStatus())
@@ -356,7 +362,7 @@ class OrgServiceTest {
         when(deptAdminScopeMapper.selectList(any())).thenReturn(List.of(scope("u2", "d1", true)));
 
         OrgUserResponse resp = orgService.updateUserRole(
-                superAdminActor, "u2", "dept_admin", List.of(new ManagedDepartmentInput(" d1 ", true)));
+                superAdminActor, "u2", UserRole.DEPT_ADMIN, List.of(new ManagedDepartmentInput(" d1 ", true)));
 
         assertThat(resp.role()).isEqualTo(UserRole.DEPT_ADMIN);
         assertThat(resp.managedDepartmentIds()).containsExactly("d1");
@@ -370,19 +376,19 @@ class OrgServiceTest {
     @Test
     void updateUserStatus_validatesAndProtectsLastSuperAdminAndRevokesSessionsOnDisable() {
         stubActiveSuperAdmin();
-        assertThatThrownBy(() -> orgService.updateUserStatus(superAdminActor, "u1", "archived"))
+        assertThatThrownBy(() -> orgService.updateUserStatus(superAdminActor, "u1", null))
                 .isInstanceOf(DomainException.class)
                 .hasMessage("user_status_invalid");
 
         when(userMapper.selectByIdForUpdate("u_missing")).thenReturn(null);
-        assertThatThrownBy(() -> orgService.updateUserStatus(superAdminActor, "u_missing", "disabled"))
+        assertThatThrownBy(() -> orgService.updateUserStatus(superAdminActor, "u_missing", UserStatus.DISABLED))
                 .isInstanceOf(DomainException.class)
                 .hasMessage("user_not_found");
 
         UserEntity soleAdmin = userEntity("usr_admin", "a@b.com", "Admin", "active", "super_admin", "local");
         when(userMapper.selectByIdForUpdate("usr_admin")).thenReturn(soleAdmin);
         when(userMapper.countActiveSuperAdminsForUpdate()).thenReturn(1L);
-        assertThatThrownBy(() -> orgService.updateUserStatus(superAdminActor, "usr_admin", "disabled"))
+        assertThatThrownBy(() -> orgService.updateUserStatus(superAdminActor, "usr_admin", UserStatus.DISABLED))
                 .isInstanceOf(DomainException.class)
                 .hasMessage("last_super_admin_protected");
 
@@ -392,12 +398,12 @@ class OrgServiceTest {
         when(userDepartmentMapper.selectList(any())).thenReturn(List.of());
         when(deptAdminScopeMapper.selectList(any())).thenReturn(List.of());
 
-        OrgUserResponse disabledResp = orgService.updateUserStatus(superAdminActor, "u1", "disabled");
-        assertThat(disabledResp.status()).isEqualTo("disabled");
+        OrgUserResponse disabledResp = orgService.updateUserStatus(superAdminActor, "u1", UserStatus.DISABLED);
+        assertThat(disabledResp.status()).isEqualTo(UserStatus.DISABLED);
         verify(authSessionMapper).revokeAllByUserId("u1", NOW);
 
-        OrgUserResponse activeResp = orgService.updateUserStatus(superAdminActor, "u1", "active");
-        assertThat(activeResp.status()).isEqualTo("active");
+        OrgUserResponse activeResp = orgService.updateUserStatus(superAdminActor, "u1", UserStatus.ACTIVE);
+        assertThat(activeResp.status()).isEqualTo(UserStatus.ACTIVE);
         verify(authSessionMapper, times(1)).revokeAllByUserId("u1", NOW);
     }
 
@@ -573,11 +579,11 @@ class OrgServiceTest {
         assertThat(resp.sessionsRevoked()).isEqualTo(3);
         assertThat(resp.syncedAt()).isEqualTo(NOW);
 
-        assertThat(missingOldDept.getStatus()).isEqualTo("archived");
-        assertThat(mockDept.getStatus()).isEqualTo("active");
+        assertThat(missingOldDept.getStatus()).isEqualTo(DepartmentStatus.ARCHIVED);
+        assertThat(mockDept.getStatus()).isEqualTo(DepartmentStatus.ACTIVE);
         assertThat(existingFeishuActive.getEmail()).isEqualTo("alice@example.com");
-        assertThat(existingDeparted.getStatus()).isEqualTo("disabled");
-        assertThat(existingInactive.getStatus()).isEqualTo("disabled");
+        assertThat(existingDeparted.getStatus()).isEqualTo(UserStatus.DISABLED);
+        assertThat(existingInactive.getStatus()).isEqualTo(UserStatus.DISABLED);
 
         ArgumentCaptor<UserEntity> insertedUserCaptor = ArgumentCaptor.forClass(UserEntity.class);
         verify(userMapper).insert(insertedUserCaptor.capture());

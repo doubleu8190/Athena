@@ -22,6 +22,7 @@ import com.athena.eval.entity.EvalDatasetVersionEntity;
 import com.athena.eval.entity.EvalRunEntity;
 import com.athena.eval.entity.EvalTrialEntity;
 import com.athena.eval.entity.EvalVersionCaseEntity;
+import com.athena.eval.enums.EvalCaseSeverity;
 import com.athena.eval.mapper.EvalCaseDraftMapper;
 import com.athena.eval.mapper.EvalDatasetMapper;
 import com.athena.eval.mapper.EvalDatasetVersionMapper;
@@ -36,6 +37,7 @@ import com.athena.maintenance.service.SessionPurgeService;
 import com.athena.preference.entity.UserMemoryEntity;
 import com.athena.preference.mapper.UserMemoryMapper;
 import com.athena.session.entity.SessionEntity;
+import com.athena.session.enums.SessionOrigin;
 import com.athena.session.mapper.SessionMapper;
 import com.athena.eval.model.EvalModels.CaseCreateRequest;
 import com.athena.eval.model.EvalModels.CaseListResponse;
@@ -79,7 +81,6 @@ public class EvalDatasetService {
 
     private static final int MAX_PAGE_SIZE = 100;
     private static final Pattern SLUG_PATTERN = Pattern.compile("^[a-z0-9][a-z0-9_-]{1,126}$");
-    private static final Set<String> VALID_SEVERITIES = Set.of("critical", "normal", "smoke");
 
     private static final ObjectMapper CANONICAL_MAPPER = JacksonConfig.createJsonbMapper()
             .configure(MapperFeature.SORT_PROPERTIES_ALPHABETICALLY, true)
@@ -273,7 +274,7 @@ public class EvalDatasetService {
                     sessionMapper.selectList(
                             new LambdaQueryWrapper<SessionEntity>()
                                     .select(SessionEntity::getId)
-                                    .eq(SessionEntity::getOrigin, "eval")
+                                    .eq(SessionEntity::getOrigin, SessionOrigin.EVAL)
                                     .in(SessionEntity::getEvalTrialId, trialIds));
             if (linkedSessions != null) {
                 for (SessionEntity s : linkedSessions) {
@@ -319,7 +320,7 @@ public class EvalDatasetService {
         if (dup != null && dup > 0) {
             throw new DomainException(HttpStatus.CONFLICT, "eval_case_key_exists");
         }
-        String severity = normalizeSeverity(request.severity());
+        EvalCaseSeverity severity = normalizeSeverity(request.severity());
         EvalCaseValidator.validateContextSetup(request.contextSetup());
         EvalCaseValidator.validateTurns(request.turns());
         EvalCaseValidator.validateToolMocks(request.toolMocks());
@@ -576,15 +577,8 @@ public class EvalDatasetService {
         datasetMapper.updateById(dataset);
     }
 
-    private static String normalizeSeverity(String raw) {
-        if (raw == null || raw.isBlank()) {
-            return "normal";
-        }
-        String normalized = raw.trim().toLowerCase();
-        if (!VALID_SEVERITIES.contains(normalized)) {
-            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "eval_case_severity_invalid");
-        }
-        return normalized;
+    private static EvalCaseSeverity normalizeSeverity(EvalCaseSeverity raw) {
+        return raw != null ? raw : EvalCaseSeverity.NORMAL;
     }
 
     private static String sha256Canonical(Object data) {

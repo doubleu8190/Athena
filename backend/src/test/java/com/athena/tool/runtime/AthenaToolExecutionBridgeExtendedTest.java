@@ -1,5 +1,11 @@
 package com.athena.tool.runtime;
 
+
+
+
+import com.athena.skill.enums.SkillFormat;
+import com.athena.mcp.enums.McpTransport;
+import com.athena.access.enums.VisibilityScope;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -152,7 +158,7 @@ class AthenaToolExecutionBridgeExtendedTest {
         SkillEntity skill = new SkillEntity();
         skill.setId("sk_1");
         skill.setSlug("finance-calc");
-        skill.setFormat("package");
+        skill.setFormat(SkillFormat.PACKAGE);
         skill.setEnabled(true);
         skill.setScriptRequiresApproval(true);
         skill.setCurrentVersionId("sv_1");
@@ -236,7 +242,7 @@ class AthenaToolExecutionBridgeExtendedTest {
                 .isEqualTo("subagent_async_dispatch_required");
 
         McpServerEntity srv = new McpServerEntity();
-        srv.setId("srv_1"); srv.setEnabled(true); srv.setVisibilityScope("company"); srv.setTransport("streamable_http");
+        srv.setId("srv_1"); srv.setEnabled(true); srv.setVisibilityScope(VisibilityScope.COMPANY); srv.setTransport(McpTransport.STREAMABLE_HTTP);
         srv.setConfig(new StreamableHttpConfig("https://mcp.example.com/rpc"));
         McpToolEntity mcpTool = new McpToolEntity();
         mcpTool.setId("mt_1"); mcpTool.setServerId("srv_1"); mcpTool.setFunctionName("mcp__crm_get"); mcpTool.setRemoteName("get");

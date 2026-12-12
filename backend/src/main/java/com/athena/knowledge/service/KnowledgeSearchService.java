@@ -1,6 +1,7 @@
 package com.athena.knowledge.service;
 
-import com.athena.access.model.VisibilityScope;
+import com.athena.knowledge.enums.ChunkLocatorKind;
+import com.athena.access.enums.VisibilityScope;
 import com.athena.config.AthenaProperties;
 import com.athena.knowledge.client.RemoteEmbeddingClient;
 import com.athena.knowledge.client.QdrantClient;
@@ -273,12 +274,12 @@ public class KnowledgeSearchService {
                 knowledgeService.filterReadableBases(owner, sharedCandidates);
         // 部门库优先于公司库
         for (KnowledgeBaseEntity kb : readableShared) {
-            if (VisibilityScope.DEPARTMENT.value().equals(kb.getVisibilityScope())) {
+            if (kb.getVisibilityScope() == VisibilityScope.DEPARTMENT) {
                 ordered.add(kb.getId());
             }
         }
         for (KnowledgeBaseEntity kb : readableShared) {
-            if (VisibilityScope.COMPANY.value().equals(kb.getVisibilityScope())) {
+            if (kb.getVisibilityScope() == VisibilityScope.COMPANY) {
                 ordered.add(kb.getId());
             }
         }
@@ -436,7 +437,7 @@ public class KnowledgeSearchService {
 
     private static SearchHit toSearchHit(ChunkProjection row, List<String> channels) {
         ChunkLocator locator =
-                row.getLocator() != null ? row.getLocator() : new ChunkLocator("text");
+                row.getLocator() != null ? row.getLocator() : new ChunkLocator(ChunkLocatorKind.TEXT);
         return new SearchHit(
                 row.getId(),
                 row.getDocumentId(),

@@ -1,5 +1,10 @@
 package com.athena.run.service;
 
+
+import com.athena.run.enums.RunEventType;
+import com.athena.run.enums.RunToolCallStatus;
+import com.athena.run.enums.ToolKind;
+import com.athena.llm.enums.TokenizerEncoding;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -180,7 +185,7 @@ class RunServiceExtendedTest {
         ev1.setRunId("run_1");
         ev1.setSessionId("ses_1");
         ev1.setSequence(1L);
-        ev1.setType("run_queued");
+        ev1.setType(RunEventType.RUN_QUEUED);
         ev1.setCreatedAt(NOW);
         ev1.setPayload(Map.of());
         RunEventEntity ev2 = new RunEventEntity();
@@ -188,7 +193,7 @@ class RunServiceExtendedTest {
         ev2.setRunId("run_1");
         ev2.setSessionId("ses_1");
         ev2.setSequence(2L);
-        ev2.setType("run_failed");
+        ev2.setType(RunEventType.RUN_FAILED);
         ev2.setCreatedAt(NOW);
         ev2.setPayload(Map.of());
         when(runEventMapper.listAfterSequence("run_1", "ses_1", 0L, 2)).thenReturn(List.of(ev1, ev2));
@@ -209,8 +214,8 @@ class RunServiceExtendedTest {
         tc1.setSessionId("ses_1");
         tc1.setOrdinal(1L);
         tc1.setFunctionName("search");
-        tc1.setToolKind("builtin");
-        tc1.setStatus("succeeded");
+        tc1.setToolKind(ToolKind.BUILTIN);
+        tc1.setStatus(RunToolCallStatus.COMPLETED);
         tc1.setRequestedAt(NOW);
         RunToolCallEntity tc2 = new RunToolCallEntity();
         tc2.setId("tc_2");
@@ -219,8 +224,8 @@ class RunServiceExtendedTest {
         tc2.setSessionId("ses_1");
         tc2.setOrdinal(2L);
         tc2.setFunctionName("search");
-        tc2.setToolKind("builtin");
-        tc2.setStatus("succeeded");
+        tc2.setToolKind(ToolKind.BUILTIN);
+        tc2.setStatus(RunToolCallStatus.COMPLETED);
         tc2.setRequestedAt(NOW);
         when(runToolCallMapper.listAfterOrdinal("run_1", "ses_1", 0L, 2)).thenReturn(List.of(tc1, tc2));
 
@@ -271,7 +276,7 @@ class RunServiceExtendedTest {
 
         // Success with confirmUnknown=true
         ModelSnapshot snap = new ModelSnapshot(
-                "llmprof_1", "GPT-4o", "gpt-4o", "General", true, 1, 128000, "o200k_base", true, true, true, 4096, 60, 300, 4, 0.7);
+                "llmprof_1", "GPT-4o", "gpt-4o", "General", true, 1, 128000, TokenizerEncoding.O200K_BASE, true, true, true, 4096, 60, 300, 4, 0.7);
         when(modelProfileService.buildModelSnapshot("llmprof_1")).thenReturn(snap);
         when(runMapper.selectByIdSessionOwner(any(), eq("ses_1"), eq("usr_1"))).thenAnswer(inv -> {
             RunEntity created = new RunEntity();
@@ -292,6 +297,6 @@ class RunServiceExtendedTest {
         assertThat(retried.status()).isEqualTo(RunModels.STATUS_QUEUED);
         assertThat(retried.retryOfRunId()).isEqualTo("run_1");
         verify(runMapper).insert(any(RunEntity.class));
-        verify(eventPublisher).publish(any(), eq("ses_1"), eq("run_queued"), any());
+        verify(eventPublisher).publish(any(), eq("ses_1"), eq(RunEventType.RUN_QUEUED), any());
     }
 }

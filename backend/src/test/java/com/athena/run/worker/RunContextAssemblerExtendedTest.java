@@ -1,5 +1,7 @@
 package com.athena.run.worker;
 
+
+import com.athena.llm.enums.TokenizerEncoding;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -17,6 +19,7 @@ import com.athena.llm.model.LlmModels.RuntimeModelProfile;
 import com.athena.llm.service.ModelProfileService;
 import com.athena.message.entity.ConversationMessageEntity;
 import com.athena.message.entity.ExecutionMessageEntity;
+import com.athena.message.enums.ConversationMessageRole;
 import com.athena.message.mapper.ConversationMessageMapper;
 import com.athena.message.mapper.ExecutionMessageMapper;
 import com.athena.message.model.MessagePart;
@@ -113,15 +116,15 @@ class RunContextAssemblerExtendedTest {
         when(modelProfileService.getCompressionPolicyEntity("cmpol_1")).thenReturn(policy);
         RuntimeModelProfile runtime = new RuntimeModelProfile(
                 "llmprof_comp", "Comp", "https://api.test/v1", "gpt-4o-mini", "sk-1",
-                128000, "o200k_base", true, true, true, 1024, 30, 60, 2, 0.1, false, 1);
+                128000, TokenizerEncoding.O200K_BASE, true, true, true, 1024, 30, 60, 2, 0.1, false, 1);
         when(modelProfileService.resolveRuntimeCredentials("llmprof_comp")).thenReturn(runtime);
 
         ConversationMessageEntity m1 = new ConversationMessageEntity();
-        m1.setRole("user"); m1.setSequence(1L); m1.setParts(MessagePart.textParts("q1"));
+        m1.setRole(ConversationMessageRole.USER); m1.setSequence(1L); m1.setParts(MessagePart.textParts("q1"));
         ConversationMessageEntity m2 = new ConversationMessageEntity();
-        m2.setRole("assistant"); m2.setSequence(2L); m2.setParts(MessagePart.textParts("a1"));
+        m2.setRole(ConversationMessageRole.ASSISTANT); m2.setSequence(2L); m2.setParts(MessagePart.textParts("a1"));
         ConversationMessageEntity m3 = new ConversationMessageEntity();
-        m3.setRole("user"); m3.setSequence(3L); m3.setParts(MessagePart.textParts("q2"));
+        m3.setRole(ConversationMessageRole.USER); m3.setSequence(3L); m3.setParts(MessagePart.textParts("q2"));
         when(convMapper.selectList(any())).thenReturn(List.of(m1, m2, m3));
         when(tokenCounter.countTokens(any(), any())).thenReturn(50);
         when(tokenCounter.countMessageTokens(any(), any(), any())).thenReturn(50);

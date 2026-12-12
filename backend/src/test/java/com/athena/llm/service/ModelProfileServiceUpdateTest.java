@@ -1,5 +1,9 @@
 package com.athena.llm.service;
 
+
+
+import com.athena.llm.enums.TokenizerEncoding;
+import com.athena.org.enums.UserStatus;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -24,7 +28,7 @@ import com.athena.org.entity.UserEntity;
 import com.athena.org.mapper.UserMapper;
 import com.athena.security.model.AuthContext;
 import com.athena.security.model.AuthUser;
-import com.athena.security.model.UserRole;
+import com.athena.security.enums.UserRole;
 import com.athena.web.DomainException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Clock;
@@ -67,7 +71,7 @@ class ModelProfileServiceUpdateTest {
                 authSessionMapper, userMapper, props, Clock.fixed(NOW, ZoneOffset.UTC));
 
         AuthContext admin = new AuthContext(
-                new AuthUser("usr_1", "a@b.com", "Admin", "active", UserRole.SUPER_ADMIN, null, null, null, NOW, NOW),
+                new AuthUser("usr_1", "a@b.com", "Admin", UserStatus.ACTIVE, UserRole.SUPER_ADMIN, null, null, null, NOW, NOW),
                 "as_1");
         AuthSessionEntity authSess = new AuthSessionEntity();
         authSess.setId("as_1");
@@ -76,8 +80,8 @@ class ModelProfileServiceUpdateTest {
         when(authSessionMapper.selectOne(any())).thenReturn(authSess);
         UserEntity adminUser = new UserEntity();
         adminUser.setId("usr_1");
-        adminUser.setRole("super_admin");
-        adminUser.setStatus("active");
+        adminUser.setRole(UserRole.SUPER_ADMIN);
+        adminUser.setStatus(UserStatus.ACTIVE);
         when(userMapper.selectOne(any())).thenReturn(adminUser);
 
         LlmModelProfileVersionEntity row = new LlmModelProfileVersionEntity();
@@ -86,7 +90,7 @@ class ModelProfileServiceUpdateTest {
         row.setBaseUrl("https://api.openai.com/v1");
         row.setModel("gpt-4o");
         row.setContextWindowTokens(128000);
-        row.setTokenizerEncoding("o200k_base");
+        row.setTokenizerEncoding(TokenizerEncoding.O200K_BASE);
         row.setSupportsStream(true);
         row.setSupportsTools(true);
         row.setSupportsParallelToolCalls(true);

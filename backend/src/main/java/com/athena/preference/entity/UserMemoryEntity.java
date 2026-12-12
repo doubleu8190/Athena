@@ -1,5 +1,8 @@
 package com.athena.preference.entity;
 
+import com.athena.memory.enums.MemoryCategory;
+import com.athena.memory.enums.MemoryScope;
+import com.athena.preference.enums.UserMemorySource;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
@@ -15,12 +18,12 @@ public class UserMemoryEntity {
     private String id;
 
     private String userId;
-    private String scope;
+    private MemoryScope scope;
     private String projectId;
-    private String category;
+    private MemoryCategory category;
     private Boolean pinned;
     private String content;
-    private String source;
+    private UserMemorySource source;
     private String sourceSessionId;
     private String evalTrialId;
     private Instant createdAt;
@@ -42,11 +45,11 @@ public class UserMemoryEntity {
         this.userId = userId;
     }
 
-    public String getScope() {
+    public MemoryScope getScope() {
         return scope;
     }
 
-    public void setScope(String scope) {
+    public void setScope(MemoryScope scope) {
         this.scope = scope;
     }
 
@@ -58,11 +61,11 @@ public class UserMemoryEntity {
         this.projectId = projectId;
     }
 
-    public String getCategory() {
+    public MemoryCategory getCategory() {
         return category;
     }
 
-    public void setCategory(String category) {
+    public void setCategory(MemoryCategory category) {
         this.category = category;
     }
 
@@ -82,11 +85,11 @@ public class UserMemoryEntity {
         this.content = content;
     }
 
-    public String getSource() {
+    public UserMemorySource getSource() {
         return source;
     }
 
-    public void setSource(String source) {
+    public void setSource(UserMemorySource source) {
         this.source = source;
     }
 

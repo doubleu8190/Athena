@@ -6,7 +6,7 @@ import com.athena.common.Ids;
 import com.athena.org.entity.UserEntity;
 import com.athena.org.mapper.UserMapper;
 import com.athena.security.model.AuthContext;
-import com.athena.security.model.UserRole;
+import com.athena.security.enums.UserRole;
 import com.athena.systemprompt.model.SystemPromptModels.SystemPromptRestoreRequest;
 import com.athena.systemprompt.model.SystemPromptModels.SystemPromptSaveRequest;
 import com.athena.systemprompt.model.SystemPromptModels.SystemPromptVersionListResponse;
@@ -24,8 +24,10 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import com.athena.org.enums.UserStatus;
 import com.athena.systemprompt.entity.SystemPromptSettingEntity;
 import com.athena.systemprompt.entity.SystemPromptVersionEntity;
+import com.athena.systemprompt.enums.SystemPromptKind;
 import com.athena.systemprompt.mapper.SystemPromptSettingMapper;
 import com.athena.systemprompt.mapper.SystemPromptVersionMapper;
 import com.athena.systemprompt.model.SystemPromptModels;
@@ -37,7 +39,6 @@ import com.athena.systemprompt.model.SystemPromptModels;
 public class SystemPromptService {
 
     public static final int MAX_PAGE_SIZE = 100;
-    private static final Set<String> VALID_KINDS = Set.of("main", "compression");
 
     private final SystemPromptVersionMapper versionMapper;
     private final SystemPromptSettingMapper settingMapper;
@@ -64,7 +65,7 @@ public class SystemPromptService {
      */
     public SystemPromptVersionResponse getCurrent(AuthContext actor, String kind) {
         requireSuperAdmin(actor);
-        String validKind = normalizeKind(kind);
+        SystemPromptKind validKind = normalizeKind(kind);
         SystemPromptSettingEntity setting = settingMapper.selectById(validKind);
         if (setting == null) {
             throw new DomainException(HttpStatus.SERVICE_UNAVAILABLE, "system_prompt_unavailable");
@@ -83,7 +84,7 @@ public class SystemPromptService {
     public SystemPromptVersionListResponse listVersions(
             AuthContext actor, String kind, int page, int pageSize) {
         requireSuperAdmin(actor);
-        String validKind = normalizeKind(kind);
+        SystemPromptKind validKind = normalizeKind(kind);
         if (page < 1 || pageSize < 1 || pageSize > MAX_PAGE_SIZE) {
             throw new DomainException(
                     HttpStatus.UNPROCESSABLE_ENTITY, "system_prompt_page_invalid");
@@ -106,7 +107,7 @@ public class SystemPromptService {
     public SystemPromptVersionResponse getVersion(
             AuthContext actor, String kind, String versionId) {
         requireSuperAdmin(actor);
-        String validKind = normalizeKind(kind);
+        SystemPromptKind validKind = normalizeKind(kind);
         validateVersionId(versionId);
         SystemPromptVersionEntity version = versionMapper.selectByIdAndKind(versionId, validKind);
         if (version == null) {
@@ -122,7 +123,7 @@ public class SystemPromptService {
     public SystemPromptVersionResponse save(
             AuthContext actor, String kind, SystemPromptSaveRequest request) {
         requireSuperAdmin(actor);
-        String validKind = normalizeKind(kind);
+        SystemPromptKind validKind = normalizeKind(kind);
         validateContent(request.content());
         validateVersionId(request.expectedCurrentVersionId());
 
@@ -153,7 +154,7 @@ public class SystemPromptService {
     public SystemPromptVersionResponse restore(
             AuthContext actor, String kind, SystemPromptRestoreRequest request) {
         requireSuperAdmin(actor);
-        String validKind = normalizeKind(kind);
+        SystemPromptKind validKind = normalizeKind(kind);
         validateVersionId(request.sourceVersionId());
         validateVersionId(request.expectedCurrentVersionId());
 
@@ -186,7 +187,7 @@ public class SystemPromptService {
 
     private SystemPromptVersionResponse insertAndSwitch(
             SystemPromptSettingEntity setting,
-            String kind,
+            SystemPromptKind kind,
             String content,
             String createdBy,
             String restoredFromVersionId) {
@@ -229,18 +230,22 @@ public class SystemPromptService {
         UserEntity user = userMapper.selectOne(
                 new LambdaQueryWrapper<UserEntity>()
                         .eq(UserEntity::getId, actor.user().id())
-                        .eq(UserEntity::getStatus, "active")
+                        .eq(UserEntity::getStatus, UserStatus.ACTIVE)
                         .isNull(UserEntity::getDeletedAt));
-        if (user == null || !UserRole.SUPER_ADMIN.value().equals(user.getRole())) {
+        if (user == null || user.getRole() != UserRole.SUPER_ADMIN) {
             throw new DomainException(HttpStatus.FORBIDDEN, "admin_required");
         }
     }
 
-    private static String normalizeKind(String kind) {
-        if (kind == null || !VALID_KINDS.contains(kind)) {
+    private static SystemPromptKind normalizeKind(String kind) {
+        if (kind == null || kind.isBlank()) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "system_prompt_invalid");
         }
-        return kind;
+        try {
+            return SystemPromptKind.fromValue(kind);
+        } catch (IllegalArgumentException e) {
+            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "system_prompt_invalid");
+        }
     }
 
     private static void validateContent(String content) {

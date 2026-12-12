@@ -2,6 +2,8 @@ package com.athena.eval.entity;
 
 import java.time.Instant;
 
+import com.athena.eval.enums.EvalRunStatus;
+import com.athena.eval.enums.EvalTriggerSource;
 import com.athena.eval.model.EvalRunModels.BudgetConfig;
 import com.athena.eval.model.EvalRunModels.JudgeConfig;
 import com.athena.eval.model.EvalRunModels.RunSummaryMetrics;
@@ -41,12 +43,12 @@ public class EvalRunEntity {
     @TableField(value = "budget_config_json", typeHandler = BudgetConfigTypeHandler.class)
     private BudgetConfig budgetConfig;
 
-    private String status;
+    private EvalRunStatus status;
 
     @TableField(value = "summary_metrics_json", typeHandler = RunSummaryMetricsTypeHandler.class)
     private RunSummaryMetrics summaryMetrics;
 
-    private String triggerSource;
+    private EvalTriggerSource triggerSource;
     private String gitCommit;
     private String triggeredBy;
     private Instant startedAt;
@@ -134,11 +136,11 @@ public class EvalRunEntity {
         this.budgetConfig = budgetConfigJson;
     }
 
-    public String getStatus() {
+    public EvalRunStatus getStatus() {
         return status;
     }
 
-    public void setStatus(String status) {
+    public void setStatus(EvalRunStatus status) {
         this.status = status;
     }
 
@@ -150,11 +152,11 @@ public class EvalRunEntity {
         this.summaryMetrics = summaryMetricsJson;
     }
 
-    public String getTriggerSource() {
+    public EvalTriggerSource getTriggerSource() {
         return triggerSource;
     }
 
-    public void setTriggerSource(String triggerSource) {
+    public void setTriggerSource(EvalTriggerSource triggerSource) {
         this.triggerSource = triggerSource;
     }
 

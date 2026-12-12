@@ -3,6 +3,7 @@ package com.athena.eval.entity;
 import java.time.Instant;
 import java.util.List;
 
+import com.athena.eval.enums.EvalCaseSeverity;
 import com.athena.eval.model.EvalCaseModels.ApprovalPolicy;
 import com.athena.eval.model.EvalCaseModels.ContextSetup;
 import com.athena.eval.model.EvalCaseModels.EvalTurn;
@@ -31,7 +32,7 @@ public class EvalCaseDraftEntity {
     private String caseKey;
     private String title;
     private String category;
-    private String severity;
+    private EvalCaseSeverity severity;
     private Boolean enabled;
 
     @TableField(value = "context_setup_json", typeHandler = ContextSetupTypeHandler.class)
@@ -94,11 +95,11 @@ public class EvalCaseDraftEntity {
         this.category = category;
     }
 
-    public String getSeverity() {
+    public EvalCaseSeverity getSeverity() {
         return severity;
     }
 
-    public void setSeverity(String severity) {
+    public void setSeverity(EvalCaseSeverity severity) {
         this.severity = severity;
     }
 

@@ -1,6 +1,7 @@
 package com.athena.eval.entity;
 
 import com.athena.config.typehandler.StringListJsonbTypeHandler;
+import com.athena.eval.enums.EvalTrialStatus;
 import com.athena.eval.model.EvalTrialModels.TrajectorySummary;
 import com.athena.eval.typehandler.TrajectorySummaryTypeHandler;
 import com.baomidou.mybatisplus.annotation.IdType;
@@ -29,7 +30,7 @@ public class EvalTrialEntity {
     @TableField(typeHandler = StringListJsonbTypeHandler.class)
     private List<String> runIdsJson;
 
-    private String status;
+    private EvalTrialStatus status;
     private Long latencyMs;
     private Long gradingLatencyMs;
     private Integer inputTokens;
@@ -104,11 +105,11 @@ public class EvalTrialEntity {
         this.runIdsJson = runIdsJson;
     }
 
-    public String getStatus() {
+    public EvalTrialStatus getStatus() {
         return status;
     }
 
-    public void setStatus(String status) {
+    public void setStatus(EvalTrialStatus status) {
         this.status = status;
     }
 

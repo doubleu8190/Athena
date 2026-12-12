@@ -20,6 +20,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import com.athena.session.entity.SessionEntity;
+import com.athena.session.enums.SessionOrigin;
 import com.athena.session.mapper.SessionMapper;
 
 /**
@@ -72,7 +73,7 @@ public class SessionService {
         entity.setCreatedAt(now);
         entity.setUpdatedAt(now);
         entity.setDeletedAt(null);
-        entity.setOrigin("user");
+        entity.setOrigin(SessionOrigin.USER);
         sessionMapper.insert(entity);
         return SessionResponse.fromEntity(entity);
     }
@@ -131,7 +132,7 @@ public class SessionService {
 
         LambdaQueryWrapper<SessionEntity> wrapper = new LambdaQueryWrapper<SessionEntity>()
                 .eq(SessionEntity::getOwnerId, owner)
-                .eq(SessionEntity::getOrigin, "user")
+                .eq(SessionEntity::getOrigin, SessionOrigin.USER)
                 .isNull(SessionEntity::getDeletedAt);
         if (normalizedProjectId != null) {
             wrapper.eq(SessionEntity::getProjectId, normalizedProjectId);

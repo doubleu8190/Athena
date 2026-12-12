@@ -1,10 +1,13 @@
 package com.athena.knowledge.worker;
 
+import com.athena.knowledge.enums.ChunkLocatorKind;
 import com.athena.common.Ids;
 import com.athena.config.AthenaProperties;
 import com.athena.config.AthenaProperties.KnowledgeWorkerProperties;
 import com.athena.knowledge.model.KnowledgeModels.ChunkLocator;
-import com.athena.knowledge.model.KnowledgeModels.DocumentState;
+import com.athena.knowledge.enums.DocumentState;
+import com.athena.knowledge.enums.KnowledgeJobKind;
+import com.athena.knowledge.enums.KnowledgeJobState;
 import com.athena.knowledge.model.KnowledgeModels.ParsedDocument;
 import com.athena.knowledge.model.KnowledgeModels.TextBlock;
 import com.athena.knowledge.client.RemoteEmbeddingClient.EmbeddingException;
@@ -129,7 +132,7 @@ public class KnowledgeWorkerScheduler {
     record ClaimedJob(
             String jobId,
             String ownerId,
-            String kind,
+            KnowledgeJobKind kind,
             String targetId,
             int fencingToken,
             String versionId,
@@ -218,8 +221,8 @@ public class KnowledgeWorkerScheduler {
 
                     Instant now = Instant.now();
                     int currentAttempt = job.getAttempt() != null ? job.getAttempt() : 0;
-                    if ("processing".equals(job.getState()) && currentAttempt >= MAX_ATTEMPTS) {
-                        if ("ingest".equals(job.getKind())) {
+                    if (job.getState() == KnowledgeJobState.PROCESSING && currentAttempt >= MAX_ATTEMPTS) {
+                        if (job.getKind() == KnowledgeJobKind.INGEST) {
                             // 释放 knowledge_jobs 行锁后再按 base -> doc -> job -> version 顺序收尾，避免死锁
                             exhaustedIngest.set(
                                     new ExhaustedIngestRef(job.getId(), job.getOwnerId(), job.getTargetId()));
@@ -231,10 +234,10 @@ public class KnowledgeWorkerScheduler {
 
                     int nextToken = (job.getFencingToken() != null ? job.getFencingToken() : 0) + 1;
 
-                    if ("cleanup".equals(job.getKind()) || "index_cleanup".equals(job.getKind())) {
+                    if (job.getKind() == KnowledgeJobKind.CLEANUP || job.getKind() == KnowledgeJobKind.INDEX_CLEANUP) {
                         String targetId = job.getTargetId();
                         List<String> keys =
-                                "index_cleanup".equals(job.getKind()) ? List.<String>of() : targetId != null && targetId.startsWith("doc:")
+                                job.getKind() == KnowledgeJobKind.INDEX_CLEANUP ? List.<String>of() : targetId != null && targetId.startsWith("doc:")
                                         ? sourceMapper.findExclusiveStorageKeysByDocument(
                                                 targetId.substring("doc:".length()))
                                         : sourceMapper.findExclusiveStorageKeysByBase(targetId);
@@ -267,7 +270,7 @@ public class KnowledgeWorkerScheduler {
                     KnowledgeDocumentEntity doc = documentMapper.selectById(version.getDocumentId());
                     if (doc == null
                             || doc.getDeletedAt() != null
-                            || !("reindex".equals(job.getKind()) ? version.getId().equals(doc.getActiveVersionId())
+                            || !(job.getKind() == KnowledgeJobKind.REINDEX ? version.getId().equals(doc.getActiveVersionId())
                                     : version.getId().equals(doc.getPendingVersionId()))) {
                         markJobDead(job, "version_not_pending", now);
                         return null;
@@ -278,8 +281,8 @@ public class KnowledgeWorkerScheduler {
                                     : null;
 
                     activateJobLease(job, nextToken, now);
-                    if (!"reindex".equals(job.getKind())) {
-                        version.setState(DocumentState.PROCESSING.value());
+                    if (job.getKind() != KnowledgeJobKind.REINDEX) {
+                        version.setState(DocumentState.PROCESSING);
                         versionMapper.updateById(version);
                     }
 
@@ -322,7 +325,7 @@ public class KnowledgeWorkerScheduler {
                     KnowledgeJobEntity task = jobMapper.lockById(ref.jobId());
                     Instant now = Instant.now();
                     if (task == null
-                            || !"processing".equals(task.getState())
+                            || task.getState() != KnowledgeJobState.PROCESSING
                             || task.getLeaseUntil() == null
                             || task.getLeaseUntil().isAfter(now)
                             || (task.getAttempt() != null ? task.getAttempt() : 0) < MAX_ATTEMPTS) {
@@ -336,7 +339,7 @@ public class KnowledgeWorkerScheduler {
 
                     markJobDead(task, LEASE_EXHAUSTED_ERROR_CODE, now);
                     if (version != null) {
-                        version.setState(DocumentState.FAILED.value());
+                        version.setState(DocumentState.FAILED);
                         version.setErrorCode(LEASE_EXHAUSTED_ERROR_CODE);
                         version.setCompletedAt(now);
                         versionMapper.markFailed(
@@ -398,7 +401,7 @@ public class KnowledgeWorkerScheduler {
 
     private void processJob(ClaimedJob job, AtomicBoolean lostLease) {
         try {
-            if ("cleanup".equals(job.kind()) || "index_cleanup".equals(job.kind())) {
+            if (job.kind() == KnowledgeJobKind.CLEANUP || job.kind() == KnowledgeJobKind.INDEX_CLEANUP) {
                 String target = job.targetId();
                 if (target.startsWith("ver:")) qdrant.delete("version_id", target.substring(4));
                 else if (target.startsWith("doc:")) qdrant.delete("document_id", target.substring(4));
@@ -407,7 +410,7 @@ public class KnowledgeWorkerScheduler {
                 if (!lostLease.get()) finishCleanupJob(job);
                 return;
             }
-            if ("reindex".equals(job.kind())) {
+            if (job.kind() == KnowledgeJobKind.REINDEX) {
                 KnowledgeDocumentEntity doc = documentMapper.selectById(job.documentId());
                 if (doc != null && doc.getDeletedAt() == null) {
                     indexService.indexVersion(
@@ -437,7 +440,7 @@ public class KnowledgeWorkerScheduler {
                                 List.of(
                                         new TextBlock(
                                                 job.sourceText(),
-                                                new KnowledgeModels.ChunkLocator("text"))));
+                                                new KnowledgeModels.ChunkLocator(com.athena.knowledge.enums.ChunkLocatorKind.TEXT))));
             } else {
                 byte[] content =
                         objectStorageService.getBytes(
@@ -515,7 +518,7 @@ public class KnowledgeWorkerScheduler {
                             || doc == null
                             || task == null
                             || version == null
-                            || !"processing".equals(task.getState())
+                            || task.getState() != KnowledgeJobState.PROCESSING
                             || !Integer.valueOf(job.fencingToken()).equals(task.getFencingToken())
                             || task.getLeaseUntil() == null || !task.getLeaseUntil().isAfter(now)
                             || !job.versionId().equals(doc.getPendingVersionId())) {
@@ -526,7 +529,7 @@ public class KnowledgeWorkerScheduler {
                     for (int i = 0; i < chunks.size(); i++) {
                         ChunkPiece piece = chunks.get(i);
                         ChunkLocator locator =
-                                piece.locator() != null ? piece.locator() : new ChunkLocator("text");
+                                piece.locator() != null ? piece.locator() : new ChunkLocator(ChunkLocatorKind.TEXT);
                         String chunkId = Ids.newId("kchk");
                         chunkMapper.insertChunk(
                                 chunkId,
@@ -593,7 +596,7 @@ public class KnowledgeWorkerScheduler {
                         return;
                     }
                     String oldVersion = doc.getActiveVersionId();
-                    version.setState(DocumentState.READY.value());
+                    version.setState(DocumentState.READY);
                     version.setErrorCode(null);
                     version.setCompletedAt(now);
                     versionMapper.markReady(version.getId(), doc.getId(), now);
@@ -639,7 +642,7 @@ public class KnowledgeWorkerScheduler {
     }
 
     private void requeueForTitleChange(KnowledgeJobEntity task, Instant now) {
-        task.setState("queued");
+        task.setState(KnowledgeJobState.QUEUED);
         task.setAttempt(0);
         task.setLeaseUntil(null);
         task.setNextAttemptAt(now);
@@ -649,13 +652,13 @@ public class KnowledgeWorkerScheduler {
     }
 
     private static boolean validLease(KnowledgeJobEntity task, ClaimedJob job, Instant now) {
-        return task != null && "processing".equals(task.getState())
+        return task != null && task.getState() == KnowledgeJobState.PROCESSING
                 && Integer.valueOf(job.fencingToken()).equals(task.getFencingToken())
                 && task.getLeaseUntil() != null && task.getLeaseUntil().isAfter(now);
     }
 
     private void completeTask(KnowledgeJobEntity task, Instant now) {
-        task.setState("done");
+        task.setState(KnowledgeJobState.DONE);
         task.setLeaseUntil(null);
         task.setErrorCode(null);
         task.setUpdatedAt(now);
@@ -666,7 +669,7 @@ public class KnowledgeWorkerScheduler {
         transactionTemplate.executeWithoutResult(
                 status -> {
                     KnowledgeDocumentEntity failedDoc = null;
-                    if ("ingest".equals(job.kind())) {
+                    if (job.kind() == KnowledgeJobKind.INGEST) {
                         KnowledgeDocumentEntity probe = documentMapper.selectById(job.documentId());
                         if (probe != null) {
                             baseMapper.lockActiveById(probe.getKnowledgeBaseId());
@@ -682,7 +685,7 @@ public class KnowledgeWorkerScheduler {
                     if (retryable && attempt < MAX_ATTEMPTS) {
                         long delaySeconds = (long) Math.min(300, Math.pow(2, attempt) * 5);
                         Instant nextAttemptAt = now.plusSeconds(delaySeconds);
-                        task.setState("retry");
+                        task.setState(KnowledgeJobState.RETRY);
                         task.setLeaseUntil(null);
                         task.setNextAttemptAt(nextAttemptAt);
                         task.setErrorCode(errorCode);
@@ -693,12 +696,12 @@ public class KnowledgeWorkerScheduler {
 
                     markJobDead(task, errorCode, now);
 
-                    if ("ingest".equals(job.kind()) && job.versionId() != null) {
+                    if (job.kind() == KnowledgeJobKind.INGEST && job.versionId() != null) {
                         KnowledgeDocumentVersionEntity version =
                                 versionMapper.lockByIdAndDocumentId(
                                         job.versionId(), job.documentId());
                         if (version != null) {
-                            version.setState(DocumentState.FAILED.value());
+                            version.setState(DocumentState.FAILED);
                             version.setErrorCode(errorCode);
                             version.setCompletedAt(now);
                             versionMapper.markFailed(
@@ -718,7 +721,7 @@ public class KnowledgeWorkerScheduler {
     }
 
     private void activateJobLease(KnowledgeJobEntity job, int nextToken, Instant now) {
-        job.setState("processing");
+        job.setState(KnowledgeJobState.PROCESSING);
         job.setAttempt((job.getAttempt() != null ? job.getAttempt() : 0) + 1);
         job.setFencingToken(nextToken);
         job.setLeaseUntil(now.plusSeconds(LEASE_SECONDS));
@@ -727,7 +730,7 @@ public class KnowledgeWorkerScheduler {
     }
 
     private void markJobDead(KnowledgeJobEntity job, String errorCode, Instant now) {
-        job.setState("failed");
+        job.setState(KnowledgeJobState.FAILED);
         job.setErrorCode(errorCode);
         job.setLeaseUntil(null);
         job.setUpdatedAt(now);
@@ -746,8 +749,8 @@ public class KnowledgeWorkerScheduler {
         return "knowledge_ingest_failed";
     }
 
-    private static boolean isRetryable(Exception e, String kind) {
-        if (e instanceof QdrantClient.QdrantException || "reindex".equals(kind) || "index_cleanup".equals(kind) || "cleanup".equals(kind)) {
+    private static boolean isRetryable(Exception e, KnowledgeJobKind kind) {
+        if (e instanceof QdrantClient.QdrantException || kind == KnowledgeJobKind.REINDEX || kind == KnowledgeJobKind.INDEX_CLEANUP || kind == KnowledgeJobKind.CLEANUP) {
             return true;
         }
         if (e instanceof EmbeddingException ee) {

@@ -1,5 +1,8 @@
 package com.athena.security.model;
 
+import com.athena.org.enums.AuthProvider;
+import com.athena.org.enums.UserStatus;
+import com.athena.security.enums.UserRole;
 import java.time.Instant;
 
 /**
@@ -9,9 +12,9 @@ public record AuthUser(
         String id,
         String email,
         String displayName,
-        String status,
+        UserStatus status,
         UserRole role,
-        String authProvider,
+        AuthProvider authProvider,
         String avatarUrl,
         String jobTitle,
         Instant createdAt,

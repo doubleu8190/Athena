@@ -7,8 +7,8 @@ import com.athena.access.model.AccessModels.VisibilityGrant;
 import com.athena.access.model.AccessModels.VisibilityGrantInput;
 import com.athena.access.service.AccessPolicyEvaluator;
 import com.athena.access.service.AccessPolicyService;
-import com.athena.access.model.ResourceType;
-import com.athena.access.model.VisibilityScope;
+import com.athena.access.enums.ResourceType;
+import com.athena.access.enums.VisibilityScope;
 import com.athena.common.Ids;
 import com.athena.sandbox.SandboxModels;
 import com.athena.llm.entity.LlmModelProfileVersionEntity;
@@ -18,9 +18,10 @@ import com.athena.mcp.mapper.McpServerMapper;
 import com.athena.mcp.entity.McpToolEntity;
 import com.athena.mcp.mapper.McpToolMapper;
 import com.athena.security.model.AuthContext;
-import com.athena.security.model.UserRole;
+import com.athena.security.enums.UserRole;
 import com.athena.skill.model.SkillModels;
 import com.athena.skill.model.SkillModels.VisibilityGrantRequestDto;
+import com.athena.subagent.enums.AvailableToolSourceType;
 import com.athena.subagent.model.SubagentModels.AvailableToolGroupResponse;
 import com.athena.subagent.model.SubagentModels.AvailableToolItemResponse;
 import com.athena.subagent.model.SubagentModels.SubagentAvailableToolsResponse;
@@ -60,7 +61,7 @@ public class SubagentService {
                             BuiltinToolExecutor.KNOWLEDGE_SEARCH_TOOL_ID,
                             "knowledge_search",
                             "检索已授权的企业知识库文档片段",
-                            "builtin",
+                            AvailableToolSourceType.BUILTIN,
                             false,
                             null,
                             null),
@@ -68,7 +69,7 @@ public class SubagentService {
                             BuiltinToolExecutor.SESSION_FILE_LIST_TOOL_ID,
                             "list_session_files",
                             "列出当前会话上传的文件清单",
-                            "builtin",
+                            AvailableToolSourceType.BUILTIN,
                             false,
                             null,
                             null),
@@ -76,7 +77,7 @@ public class SubagentService {
                             BuiltinToolExecutor.SESSION_FILE_READ_TOOL_ID,
                             "read_session_file",
                             "读取当前会话中指定文本文件内容",
-                            "builtin",
+                            AvailableToolSourceType.BUILTIN,
                             false,
                             null,
                             null),
@@ -84,7 +85,7 @@ public class SubagentService {
                             BuiltinToolExecutor.MEMORY_SEARCH_TOOL_ID,
                             "memory_search",
                             "检索用户的个人全局记忆与当前项目记忆",
-                            "builtin",
+                            AvailableToolSourceType.BUILTIN,
                             false,
                             null,
                             null),
@@ -92,7 +93,7 @@ public class SubagentService {
                             BuiltinToolExecutor.MEMORY_SAVE_TOOL_ID,
                             "memory_save",
                             "保存用户的长期偏好、事实、决策或工作经历",
-                            "builtin",
+                            AvailableToolSourceType.BUILTIN,
                             false,
                             null,
                             null),
@@ -100,7 +101,7 @@ public class SubagentService {
                             BuiltinToolExecutor.SESSION_HISTORY_SEARCH_TOOL_ID,
                             "search_session_history",
                             "检索当前会话早期对话与工具调用记录",
-                            "builtin",
+                            AvailableToolSourceType.BUILTIN,
                             false,
                             null,
                             null),
@@ -108,7 +109,7 @@ public class SubagentService {
                             BuiltinToolExecutor.TOOL_CALL_RESULT_GET_TOOL_ID,
                             "get_tool_call_result",
                             "按 tool_call_id 读取当前会话历史工具调用的原始入参与返回结果",
-                            "builtin",
+                            AvailableToolSourceType.BUILTIN,
                             false,
                             null,
                             null),
@@ -116,7 +117,7 @@ public class SubagentService {
                             SkillModels.SKILL_LOAD_TOOL_ID,
                             "skill_load",
                             "加载已启用技能的完整操作指南",
-                            "builtin",
+                            AvailableToolSourceType.BUILTIN,
                             false,
                             null,
                             null),
@@ -124,7 +125,7 @@ public class SubagentService {
                             SkillModels.SKILL_READ_RESOURCE_TOOL_ID,
                             "skill_read_resource",
                             "读取技能包内的模板或参考文件",
-                            "builtin",
+                            AvailableToolSourceType.BUILTIN,
                             false,
                             null,
                             null),
@@ -132,7 +133,7 @@ public class SubagentService {
                             SkillModels.SKILL_EXECUTE_TOOL_ID,
                             "skill_execute",
                             "执行已启用技能包中声明的脚本（支持 Python / Bash / Node.js）",
-                            "builtin",
+                            AvailableToolSourceType.BUILTIN,
                             false,
                             null,
                             null),
@@ -140,7 +141,7 @@ public class SubagentService {
                             SandboxModels.SANDBOX_EXECUTE_TOOL_ID,
                             SandboxModels.SANDBOX_EXECUTE_FUNCTION_NAME,
                             "在隔离沙盒容器中执行临时编写的 Python / Bash / Node.js 脚本",
-                            "builtin",
+                            AvailableToolSourceType.BUILTIN,
                             true,
                             null,
                             null));
@@ -198,7 +199,7 @@ public class SubagentService {
             if (AccessPolicyEvaluator.evaluateCanManage(
                     snapshot,
                     ResourceType.SUBAGENT,
-                    VisibilityScope.fromValue(s.getVisibilityScope()),
+                    s.getVisibilityScope(),
                     null,
                     s.getOwnerDepartmentId())) {
                 manageable.add(s);
@@ -246,7 +247,7 @@ public class SubagentService {
                                             new ResourceAccessTarget(
                                                     ResourceType.MCP_SERVER,
                                                     s.getId(),
-                                                    VisibilityScope.fromValue(s.getVisibilityScope()),
+                                                    s.getVisibilityScope(),
                                                     null,
                                                     s.getOwnerDepartmentId()))
                             .toList();
@@ -273,7 +274,7 @@ public class SubagentService {
                                     t.getId(),
                                     t.getFunctionName(),
                                     t.getDescription() != null ? t.getDescription() : "",
-                                    "mcp",
+                                    AvailableToolSourceType.MCP,
                                     Boolean.TRUE.equals(t.getRequiresApproval()),
                                     t.getServerId(),
                                     srv != null ? srv.getName() : null));
@@ -304,10 +305,9 @@ public class SubagentService {
         Integer timeoutSec = validateTimeoutSeconds(req.timeoutSeconds());
 
         VisibilityScope scope =
-                VisibilityScope.fromValue(
-                        req.visibilityScope() != null && !req.visibilityScope().isBlank()
-                                ? req.visibilityScope()
-                                : "company");
+                req.visibilityScope() != null
+                        ? req.visibilityScope()
+                        : VisibilityScope.COMPANY;
         ResolvedVisibilityConfig resolvedVis =
                 accessPolicyService.resolveAndValidateVisibility(
                         userId,
@@ -339,7 +339,7 @@ public class SubagentService {
         entity.setModelProfileId(modelProfileId);
         entity.setAllowedToolIds(allowedTools);
         entity.setEnabled(req.enabled() == null || req.enabled());
-        entity.setVisibilityScope(resolvedVis.visibilityScope().value());
+        entity.setVisibilityScope(resolvedVis.visibilityScope());
         entity.setOwnerDepartmentId(resolvedVis.ownerDepartmentId());
         entity.setMaxLlmRequests(maxLlm);
         entity.setTimeoutSeconds(timeoutSec);
@@ -425,8 +425,8 @@ public class SubagentService {
 
         VisibilityScope targetScope =
                 req.visibilityScope() != null
-                        ? VisibilityScope.fromValue(req.visibilityScope())
-                        : VisibilityScope.fromValue(entity.getVisibilityScope());
+                        ? req.visibilityScope()
+                        : entity.getVisibilityScope();
         String targetDeptId =
                 req.ownerDepartmentId() != null
                         ? req.ownerDepartmentId()
@@ -443,7 +443,7 @@ public class SubagentService {
                         true);
 
         Instant now = Instant.now();
-        entity.setVisibilityScope(resolvedVis.visibilityScope().value());
+        entity.setVisibilityScope(resolvedVis.visibilityScope());
         entity.setOwnerDepartmentId(resolvedVis.ownerDepartmentId());
         entity.setVersion(entity.getVersion() + 1);
         entity.setUpdatedAt(now);

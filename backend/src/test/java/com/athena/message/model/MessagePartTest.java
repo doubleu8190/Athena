@@ -1,5 +1,6 @@
 package com.athena.message.model;
 
+import com.athena.message.enums.ToolResultStatus;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.eq;
@@ -42,7 +43,7 @@ class MessagePartTest {
                 new ToolCallPart("tc1", "search", Map.of("q", "athena")),
                 new ToolResultPart(
                         "tc1",
-                        "completed",
+                        ToolResultStatus.COMPLETED,
                         "ok",
                         List.of(new ArtifactRef("f2", "out.csv", "Report", "text/csv", 128L))),
                 MessagePart.toolCalls(List.of(

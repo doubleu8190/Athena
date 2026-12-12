@@ -5,6 +5,7 @@ import com.athena.config.HttpClientConfig;
 import com.athena.config.JacksonConfig;
 import com.athena.mcp.model.McpModels;
 import com.athena.mcp.model.McpModels.DiscoveredMcpTool;
+import com.athena.tool.enums.ToolSideEffectLevel;
 import com.athena.mcp.model.McpModels.McpServerConfig;
 import com.athena.mcp.model.McpModels.StdioConfig;
 import com.athena.mcp.model.McpModels.StreamableHttpConfig;
@@ -396,20 +397,20 @@ public class McpTransportClient {
                 remoteName, cleanDesc, schemaMap, resolveSideEffectLevel(tool.annotations()));
     }
 
-    static String resolveSideEffectLevel(McpSchema.ToolAnnotations annotations) {
+    static ToolSideEffectLevel resolveSideEffectLevel(McpSchema.ToolAnnotations annotations) {
         if (annotations == null) {
-            return "UNKNOWN";
+            return ToolSideEffectLevel.UNKNOWN;
         }
         if (Boolean.TRUE.equals(annotations.destructiveHint())) {
-            return "WRITE";
+            return ToolSideEffectLevel.WRITE;
         }
         if (Boolean.TRUE.equals(annotations.readOnlyHint())) {
-            return "READ_ONLY";
+            return ToolSideEffectLevel.READ_ONLY;
         }
         if (Boolean.FALSE.equals(annotations.readOnlyHint())) {
-            return "WRITE";
+            return ToolSideEffectLevel.WRITE;
         }
-        return "UNKNOWN";
+        return ToolSideEffectLevel.UNKNOWN;
     }
 
     private static boolean containsControlChar(String s) {

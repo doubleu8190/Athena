@@ -4,10 +4,12 @@ import java.time.Instant;
 import java.util.List;
 
 import com.athena.llm.model.LlmModels.ModelSnapshot;
+import com.athena.run.enums.RunStatus;
 import com.athena.run.model.RunSnapshotModels.RunSkillSnapshot;
 import com.athena.run.model.RunSnapshotModels.RunToolSnapshot;
 import com.athena.run.model.RunSnapshotModels.RunUsage;
 import com.athena.run.typehandler.RunUsageTypeHandler;
+import com.athena.session.enums.SessionOrigin;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
@@ -34,7 +36,7 @@ public class RunEntity {
 
     private String sessionId;
     private String ownerId;
-    private String status;
+    private RunStatus status;
     private String triggerMessageId;
     private Long contextCutoffSequence;
     private String retryOfRunId;
@@ -92,7 +94,7 @@ public class RunEntity {
 
     private Integer maxLlmRequests;
     private Integer timeoutSeconds;
-    private String origin;
+    private SessionOrigin origin;
     private String evalTrialId;
 
     public String getId() {
@@ -134,11 +136,11 @@ public class RunEntity {
         this.ownerId = ownerId;
     }
 
-    public String getStatus() {
+    public RunStatus getStatus() {
         return status;
     }
 
-    public void setStatus(String status) {
+    public void setStatus(RunStatus status) {
         this.status = status;
     }
 
@@ -454,11 +456,11 @@ public class RunEntity {
         this.timeoutSeconds = timeoutSeconds;
     }
 
-    public String getOrigin() {
+    public SessionOrigin getOrigin() {
         return origin;
     }
 
-    public void setOrigin(String origin) {
+    public void setOrigin(SessionOrigin origin) {
         this.origin = origin;
     }
 
@@ -494,7 +496,7 @@ public class RunEntity {
         run.setId(id);
         run.setSessionId(sessionId);
         run.setOwnerId(ownerId);
-        run.setStatus("queued");
+        run.setStatus(RunStatus.QUEUED);
         run.setTriggerMessageId(triggerMessageId);
         run.setContextCutoffSequence(contextCutoffSequence);
         run.setModelConfigVersionId(modelConfigVersionId);
@@ -514,7 +516,7 @@ public class RunEntity {
         run.setUsage(RunUsage.EMPTY);
         run.setRootRunId(rootRunId != null ? rootRunId : id);
         run.setDepth(depth);
-        run.setOrigin("user");
+        run.setOrigin(SessionOrigin.USER);
         return run;
     }
 }

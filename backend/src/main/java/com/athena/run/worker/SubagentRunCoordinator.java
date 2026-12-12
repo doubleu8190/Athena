@@ -1,19 +1,23 @@
 package com.athena.run.worker;
 
+import com.athena.run.enums.RunEventType;
 import com.athena.access.model.AccessModels.ResourceAccessTarget;
-import com.athena.access.model.ResourceType;
-import com.athena.access.model.VisibilityScope;
+import com.athena.access.enums.ResourceType;
+import com.athena.access.enums.VisibilityScope;
 import com.athena.access.service.AccessPolicyService;
 import com.athena.common.Ids;
 import com.athena.config.JacksonConfig;
 import com.athena.llm.model.LlmModels.ModelSnapshot;
 import com.athena.llm.service.ModelProfileService;
 import com.athena.message.entity.ExecutionMessageEntity;
+import com.athena.message.enums.ExecutionMessageRole;
 import com.athena.message.mapper.ExecutionMessageMapper;
 import com.athena.message.model.MessageModels;
 import com.athena.message.service.ExecutionMessageWriter;
 import com.athena.run.entity.RunEntity;
 import com.athena.run.entity.RunToolCallEntity;
+import com.athena.run.enums.RunStatus;
+import com.athena.run.enums.RunToolCallStatus;
 import com.athena.run.mapper.RunInputRequestMapper;
 import com.athena.run.mapper.RunMapper;
 import com.athena.run.mapper.RunToolCallMapper;
@@ -224,7 +228,7 @@ public class SubagentRunCoordinator {
                 new ResourceAccessTarget(
                         ResourceType.SUBAGENT,
                         subagent.getId(),
-                        VisibilityScope.fromValue(subagent.getVisibilityScope()),
+                        subagent.getVisibilityScope(),
                         null,
                         subagent.getOwnerDepartmentId());
         if (!accessPolicyService.canReadTarget(parentRun.getOwnerId(), target)) {
@@ -362,7 +366,7 @@ public class SubagentRunCoordinator {
                         runSnapshotService.saveSnapshot(subRun);
 
                         executionMessageWriter.writeText(
-                                parentRun.getSessionId(), subRunId, "user", prep.taskPrompt(), now);
+                                parentRun.getSessionId(), subRunId, ExecutionMessageRole.USER, prep.taskPrompt(), now);
 
                         Map<String, Object> pendingOutcome = new LinkedHashMap<>();
                         pendingOutcome.put("status", "unknown");
@@ -371,7 +375,7 @@ public class SubagentRunCoordinator {
                         pendingOutcome.put("subagent_name", subagent.getName());
                         pendingOutcome.put("summary", prep.taskSummary());
                         pendingOutcome.put("truncated", false);
-                        toolCall.setStatus("executing");
+                        toolCall.setStatus(RunToolCallStatus.EXECUTING);
                         toolCall.setStartedAt(now);
                         toolCall.setOutcome(pendingOutcome);
                         persistToolCall(toolCall, item.persistedBeforeDispatch());
@@ -379,8 +383,8 @@ public class SubagentRunCoordinator {
                         eventPublisher.publish(
                                 subRunId,
                                 parentRun.getSessionId(),
-                                "run_queued",
-                                Map.of("run_id", subRunId, "status", RunModels.STATUS_QUEUED));
+                                RunEventType.RUN_QUEUED,
+                                Map.of("run_id", subRunId, "status", RunStatus.QUEUED.value()));
                     }
 
                     List<RejectedDispatchMessage> overflowMessages =
@@ -403,12 +407,12 @@ public class SubagentRunCoordinator {
                     eventPublisher.publish(
                             parentRun.getId(),
                             parentRun.getSessionId(),
-                            "waiting_for_subagents",
+                            RunEventType.WAITING_FOR_SUBAGENTS,
                             Map.of(
                                     "run_id",
                                     parentRun.getId(),
                                     "status",
-                                    RunModels.STATUS_WAITING_FOR_SUBAGENTS,
+                                    RunStatus.WAITING_FOR_SUBAGENTS.value(),
                                     "sub_run_ids",
                                     List.copyOf(subRunIds)));
                     return DispatchOutcome.suspended(overflowMessages);
@@ -417,7 +421,7 @@ public class SubagentRunCoordinator {
 
     private static boolean isActiveLeaseOwner(
             RunEntity lockedParent, String workerId, long executionEpoch) {
-        if (lockedParent == null || !RunModels.STATUS_RUNNING.equals(lockedParent.getStatus())) {
+        if (lockedParent == null || lockedParent.getStatus() != RunStatus.RUNNING) {
             return false;
         }
         long currentEpoch =
@@ -446,7 +450,7 @@ public class SubagentRunCoordinator {
         call.setStartedAt(now);
         call.setFinishedAt(now);
         call.setResultMessageId(resultMsgId);
-        call.setStatus("failed");
+        call.setStatus(RunToolCallStatus.FAILED);
         call.setSafeErrorCode(failure.errorCode());
         call.setOutcome(failure.outcome());
         persistToolCall(call, item.persistedBeforeDispatch());
@@ -464,7 +468,7 @@ public class SubagentRunCoordinator {
     /**
      * 向父 Run 推送子智能体非终态变更事件（如 running / waiting_for_approval / waiting_for_input / queued）。
      */
-    public void notifyParentSubagentStatusChanged(RunEntity subRun, String newStatus) {
+    public void notifyParentSubagentStatusChanged(RunEntity subRun, RunStatus newStatus) {
         if (subRun == null || subRun.getParentRunId() == null || subRun.getParentRunId().isBlank()) {
             return;
         }
@@ -502,7 +506,7 @@ public class SubagentRunCoordinator {
      */
     public void onSubRunTerminal(
             RunEntity subRun,
-            String terminalStatus,
+            RunStatus terminalStatus,
             String finalOutputText,
             String safeErrorCode) {
         if (subRun == null || subRun.getParentRunId() == null || subRun.getParentRunId().isBlank()) {
@@ -527,7 +531,7 @@ public class SubagentRunCoordinator {
                         RunToolCallEntity parentCall =
                                 runToolCallMapper.selectByRunAndCallIdForUpdate(
                                         parentRunId, effectiveSessionId, parentToolCallId);
-                        if (parentCall != null && "executing".equals(parentCall.getStatus())) {
+                        if (parentCall != null && parentCall.getStatus() == RunToolCallStatus.EXECUTING) {
                             backfillParentToolCall(
                                     parent,
                                     parentCall,
@@ -540,7 +544,7 @@ public class SubagentRunCoordinator {
                     }
 
                     // 父 Run 已非 waiting_for_subagents（例如用户已取消父 Run）时严禁反向唤醒
-                    if (!RunModels.STATUS_WAITING_FOR_SUBAGENTS.equals(parent.getStatus())) {
+                    if (parent.getStatus() != RunStatus.WAITING_FOR_SUBAGENTS) {
                         return;
                     }
 
@@ -572,7 +576,7 @@ public class SubagentRunCoordinator {
                 () -> {
                     RunEntity parent = runMapper.selectByIdForUpdate(parentRunId);
                     if (parent == null
-                            || !RunModels.STATUS_WAITING_FOR_SUBAGENTS.equals(parent.getStatus())) {
+                            || parent.getStatus() != RunStatus.WAITING_FOR_SUBAGENTS) {
                         return;
                     }
                     long activeChildren = runMapper.countActiveChildrenByParentRunId(parentRunId);
@@ -593,31 +597,30 @@ public class SubagentRunCoordinator {
         List<RunEntity> children = runMapper.listByParentRunIdForUpdate(parentRun.getId());
         if (children != null) {
             for (RunEntity child : children) {
-                String status = child.getStatus();
-                if (RunModels.TERMINAL_STATUSES.contains(status)
-                        || RunModels.STATUS_CANCELLING.equals(status)) {
+                RunStatus status = child.getStatus();
+                if (status != null && (status.isTerminal() || status == RunStatus.CANCELLING)) {
                     continue;
                 }
-                if (RunModels.STATUS_RUNNING.equals(status)) {
+                if (status == RunStatus.RUNNING) {
                     runMapper.update(
                             null,
                             new UpdateWrapper<RunEntity>()
                                     .eq("id", child.getId())
-                                    .eq("status", RunModels.STATUS_RUNNING)
-                                    .set("status", RunModels.STATUS_CANCELLING)
+                                    .eq("status", RunStatus.RUNNING.value())
+                                    .set("status", RunStatus.CANCELLING.value())
                                     .set("cancel_requested_at", now)
                                     .set("updated_at", now));
                     eventPublisher.publish(
                             child.getId(),
                             child.getSessionId(),
-                            "run_cancelling",
-                            Map.of("run_id", child.getId(), "status", RunModels.STATUS_CANCELLING));
+                            RunEventType.RUN_CANCELLING,
+                            Map.of("run_id", child.getId(), "status", RunStatus.CANCELLING.value()));
                 } else {
                     runMapper.update(
                             null,
                             new UpdateWrapper<RunEntity>()
                                     .eq("id", child.getId())
-                                    .set("status", RunModels.STATUS_CANCELLED)
+                                    .set("status", RunStatus.CANCELLED.value())
                                     .set("cancel_requested_at", now)
                                     .set("finished_at", now)
                                     .set("updated_at", now));
@@ -626,8 +629,8 @@ public class SubagentRunCoordinator {
                     eventPublisher.publish(
                             child.getId(),
                             child.getSessionId(),
-                            "run_cancelled",
-                            Map.of("run_id", child.getId(), "status", RunModels.STATUS_CANCELLED));
+                            RunEventType.RUN_CANCELLED,
+                            Map.of("run_id", child.getId(), "status", RunStatus.CANCELLED.value()));
                 }
             }
         }
@@ -716,10 +719,10 @@ public class SubagentRunCoordinator {
             }
             for (RunToolCallEntity call : residualCalls) {
                 RunEntity child = byParentCallId.get(call.getToolCallId());
-                String terminalStatus =
+                RunStatus terminalStatus =
                         child != null && child.getStatus() != null
                                 ? child.getStatus()
-                                : RunModels.STATUS_FAILED;
+                                : RunStatus.FAILED;
                 String errCode = child != null ? child.getSafeErrorCode() : "subagent_missing";
                 backfillParentToolCall(
                         parent, call, child, terminalStatus, null, errCode, now);
@@ -731,8 +734,8 @@ public class SubagentRunCoordinator {
             eventPublisher.publish(
                     parent.getId(),
                     parent.getSessionId(),
-                    "subagents_resumed",
-                    Map.of("run_id", parent.getId(), "status", RunModels.STATUS_QUEUED));
+                    RunEventType.SUBAGENTS_RESUMED,
+                    Map.of("run_id", parent.getId(), "status", RunStatus.QUEUED.value()));
         }
     }
 
@@ -740,17 +743,17 @@ public class SubagentRunCoordinator {
             RunEntity parent,
             RunToolCallEntity parentCall,
             RunEntity subRun,
-            String terminalStatus,
+            RunStatus terminalStatus,
             String finalOutputText,
             String safeErrorCode,
             Instant now) {
         String subRunId = subRun != null ? subRun.getId() : null;
         String resolvedText;
-        String callStatus;
+        RunToolCallStatus callStatus;
         String outcomeStatus;
         String callErrCode;
 
-        if (RunModels.STATUS_COMPLETED.equals(terminalStatus)) {
+        if (terminalStatus == RunStatus.COMPLETED) {
             resolvedText =
                     finalOutputText != null
                             ? finalOutputText
@@ -758,12 +761,12 @@ public class SubagentRunCoordinator {
             if (resolvedText == null) {
                 resolvedText = "";
             }
-            callStatus = "completed";
+            callStatus = RunToolCallStatus.COMPLETED;
             outcomeStatus = "ok";
             callErrCode = null;
-        } else if (RunModels.STATUS_CANCELLED.equals(terminalStatus)) {
+        } else if (terminalStatus == RunStatus.CANCELLED) {
             resolvedText = "子智能体任务已取消。";
-            callStatus = "cancelled";
+            callStatus = RunToolCallStatus.CANCELLED;
             outcomeStatus = "cancelled";
             callErrCode = safeErrorCode != null ? safeErrorCode : "run_cancelled";
         } else {
@@ -780,7 +783,7 @@ public class SubagentRunCoordinator {
             } else {
                 resolvedText = "子智能体执行失败（" + err + "）。";
             }
-            callStatus = "failed";
+            callStatus = RunToolCallStatus.FAILED;
             outcomeStatus = "error";
             callErrCode = err;
         }
@@ -802,7 +805,7 @@ public class SubagentRunCoordinator {
         outcome.put("truncated", false);
 
         if (parentCall.getResultMessageId() == null
-                && RunModels.STATUS_WAITING_FOR_SUBAGENTS.equals(parent.getStatus())) {
+                && parent.getStatus() == RunStatus.WAITING_FOR_SUBAGENTS) {
             String resultMsgId =
                     executionMessageWriter.writeToolResult(
                             null,
@@ -828,7 +831,7 @@ public class SubagentRunCoordinator {
             String parentToolCallId,
             String subagentSlug,
             String subagentName,
-            String status,
+            RunStatus status,
             String safeErrorCode) {
         Map<String, Object> payload = new LinkedHashMap<>();
         if (subRunId != null) {
@@ -843,11 +846,11 @@ public class SubagentRunCoordinator {
         if (subagentName != null) {
             payload.put("subagent_name", subagentName);
         }
-        payload.put("status", status);
+        payload.put("status", status != null ? status.value() : null);
         if (safeErrorCode != null && !safeErrorCode.isBlank()) {
             payload.put("safe_error_code", safeErrorCode);
         }
-        eventPublisher.publish(parentRunId, sessionId, "subagent_status_changed", payload);
+        eventPublisher.publish(parentRunId, sessionId, RunEventType.SUBAGENT_STATUS_CHANGED, payload);
     }
 
     @SuppressWarnings("null")
@@ -859,7 +862,7 @@ public class SubagentRunCoordinator {
                 executionMessageMapper.selectOne(
                         new LambdaQueryWrapper<ExecutionMessageEntity>()
                                 .eq(ExecutionMessageEntity::getRunId, subRunId)
-                                .eq(ExecutionMessageEntity::getRole, "assistant")
+                                .eq(ExecutionMessageEntity::getRole, ExecutionMessageRole.ASSISTANT)
                                 .orderByDesc(ExecutionMessageEntity::getSequence)
                                 .last("LIMIT 1"));
         return lastAssistant != null ? MessageModels.extractText(lastAssistant.getParts()) : "";
@@ -870,7 +873,7 @@ public class SubagentRunCoordinator {
             return;
         }
         for (RunToolCallEntity call : calls) {
-            call.setStatus("cancelled");
+            call.setStatus(RunToolCallStatus.CANCELLED);
             call.setFinishedAt(now);
             call.setSafeErrorCode("run_cancelled");
             call.setOutcome(

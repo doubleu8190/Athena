@@ -1,5 +1,6 @@
 package com.athena.knowledge.service;
 
+import com.athena.knowledge.enums.ChunkLocatorKind;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -15,8 +16,8 @@ import static org.mockito.Mockito.when;
 import com.athena.access.model.AccessModels.ResolvedVisibilityConfig;
 import com.athena.access.model.AccessModels.ResourceAccessTarget;
 import com.athena.access.service.AccessPolicyService;
-import com.athena.access.model.ResourceType;
-import com.athena.access.model.VisibilityScope;
+import com.athena.access.enums.ResourceType;
+import com.athena.access.enums.VisibilityScope;
 import com.athena.knowledge.client.RemoteRerankClient;
 import com.athena.knowledge.client.RemoteRerankClient.RerankException;
 import com.athena.knowledge.client.RemoteRerankClient.RerankItem;
@@ -125,9 +126,9 @@ class KnowledgeServiceTest {
                 service.createBase(
                         "usr_1",
                         new KnowledgeBaseRequest(
-                                "研发制度库", "工程规范", "department", "dept_eng", null));
+                                "研发制度库", "工程规范", VisibilityScope.DEPARTMENT, "dept_eng", null));
         assertEquals("研发制度库", res.name());
-        assertEquals("department", res.visibilityScope());
+        assertEquals(VisibilityScope.DEPARTMENT, res.visibilityScope());
         assertEquals("dept_eng", res.ownerDepartmentId());
         verify(baseMapper).insert(any(KnowledgeBaseEntity.class));
     }
@@ -181,7 +182,7 @@ class KnowledgeServiceTest {
         KnowledgeBaseEntity kb = new KnowledgeBaseEntity();
         kb.setId("kb_1");
         kb.setOwnerId("usr_1");
-        kb.setVisibilityScope("personal");
+        kb.setVisibilityScope(VisibilityScope.PERSONAL);
         when(baseMapper.selectOne(any())).thenReturn(kb);
         when(projectKnowledgeMapper.existsBinding("proj_1", "kb_1")).thenReturn(0L);
         when(projectKnowledgeMapper.countProjectBases("usr_1", "proj_1")).thenReturn(20L);
@@ -205,13 +206,13 @@ class KnowledgeServiceTest {
         KnowledgeBaseEntity deptKb = new KnowledgeBaseEntity();
         deptKb.setId("kb_dept");
         deptKb.setOwnerId("usr_admin");
-        deptKb.setVisibilityScope("department");
+        deptKb.setVisibilityScope(VisibilityScope.DEPARTMENT);
         deptKb.setOwnerDepartmentId("dept_1");
 
         KnowledgeBaseEntity compKb = new KnowledgeBaseEntity();
         compKb.setId("kb_comp");
         compKb.setOwnerId("usr_super");
-        compKb.setVisibilityScope("company");
+        compKb.setVisibilityScope(VisibilityScope.COMPANY);
 
         when(baseMapper.selectList(any())).thenReturn(List.of(compKb, deptKb));
         when(accessPolicyService.filterReadableTargets(
@@ -294,10 +295,10 @@ class KnowledgeServiceTest {
         RemoteRerankClient rerankClient = configuredRerankMock();
         KnowledgeSearchService rerankSearchService = newSearchServiceWithRerank(rerankClient);
 
-        ChunkProjection p1 = chunkProjection("chk_1", "doc_1", "ver_1", 0, "段落一。", new ChunkLocator("text"), "制度");
-        ChunkProjection p2 = chunkProjection("chk_2", "doc_1", "ver_1", 1, "噪音段落二。", new ChunkLocator("text"), "制度");
-        ChunkProjection p3 = chunkProjection("chk_3", "doc_1", "ver_1", 2, "段落三。", new ChunkLocator("text"), "制度");
-        ChunkProjection p4 = chunkProjection("chk_4", "doc_1", "ver_1", 3, "段落四。", new ChunkLocator("text"), "制度");
+        ChunkProjection p1 = chunkProjection("chk_1", "doc_1", "ver_1", 0, "段落一。", new ChunkLocator(ChunkLocatorKind.TEXT), "制度");
+        ChunkProjection p2 = chunkProjection("chk_2", "doc_1", "ver_1", 1, "噪音段落二。", new ChunkLocator(ChunkLocatorKind.TEXT), "制度");
+        ChunkProjection p3 = chunkProjection("chk_3", "doc_1", "ver_1", 2, "段落三。", new ChunkLocator(ChunkLocatorKind.TEXT), "制度");
+        ChunkProjection p4 = chunkProjection("chk_4", "doc_1", "ver_1", 3, "段落四。", new ChunkLocator(ChunkLocatorKind.TEXT), "制度");
 
         when(embeddingClient.embed(List.of("差旅")))
                 .thenReturn(List.of(new float[] {0.1f, 0.2f, 0.3f}));
@@ -325,8 +326,8 @@ class KnowledgeServiceTest {
         RemoteRerankClient rerankClient = configuredRerankMock();
         KnowledgeSearchService rerankSearchService = newSearchServiceWithRerank(rerankClient);
 
-        ChunkProjection p1 = chunkProjection("chk_1", "doc_1", "ver_1", 0, "弱相关片段一。", new ChunkLocator("text"), "文档");
-        ChunkProjection p2 = chunkProjection("chk_2", "doc_2", "ver_2", 0, "弱相关片段二。", new ChunkLocator("text"), "文档");
+        ChunkProjection p1 = chunkProjection("chk_1", "doc_1", "ver_1", 0, "弱相关片段一。", new ChunkLocator(ChunkLocatorKind.TEXT), "文档");
+        ChunkProjection p2 = chunkProjection("chk_2", "doc_2", "ver_2", 0, "弱相关片段二。", new ChunkLocator(ChunkLocatorKind.TEXT), "文档");
 
         when(embeddingClient.embed(List.of("差旅")))
                 .thenReturn(List.of(new float[] {0.1f, 0.2f, 0.3f}));
@@ -347,7 +348,7 @@ class KnowledgeServiceTest {
         RemoteRerankClient rerankClient = configuredRerankMock();
         KnowledgeSearchService rerankSearchService = newSearchServiceWithRerank(rerankClient);
 
-        ChunkProjection p1 = chunkProjection("chk_1", "doc_1", "ver_1", 0, "单条弱相关内容。", new ChunkLocator("text"), "文档");
+        ChunkProjection p1 = chunkProjection("chk_1", "doc_1", "ver_1", 0, "单条弱相关内容。", new ChunkLocator(ChunkLocatorKind.TEXT), "文档");
 
         when(embeddingClient.embed(List.of("差旅")))
                 .thenReturn(List.of(new float[] {0.1f, 0.2f, 0.3f}));
@@ -368,8 +369,8 @@ class KnowledgeServiceTest {
         RemoteRerankClient rerankClient = configuredRerankMock();
         KnowledgeSearchService rerankSearchService = newSearchServiceWithRerank(rerankClient);
 
-        ChunkProjection p1 = chunkProjection("chk_1", "doc_1", "ver_1", 0, "主命中片段。", new ChunkLocator("text"), "制度");
-        ChunkProjection p2 = chunkProjection("chk_2", "doc_2", "ver_2", 0, "次命中片段。", new ChunkLocator("text"), "制度");
+        ChunkProjection p1 = chunkProjection("chk_1", "doc_1", "ver_1", 0, "主命中片段。", new ChunkLocator(ChunkLocatorKind.TEXT), "制度");
+        ChunkProjection p2 = chunkProjection("chk_2", "doc_2", "ver_2", 0, "次命中片段。", new ChunkLocator(ChunkLocatorKind.TEXT), "制度");
 
         when(embeddingClient.embed(List.of("差旅")))
                 .thenReturn(List.of(new float[] {0.1f, 0.2f, 0.3f}));
@@ -395,8 +396,8 @@ class KnowledgeServiceTest {
         RemoteRerankClient rerankClient = configuredRerankMock();
         KnowledgeSearchService rerankSearchService = newSearchServiceWithRerank(rerankClient);
 
-        ChunkProjection active = chunkProjection("chk_active", "doc_1", "ver_1", 0, "有效内容。", new ChunkLocator("text"), "制度");
-        ChunkProjection inactive = chunkProjection("chk_inactive", "doc_2", "ver_1", 0, "已过期内容。", new ChunkLocator("text"), "制度");
+        ChunkProjection active = chunkProjection("chk_active", "doc_1", "ver_1", 0, "有效内容。", new ChunkLocator(ChunkLocatorKind.TEXT), "制度");
+        ChunkProjection inactive = chunkProjection("chk_inactive", "doc_2", "ver_1", 0, "已过期内容。", new ChunkLocator(ChunkLocatorKind.TEXT), "制度");
 
         when(embeddingClient.embed(List.of("差旅")))
                 .thenReturn(List.of(new float[] {0.1f, 0.2f, 0.3f}));

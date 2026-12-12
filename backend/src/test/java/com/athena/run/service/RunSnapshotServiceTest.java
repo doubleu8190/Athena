@@ -1,5 +1,7 @@
 package com.athena.run.service;
 
+
+import com.athena.llm.enums.TokenizerEncoding;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.athena.llm.model.LlmModels.ModelSnapshot;
@@ -52,7 +54,7 @@ class RunSnapshotServiceTest {
                         false,
                         1,
                         128000,
-                        "o200k_base",
+                        TokenizerEncoding.O200K_BASE,
                         true,
                         true,
                         true,

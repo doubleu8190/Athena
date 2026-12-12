@@ -1,5 +1,6 @@
 package com.athena.run.model;
 
+import com.athena.access.enums.VisibilityScope;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
@@ -43,7 +44,7 @@ public final class RunSnapshotModels {
             String slug,
             String name,
             String description,
-            String scope,
+            VisibilityScope scope,
             String versionId,
             String versionLabel,
             Boolean requiresApproval) {}

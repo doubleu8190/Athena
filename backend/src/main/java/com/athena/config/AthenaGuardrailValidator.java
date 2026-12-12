@@ -1,5 +1,6 @@
 package com.athena.config;
 
+import com.athena.sandbox.enums.SandboxMode;
 import jakarta.annotation.PostConstruct;
 import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
@@ -50,11 +51,7 @@ public class AthenaGuardrailValidator {
         }
 
         // 生产环境严禁以宿主容器进程裸跑 Skill/沙盒脚本，必须启用远程隔离沙盒网关
-        String sandboxMode =
-                properties.getSandbox().getMode() != null
-                        ? properties.getSandbox().getMode().trim()
-                        : "";
-        if (!"remote".equalsIgnoreCase(sandboxMode)) {
+        if (properties.getSandbox().getMode() != SandboxMode.REMOTE) {
             throw new IllegalStateException("sandbox_remote_required_in_production");
         }
         if (!StringUtils.hasText(properties.getSandbox().getEndpoint())

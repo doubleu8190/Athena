@@ -3,14 +3,14 @@ package com.athena.access.service;
 import com.athena.access.model.AccessModels.ResourceAccessTarget;
 import com.athena.access.model.AccessModels.UserAccessSnapshot;
 import com.athena.access.model.AccessModels.VisibilityGrant;
-import com.athena.security.model.UserRole;
+import com.athena.security.enums.UserRole;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
-import com.athena.access.model.GrantTargetType;
-import com.athena.access.model.ResourceType;
-import com.athena.access.model.VisibilityScope;
+import com.athena.access.enums.GrantTargetType;
+import com.athena.access.enums.ResourceType;
+import com.athena.access.enums.VisibilityScope;
 
 /**
  * 统一三层权限引擎纯领域判定规则（无 I/O 与框架依赖）。

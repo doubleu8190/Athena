@@ -1,5 +1,10 @@
 package com.athena.knowledge.worker;
 
+import com.athena.knowledge.enums.ChunkLocatorKind;
+import com.athena.knowledge.enums.KnowledgeJobState;
+
+
+import com.athena.knowledge.enums.KnowledgeJobKind;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -31,7 +36,7 @@ import com.athena.knowledge.mapper.KnowledgeDocumentVersionMapper;
 import com.athena.knowledge.mapper.KnowledgeJobMapper;
 import com.athena.knowledge.mapper.KnowledgeSourceMapper;
 import com.athena.knowledge.model.KnowledgeModels.ChunkLocator;
-import com.athena.knowledge.model.KnowledgeModels.DocumentState;
+import com.athena.knowledge.enums.DocumentState;
 import com.athena.knowledge.model.KnowledgeModels.ParsedDocument;
 import com.athena.knowledge.model.KnowledgeModels.TextBlock;
 import com.athena.knowledge.pipeline.DocumentParserService;
@@ -134,19 +139,19 @@ class KnowledgeWorkerSchedulerTest {
         KnowledgeJobEntity job = new KnowledgeJobEntity();
         job.setId("kjob_1");
         job.setOwnerId("u1");
-        job.setKind("ingest");
+        job.setKind(KnowledgeJobKind.INGEST);
         job.setTargetId("kver_missing");
         when(jobMapper.claimNextJobForOwner("u1")).thenReturn(job);
         when(versionMapper.selectById("kver_missing")).thenReturn(null);
         assertThat(scheduler.claimNextJob()).isNull();
-        assertThat(job.getState()).isEqualTo("failed");
+        assertThat(job.getState()).isEqualTo(KnowledgeJobState.FAILED);
         assertThat(job.getErrorCode()).isEqualTo("version_missing");
 
         // Version not pending -> marks job dead
         KnowledgeJobEntity job2 = new KnowledgeJobEntity();
         job2.setId("kjob_2");
         job2.setOwnerId("u1");
-        job2.setKind("ingest");
+        job2.setKind(KnowledgeJobKind.INGEST);
         job2.setTargetId("kver_old");
         KnowledgeDocumentVersionEntity ver = new KnowledgeDocumentVersionEntity();
         ver.setId("kver_old");
@@ -166,7 +171,7 @@ class KnowledgeWorkerSchedulerTest {
         KnowledgeJobEntity job = new KnowledgeJobEntity();
         job.setId("kjob_ingest");
         job.setOwnerId("u1");
-        job.setKind("ingest");
+        job.setKind(KnowledgeJobKind.INGEST);
         job.setTargetId("kver_1");
         job.setAttempt(0);
         job.setFencingToken(0);
@@ -176,7 +181,7 @@ class KnowledgeWorkerSchedulerTest {
         ver.setDocumentId("kdoc_1");
         ver.setSourceText("Athena architecture overview.");
         ver.setProfileId("prof_1");
-        ver.setState("queued");
+        ver.setState(DocumentState.QUEUED);
 
         KnowledgeDocumentEntity doc = new KnowledgeDocumentEntity();
         doc.setId("kdoc_1");
@@ -208,7 +213,7 @@ class KnowledgeWorkerSchedulerTest {
         scheduler.pollAndDispatch();
         assertThat(done.await(5, TimeUnit.SECONDS)).isTrue();
 
-        assertThat(ver.getState()).isEqualTo(DocumentState.READY.value());
+        assertThat(ver.getState()).isEqualTo(DocumentState.READY);
         assertThat(ver.getChunkCount()).isEqualTo(1);
         assertThat(doc.getActiveVersionId()).isEqualTo("kver_1");
         assertThat(doc.getPendingVersionId()).isNull();
@@ -220,7 +225,7 @@ class KnowledgeWorkerSchedulerTest {
         KnowledgeJobEntity job = new KnowledgeJobEntity();
         job.setId("kjob_clean");
         job.setOwnerId("u1");
-        job.setKind("cleanup");
+        job.setKind(KnowledgeJobKind.CLEANUP);
         job.setTargetId("doc:kdoc_9");
         job.setAttempt(0);
         job.setFencingToken(0);
@@ -251,7 +256,7 @@ class KnowledgeWorkerSchedulerTest {
         KnowledgeJobEntity retryJob = new KnowledgeJobEntity();
         retryJob.setId("kjob_retry");
         retryJob.setOwnerId("u1");
-        retryJob.setKind("ingest");
+        retryJob.setKind(KnowledgeJobKind.INGEST);
         retryJob.setTargetId("kver_r");
         retryJob.setAttempt(0);
         retryJob.setFencingToken(0);
@@ -281,7 +286,7 @@ class KnowledgeWorkerSchedulerTest {
         when(objectStorageService.getBytes(eq("k/f"), anyInt()))
                 .thenReturn("hello".getBytes(StandardCharsets.UTF_8));
         when(documentParserService.parse(eq("a.txt"), any()))
-                .thenReturn(new ParsedDocument(List.of(new TextBlock("hello", new ChunkLocator("text")))));
+                .thenReturn(new ParsedDocument(List.of(new TextBlock("hello", new ChunkLocator(ChunkLocatorKind.TEXT)))));
         when(embeddingClient.embed(any())).thenThrow(new EmbeddingException("embedding_timeout", true));
         when(jobMapper.lockById("kjob_retry")).thenReturn(retryJob);
 
@@ -300,7 +305,7 @@ class KnowledgeWorkerSchedulerTest {
         KnowledgeJobEntity failJob = new KnowledgeJobEntity();
         failJob.setId("kjob_fail");
         failJob.setOwnerId("u1");
-        failJob.setKind("ingest");
+        failJob.setKind(KnowledgeJobKind.INGEST);
         failJob.setTargetId("kver_f");
         failJob.setAttempt(2);
         failJob.setFencingToken(0);
@@ -327,7 +332,7 @@ class KnowledgeWorkerSchedulerTest {
 
         scheduler.pollAndDispatch();
         assertThat(failed.await(5, TimeUnit.SECONDS)).isTrue();
-        assertThat(verFail.getState()).isEqualTo(DocumentState.FAILED.value());
+        assertThat(verFail.getState()).isEqualTo(DocumentState.FAILED);
         assertThat(verFail.getErrorCode()).isEqualTo("knowledge_embedding_profile_mismatch");
         assertThat(doc.getPendingVersionId()).isNull();
     }
@@ -337,7 +342,7 @@ class KnowledgeWorkerSchedulerTest {
         KnowledgeJobEntity job = new KnowledgeJobEntity();
         job.setId("kjob_clean_err");
         job.setOwnerId("u1");
-        job.setKind("cleanup");
+        job.setKind(KnowledgeJobKind.CLEANUP);
         job.setTargetId("doc:kdoc_9");
         job.setAttempt(0);
         job.setFencingToken(0);
@@ -366,7 +371,7 @@ class KnowledgeWorkerSchedulerTest {
         KnowledgeJobEntity job = new KnowledgeJobEntity();
         job.setId("kjob_del");
         job.setOwnerId("u1");
-        job.setKind("ingest");
+        job.setKind(KnowledgeJobKind.INGEST);
         job.setTargetId("kver_del");
         job.setAttempt(0);
         job.setFencingToken(0);
@@ -412,7 +417,7 @@ class KnowledgeWorkerSchedulerTest {
         KnowledgeJobEntity job = new KnowledgeJobEntity();
         job.setId("kjob_reidx");
         job.setOwnerId("u1");
-        job.setKind("reindex");
+        job.setKind(KnowledgeJobKind.REINDEX);
         job.setTargetId("kver_reidx");
         job.setAttempt(2);
         job.setFencingToken(0);
@@ -461,9 +466,9 @@ class KnowledgeWorkerSchedulerTest {
         KnowledgeJobEntity expiredJob = new KnowledgeJobEntity();
         expiredJob.setId("kjob_oom");
         expiredJob.setOwnerId("u1");
-        expiredJob.setKind("ingest");
+        expiredJob.setKind(KnowledgeJobKind.INGEST);
         expiredJob.setTargetId("kver_oom");
-        expiredJob.setState("processing");
+        expiredJob.setState(KnowledgeJobState.PROCESSING);
         expiredJob.setAttempt(3);
         expiredJob.setFencingToken(3);
         expiredJob.setLeaseUntil(java.time.Instant.now().minusSeconds(30));
@@ -471,7 +476,7 @@ class KnowledgeWorkerSchedulerTest {
         KnowledgeDocumentVersionEntity ver = new KnowledgeDocumentVersionEntity();
         ver.setId("kver_oom");
         ver.setDocumentId("kdoc_oom");
-        ver.setState("processing");
+        ver.setState(DocumentState.PROCESSING);
 
         KnowledgeDocumentEntity doc = new KnowledgeDocumentEntity();
         doc.setId("kdoc_oom");
@@ -502,9 +507,9 @@ class KnowledgeWorkerSchedulerTest {
         KnowledgeJobEntity retryJob = new KnowledgeJobEntity();
         retryJob.setId("kjob_retry_wait");
         retryJob.setOwnerId("u1");
-        retryJob.setKind("ingest");
+        retryJob.setKind(KnowledgeJobKind.INGEST);
         retryJob.setTargetId("kver_busy");
-        retryJob.setState("queued");
+        retryJob.setState(KnowledgeJobState.QUEUED);
         retryJob.setAttempt(0);
         retryJob.setFencingToken(0);
 

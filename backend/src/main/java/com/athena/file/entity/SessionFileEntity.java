@@ -1,5 +1,7 @@
 package com.athena.file.entity;
 
+import com.athena.file.enums.FileExtractionStatus;
+import com.athena.file.enums.SessionFileSource;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import java.time.Instant;
@@ -15,7 +17,7 @@ public class SessionFileEntity {
 
     private String sessionId;
     private String ownerId;
-    private String source;
+    private SessionFileSource source;
     private String filename;
     private String label;
     private String mimeType;
@@ -26,7 +28,7 @@ public class SessionFileEntity {
     private Integer outputIndex;
     private String idempotencyKey;
     private String requestFingerprint;
-    private String extractionStatus;
+    private FileExtractionStatus extractionStatus;
     private String extractedTextKey;
     private Long extractedTextBytes;
     private String extractionErrorCode;
@@ -56,11 +58,11 @@ public class SessionFileEntity {
         this.ownerId = ownerId;
     }
 
-    public String getSource() {
+    public SessionFileSource getSource() {
         return source;
     }
 
-    public void setSource(String source) {
+    public void setSource(SessionFileSource source) {
         this.source = source;
     }
 
@@ -144,11 +146,11 @@ public class SessionFileEntity {
         this.requestFingerprint = requestFingerprint;
     }
 
-    public String getExtractionStatus() {
+    public FileExtractionStatus getExtractionStatus() {
         return extractionStatus;
     }
 
-    public void setExtractionStatus(String extractionStatus) {
+    public void setExtractionStatus(FileExtractionStatus extractionStatus) {
         this.extractionStatus = extractionStatus;
     }
 

@@ -1,5 +1,6 @@
 package com.athena.knowledge.service;
 
+import com.athena.knowledge.enums.KnowledgeRequestOperation;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -11,6 +12,7 @@ import static org.mockito.Mockito.when;
 import com.athena.knowledge.client.RemoteEmbeddingClient;
 import com.athena.knowledge.entity.KnowledgeDocumentEntity;
 import com.athena.knowledge.entity.KnowledgeDocumentVersionEntity;
+import com.athena.knowledge.enums.DocumentState;
 import com.athena.knowledge.entity.KnowledgeJobEntity;
 import com.athena.knowledge.entity.KnowledgeRequestEntity;
 import com.athena.knowledge.entity.KnowledgeSourceEntity;
@@ -20,7 +22,7 @@ import com.athena.knowledge.mapper.KnowledgeJobMapper;
 import com.athena.knowledge.mapper.KnowledgeRequestMapper;
 import com.athena.knowledge.mapper.KnowledgeSourceMapper;
 import com.athena.knowledge.model.KnowledgeModels;
-import com.athena.knowledge.model.KnowledgeModels.DocumentState;
+import com.athena.knowledge.enums.DocumentState;
 import com.athena.knowledge.model.KnowledgeModels.KnowledgeDocumentListResponse;
 import com.athena.knowledge.model.KnowledgeModels.KnowledgeDocumentResponse;
 import com.athena.knowledge.model.KnowledgeModels.KnowledgeImportResponse;
@@ -96,7 +98,7 @@ class KnowledgeDocumentServiceTest {
         v.setId(id);
         v.setDocumentId(docId);
         v.setOwnerId("u1");
-        v.setState(state);
+        v.setState(DocumentState.fromValue(state));
         v.setProfileId("prof_bge_m3");
         v.setWarnings(List.of());
         v.setChunkCount(2);
@@ -106,7 +108,7 @@ class KnowledgeDocumentServiceTest {
 
     @Test
     void createTextDocument_createsReplaysIdempotentlyAndDetectsConflictAndQuota() {
-        when(requestMapper.findByKey("u1", "create", "req_1")).thenReturn(null);
+        when(requestMapper.findByKey("u1", KnowledgeRequestOperation.CREATE, "req_1")).thenReturn(null);
         when(documentMapper.countActiveByOwnerId("u1")).thenReturn(0L);
         when(sourceMapper.sumBytesByOwnerId("u1")).thenReturn(0L);
 
@@ -124,13 +126,13 @@ class KnowledgeDocumentServiceTest {
         existing.setDocumentId("kdoc_old");
         existing.setVersionId("kver_old");
         existing.setRequestHash("different_hash");
-        when(requestMapper.findByKey("u1", "create", "req_1")).thenReturn(existing);
+        when(requestMapper.findByKey("u1", KnowledgeRequestOperation.CREATE, "req_1")).thenReturn(existing);
         assertThatThrownBy(() -> service.createTextDocument("u1", "kb_1", "My Doc", "Hello world", "req_1"))
                 .isInstanceOf(DomainException.class)
                 .hasMessage("idempotency_conflict");
 
         // Document quota exceeded
-        when(requestMapper.findByKey("u1", "create", "req_2")).thenReturn(null);
+        when(requestMapper.findByKey("u1", KnowledgeRequestOperation.CREATE, "req_2")).thenReturn(null);
         when(documentMapper.countActiveByOwnerId("u1")).thenReturn((long) KnowledgeDocumentService.MAX_OWNER_DOCUMENTS);
         assertThatThrownBy(() -> service.createTextDocument("u1", "kb_1", "My Doc", "Hello world", "req_2"))
                 .isInstanceOf(DomainException.class)
@@ -154,7 +156,7 @@ class KnowledgeDocumentServiceTest {
     void createFileDocument_uploadsToStorageAndChecksQuotaAndMediaType() {
         byte[] bytes = "pdf content".getBytes(StandardCharsets.UTF_8);
         when(documentParserService.resolveMediaType("report.pdf")).thenReturn("application/pdf");
-        when(requestMapper.findByKey("u1", "create", "req_f1")).thenReturn(null);
+        when(requestMapper.findByKey("u1", KnowledgeRequestOperation.CREATE, "req_f1")).thenReturn(null);
         when(documentMapper.countActiveByOwnerId("u1")).thenReturn(1L);
         when(sourceMapper.sumBytesByOwnerId("u1")).thenReturn(100L);
 
@@ -185,14 +187,14 @@ class KnowledgeDocumentServiceTest {
     void replaceTextAndFileDocument_appendsVersionAndRejectsConcurrentUpdate() {
         KnowledgeDocumentEntity existingDoc = doc("kdoc_1", "kb_1", "Doc", null);
         when(documentMapper.lockActiveById("kdoc_1")).thenReturn(existingDoc);
-        when(requestMapper.findByKey("u1", "replace", "rep_1")).thenReturn(null);
+        when(requestMapper.findByKey("u1", KnowledgeRequestOperation.REPLACE, "rep_1")).thenReturn(null);
 
         KnowledgeImportResponse r1 = service.replaceTextDocument("u1", "kb_1", "kdoc_1", "Updated text", "rep_1");
         assertThat(r1.documentId()).isEqualTo("kdoc_1");
         assertThat(existingDoc.getPendingVersionId()).isEqualTo(r1.versionId());
 
         // Now pendingVersionId is set -> 409 document_update_in_progress
-        when(requestMapper.findByKey("u1", "replace", "rep_2")).thenReturn(null);
+        when(requestMapper.findByKey("u1", KnowledgeRequestOperation.REPLACE, "rep_2")).thenReturn(null);
         assertThatThrownBy(() -> service.replaceTextDocument("u1", "kb_1", "kdoc_1", "Another", "rep_2"))
                 .isInstanceOf(DomainException.class)
                 .hasMessage("document_update_in_progress")
@@ -203,7 +205,7 @@ class KnowledgeDocumentServiceTest {
         existingDoc.setPendingVersionId(null);
         byte[] bytes = "new file".getBytes(StandardCharsets.UTF_8);
         when(documentParserService.resolveMediaType("v2.md")).thenReturn("text/markdown");
-        when(requestMapper.findByKey("u1", "replace", "rep_f1")).thenReturn(null);
+        when(requestMapper.findByKey("u1", KnowledgeRequestOperation.REPLACE, "rep_f1")).thenReturn(null);
         KnowledgeImportResponse r2 = service.replaceFileDocument("u1", "kb_1", "kdoc_1", "v2.md", bytes, "rep_f1");
         assertThat(r2.documentId()).isEqualTo("kdoc_1");
         verify(objectStorageService).putBytes(any(), eq(bytes), eq("text/markdown"));
@@ -246,7 +248,7 @@ class KnowledgeDocumentServiceTest {
 
         // retryVersion preserves chunkCount and warnings when chunks already exist
         d1.setPendingVersionId(null);
-        v1.setState("failed");
+        v1.setState(DocumentState.FAILED);
         v1.setChunkCount(2);
         v1.setWarnings(List.of("ocr_low_confidence"));
         KnowledgeVersionResponse retriedWithChunks =
@@ -256,7 +258,7 @@ class KnowledgeDocumentServiceTest {
 
         // retryVersion when superseded by a newer version -> not allowed
         d1.setPendingVersionId(null);
-        v1.setState("failed");
+        v1.setState(DocumentState.FAILED);
         when(versionMapper.findLatestVersionId("kdoc_1")).thenReturn("kver_2");
         assertThatThrownBy(() -> service.retryVersion("u1", "kb_1", "kdoc_1", "kver_1"))
                 .isInstanceOf(DomainException.class)
@@ -265,7 +267,7 @@ class KnowledgeDocumentServiceTest {
 
         // retryVersion when already ready -> not allowed
         d1.setPendingVersionId(null);
-        v1.setState("ready");
+        v1.setState(DocumentState.READY);
         assertThatThrownBy(() -> service.retryVersion("u1", "kb_1", "kdoc_1", "kver_1"))
                 .isInstanceOf(DomainException.class)
                 .hasMessage("version_retry_not_allowed");

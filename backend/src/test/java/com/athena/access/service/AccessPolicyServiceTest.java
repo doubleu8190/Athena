@@ -1,5 +1,9 @@
 package com.athena.access.service;
 
+
+
+import com.athena.org.enums.UserStatus;
+import com.athena.org.enums.DepartmentStatus;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -18,16 +22,16 @@ import com.athena.org.entity.UserDepartmentEntity;
 import com.athena.org.mapper.UserDepartmentMapper;
 import com.athena.org.entity.UserEntity;
 import com.athena.org.mapper.UserMapper;
-import com.athena.security.model.UserRole;
+import com.athena.security.enums.UserRole;
 import com.athena.web.DomainException;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 import com.athena.access.mapper.ResourceVisibilityGrantMapper;
-import com.athena.access.model.GrantTargetType;
-import com.athena.access.model.ResourceType;
-import com.athena.access.model.VisibilityScope;
+import com.athena.access.enums.GrantTargetType;
+import com.athena.access.enums.ResourceType;
+import com.athena.access.enums.VisibilityScope;
 
 class AccessPolicyServiceTest {
 
@@ -177,8 +181,8 @@ class AccessPolicyServiceTest {
     private static UserEntity activeUser(String id, UserRole role) {
         UserEntity user = new UserEntity();
         user.setId(id);
-        user.setRole(role.value());
-        user.setStatus("active");
+        user.setRole(role);
+        user.setStatus(UserStatus.ACTIVE);
         return user;
     }
 
@@ -186,7 +190,7 @@ class AccessPolicyServiceTest {
         DepartmentEntity dept = new DepartmentEntity();
         dept.setId(id);
         dept.setPath(path);
-        dept.setStatus("active");
+        dept.setStatus(DepartmentStatus.ACTIVE);
         return dept;
     }
 }

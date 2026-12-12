@@ -1,5 +1,7 @@
 package com.athena.subagent.model;
 
+import com.athena.access.enums.VisibilityScope;
+import com.athena.subagent.enums.AvailableToolSourceType;
 import com.athena.access.model.AccessModels.VisibilityGrant;
 import com.athena.skill.model.SkillModels.VisibilityGrantDto;
 import com.athena.skill.model.SkillModels.VisibilityGrantRequestDto;
@@ -53,7 +55,7 @@ public final class SubagentModels {
             String modelProfileId,
             List<String> allowedToolIds,
             boolean enabled,
-            String visibilityScope,
+            VisibilityScope visibilityScope,
             String ownerDepartmentId,
             List<VisibilityGrantDto> visibilityGrants,
             Integer maxLlmRequests,
@@ -101,7 +103,7 @@ public final class SubagentModels {
             Boolean enabled,
             Integer maxLlmRequests,
             Integer timeoutSeconds,
-            String visibilityScope,
+            VisibilityScope visibilityScope,
             String ownerDepartmentId,
             List<VisibilityGrantRequestDto> visibilityGrants) {}
 
@@ -115,7 +117,7 @@ public final class SubagentModels {
             List<String> allowedToolIds,
             Integer maxLlmRequests,
             Integer timeoutSeconds,
-            String visibilityScope,
+            VisibilityScope visibilityScope,
             String ownerDepartmentId,
             List<VisibilityGrantRequestDto> visibilityGrants) {}
 
@@ -125,7 +127,7 @@ public final class SubagentModels {
             String toolId,
             String name,
             String description,
-            String sourceType,
+            AvailableToolSourceType sourceType,
             boolean requiresApproval,
             String serverId,
             String serverName) {}

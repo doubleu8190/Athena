@@ -15,6 +15,8 @@ import java.util.Set;
 import org.springframework.http.HttpStatus;
 import com.athena.llm.entity.LlmCompressionPolicyVersionEntity;
 import com.athena.llm.entity.LlmModelProfileVersionEntity;
+import com.athena.llm.enums.LlmProtocol;
+import com.athena.llm.enums.TokenizerEncoding;
 
 /**
  * LLM 模型目录、压缩策略与运行时快照 DTO 及领域校验规则。
@@ -33,8 +35,6 @@ public final class LlmModels {
     public static final double DEFAULT_SUMMARY_RATIO = 0.08;
     public static final long DEFAULT_SUMMARY_TOKEN_CAP = 4_000L;
     public static final long MAX_COMPRESSION_TOKEN_BUDGET = 2_000_000L;
-
-    private static final Set<String> VALID_TOKENIZER_ENCODINGS = Set.of("cl100k_base", "o200k_base");
 
     private static final Set<String> PATCH_ALLOWED_FIELDS =
             Set.of(
@@ -71,7 +71,7 @@ public final class LlmModels {
             String model,
             String apiKey,
             Integer contextWindowTokens,
-            String tokenizerEncoding,
+            TokenizerEncoding tokenizerEncoding,
             Boolean supportsStream,
             Boolean supportsTools,
             Boolean supportsParallelToolCalls,
@@ -92,7 +92,7 @@ public final class LlmModels {
                     model,
                     apiKey,
                     contextWindowTokens,
-                    tokenizerEncoding != null ? tokenizerEncoding : "o200k_base",
+                    tokenizerEncoding != null ? tokenizerEncoding : TokenizerEncoding.O200K_BASE,
                     supportsStream != null ? supportsStream : Boolean.TRUE,
                     supportsTools != null ? supportsTools : Boolean.TRUE,
                     supportsParallelToolCalls != null ? supportsParallelToolCalls : Boolean.FALSE,
@@ -124,7 +124,7 @@ public final class LlmModels {
             boolean hasContextWindowTokens,
             Integer contextWindowTokens,
             boolean hasTokenizerEncoding,
-            String tokenizerEncoding,
+            TokenizerEncoding tokenizerEncoding,
             boolean hasSupportsStream,
             Boolean supportsStream,
             boolean hasSupportsTools,
@@ -219,7 +219,7 @@ public final class LlmModels {
                             node.has("context_window_tokens"),
                             optionalInt(node.get("context_window_tokens")),
                             node.has("tokenizer_encoding"),
-                            optionalText(node.get("tokenizer_encoding")),
+                            optionalTokenizerEncoding(node.get("tokenizer_encoding")),
                             node.has("supports_stream"),
                             optionalBool(node.get("supports_stream")),
                             node.has("supports_tools"),
@@ -251,6 +251,19 @@ public final class LlmModels {
                         HttpStatus.UNPROCESSABLE_ENTITY, "llm_model_profile_invalid");
             }
             return patch;
+        }
+
+        private static TokenizerEncoding optionalTokenizerEncoding(JsonNode val) {
+            String text = optionalText(val);
+            if (text == null) {
+                return null;
+            }
+            try {
+                return TokenizerEncoding.fromValue(text);
+            } catch (IllegalArgumentException e) {
+                throw new DomainException(
+                        HttpStatus.UNPROCESSABLE_ENTITY, "llm_model_profile_invalid");
+            }
         }
 
         private static String optionalText(JsonNode val) {
@@ -310,11 +323,11 @@ public final class LlmModels {
     public record ModelProfileResponse(
             String id,
             String name,
-            String protocol,
+            LlmProtocol protocol,
             String baseUrl,
             String model,
             int contextWindowTokens,
-            String tokenizerEncoding,
+            TokenizerEncoding tokenizerEncoding,
             boolean supportsStream,
             boolean supportsTools,
             boolean supportsParallelToolCalls,
@@ -486,7 +499,7 @@ public final class LlmModels {
             boolean supportsVision,
             int version,
             int contextWindowTokens,
-            String tokenizerEncoding,
+            TokenizerEncoding tokenizerEncoding,
             boolean supportsStream,
             boolean supportsTools,
             boolean supportsParallelToolCalls,
@@ -527,7 +540,7 @@ public final class LlmModels {
             String model,
             String apiKey,
             int contextWindowTokens,
-            String tokenizerEncoding,
+            TokenizerEncoding tokenizerEncoding,
             boolean supportsStream,
             boolean supportsTools,
             boolean supportsParallelToolCalls,
@@ -550,7 +563,7 @@ public final class LlmModels {
             String baseUrl,
             String model,
             int contextWindowTokens,
-            String tokenizerEncoding,
+            TokenizerEncoding tokenizerEncoding,
             boolean supportsStream,
             boolean supportsTools,
             boolean supportsParallelToolCalls,
@@ -573,7 +586,7 @@ public final class LlmModels {
             String baseUrl,
             String model,
             Integer contextWindowTokens,
-            String tokenizerEncoding,
+            TokenizerEncoding tokenizerEncoding,
             Boolean supportsStream,
             Boolean supportsTools,
             Boolean supportsParallelToolCalls,
@@ -606,7 +619,7 @@ public final class LlmModels {
                 || contextWindowTokens > MAX_CONTEXT_WINDOW_TOKENS) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "llm_model_profile_invalid");
         }
-        if (tokenizerEncoding == null || !VALID_TOKENIZER_ENCODINGS.contains(tokenizerEncoding)) {
+        if (tokenizerEncoding == null) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "llm_model_profile_invalid");
         }
         if (supportsStream == null

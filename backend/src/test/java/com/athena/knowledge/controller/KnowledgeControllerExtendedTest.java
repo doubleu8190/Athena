@@ -1,5 +1,11 @@
 package com.athena.knowledge.controller;
 
+
+
+
+import com.athena.access.enums.VisibilityScope;
+import com.athena.org.enums.UserStatus;
+import com.athena.org.enums.AuthProvider;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -14,7 +20,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.athena.config.JacksonConfig;
-import com.athena.knowledge.model.KnowledgeModels.DocumentState;
+import com.athena.knowledge.enums.DocumentState;
 import com.athena.knowledge.model.KnowledgeModels.KnowledgeBaseListResponse;
 import com.athena.knowledge.model.KnowledgeModels.KnowledgeBaseResponse;
 import com.athena.knowledge.model.KnowledgeModels.KnowledgeDocumentListResponse;
@@ -30,7 +36,7 @@ import com.athena.knowledge.service.KnowledgeService;
 import com.athena.security.filter.AuthPrecheckFilter;
 import com.athena.security.model.AuthContext;
 import com.athena.security.model.AuthUser;
-import com.athena.security.model.UserRole;
+import com.athena.security.enums.UserRole;
 import com.athena.web.GlobalExceptionHandler;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
@@ -67,13 +73,13 @@ class KnowledgeControllerExtendedTest {
                         new MappingJackson2HttpMessageConverter(JacksonConfig.sharedJsonMapper()))
                 .build();
         auth = new AuthContext(
-                new AuthUser("u1", "u1@a.com", "U1", "active", UserRole.SUPER_ADMIN, "local", null, null, NOW, NOW),
+                new AuthUser("u1", "u1@a.com", "U1", UserStatus.ACTIVE, UserRole.SUPER_ADMIN, AuthProvider.LOCAL, null, null, NOW, NOW),
                 "ses_1");
     }
 
     @Test
     void exercisesAllKnowledgeEndpoints() throws Exception {
-        KnowledgeBaseResponse kb = new KnowledgeBaseResponse("kb_1", "KB", "D", "personal", null, List.of(), NOW, NOW);
+        KnowledgeBaseResponse kb = new KnowledgeBaseResponse("kb_1", "KB", "D", VisibilityScope.PERSONAL, null, List.of(), NOW, NOW);
         when(knowledgeService.createBase(eq("u1"), any())).thenReturn(kb);
         when(knowledgeService.listBases("u1", 1, 20, null, null)).thenReturn(new KnowledgeBaseListResponse(List.of(kb), 1, 20));
         when(knowledgeService.getBase("u1", "kb_1")).thenReturn(kb);

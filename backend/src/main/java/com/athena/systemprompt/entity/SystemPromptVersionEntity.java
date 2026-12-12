@@ -1,5 +1,6 @@
 package com.athena.systemprompt.entity;
 
+import com.athena.systemprompt.enums.SystemPromptKind;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import java.time.Instant;
@@ -13,7 +14,7 @@ public class SystemPromptVersionEntity {
     @TableId
     private String id;
 
-    private String kind;
+    private SystemPromptKind kind;
     private String content;
     private String createdBy;
     private Instant createdAt;
@@ -27,11 +28,11 @@ public class SystemPromptVersionEntity {
         this.id = id;
     }
 
-    public String getKind() {
+    public SystemPromptKind getKind() {
         return kind;
     }
 
-    public void setKind(String kind) {
+    public void setKind(SystemPromptKind kind) {
         this.kind = kind;
     }
 

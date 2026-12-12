@@ -1,6 +1,7 @@
 package com.athena.run.entity;
 
 import com.athena.config.typehandler.JsonbMapTypeHandler;
+import com.athena.run.enums.RunEventType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
@@ -19,7 +20,7 @@ public class RunEventEntity {
     private String runId;
     private String sessionId;
     private Long sequence;
-    private String type;
+    private RunEventType type;
     private Instant createdAt;
 
     @TableField(typeHandler = JsonbMapTypeHandler.class)
@@ -57,11 +58,11 @@ public class RunEventEntity {
         this.sequence = sequence;
     }
 
-    public String getType() {
+    public RunEventType getType() {
         return type;
     }
 
-    public void setType(String type) {
+    public void setType(RunEventType type) {
         this.type = type;
     }
 

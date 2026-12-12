@@ -1,6 +1,7 @@
 package com.athena.tool.model;
 
 import com.athena.mcp.entity.McpToolEntity;
+import com.athena.tool.enums.ToolSideEffectLevel;
 import com.athena.web.DomainException;
 import com.fasterxml.jackson.databind.JsonNode;
 import java.util.Collections;
@@ -23,11 +24,9 @@ public final class ToolModels {
     public static final int MAX_PARAMETER_LABEL_KEY_LENGTH = 128;
     public static final int MAX_PARAMETER_LABEL_VALUE_LENGTH = 120;
 
-    public static final String SIDE_EFFECT_READ_ONLY = "READ_ONLY";
-    public static final String SIDE_EFFECT_WRITE = "WRITE";
-    public static final String SIDE_EFFECT_UNKNOWN = "UNKNOWN";
-    public static final Set<String> VALID_SIDE_EFFECT_LEVELS =
-            Set.of(SIDE_EFFECT_READ_ONLY, SIDE_EFFECT_WRITE, SIDE_EFFECT_UNKNOWN);
+    public static final ToolSideEffectLevel SIDE_EFFECT_READ_ONLY = ToolSideEffectLevel.READ_ONLY;
+    public static final ToolSideEffectLevel SIDE_EFFECT_WRITE = ToolSideEffectLevel.WRITE;
+    public static final ToolSideEffectLevel SIDE_EFFECT_UNKNOWN = ToolSideEffectLevel.UNKNOWN;
 
     public record PublicToolResponse(String toolId, String displayName, String description) {}
 
@@ -39,7 +38,7 @@ public final class ToolModels {
             String serverId,
             String remoteName,
             boolean requiresApproval,
-            String sideEffectLevel,
+            ToolSideEffectLevel sideEffectLevel,
             String displayName,
             String approvalSummaryTemplate,
             Map<String, String> parameterLabels,
@@ -109,7 +108,7 @@ public final class ToolModels {
             boolean requiresApprovalSet,
             Boolean requiresApproval,
             boolean sideEffectLevelSet,
-            String sideEffectLevel,
+            ToolSideEffectLevel sideEffectLevel,
             boolean displayNameSet,
             String displayName,
             boolean approvalSummaryTemplateSet,
@@ -177,14 +176,19 @@ public final class ToolModels {
             }
 
             boolean sideEffectLevelSet = body.has("side_effect_level");
-            String sideEffectLevel = null;
+            ToolSideEffectLevel sideEffectLevel = null;
             if (sideEffectLevelSet) {
                 JsonNode sel = body.get("side_effect_level");
                 if (sel.isNull() || !sel.isTextual() || sel.asText().isBlank()) {
                     throw new DomainException(
                             HttpStatus.UNPROCESSABLE_ENTITY, "mcp_request_invalid");
                 }
-                sideEffectLevel = sel.asText();
+                try {
+                    sideEffectLevel = ToolSideEffectLevel.fromValue(sel.asText());
+                } catch (IllegalArgumentException e) {
+                    throw new DomainException(
+                            HttpStatus.UNPROCESSABLE_ENTITY, "mcp_tool_metadata_invalid");
+                }
             }
 
             boolean displayNameSet = body.has("display_name");
@@ -293,25 +297,16 @@ public final class ToolModels {
                 safeStringMap(row.getResultLabelsJson()));
     }
 
-    public static String normalizeSideEffectLevel(String raw) {
-        if (raw == null || raw.isBlank()) {
-            return SIDE_EFFECT_UNKNOWN;
-        }
-        String normalized = raw.trim().toUpperCase(java.util.Locale.ROOT);
-        return VALID_SIDE_EFFECT_LEVELS.contains(normalized) ? normalized : SIDE_EFFECT_UNKNOWN;
+    public static ToolSideEffectLevel normalizeSideEffectLevel(ToolSideEffectLevel level) {
+        return level != null ? level : ToolSideEffectLevel.UNKNOWN;
     }
 
-    public static String validateSideEffectLevel(String value) {
-        if (value == null || value.isBlank()) {
+    public static ToolSideEffectLevel validateSideEffectLevel(ToolSideEffectLevel value) {
+        if (value == null) {
             throw new DomainException(
                     HttpStatus.UNPROCESSABLE_ENTITY, "mcp_tool_metadata_invalid");
         }
-        String normalized = value.trim().toUpperCase(java.util.Locale.ROOT);
-        if (!VALID_SIDE_EFFECT_LEVELS.contains(normalized)) {
-            throw new DomainException(
-                    HttpStatus.UNPROCESSABLE_ENTITY, "mcp_tool_metadata_invalid");
-        }
-        return normalized;
+        return value;
     }
 
     private static Map<String, String> safeStringMap(Map<String, String> raw) {

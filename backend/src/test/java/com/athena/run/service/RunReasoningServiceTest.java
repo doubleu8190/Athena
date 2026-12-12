@@ -10,6 +10,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.athena.run.entity.RunEntity;
+import com.athena.run.enums.RunEventType;
+import com.athena.run.enums.RunStatus;
 import com.athena.run.mapper.RunMapper;
 import com.athena.run.mapper.RunReasoningMapper;
 import com.athena.run.mapper.RunReasoningMapper.RoundRow;
@@ -50,7 +52,7 @@ class RunReasoningServiceTest {
         r.setId("run_1");
         r.setSessionId("sess_1");
         r.setDepth(0);
-        r.setStatus("running");
+        r.setStatus(RunStatus.RUNNING);
         r.setWorkerId("wrk_1");
         r.setExecutionEpoch(2L);
         r.setLeaseExpiresAt(NOW.plusSeconds(30));
@@ -76,11 +78,11 @@ class RunReasoningServiceTest {
         when(runMapper.selectByIdForUpdate("run_1")).thenReturn(valid);
         when(reasoningMapper.insert("run_1", 1, "thought 1")).thenReturn(1);
         assertThat(service.saveRound("run_1", "wrk_1", 2L, 1, "thought 1")).isTrue();
-        verify(eventPublisher).publish("run_1", "sess_1", "run_reasoning_round_saved", Map.of("round_no", 1));
+        verify(eventPublisher).publish("run_1", "sess_1", RunEventType.RUN_REASONING_ROUND_SAVED, Map.of("round_no", 1));
 
         when(reasoningMapper.insert("run_1", 2, "dup")).thenReturn(0);
         assertThat(service.saveRound("run_1", "wrk_1", 2L, 2, "dup")).isTrue();
-        verify(eventPublisher, never()).publish(eq("run_1"), eq("sess_1"), eq("run_reasoning_round_saved"), eq(Map.of("round_no", 2)));
+        verify(eventPublisher, never()).publish(eq("run_1"), eq("sess_1"), eq(RunEventType.RUN_REASONING_ROUND_SAVED), eq(Map.of("round_no", 2)));
     }
 
     @Test

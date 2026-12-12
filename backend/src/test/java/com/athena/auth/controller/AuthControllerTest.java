@@ -1,5 +1,9 @@
 package com.athena.auth.controller;
 
+
+
+import com.athena.org.enums.UserStatus;
+import com.athena.org.enums.AuthProvider;
 import static org.hamcrest.Matchers.containsString;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -26,7 +30,7 @@ import com.athena.org.service.OrgService;
 import com.athena.security.model.AuthContext;
 import com.athena.security.filter.AuthPrecheckFilter;
 import com.athena.security.model.AuthUser;
-import com.athena.security.model.UserRole;
+import com.athena.security.enums.UserRole;
 import com.athena.web.DomainException;
 import com.athena.web.GlobalExceptionHandler;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -75,9 +79,9 @@ class AuthControllerTest {
                 "usr_1",
                 "admin@corp.com",
                 "Admin",
-                "active",
+                UserStatus.ACTIVE,
                 UserRole.SUPER_ADMIN,
-                "local",
+                AuthProvider.LOCAL,
                 null,
                 "CTO",
                 Instant.parse("2026-01-01T00:00:00Z"),
@@ -91,7 +95,7 @@ class AuthControllerTest {
                 "Admin",
                 Instant.parse("2026-01-01T00:00:00Z"),
                 UserRole.SUPER_ADMIN,
-                "local",
+                AuthProvider.LOCAL,
                 null,
                 "CTO",
                 null,

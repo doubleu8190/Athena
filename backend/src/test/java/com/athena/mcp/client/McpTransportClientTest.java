@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.athena.mcp.model.McpModels.DiscoveredMcpTool;
+import com.athena.tool.enums.ToolSideEffectLevel;
 import com.athena.mcp.model.McpModels.StdioConfig;
 import com.athena.mcp.model.McpModels.StreamableHttpConfig;
 import com.athena.web.DomainException;
@@ -469,24 +470,24 @@ class McpTransportClientTest {
 
     @Test
     void mapsMcpToolAnnotationsToSideEffectLevel() {
-        assertEquals("UNKNOWN", McpTransportClient.resolveSideEffectLevel(null));
+        assertEquals(ToolSideEffectLevel.UNKNOWN, McpTransportClient.resolveSideEffectLevel(null));
         assertEquals(
-                "WRITE",
+                ToolSideEffectLevel.WRITE,
                 McpTransportClient.resolveSideEffectLevel(
                         new io.modelcontextprotocol.spec.McpSchema.ToolAnnotations(
                                 null, true, true, null, null, null)));
         assertEquals(
-                "READ_ONLY",
+                ToolSideEffectLevel.READ_ONLY,
                 McpTransportClient.resolveSideEffectLevel(
                         new io.modelcontextprotocol.spec.McpSchema.ToolAnnotations(
                                 null, true, false, null, null, null)));
         assertEquals(
-                "WRITE",
+                ToolSideEffectLevel.WRITE,
                 McpTransportClient.resolveSideEffectLevel(
                         new io.modelcontextprotocol.spec.McpSchema.ToolAnnotations(
                                 null, false, false, null, null, null)));
         assertEquals(
-                "UNKNOWN",
+                ToolSideEffectLevel.UNKNOWN,
                 McpTransportClient.resolveSideEffectLevel(
                         new io.modelcontextprotocol.spec.McpSchema.ToolAnnotations(
                                 null, null, null, null, null, null)));

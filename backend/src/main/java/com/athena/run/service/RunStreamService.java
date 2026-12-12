@@ -4,10 +4,12 @@ import com.athena.config.AthenaProperties;
 import com.athena.config.AthenaProperties.RunStreamProperties;
 import com.athena.config.RedisStreamConfig.BlockingRedisConnectionProvider;
 import com.athena.message.entity.ConversationMessageEntity;
+import com.athena.message.enums.ConversationMessageRole;
 import com.athena.message.mapper.ConversationMessageMapper;
 import com.athena.message.model.MessageModels;
 import com.athena.run.entity.RunEntity;
 import com.athena.run.entity.RunEventEntity;
+import com.athena.run.enums.RunStatus;
 import com.athena.run.mapper.RunEventMapper;
 import com.athena.run.mapper.RunMapper;
 import com.athena.run.mapper.RunReasoningMapper;
@@ -58,7 +60,7 @@ public class RunStreamService {
     private static final int SNAPSHOT_MESSAGE_LIMIT = 200;
     private static final int SNAPSHOT_EVENT_LIMIT = 500;
 
-    private static final Set<String> TERMINAL_OR_WAITING_STATUSES = Set.of(
+    private static final Set<RunStatus> TERMINAL_OR_WAITING_STATUSES = Set.of(
             RunModels.STATUS_COMPLETED,
             RunModels.STATUS_FAILED,
             RunModels.STATUS_CANCELLED,
@@ -355,7 +357,7 @@ public class RunStreamService {
         Map<String, Object> resumedPayload = new LinkedHashMap<>();
         resumedPayload.put("stream_instance_id", meta.streamInstanceId);
         resumedPayload.put("cache_complete", true);
-        resumedPayload.put("status", latest.getStatus());
+        resumedPayload.put("status", latest.getStatus() != null ? latest.getStatus().value() : null);
         sendSseFrame(session, "stream_resumed", resumedPayload, null);
 
         List<Integer> savedRounds = runReasoningMapper.listRoundNumbers(session.runId);
@@ -632,7 +634,7 @@ public class RunStreamService {
         if (currentEpoch != session.executionEpoch) {
             return ReconcileOutcome.REBOOTSTRAP;
         }
-        String currentStatus = latest.getStatus();
+        RunStatus currentStatus = latest.getStatus();
         long currentEventSeq = latest.getEventSequence() != null ? latest.getEventSequence() : 0L;
 
         if (TERMINAL_OR_WAITING_STATUSES.contains(currentStatus)) {
@@ -793,8 +795,8 @@ public class RunStreamService {
             Map<String, Object> dto = new LinkedHashMap<>();
             dto.put("id", msg.getId());
             dto.put("session_id", msg.getSessionId());
-            dto.put("role", msg.getRole());
-            dto.put("status", msg.getStatus());
+            dto.put("role", msg.getRole() != null ? msg.getRole().value() : null);
+            dto.put("status", msg.getStatus() != null ? msg.getStatus().value() : null);
             dto.put("sequence", msg.getSequence() != null ? msg.getSequence() : 0L);
             dto.put("text", MessageModels.extractText(msg.getParts()));
             dto.put("parts", projectedParts);
@@ -807,7 +809,7 @@ public class RunStreamService {
                     msg.getCompletedAt() != null ? msg.getCompletedAt().toString() : null);
             messageDtos.add(dto);
 
-            if ("assistant".equals(msg.getRole()) && run.getId().equals(msg.getRunId())) {
+            if (msg.getRole() == ConversationMessageRole.ASSISTANT && run.getId().equals(msg.getRunId())) {
                 assistantMessageId = msg.getId();
             }
         }
@@ -831,7 +833,7 @@ public class RunStreamService {
         payload.put("incomplete_reason", incompleteReason);
         payload.put("stream_instance_id", streamInstanceId);
         payload.put("saved_reasoning_rounds", savedReasoningRounds);
-        payload.put("status", run.getStatus());
+        payload.put("status", run.getStatus() != null ? run.getStatus().value() : null);
         payload.put("event_sequence", run.getEventSequence() != null ? run.getEventSequence() : 0L);
         payload.put("report_message_id", null);
         payload.put("assistant_message_id", assistantMessageId);
@@ -862,7 +864,7 @@ public class RunStreamService {
         payload.put("incomplete_reason", incompleteReason);
         payload.put("stream_instance_id", streamInstanceId);
         payload.put("saved_reasoning_rounds", savedReasoningRounds);
-        payload.put("status", run.getStatus());
+        payload.put("status", run.getStatus() != null ? run.getStatus().value() : null);
         payload.put("event_sequence", run.getEventSequence() != null ? run.getEventSequence() : 0L);
         payload.put("report_message_id", null);
         payload.put("assistant_message_id", null);
@@ -984,7 +986,7 @@ public class RunStreamService {
         long streamSequence;
         long cursor;
         long lastSnapshotEventSeq;
-        String status;
+        RunStatus status;
         String streamInstanceId;
         String lastRedisId;
 

@@ -1,5 +1,8 @@
 package com.athena.tool.runtime;
 
+
+import com.athena.security.enums.IdentitySpoofingPolicy;
+import com.athena.org.enums.UserStatus;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -35,7 +38,7 @@ class McpIdentityArgumentBinderTest {
         UserEntity user = new UserEntity();
         user.setId("usr_1");
         user.setEmployeeNo("MOCK006");
-        user.setStatus("active");
+        user.setStatus(UserStatus.ACTIVE);
         when(userMapper.selectById("usr_1")).thenReturn(user);
     }
 
@@ -120,7 +123,7 @@ class McpIdentityArgumentBinderTest {
 
     @Test
     void bindArgumentsRejectsSpoofedOperatorNoWhenPolicyIsReject() {
-        properties.getSecurity().setIdentitySpoofingPolicy("reject");
+        properties.getSecurity().setIdentitySpoofingPolicy(IdentitySpoofingPolicy.REJECT);
         Map<String, Object> schema =
                 Map.of(
                         "type",
@@ -147,7 +150,7 @@ class McpIdentityArgumentBinderTest {
         UserEntity userWithoutNo = new UserEntity();
         userWithoutNo.setId("usr_no_emp");
         userWithoutNo.setEmployeeNo("   ");
-        userWithoutNo.setStatus("active");
+        userWithoutNo.setStatus(UserStatus.ACTIVE);
         when(userMapper.selectById("usr_no_emp")).thenReturn(userWithoutNo);
 
         Map<String, Object> schema =

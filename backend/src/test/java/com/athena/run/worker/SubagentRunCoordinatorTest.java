@@ -1,5 +1,12 @@
 package com.athena.run.worker;
 
+
+
+import com.athena.access.enums.VisibilityScope;
+import com.athena.llm.enums.TokenizerEncoding;
+import com.athena.message.enums.ExecutionMessageRole;
+import com.athena.run.enums.RunEventType;
+import com.athena.run.enums.RunToolCallStatus;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -114,7 +121,7 @@ class SubagentRunCoordinatorTest {
                 false,
                 1,
                 128_000,
-                "o200k_base",
+                TokenizerEncoding.O200K_BASE,
                 true,
                 true,
                 false,
@@ -135,7 +142,7 @@ class SubagentRunCoordinatorTest {
         sub1.setName("调研助手");
         sub1.setSystemPrompt("你是调研助手");
         sub1.setAllowedToolIds(List.of("builtin_knowledge_search", "dispatch_subagents"));
-        sub1.setVisibilityScope("company");
+        sub1.setVisibilityScope(VisibilityScope.COMPANY);
         sub1.setEnabled(true);
         sub1.setMaxLlmRequests(6);
         sub1.setTimeoutSeconds(90);
@@ -147,7 +154,7 @@ class SubagentRunCoordinatorTest {
         sub2.setSystemPrompt("你是代码助手");
         sub2.setModelProfileId("llmprof_sub");
         sub2.setAllowedToolIds(List.of("builtin_session_file_read"));
-        sub2.setVisibilityScope("company");
+        sub2.setVisibilityScope(VisibilityScope.COMPANY);
         sub2.setEnabled(true);
 
         when(subagentMapper.selectOne(any())).thenReturn(sub1, sub2);
@@ -187,9 +194,9 @@ class SubagentRunCoordinatorTest {
                                 new PendingSubagentDispatch(tc2, prep2)));
         assertEquals(DispatchStatus.SUSPENDED, outcome.status());
         assertTrue(outcome.rejectedMessages().isEmpty());
-        assertEquals("executing", tc1.getStatus());
+        assertEquals(RunToolCallStatus.EXECUTING, tc1.getStatus());
         assertEquals(now, tc1.getStartedAt());
-        assertEquals("executing", tc2.getStatus());
+        assertEquals(RunToolCallStatus.EXECUTING, tc2.getStatus());
         verify(runToolCallMapper, times(2)).insert(any(RunToolCallEntity.class));
         verify(runToolCallMapper, never()).updateById(any(RunToolCallEntity.class));
 
@@ -223,9 +230,9 @@ class SubagentRunCoordinatorTest {
         verify(executionMessageMapper, times(2)).insert(msgCaptor.capture());
         assertEquals(2L, msgCaptor.getAllValues().get(0).getSequence());
         assertEquals(3L, msgCaptor.getAllValues().get(1).getSequence());
-        assertEquals("user", msgCaptor.getAllValues().get(0).getRole());
+        assertEquals(ExecutionMessageRole.USER, msgCaptor.getAllValues().get(0).getRole());
 
-        verify(eventPublisher).publish(eq("run_parent"), eq("ses_1"), eq("waiting_for_subagents"), any());
+        verify(eventPublisher).publish(eq("run_parent"), eq("ses_1"), eq(RunEventType.WAITING_FOR_SUBAGENTS), any());
     }
 
     @Test
@@ -236,7 +243,7 @@ class SubagentRunCoordinatorTest {
         sub.setSlug("researcher");
         sub.setName("调研助手");
         sub.setSystemPrompt("prompt");
-        sub.setVisibilityScope("company");
+        sub.setVisibilityScope(VisibilityScope.COMPANY);
         sub.setEnabled(true);
 
         when(subagentMapper.selectOne(any())).thenReturn(sub);
@@ -304,14 +311,14 @@ class SubagentRunCoordinatorTest {
         tc1.setRunId("run_parent");
         tc1.setSessionId("ses_1");
         tc1.setToolCallId("call_1");
-        tc1.setStatus("executing");
+        tc1.setStatus(RunToolCallStatus.EXECUTING);
 
         RunToolCallEntity tc2 = new RunToolCallEntity();
         tc2.setId("rtc_2");
         tc2.setRunId("run_parent");
         tc2.setSessionId("ses_1");
         tc2.setToolCallId("call_2");
-        tc2.setStatus("executing");
+        tc2.setStatus(RunToolCallStatus.EXECUTING);
 
         when(runMapper.selectByIdForUpdate("run_parent")).thenReturn(parent);
         when(runToolCallMapper.selectByRunAndCallIdForUpdate("run_parent", "ses_1", "call_1"))
@@ -324,11 +331,11 @@ class SubagentRunCoordinatorTest {
 
         // 第 1 个子 Run 完成：只回填结果，不唤醒父 Run
         coordinator.onSubRunTerminal(sub1, RunModels.STATUS_COMPLETED, "结果1", null);
-        assertEquals("completed", tc1.getStatus());
+        assertEquals(RunToolCallStatus.COMPLETED, tc1.getStatus());
         assertNotNull(tc1.getResultMessageId());
         verify(runMapper, never()).resumeFromWaitingForSubagents(any(), any());
         verify(eventPublisher)
-                .publish(eq("run_parent"), eq("ses_1"), eq("subagent_status_changed"), any());
+                .publish(eq("run_parent"), eq("ses_1"), eq(RunEventType.SUBAGENT_STATUS_CHANGED), any());
 
         // 幂等重放第 1 个子 Run 终态（此时 tc1 已 completed）：绝不重复写入 tool 消息
         coordinator.onSubRunTerminal(sub1, RunModels.STATUS_COMPLETED, "结果1", null);
@@ -337,13 +344,13 @@ class SubagentRunCoordinatorTest {
         // 第 2 个子 Run 超时失败：全部终态，回填超时说明并唤醒父 Run
         coordinator.onSubRunTerminal(
                 sub2, RunModels.STATUS_FAILED, null, "run_execution_timeout");
-        assertEquals("failed", tc2.getStatus());
+        assertEquals(RunToolCallStatus.FAILED, tc2.getStatus());
         assertEquals("run_execution_timeout", tc2.getSafeErrorCode());
         assertEquals("error", tc2.getOutcome().get("status"));
         verify(executionMessageMapper, times(2)).insert(any(ExecutionMessageEntity.class));
         verify(runMapper).resumeFromWaitingForSubagents("run_parent", now);
         verify(eventPublisher)
-                .publish(eq("run_parent"), eq("ses_1"), eq("subagents_resumed"), any());
+                .publish(eq("run_parent"), eq("ses_1"), eq(RunEventType.SUBAGENTS_RESUMED), any());
     }
 
     @Test
@@ -362,7 +369,7 @@ class SubagentRunCoordinatorTest {
         tc.setRunId("run_parent");
         tc.setSessionId("ses_1");
         tc.setToolCallId("call_1");
-        tc.setStatus("cancelled");
+        tc.setStatus(RunToolCallStatus.CANCELLED);
 
         when(runMapper.selectByIdForUpdate("run_parent")).thenReturn(cancelledParent);
         when(runToolCallMapper.selectByRunAndCallIdForUpdate("run_parent", "ses_1", "call_1"))
@@ -372,7 +379,7 @@ class SubagentRunCoordinatorTest {
 
         verify(runMapper, never()).resumeFromWaitingForSubagents(any(), any());
         verify(executionMessageMapper, never()).insert(any(ExecutionMessageEntity.class));
-        verify(eventPublisher, never()).publish(any(), any(), eq("subagents_resumed"), any());
+        verify(eventPublisher, never()).publish(any(), any(), eq(RunEventType.SUBAGENTS_RESUMED), any());
     }
 
     @Test
@@ -392,11 +399,11 @@ class SubagentRunCoordinatorTest {
 
         RunToolCallEntity pendingApprovalCall = new RunToolCallEntity();
         pendingApprovalCall.setId("rtc_sub_app");
-        pendingApprovalCall.setStatus("pending_approval");
+        pendingApprovalCall.setStatus(RunToolCallStatus.PENDING_APPROVAL);
 
         RunToolCallEntity parentExecutingCall = new RunToolCallEntity();
         parentExecutingCall.setId("rtc_parent_exec");
-        parentExecutingCall.setStatus("executing");
+        parentExecutingCall.setStatus(RunToolCallStatus.EXECUTING);
 
         when(runMapper.listByParentRunIdForUpdate("run_parent"))
                 .thenReturn(List.of(runningChild, approvalChild));
@@ -408,12 +415,12 @@ class SubagentRunCoordinatorTest {
         coordinator.cascadeCancelChildren(parent, now);
 
         verify(eventPublisher)
-                .publish(eq("sub_run"), eq("ses_1"), eq("run_cancelling"), any());
+                .publish(eq("sub_run"), eq("ses_1"), eq(RunEventType.RUN_CANCELLING), any());
         verify(eventPublisher)
-                .publish(eq("sub_app"), eq("ses_1"), eq("run_cancelled"), any());
+                .publish(eq("sub_app"), eq("ses_1"), eq(RunEventType.RUN_CANCELLED), any());
         verify(runInputRequestMapper).closePendingByRunId("sub_app", now);
-        assertEquals("cancelled", pendingApprovalCall.getStatus());
-        assertEquals("cancelled", parentExecutingCall.getStatus());
+        assertEquals(RunToolCallStatus.CANCELLED, pendingApprovalCall.getStatus());
+        assertEquals(RunToolCallStatus.CANCELLED, parentExecutingCall.getStatus());
     }
 
     @Test
@@ -434,10 +441,10 @@ class SubagentRunCoordinatorTest {
         residual.setRunId("run_parent");
         residual.setSessionId("ses_1");
         residual.setToolCallId("call_1");
-        residual.setStatus("executing");
+        residual.setStatus(RunToolCallStatus.EXECUTING);
 
         ExecutionMessageEntity childAssistantMsg = new ExecutionMessageEntity();
-        childAssistantMsg.setRole("assistant");
+        childAssistantMsg.setRole(ExecutionMessageRole.ASSISTANT);
         childAssistantMsg.setParts(MessagePart.textParts("汇总报告"));
 
         when(runMapper.selectByIdForUpdate("run_parent")).thenReturn(parent);
@@ -451,11 +458,11 @@ class SubagentRunCoordinatorTest {
 
         coordinator.reconcileWaitingParent("run_parent");
 
-        assertEquals("completed", residual.getStatus());
+        assertEquals(RunToolCallStatus.COMPLETED, residual.getStatus());
         verify(executionMessageMapper).insert(any(ExecutionMessageEntity.class));
         verify(runMapper).resumeFromWaitingForSubagents("run_parent", now);
         verify(eventPublisher)
-                .publish(eq("run_parent"), eq("ses_1"), eq("subagents_resumed"), any());
+                .publish(eq("run_parent"), eq("ses_1"), eq(RunEventType.SUBAGENTS_RESUMED), any());
     }
 
     @Test
@@ -478,7 +485,7 @@ class SubagentRunCoordinatorTest {
         tc.setRunId("run_parent");
         tc.setSessionId("ses_1");
         tc.setToolCallId("call_1");
-        tc.setStatus("executing");
+        tc.setStatus(RunToolCallStatus.EXECUTING);
 
         when(runMapper.selectByIdForUpdate("run_parent")).thenReturn(parent);
         when(runToolCallMapper.selectByRunAndCallIdForUpdate("run_parent", "ses_1", "call_1"))
@@ -493,7 +500,7 @@ class SubagentRunCoordinatorTest {
                 null,
                 RunModels.ERROR_MAX_LLM_REQUESTS_EXCEEDED);
 
-        assertEquals("failed", tc.getStatus());
+        assertEquals(RunToolCallStatus.FAILED, tc.getStatus());
         assertEquals(RunModels.ERROR_MAX_LLM_REQUESTS_EXCEEDED, tc.getSafeErrorCode());
         assertEquals("error", tc.getOutcome().get("status"));
         assertEquals("子智能体已达到最大推理轮次上限。", tc.getOutcome().get("summary"));
@@ -513,7 +520,7 @@ class SubagentRunCoordinatorTest {
         sub.setSlug("researcher");
         sub.setName("调研助手");
         sub.setSystemPrompt("prompt");
-        sub.setVisibilityScope("company");
+        sub.setVisibilityScope(VisibilityScope.COMPANY);
         sub.setEnabled(true);
 
         when(subagentMapper.selectOne(any())).thenReturn(sub);
@@ -538,7 +545,7 @@ class SubagentRunCoordinatorTest {
         sub.setSlug("researcher");
         sub.setName("调研助手");
         sub.setSystemPrompt("prompt");
-        sub.setVisibilityScope("company");
+        sub.setVisibilityScope(VisibilityScope.COMPANY);
         sub.setEnabled(true);
 
         when(subagentMapper.selectOne(any())).thenReturn(sub);
@@ -576,7 +583,7 @@ class SubagentRunCoordinatorTest {
                 .insert(any(RunEntity.class));
         verify(runToolCallMapper, times(6)).insert(any(RunToolCallEntity.class));
         RunToolCallEntity roundOverflowCall = sixDispatches.get(5).toolCall();
-        assertEquals("failed", roundOverflowCall.getStatus());
+        assertEquals(RunToolCallStatus.FAILED, roundOverflowCall.getStatus());
         assertEquals(
                 SubagentModels.ERROR_SUBAGENT_ROUND_LIMIT_EXCEEDED,
                 roundOverflowCall.getSafeErrorCode());
@@ -609,8 +616,8 @@ class SubagentRunCoordinatorTest {
                 .insert(insertedChildCaptor.capture());
         assertEquals(10, insertedChildCaptor.getValue().getToolSnapshot().taskIndex());
 
-        assertEquals("executing", tc1.getStatus());
-        assertEquals("failed", tc2.getStatus());
+        assertEquals(RunToolCallStatus.EXECUTING, tc1.getStatus());
+        assertEquals(RunToolCallStatus.FAILED, tc2.getStatus());
         assertEquals(
                 SubagentModels.ERROR_SUBAGENT_TOTAL_LIMIT_EXCEEDED, tc2.getSafeErrorCode());
         assertNotNull(tc2.getResultMessageId());
@@ -622,7 +629,7 @@ class SubagentRunCoordinatorTest {
                 msgCaptor.getAllValues().stream()
                         .anyMatch(
                                 m ->
-                                        "tool".equals(m.getRole())
+                                        ExecutionMessageRole.TOOL == m.getRole()
                                                 && "call_2".equals(m.getToolCallId())));
     }
 
@@ -635,7 +642,7 @@ class SubagentRunCoordinatorTest {
         sub.setSlug("researcher");
         sub.setName("调研助手");
         sub.setSystemPrompt("prompt");
-        sub.setVisibilityScope("company");
+        sub.setVisibilityScope(VisibilityScope.COMPANY);
         sub.setEnabled(true);
 
         when(subagentMapper.selectOne(any())).thenReturn(sub);
@@ -677,10 +684,10 @@ class SubagentRunCoordinatorTest {
         verify(runMapper, never()).insert(any(RunEntity.class));
         verify(runToolCallMapper).insert(tc1);
         verify(runToolCallMapper).updateById(tc2);
-        assertEquals("failed", tc1.getStatus());
+        assertEquals(RunToolCallStatus.FAILED, tc1.getStatus());
         assertEquals(
                 SubagentModels.ERROR_SUBAGENT_TOTAL_LIMIT_EXCEEDED, tc1.getSafeErrorCode());
-        assertEquals("failed", tc2.getStatus());
+        assertEquals(RunToolCallStatus.FAILED, tc2.getStatus());
         assertEquals(
                 SubagentModels.ERROR_SUBAGENT_TOTAL_LIMIT_EXCEEDED, tc2.getSafeErrorCode());
         verify(executionMessageMapper, times(2)).insert(any(ExecutionMessageEntity.class));
@@ -696,7 +703,7 @@ class SubagentRunCoordinatorTest {
         sub.setSlug("researcher");
         sub.setName("调研助手");
         sub.setSystemPrompt("prompt");
-        sub.setVisibilityScope("company");
+        sub.setVisibilityScope(VisibilityScope.COMPANY);
         sub.setEnabled(true);
 
         when(subagentMapper.selectOne(any())).thenReturn(sub);
@@ -710,11 +717,11 @@ class SubagentRunCoordinatorTest {
         RunToolCallEntity approvedCall1 = new RunToolCallEntity();
         approvedCall1.setId("rtc_app_1");
         approvedCall1.setToolCallId("call_app_1");
-        approvedCall1.setStatus("approved");
+        approvedCall1.setStatus(RunToolCallStatus.APPROVED);
         RunToolCallEntity approvedCall2 = new RunToolCallEntity();
         approvedCall2.setId("rtc_app_2");
         approvedCall2.setToolCallId("call_app_2");
-        approvedCall2.setStatus("approved");
+        approvedCall2.setStatus(RunToolCallStatus.APPROVED);
 
         when(runMapper.selectByIdForUpdate("run_parent")).thenReturn(parent);
         when(runMapper.countByParentRunId("run_parent")).thenReturn(9L);
@@ -735,8 +742,8 @@ class SubagentRunCoordinatorTest {
         verify(runToolCallMapper, never()).insert(any(RunToolCallEntity.class));
         verify(runToolCallMapper).updateById(approvedCall1);
         verify(runToolCallMapper).updateById(approvedCall2);
-        assertEquals("executing", approvedCall1.getStatus());
-        assertEquals("failed", approvedCall2.getStatus());
+        assertEquals(RunToolCallStatus.EXECUTING, approvedCall1.getStatus());
+        assertEquals(RunToolCallStatus.FAILED, approvedCall2.getStatus());
     }
 
     @Test

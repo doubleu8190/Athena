@@ -1,5 +1,9 @@
 package com.athena.auth.service;
 
+
+
+import com.athena.org.enums.UserStatus;
+import com.athena.org.enums.AuthProvider;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -30,7 +34,7 @@ import com.athena.org.service.OrgService;
 import com.athena.security.crypto.Argon2PasswordHasher;
 import com.athena.security.model.AuthContext;
 import com.athena.security.model.AuthUser;
-import com.athena.security.model.UserRole;
+import com.athena.security.enums.UserRole;
 import com.athena.web.DomainException;
 import java.time.Clock;
 import java.time.Duration;
@@ -86,9 +90,9 @@ class AuthServiceTest {
         u.setId(id);
         u.setEmail(email);
         u.setDisplayName("Alice");
-        u.setStatus(status);
-        u.setRole(role);
-        u.setAuthProvider("local");
+        u.setStatus(UserStatus.fromValue(status));
+        u.setRole(UserRole.fromValue(role));
+        u.setAuthProvider(AuthProvider.LOCAL);
         u.setPasswordHash("$argon2id$real");
         u.setCreatedAt(NOW);
         u.setUpdatedAt(NOW);
@@ -97,7 +101,7 @@ class AuthServiceTest {
 
     private static AuthContext authContext(String userId, String sessionId) {
         return new AuthContext(
-                new AuthUser(userId, "a@b.com", "Alice", "active", UserRole.MEMBER, "local", null, "Dev", NOW, NOW),
+                new AuthUser(userId, "a@b.com", "Alice", UserStatus.ACTIVE, UserRole.MEMBER, AuthProvider.LOCAL, null, "Dev", NOW, NOW),
                 sessionId);
     }
 
@@ -265,7 +269,7 @@ class AuthServiceTest {
 
         // Existing active Feishu user updated
         UserEntity existingFeishu = localUser("u_f", "old@corp.com", "active", "member");
-        existingFeishu.setAuthProvider("feishu");
+        existingFeishu.setAuthProvider(AuthProvider.FEISHU);
         when(userMapper.selectOne(any())).thenReturn(existingFeishu);
         AuthService.FeishuCallbackResult updatedRes = authService.handleFeishuCallback("code1", "st_ok");
         assertThat(updatedRes.issued().user().id()).isEqualTo("u_f");
@@ -273,7 +277,7 @@ class AuthServiceTest {
 
         // Existing disabled Feishu user -> revokes sessions and throws 403
         UserEntity disabledFeishu = localUser("u_dis", "d@corp.com", "disabled", "member");
-        disabledFeishu.setAuthProvider("feishu");
+        disabledFeishu.setAuthProvider(AuthProvider.FEISHU);
         when(userMapper.selectOne(any())).thenReturn(disabledFeishu);
         assertThatThrownBy(() -> authService.handleFeishuCallback("code1", "st_ok"))
                 .isInstanceOf(DomainException.class)
@@ -331,7 +335,7 @@ class AuthServiceTest {
                 .hasMessage("not_authenticated");
 
         UserEntity feishuUser = localUser("u1", "a@b.com", "active", "member");
-        feishuUser.setAuthProvider("feishu");
+        feishuUser.setAuthProvider(AuthProvider.FEISHU);
         when(userMapper.selectByIdForUpdate("u1")).thenReturn(feishuUser);
         assertThatThrownBy(() -> authService.changePassword(ctx, "old", "newpassword123"))
                 .isInstanceOf(DomainException.class)
@@ -378,7 +382,7 @@ class AuthServiceTest {
 
         properties.setAuthMockEnabled(true);
         OrgUserResponse mockOrgUser = new OrgUserResponse(
-                "mock_1", "m@mock", "Mock", UserRole.MEMBER, "active", "mock", "M1", "Dev", null, NOW, NOW, NOW, List.of(), List.of(), List.of());
+                "mock_1", "m@mock", "Mock", UserRole.MEMBER, UserStatus.ACTIVE, AuthProvider.MOCK, "M1", "Dev", null, NOW, NOW, NOW, List.of(), List.of(), List.of());
         when(orgService.listActiveMockUsers()).thenReturn(List.of(mockOrgUser));
         MockUserListResponse list = authService.listMockUsers();
         assertThat(list.items()).hasSize(1);
@@ -393,14 +397,14 @@ class AuthServiceTest {
                 .hasMessage("mock_user_not_found");
 
         UserEntity inactiveMock = localUser("mock_2", "m2@mock", "disabled", "member");
-        inactiveMock.setAuthProvider("mock");
+        inactiveMock.setAuthProvider(AuthProvider.MOCK);
         when(userMapper.selectById("mock_2")).thenReturn(inactiveMock);
         assertThatThrownBy(() -> authService.mockLogin("mock_2"))
                 .isInstanceOf(DomainException.class)
                 .hasMessage("invalid_credentials");
 
         UserEntity activeMock = localUser("mock_1", "m1@mock", "active", "member");
-        activeMock.setAuthProvider("mock");
+        activeMock.setAuthProvider(AuthProvider.MOCK);
         when(userMapper.selectById("mock_1")).thenReturn(activeMock);
         IssuedAuthResult issued = authService.mockLogin(" mock_1 ");
         assertThat(issued.user().id()).isEqualTo("mock_1");
@@ -425,14 +429,14 @@ class AuthServiceTest {
         AuthService.BootstrapSuperAdminResult updated =
                 authService.bootstrapSuperAdmin("admin@corp.com", "superSecret123", null);
         assertThat(updated.created()).isFalse();
-        assertThat(existingLocal.getRole()).isEqualTo("super_admin");
-        assertThat(existingLocal.getStatus()).isEqualTo("active");
+        assertThat(existingLocal.getRole()).isEqualTo(UserRole.SUPER_ADMIN);
+        assertThat(existingLocal.getStatus()).isEqualTo(UserStatus.ACTIVE);
         assertThat(existingLocal.getDisplayName()).isEqualTo("Super Admin");
         verify(authSessionMapper).revokeAllByUserId("u_adm", NOW);
 
         // Existing non-local user -> conflict
         UserEntity existingFeishu = localUser("u_f", "admin@corp.com", "active", "member");
-        existingFeishu.setAuthProvider("feishu");
+        existingFeishu.setAuthProvider(AuthProvider.FEISHU);
         when(userMapper.selectOne(any())).thenReturn(existingFeishu);
         assertThatThrownBy(() -> authService.bootstrapSuperAdmin("admin@corp.com", "superSecret123", "Boss"))
                 .isInstanceOf(DomainException.class)

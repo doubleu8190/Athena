@@ -1,6 +1,7 @@
 package com.athena.run.entity;
 
 import com.athena.config.typehandler.JsonbMapTypeHandler;
+import com.athena.run.enums.RunRequestOperation;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
@@ -18,7 +19,7 @@ public class RunRequestEntity {
 
     private String ownerId;
     private String sessionId;
-    private String operation;
+    private RunRequestOperation operation;
     private String requestId;
     private String fingerprint;
 
@@ -51,11 +52,11 @@ public class RunRequestEntity {
         this.sessionId = sessionId;
     }
 
-    public String getOperation() {
+    public RunRequestOperation getOperation() {
         return operation;
     }
 
-    public void setOperation(String operation) {
+    public void setOperation(RunRequestOperation operation) {
         this.operation = operation;
     }
 

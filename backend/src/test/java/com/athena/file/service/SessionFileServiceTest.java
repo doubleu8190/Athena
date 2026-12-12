@@ -1,5 +1,9 @@
 package com.athena.file.service;
 
+
+
+import com.athena.file.enums.SessionFileSource;
+import com.athena.file.enums.FileExtractionStatus;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -70,7 +74,7 @@ class SessionFileServiceTest {
         e.setId(id);
         e.setSessionId("sess_1");
         e.setOwnerId("u1");
-        e.setSource("upload");
+        e.setSource(SessionFileSource.UPLOAD);
         e.setFilename(filename);
         e.setMimeType(mime);
         e.setSizeBytes(size);
@@ -264,19 +268,19 @@ class SessionFileServiceTest {
 
         // Extractable PDF: failed, pending, ready
         SessionFileEntity pdf = fileEntity("f_pdf", "doc.pdf", "application/pdf", 100);
-        pdf.setExtractionStatus("failed");
+        pdf.setExtractionStatus(FileExtractionStatus.FAILED);
         pdf.setExtractionErrorCode("pdf_encrypted");
         when(sessionFileMapper.getVisible("sess_1", "u1", "f_pdf")).thenReturn(pdf);
         assertThatThrownBy(() -> service.readText("sess_1", "u1", "f_pdf", 0, 100))
                 .isInstanceOf(DomainException.class)
                 .hasMessage("pdf_encrypted");
 
-        pdf.setExtractionStatus("none");
+        pdf.setExtractionStatus(FileExtractionStatus.NONE);
         assertThatThrownBy(() -> service.readText("sess_1", "u1", "f_pdf", 0, 100))
                 .isInstanceOf(DomainException.class)
                 .hasMessage("file_not_text");
 
-        pdf.setExtractionStatus("ready");
+        pdf.setExtractionStatus(FileExtractionStatus.READY);
         pdf.setExtractedTextKey("session-files-extracted/ab/f_pdf");
         pdf.setExtractedTextBytes(5L);
         when(objectStorageService.getRange("session-files-extracted/ab/f_pdf", 0L, 100L))

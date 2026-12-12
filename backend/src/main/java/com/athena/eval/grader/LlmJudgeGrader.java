@@ -3,6 +3,7 @@ package com.athena.eval.grader;
 import com.athena.common.Ids;
 import com.athena.config.JacksonConfig;
 import com.athena.eval.entity.EvalGraderResultEntity;
+import com.athena.eval.enums.EvalGraderType;
 import com.athena.eval.model.EvalCaseModels.GraderSpec;
 import com.athena.eval.model.EvalRunModels.JudgeConfig;
 import com.athena.eval.model.GraderEvidence;
@@ -65,7 +66,7 @@ public class LlmJudgeGrader {
         result.setId(Ids.newId("escore"));
         result.setTrialId(trialId);
         result.setGraderName(graderName);
-        result.setGraderType("llm_judge");
+        result.setGraderType(EvalGraderType.LLM_JUDGE);
         result.setMaxScore(BigDecimal.ONE);
         result.setJudgeModelId(judgeModelId);
         result.setCreatedAt(now);

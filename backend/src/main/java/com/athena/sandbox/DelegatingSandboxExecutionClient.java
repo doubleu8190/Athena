@@ -1,6 +1,7 @@
 package com.athena.sandbox;
 
 import com.athena.config.AthenaProperties;
+import com.athena.sandbox.enums.SandboxMode;
 import com.athena.sandbox.SandboxModels.SandboxExecutionRequest;
 import com.athena.sandbox.SandboxModels.SandboxExecutionResult;
 import okhttp3.OkHttpClient;
@@ -29,11 +30,8 @@ public class DelegatingSandboxExecutionClient implements SandboxExecutionClient 
 
     @Override
     public boolean isRemote() {
-        String mode =
-                properties.getSandbox() != null && properties.getSandbox().getMode() != null
-                        ? properties.getSandbox().getMode().trim()
-                        : "local";
-        return "remote".equalsIgnoreCase(mode);
+        return properties.getSandbox() != null
+                && properties.getSandbox().getMode() == SandboxMode.REMOTE;
     }
 
     @Override

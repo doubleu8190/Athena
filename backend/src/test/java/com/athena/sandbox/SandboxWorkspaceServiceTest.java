@@ -1,5 +1,9 @@
 package com.athena.sandbox;
 
+
+
+import com.athena.file.enums.SessionFileSource;
+import com.athena.file.enums.FileExtractionStatus;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -125,7 +129,7 @@ class SandboxWorkspaceServiceTest {
         byte[] okBytes = "hello".getBytes(StandardCharsets.UTF_8);
         byte[] hugeBytes = new byte[60]; // > 50 maxArtifactBytes
         SessionFileResponse savedDto = new SessionFileResponse(
-                "file_1", "s1", "artifact", "out.txt", null, "text/plain", 5L, "none", null, null, Instant.now());
+                "file_1", "s1", SessionFileSource.ARTIFACT, "out.txt", null, "text/plain", 5L, FileExtractionStatus.NONE, null, null, Instant.now());
         when(sessionFileService.saveArtifact("s1", "u1", "tc1", 0, "out.txt", okBytes)).thenReturn(savedDto);
         when(sessionFileService.saveArtifact(eq("s1"), eq("u1"), eq("tc1"), eq(2), eq("fail.txt"), any()))
                 .thenThrow(new RuntimeException("save failed"));

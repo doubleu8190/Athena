@@ -14,9 +14,9 @@ import com.athena.access.model.AccessModels.ResourceAccessTarget;
 import com.athena.access.model.AccessModels.UserAccessSnapshot;
 import com.athena.access.model.AccessModels.VisibilityGrant;
 import com.athena.access.model.AccessModels.VisibilityGrantInput;
-import com.athena.access.model.GrantTargetType;
-import com.athena.access.model.ResourceType;
-import com.athena.access.model.VisibilityScope;
+import com.athena.access.enums.GrantTargetType;
+import com.athena.access.enums.ResourceType;
+import com.athena.access.enums.VisibilityScope;
 import com.athena.org.entity.DepartmentEntity;
 import com.athena.org.entity.DeptAdminScopeEntity;
 import com.athena.org.entity.UserDepartmentEntity;
@@ -25,7 +25,9 @@ import com.athena.org.mapper.DepartmentMapper;
 import com.athena.org.mapper.DeptAdminScopeMapper;
 import com.athena.org.mapper.UserDepartmentMapper;
 import com.athena.org.mapper.UserMapper;
-import com.athena.security.model.UserRole;
+import com.athena.org.enums.DepartmentStatus;
+import com.athena.org.enums.UserStatus;
+import com.athena.security.enums.UserRole;
 import com.athena.web.DomainException;
 import java.time.Instant;
 import java.util.List;
@@ -58,8 +60,8 @@ class AccessPolicyServiceExtendedTest {
     private static UserEntity user(String id, String role, String status) {
         UserEntity u = new UserEntity();
         u.setId(id);
-        u.setRole(role);
-        u.setStatus(status);
+        u.setRole(UserRole.fromValue(role));
+        u.setStatus(UserStatus.fromValue(status));
         return u;
     }
 
@@ -67,7 +69,7 @@ class AccessPolicyServiceExtendedTest {
         DepartmentEntity d = new DepartmentEntity();
         d.setId(id);
         d.setPath(path);
-        d.setStatus(status);
+        d.setStatus(DepartmentStatus.fromValue(status));
         return d;
     }
 
@@ -149,9 +151,9 @@ class AccessPolicyServiceExtendedTest {
         // filterReadableTargets with role grant
         ResourceVisibilityGrantEntity roleGrant = new ResourceVisibilityGrantEntity();
         roleGrant.setId("rvg_1");
-        roleGrant.setResourceType("skill");
+        roleGrant.setResourceType(ResourceType.SKILL);
         roleGrant.setResourceId("sk_2");
-        roleGrant.setTargetType("role");
+        roleGrant.setTargetType(GrantTargetType.ROLE);
         roleGrant.setTargetId("member");
         roleGrant.setIncludeSubdepartments(false);
         roleGrant.setCreatedAt(Instant.now());

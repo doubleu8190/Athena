@@ -1,5 +1,6 @@
 package com.athena.systemprompt.entity;
 
+import com.athena.systemprompt.enums.SystemPromptKind;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 
@@ -10,15 +11,15 @@ import com.baomidou.mybatisplus.annotation.TableName;
 public class SystemPromptSettingEntity {
 
     @TableId
-    private String kind;
+    private SystemPromptKind kind;
 
     private String currentVersionId;
 
-    public String getKind() {
+    public SystemPromptKind getKind() {
         return kind;
     }
 
-    public void setKind(String kind) {
+    public void setKind(SystemPromptKind kind) {
         this.kind = kind;
     }
 

@@ -1,5 +1,7 @@
 package com.athena.tool.runtime;
 
+
+import com.athena.tool.enums.ToolSideEffectLevel;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -28,15 +30,15 @@ class ToolRetryPolicyTest {
         assertFalse(policy.isRetryableReadOnlyBuiltin("skill_execute"));
 
         McpToolEntity readOnly = new McpToolEntity();
-        readOnly.setSideEffectLevel("READ_ONLY");
+        readOnly.setSideEffectLevel(ToolSideEffectLevel.READ_ONLY);
         assertTrue(policy.isRetryableMcpTool(readOnly));
 
         McpToolEntity write = new McpToolEntity();
-        write.setSideEffectLevel("WRITE");
+        write.setSideEffectLevel(ToolSideEffectLevel.WRITE);
         assertFalse(policy.isRetryableMcpTool(write));
 
         McpToolEntity unknown = new McpToolEntity();
-        unknown.setSideEffectLevel("UNKNOWN");
+        unknown.setSideEffectLevel(ToolSideEffectLevel.UNKNOWN);
         assertFalse(policy.isRetryableMcpTool(unknown));
 
         assertFalse(policy.isRetryableMcpTool(null));

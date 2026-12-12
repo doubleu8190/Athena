@@ -1,5 +1,9 @@
 package com.athena.tool.runtime;
 
+
+
+import com.athena.memory.enums.MemoryScope;
+import com.athena.memory.enums.MemoryCategory;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -8,16 +12,18 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.athena.file.enums.FileExtractionStatus;
+import com.athena.file.enums.SessionFileSource;
 import com.athena.file.model.FileModels.SessionFileContentResponse;
 import com.athena.file.model.FileModels.SessionFileListResponse;
 import com.athena.file.model.FileModels.SessionFileResponse;
 import com.athena.file.service.SessionFileService;
 import com.athena.memory.model.MemoryModels.SaveMemoryOutcome;
-import com.athena.memory.model.MemoryModels.SaveMemoryStatus;
+import com.athena.memory.enums.SaveMemoryStatus;
 import com.athena.memory.model.MemoryModels.SearchMemoriesOutcome;
 import com.athena.memory.service.MemoryService;
 import com.athena.preference.model.PreferenceModels.UserMemoryResponse;
-import com.athena.preference.model.UserMemorySource;
+import com.athena.preference.enums.UserMemorySource;
 import com.athena.run.service.SessionHistoryRecallService;
 import com.athena.run.worker.RunExecutionOptions.RetrievalOptions;
 import com.athena.run.worker.ToolExecutionBridge.ToolExecutionResult;
@@ -123,12 +129,12 @@ class BuiltinToolExecutorTest {
                 new SessionFileResponse(
                         "file_1",
                         "sess_1",
-                        "user_upload",
+                        SessionFileSource.UPLOAD,
                         "report.txt",
                         "季度报告",
                         "text/plain",
                         128L,
-                        "succeeded",
+                        FileExtractionStatus.READY,
                         128L,
                         null,
                         now);
@@ -268,10 +274,10 @@ class BuiltinToolExecutorTest {
                 new UserMemoryResponse(
                         "umem_1",
                         "预算 50 万",
-                        "project",
+                        MemoryScope.PROJECT,
                         "proj_1",
                         "项目A",
-                        "fact",
+                        MemoryCategory.FACT,
                         false,
                         UserMemorySource.CHAT_EXPLICIT,
                         "sess_1",

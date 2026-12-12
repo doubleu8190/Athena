@@ -6,6 +6,8 @@ import com.athena.eval.entity.EvalGraderResultEntity;
 import com.athena.eval.entity.EvalRunEntity;
 import com.athena.eval.entity.EvalTrialEntity;
 import com.athena.eval.entity.EvalVersionCaseEntity;
+import com.athena.eval.enums.EvalRunStatus;
+import com.athena.eval.enums.EvalTrialStatus;
 import com.athena.eval.model.EvalRunModels.RunSummaryMetrics;
 import com.athena.eval.mapper.EvalDatasetMapper;
 import com.athena.eval.mapper.EvalDatasetVersionMapper;
@@ -255,17 +257,18 @@ public class EvalReportService {
                     .append(timeSec)
                     .append("\">");
 
-            if ("cancelled".equals(t.getStatus())) {
+            if (t.getStatus() == EvalTrialStatus.CANCELLED) {
                 skipped++;
                 casesXml.append("<skipped message=\"Trial cancelled\"/>");
-            } else if ("failed".equals(t.getStatus()) || "timeout".equals(t.getStatus())) {
+            } else if (t.getStatus() == EvalTrialStatus.FAILED || t.getStatus() == EvalTrialStatus.TIMEOUT) {
                 errors++;
+                String statusStr = t.getStatus().value();
                 String errMsg =
                         t.getErrorMessage() != null && !t.getErrorMessage().isBlank()
                                 ? t.getErrorMessage()
-                                : t.getStatus();
+                                : statusStr;
                 casesXml.append("<error type=\"")
-                        .append(escapeXml(t.getStatus()))
+                        .append(escapeXml(statusStr))
                         .append("\" message=\"")
                         .append(escapeXml(errMsg))
                         .append("\">")
@@ -365,13 +368,13 @@ public class EvalReportService {
                 .append(dataset != null ? dataset.getName() : run.getDatasetId())
                 .append(version != null ? " (v" + version.getVersionNo() + ")" : "")
                 .append("\n");
-        md.append("- **Status**: `").append(run.getStatus()).append("`\n");
+        md.append("- **Status**: `").append(run.getStatus() != null ? run.getStatus().value() : null).append("`\n");
         if (run.getGitCommit() != null && !run.getGitCommit().isBlank()) {
             md.append("- **Git Commit**: `").append(run.getGitCommit()).append("`\n");
         }
         if (gatePassRate != null) {
             boolean gatePassed =
-                    "completed".equals(run.getStatus())
+                    run.getStatus() == EvalRunStatus.COMPLETED
                             && (m.errorTrials() != null ? m.errorTrials() : 0) == 0
                             && passRate >= gatePassRate;
             md.append("- **CI Gate (threshold ")
@@ -412,8 +415,8 @@ public class EvalReportService {
                         .filter(
                                 t ->
                                         !Boolean.TRUE.equals(t.getFinalPassed())
-                                                || "failed".equals(t.getStatus())
-                                                || "timeout".equals(t.getStatus()))
+                                                || t.getStatus() == EvalTrialStatus.FAILED
+                                                || t.getStatus() == EvalTrialStatus.TIMEOUT)
                         .toList();
 
         md.append("### Failed / Error Trials (").append(failedTrials.size()).append(")\n\n");
@@ -440,7 +443,7 @@ public class EvalReportService {
                         .append("` | #")
                         .append(t.getTrialIndex())
                         .append(" | ")
-                        .append(t.getStatus())
+                        .append(t.getStatus() != null ? t.getStatus().value() : null)
                         .append(" | ")
                         .append(t.getAutoScore() != null ? t.getAutoScore() : "—")
                         .append(" | ")
@@ -503,7 +506,7 @@ public class EvalReportService {
                     sb.append('\n');
                 }
                 sb.append('[')
-                        .append(r.getGraderType())
+                        .append(r.getGraderType() != null ? r.getGraderType().value() : null)
                         .append("] ")
                         .append(r.getGraderName())
                         .append(" (")

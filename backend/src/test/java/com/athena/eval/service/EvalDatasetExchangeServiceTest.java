@@ -1,5 +1,7 @@
 package com.athena.eval.service;
 
+
+import com.athena.org.enums.UserStatus;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -10,6 +12,9 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.athena.eval.entity.EvalDatasetEntity;
+import com.athena.eval.enums.EvalApprovalAction;
+import com.athena.eval.enums.EvalCaseSeverity;
+import com.athena.eval.enums.EvalMockStatus;
 import com.athena.eval.mapper.EvalRunMapper;
 import com.athena.eval.mapper.EvalVersionCaseMapper;
 import com.athena.eval.model.EvalCaseModels.ApprovalPolicy;
@@ -23,7 +28,7 @@ import com.athena.eval.model.EvalModels.CaseUpdateRequest;
 import com.athena.eval.model.EvalModels.DatasetResponse;
 import com.athena.security.model.AuthContext;
 import com.athena.security.model.AuthUser;
-import com.athena.security.model.UserRole;
+import com.athena.security.enums.UserRole;
 import com.athena.web.DomainException;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -48,7 +53,7 @@ class EvalDatasetExchangeServiceTest {
                                 "admin",
                                 null,
                                 null,
-                                "active",
+                                UserStatus.ACTIVE,
                                 UserRole.SUPER_ADMIN,
                                 null,
                                 null,
@@ -73,8 +78,10 @@ class EvalDatasetExchangeServiceTest {
         List<ToolMockRule> mocks =
                 List.of(
                         new ToolMockRule(
-                                "ticket_get", null, new ToolMockResponse("success", "T-1", null)));
-        ApprovalPolicy policy = new ApprovalPolicy("fail", null, List.of(), List.of());
+                                "ticket_get",
+                                null,
+                                new ToolMockResponse(EvalMockStatus.SUCCESS, "T-1", null)));
+        ApprovalPolicy policy = new ApprovalPolicy(EvalApprovalAction.FAIL, null, List.of(), List.of());
         when(datasets.listCases(actor, "dataset-1"))
                 .thenReturn(
                         new CaseListResponse(
@@ -85,7 +92,7 @@ class EvalDatasetExchangeServiceTest {
                                                 "ticket",
                                                 "工单",
                                                 null,
-                                                "critical",
+                                                EvalCaseSeverity.CRITICAL,
                                                 false,
                                                 ContextSetup.EMPTY,
                                                 turns,
@@ -124,7 +131,7 @@ class EvalDatasetExchangeServiceTest {
         AuthContext actor =
                 new AuthContext(
                         new AuthUser(
-                                "admin", null, null, "active", UserRole.SUPER_ADMIN,
+                                "admin", null, null, UserStatus.ACTIVE, UserRole.SUPER_ADMIN,
                                 null, null, null, null, null),
                         "session-1");
 

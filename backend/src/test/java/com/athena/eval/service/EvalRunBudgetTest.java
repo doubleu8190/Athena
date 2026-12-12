@@ -15,6 +15,8 @@ import org.mockito.ArgumentCaptor;
 
 import com.athena.eval.entity.EvalRunEntity;
 import com.athena.eval.entity.EvalTrialEntity;
+import com.athena.eval.enums.EvalRunStatus;
+import com.athena.eval.enums.EvalTrialStatus;
 import com.athena.eval.mapper.EvalRunMapper;
 import com.athena.eval.mapper.EvalTrialMapper;
 import com.athena.eval.model.EvalRunModels.BudgetConfig;
@@ -29,19 +31,19 @@ class EvalRunBudgetTest {
                 null, null, runs, trials, null, null, null, null, Clock.systemUTC());
         EvalRunEntity run = new EvalRunEntity();
         run.setId("experiment");
-        run.setStatus("running");
+        run.setStatus(EvalRunStatus.RUNNING);
         run.setBudgetConfig(new BudgetConfig(100L, null, null, null, null, null, null));
         when(runs.selectById("experiment")).thenReturn(run);
         EvalTrialEntity done = new EvalTrialEntity();
         done.setCaseId("case-1");
-        done.setStatus("completed");
+        done.setStatus(EvalTrialStatus.COMPLETED);
         done.setInputTokens(80);
         done.setOutputTokens(21);
         done.setFinalPassed(true);
         done.setAutoScore(BigDecimal.ONE);
         EvalTrialEntity pending = new EvalTrialEntity();
         pending.setCaseId("case-1");
-        pending.setStatus("pending");
+        pending.setStatus(EvalTrialStatus.PENDING);
         when(trials.selectList(any())).thenReturn(List.of(done, pending));
         when(trials.cancelPendingTrials("experiment")).thenReturn(1);
 
@@ -51,7 +53,7 @@ class EvalRunBudgetTest {
         verify(trials).cancelPendingTrials("experiment");
         var update = ArgumentCaptor.forClass(EvalRunEntity.class);
         verify(runs).updateById(update.capture());
-        assertThat(update.getValue().getStatus()).isEqualTo("budget_exceeded");
+        assertThat(update.getValue().getStatus()).isEqualTo(EvalRunStatus.BUDGET_EXCEEDED);
         assertThat(update.getValue().getSummaryMetrics().completedTrials()).isEqualTo(2);
         assertThat(update.getValue().getSummaryMetrics().casePassAtK()).isEqualTo(1.0);
         assertThat(update.getValue().getSummaryMetrics().casePassPowK()).isEqualTo(0.0);
@@ -69,9 +71,9 @@ class EvalRunBudgetTest {
                         "usr_admin",
                         "admin@athena.local",
                         "Admin",
-                        "active",
-                        com.athena.security.model.UserRole.SUPER_ADMIN,
-                        "local",
+                        com.athena.org.enums.UserStatus.ACTIVE,
+                        com.athena.security.enums.UserRole.SUPER_ADMIN,
+                        com.athena.org.enums.AuthProvider.LOCAL,
                         null,
                         null,
                         null,
@@ -82,14 +84,14 @@ class EvalRunBudgetTest {
         latest.setId("erun_latest");
         latest.setName("Latest Run");
         latest.setDatasetId("eds_1");
-        latest.setStatus("completed");
+        latest.setStatus(EvalRunStatus.COMPLETED);
         latest.setIsBaseline(false);
 
         EvalRunEntity olderBaseline = new EvalRunEntity();
         olderBaseline.setId("erun_old_baseline");
         olderBaseline.setName("Older Recommended Baseline");
         olderBaseline.setDatasetId("eds_1");
-        olderBaseline.setStatus("completed");
+        olderBaseline.setStatus(EvalRunStatus.COMPLETED);
         olderBaseline.setIsBaseline(true);
 
         com.baomidou.mybatisplus.extension.plugins.pagination.Page<EvalRunEntity> page =

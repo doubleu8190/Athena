@@ -1,11 +1,13 @@
 package com.athena.eval.worker;
 
 import com.athena.common.Ids;
+import com.athena.eval.enums.EvalApprovalAction;
 import com.athena.eval.model.EvalCaseModels.ApprovalPolicy;
 import com.athena.eval.model.EvalCaseModels.ApprovalRule;
 import com.athena.eval.model.EvalTrialModels.InterruptDecision;
 import com.athena.run.entity.RunEntity;
 import com.athena.run.entity.RunToolCallEntity;
+import com.athena.run.enums.RunStatus;
 import com.athena.run.mapper.RunInputRequestMapper;
 import com.athena.run.mapper.RunToolCallMapper;
 import com.athena.run.model.RunModels.RunAnswerRequest;
@@ -42,7 +44,7 @@ class EvalInterruptHandler {
             List<String> answers,
             List<InterruptDecision> decisions) {
         ApprovalPolicy safePolicy = policy != null ? policy : ApprovalPolicy.EMPTY;
-        if ("waiting_for_input".equals(run.getStatus())) {
+        if (run.getStatus() == RunStatus.WAITING_FOR_INPUT) {
             var input = inputs.selectPendingByRunId(run.getId());
             String answer = answers.isEmpty()
                     ? Objects.toString(safePolicy.defaultInputAnswer(), "")
@@ -67,7 +69,8 @@ class EvalInterruptHandler {
         List<ApprovalDecision> resolvedDecisions = new ArrayList<>(pending.size());
         for (RunToolCallEntity call : pending) {
             ApprovalDecision decision = approvalDecision(safePolicy, call.getFunctionName());
-            if (!"approve".equals(decision.action()) && !"reject".equals(decision.action())) {
+            if (decision.action() != EvalApprovalAction.APPROVE
+                    && decision.action() != EvalApprovalAction.REJECT) {
                 decisions.add(InterruptDecision.approvalFailed(run.getId(), call.getToolCallId()));
                 return false;
             }
@@ -76,7 +79,7 @@ class EvalInterruptHandler {
         for (int index = 0; index < pending.size(); index++) {
             RunToolCallEntity call = pending.get(index);
             ApprovalDecision decision = resolvedDecisions.get(index);
-            String sha = "approve".equals(decision.action())
+            String sha = decision.action() == EvalApprovalAction.APPROVE
                             && ToolCallProjectionHelper.isSandboxExecuteCall(call)
                     ? projections.computeExpectedSandboxApprovalHash(run, call)
                     : null;
@@ -85,12 +88,15 @@ class EvalInterruptHandler {
                     run.getOwnerId(),
                     run.getId(),
                     call.getToolCallId(),
-                    new RunToolApprovalRequest(Ids.newId("ereq"), decision.action(), sha));
+                    new RunToolApprovalRequest(
+                            Ids.newId("ereq"),
+                            com.athena.run.enums.ApprovalDecision.fromValue(decision.action().value()),
+                            sha));
             decisions.add(
                     InterruptDecision.toolApproval(
                             run.getId(),
                             call.getToolCallId(),
-                            decision.action(),
+                            decision.action().value(),
                             decision.comment()));
         }
         return true;
@@ -105,5 +111,5 @@ class EvalInterruptHandler {
         return new ApprovalDecision(policy.effectiveDefaultAction(), "");
     }
 
-    private record ApprovalDecision(String action, String comment) {}
+    private record ApprovalDecision(EvalApprovalAction action, String comment) {}
 }

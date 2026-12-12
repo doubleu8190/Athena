@@ -2,10 +2,12 @@ package com.athena.mcp.model;
 
 import com.athena.access.model.AccessModels.VisibilityGrant;
 import com.athena.access.model.AccessModels.VisibilityGrantInput;
-import com.athena.access.model.GrantTargetType;
-import com.athena.access.model.VisibilityScope;
-import com.athena.common.SecretPurpose;
+import com.athena.access.enums.GrantTargetType;
+import com.athena.access.enums.VisibilityScope;
+import com.athena.common.enums.SecretPurpose;
+import com.athena.mcp.enums.McpTransport;
 import com.athena.security.crypto.SecretCipher;
+import com.athena.tool.enums.ToolSideEffectLevel;
 import com.athena.web.DomainException;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
@@ -70,34 +72,6 @@ public final class McpModels {
 
     private static final Set<String> CLOUD_METADATA_IPS =
             Set.of("169.254.169.254", "169.254.170.2", "100.100.100.200", "fd00:ec2::254");
-
-    /**
-     * 支持的 MCP 传输类型。
-     */
-    public enum McpTransport {
-        STREAMABLE_HTTP("streamable_http"),
-        STDIO("stdio");
-
-        private final String value;
-
-        McpTransport(String value) {
-            this.value = value;
-        }
-
-        @JsonValue
-        public String value() {
-            return value;
-        }
-
-        public static McpTransport fromValue(String raw) {
-            for (McpTransport t : values()) {
-                if (t.value.equals(raw)) {
-                    return t;
-                }
-            }
-            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_config_invalid");
-        }
-    }
 
     /**
      * 严格连接配置密封接口（按 JSONB 互斥键 url / command 无判别字段反序列化）。
@@ -243,41 +217,35 @@ public final class McpModels {
             String remoteName,
             String description,
             Map<String, Object> inputSchema,
-            String sideEffectLevel) {
+            ToolSideEffectLevel sideEffectLevel) {
 
         public DiscoveredMcpTool(
                 String remoteName, String description, Map<String, Object> inputSchema) {
-            this(remoteName, description, inputSchema, "UNKNOWN");
+            this(remoteName, description, inputSchema, ToolSideEffectLevel.UNKNOWN);
         }
     }
 
     public record VisibilityGrantRequest(
-            String targetType, String targetId, Boolean includeSubdepartments) {
+            GrantTargetType targetType, String targetId, Boolean includeSubdepartments) {
 
         public VisibilityGrantInput toDomain() {
             if (targetType == null || targetId == null || targetId.isBlank()) {
                 throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_request_invalid");
             }
-            GrantTargetType type;
-            try {
-                type = GrantTargetType.fromValue(targetType);
-            } catch (IllegalArgumentException e) {
-                throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_request_invalid");
-            }
             return new VisibilityGrantInput(
-                    type, targetId, Boolean.TRUE.equals(includeSubdepartments));
+                    targetType, targetId, Boolean.TRUE.equals(includeSubdepartments));
         }
     }
 
     public record McpServerCreateRequest(
             String name,
-            String transport,
+            McpTransport transport,
             String url,
             String command,
             List<String> args,
             String cwd,
             Map<String, String> secrets,
-            String visibilityScope,
+            VisibilityScope visibilityScope,
             String ownerDepartmentId,
             List<VisibilityGrantRequest> visibilityGrants) {
 
@@ -293,13 +261,13 @@ public final class McpModels {
     public record McpServerUpdateRequest(
             Integer expectedConfigVersion,
             String name,
-            String transport,
+            McpTransport transport,
             String url,
             String command,
             List<String> args,
             String cwd,
             Map<String, String> secrets,
-            String visibilityScope,
+            VisibilityScope visibilityScope,
             String ownerDepartmentId,
             List<VisibilityGrantRequest> visibilityGrants) {
 
@@ -398,8 +366,16 @@ public final class McpModels {
             List<VisibilityGrantInput> grants = new ArrayList<>();
             for (JsonNode item : requireArray(node)) {
                 requireObject(item);
+                String rawType = item.path("target_type").textValue();
+                GrantTargetType targetType;
+                try {
+                    targetType = rawType != null ? GrantTargetType.fromValue(rawType) : null;
+                } catch (IllegalArgumentException e) {
+                    throw new DomainException(
+                            HttpStatus.UNPROCESSABLE_ENTITY, "mcp_request_invalid");
+                }
                 grants.add(new VisibilityGrantRequest(
-                        item.path("target_type").textValue(),
+                        targetType,
                         item.path("target_id").textValue(),
                         item.path("include_subdepartments").booleanValue()).toDomain());
             }
@@ -450,12 +426,12 @@ public final class McpModels {
     public record McpServerResponse(
             String id,
             String name,
-            String transport,
+            McpTransport transport,
             Object config,
             List<McpSecretMetadataResponse> secrets,
             int configVersion,
             boolean enabled,
-            String visibilityScope,
+            VisibilityScope visibilityScope,
             String ownerDepartmentId,
             List<VisibilityGrant> visibilityGrants,
             String createdBy,
@@ -469,11 +445,10 @@ public final class McpModels {
     // ---------------- 校验与转换辅助方法 ----------------
 
     public static McpServerConfig buildConfig(
-            String transportRaw, String url, String command, List<String> args, String cwd) {
-        if (transportRaw == null) {
+            McpTransport transport, String url, String command, List<String> args, String cwd) {
+        if (transport == null) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_request_invalid");
         }
-        McpTransport transport = McpTransport.fromValue(transportRaw);
         if (transport == McpTransport.STREAMABLE_HTTP) {
             if (url == null || command != null || args != null || cwd != null) {
                 throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_config_invalid");
@@ -484,6 +459,30 @@ public final class McpModels {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_config_invalid");
         }
         return new StdioConfig(command, args != null ? args : List.of(), cwd);
+    }
+
+    public static McpServerConfig buildConfig(
+            String transportRaw, String url, String command, List<String> args, String cwd) {
+        if (transportRaw == null) {
+            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_request_invalid");
+        }
+        McpTransport transport;
+        try {
+            transport = McpTransport.fromValue(transportRaw);
+        } catch (IllegalArgumentException e) {
+            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_config_invalid");
+        }
+        return buildConfig(transport, url, command, args, cwd);
+    }
+
+    public static VisibilityScope parseVisibilityScope(VisibilityScope scope) {
+        if (scope == null) {
+            return VisibilityScope.COMPANY;
+        }
+        if (scope == VisibilityScope.COMPANY || scope == VisibilityScope.DEPARTMENT) {
+            return scope;
+        }
+        throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_request_invalid");
     }
 
 

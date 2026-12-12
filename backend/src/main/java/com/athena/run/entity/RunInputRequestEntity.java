@@ -1,5 +1,6 @@
 package com.athena.run.entity;
 
+import com.athena.run.enums.RunInputRequestStatus;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import java.time.Instant;
@@ -16,7 +17,7 @@ public class RunInputRequestEntity {
     private String runId;
     private String sessionId;
     private String questionMessageId;
-    private String status;
+    private RunInputRequestStatus status;
     private String answerMessageId;
     private Instant createdAt;
     private Instant answeredAt;
@@ -54,11 +55,11 @@ public class RunInputRequestEntity {
         this.questionMessageId = questionMessageId;
     }
 
-    public String getStatus() {
+    public RunInputRequestStatus getStatus() {
         return status;
     }
 
-    public void setStatus(String status) {
+    public void setStatus(RunInputRequestStatus status) {
         this.status = status;
     }
 

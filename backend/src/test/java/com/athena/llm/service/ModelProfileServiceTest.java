@@ -1,5 +1,14 @@
 package com.athena.llm.service;
 
+
+
+
+
+import com.athena.llm.enums.TokenizerEncoding;
+import com.athena.llm.enums.LlmProtocol;
+import com.athena.org.enums.UserStatus;
+import com.athena.org.enums.AuthProvider;
+import com.athena.org.enums.UserStatus;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -24,7 +33,7 @@ import com.athena.org.mapper.UserMapper;
 import com.athena.security.model.AuthContext;
 import com.athena.security.model.AuthUser;
 import com.athena.security.crypto.SecretCipher;
-import com.athena.security.model.UserRole;
+import com.athena.security.enums.UserRole;
 import com.athena.web.DomainException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Clock;
@@ -37,6 +46,7 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.http.HttpStatus;
 import com.athena.llm.entity.LlmDefaultModelProfileEntity;
 import com.athena.llm.entity.LlmModelProfileVersionEntity;
+import com.athena.llm.enums.LlmProtocol;
 import com.athena.llm.mapper.LlmCompressionPolicyVersionMapper;
 import com.athena.llm.mapper.LlmCurrentCompressionPolicyMapper;
 import com.athena.llm.mapper.LlmDefaultModelProfileMapper;
@@ -91,8 +101,8 @@ class ModelProfileServiceTest {
 
         UserEntity activeAdmin = new UserEntity();
         activeAdmin.setId("usr_sa");
-        activeAdmin.setRole("super_admin");
-        activeAdmin.setStatus("active");
+        activeAdmin.setRole(UserRole.SUPER_ADMIN);
+        activeAdmin.setStatus(UserStatus.ACTIVE);
         when(userMapper.selectOne(any())).thenReturn(activeAdmin);
     }
 
@@ -102,9 +112,9 @@ class ModelProfileServiceTest {
                         "usr_sa",
                         "sa@corp.com",
                         "SuperAdmin",
-                        "active",
+                        UserStatus.ACTIVE,
                         UserRole.SUPER_ADMIN,
-                        "local",
+                        AuthProvider.LOCAL,
                         null,
                         null,
                         now,
@@ -121,7 +131,7 @@ class ModelProfileServiceTest {
                         "gpt-4o",
                         "sk-super-secret-key",
                         128_000,
-                        "o200k_base",
+                        TokenizerEncoding.O200K_BASE,
                         true,
                         true,
                         true,
@@ -137,7 +147,7 @@ class ModelProfileServiceTest {
 
         ModelProfileResponse resp = service.create(adminActor(), req);
         assertEquals("GPT-4o", resp.name());
-        assertEquals("chat_completions", resp.protocol());
+        assertEquals(LlmProtocol.CHAT_COMPLETIONS, resp.protocol());
 
         ArgumentCaptor<LlmModelProfileVersionEntity> captor =
                 ArgumentCaptor.forClass(LlmModelProfileVersionEntity.class);
@@ -164,13 +174,13 @@ class ModelProfileServiceTest {
         LlmModelProfileVersionEntity existing = new LlmModelProfileVersionEntity();
         existing.setId("llmprof_1");
         existing.setName("OldName");
-        existing.setProtocol("chat_completions");
+        existing.setProtocol(LlmProtocol.CHAT_COMPLETIONS);
         existing.setBaseUrl("https://api.openai.com/v1");
         existing.setModel("gpt-4o");
         SecretCipher.SealedSecrets sealed =
                 secretCipher.seal(
                         "llmprof_1",
-                        com.athena.common.SecretPurpose.LLM_API_KEY,
+                        com.athena.common.enums.SecretPurpose.LLM_API_KEY,
                         java.util.Map.of("api_key", "sk-original"));
         byte[] origCiphertext = sealed.ciphertext().clone();
         byte[] origNonce = sealed.nonce().clone();
@@ -178,7 +188,7 @@ class ModelProfileServiceTest {
         existing.setApiKeyNonce(sealed.nonce());
         existing.setApiKeyKeyVersion(1);
         existing.setContextWindowTokens(128_000);
-        existing.setTokenizerEncoding("o200k_base");
+        existing.setTokenizerEncoding(TokenizerEncoding.O200K_BASE);
         existing.setSupportsStream(true);
         existing.setSupportsTools(true);
         existing.setSupportsParallelToolCalls(false);

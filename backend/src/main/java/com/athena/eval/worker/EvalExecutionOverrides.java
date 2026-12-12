@@ -15,11 +15,6 @@ import org.springframework.http.HttpStatus;
 
 public final class EvalExecutionOverrides {
 
-    private static final Set<String> VALID_REASONING_EFFORTS = Set.of("none", "minimal", "low", "medium", "high",
-            "xhigh");
-    public static final Set<String> VALID_TOOL_EXECUTION_MODES = Set.of(
-            "MOCK_EXTERNAL", "READ_ONLY_LIVE", "LIVE_WITH_MOCK");
-
     private EvalExecutionOverrides() {
     }
 
@@ -63,14 +58,6 @@ public final class EvalExecutionOverrides {
         validateIdList(config.skillIds());
         validateIdList(config.mcpServerIds());
         validateIdList(config.subagentIds());
-        if (config.reasoningEffort() != null
-                && !VALID_REASONING_EFFORTS.contains(config.reasoningEffort())) {
-            throw invalid();
-        }
-        if (config.toolExecutionMode() != null
-                && !VALID_TOOL_EXECUTION_MODES.contains(config.toolExecutionMode())) {
-            throw invalid();
-        }
     }
 
     private static Set<String> toUnmodifiableSet(List<String> values) {

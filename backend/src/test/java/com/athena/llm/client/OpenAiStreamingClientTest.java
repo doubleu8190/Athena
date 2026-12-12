@@ -1,5 +1,7 @@
 package com.athena.llm.client;
 
+
+import com.athena.llm.enums.TokenizerEncoding;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -71,7 +73,7 @@ class OpenAiStreamingClientTest {
                 "gpt-4o",
                 "sk-test-secret",
                 128_000,
-                "o200k_base",
+                TokenizerEncoding.O200K_BASE,
                 true,
                 true,
                 false,

@@ -1,5 +1,8 @@
 package com.athena.run.model;
 
+
+import com.athena.access.enums.VisibilityScope;
+import com.athena.llm.enums.TokenizerEncoding;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -32,7 +35,7 @@ class RunSnapshotModelsTest {
                         true,
                         2,
                         128_000,
-                        "o200k_base",
+                        TokenizerEncoding.O200K_BASE,
                         true,
                         true,
                         false,
@@ -89,7 +92,7 @@ class RunSnapshotModelsTest {
                                         "hr-audit",
                                         "HR审计",
                                         "月度合规审计",
-                                        "company",
+                                        VisibilityScope.COMPANY,
                                         "ver_1",
                                         "v1",
                                         true)));

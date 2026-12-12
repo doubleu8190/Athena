@@ -3,6 +3,8 @@ package com.athena.eval.worker;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.athena.eval.enums.EvalMockStatus;
+import com.athena.eval.enums.EvalToolExecutionMode;
 import com.athena.eval.model.EvalCaseModels.ToolMockMatch;
 import com.athena.eval.model.EvalCaseModels.ToolMockResponse;
 import com.athena.eval.model.EvalCaseModels.ToolMockRule;
@@ -24,7 +26,7 @@ class EvalToolMockDecoratorTest {
                                         new ToolMockMatch(
                                                 null,
                                                 Map.of("order_id", "ORD-[0-9]+", "reason", "退款")),
-                                        new ToolMockResponse("success", "TCK-1", null))));
+                                        new ToolMockResponse(EvalMockStatus.SUCCESS, "TCK-1", null))));
 
         var mocked =
                 decorator.match(
@@ -54,7 +56,7 @@ class EvalToolMockDecoratorTest {
                                                         "count", 2,
                                                         "filter", Map.of("region", "cn")),
                                                 null),
-                                        new ToolMockResponse("success", "FOUND", null))));
+                                        new ToolMockResponse(EvalMockStatus.SUCCESS, "FOUND", null))));
 
         var matched =
                 decorator.match(
@@ -100,11 +102,11 @@ class EvalToolMockDecoratorTest {
                                 new ToolMockRule(
                                         "order_query",
                                         new ToolMockMatch(Map.of("order_id", "ORD-1"), null),
-                                        new ToolMockResponse("success", "ORDER_1_DETAIL", null)),
+                                        new ToolMockResponse(EvalMockStatus.SUCCESS, "ORDER_1_DETAIL", null)),
                                 new ToolMockRule(
                                         "order_query",
                                         null,
-                                        new ToolMockResponse("error", "not_found", "ORD_404"))));
+                                        new ToolMockResponse(EvalMockStatus.ERROR, "not_found", "ORD_404"))));
 
         var specific = decorator.match("order_query", Map.of("order_id", "ORD-1", "verbose", true));
         assertThat(specific).isNotNull();
@@ -129,7 +131,7 @@ class EvalToolMockDecoratorTest {
                                                         "ticket_create",
                                                         new ToolMockMatch(
                                                                 null, Map.of("order_id", "[invalid")),
-                                                        new ToolMockResponse("success", "TCK-1", null)))))
+                                                        new ToolMockResponse(EvalMockStatus.SUCCESS, "TCK-1", null)))))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("eval_tool_mock_match_invalid");
 
@@ -140,16 +142,8 @@ class EvalToolMockDecoratorTest {
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("eval_tool_mock_response_required");
 
-        assertThatThrownBy(
-                        () ->
-                                new EvalToolMockDecorator(
-                                        List.of(
-                                                new ToolMockRule(
-                                                        "ticket_create",
-                                                        null,
-                                                        new ToolMockResponse("unknown", "x", null)))))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("eval_tool_mock_status_invalid");
+        assertThatThrownBy(() -> EvalMockStatus.fromValue("bogus"))
+                .isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test
@@ -159,8 +153,8 @@ class EvalToolMockDecoratorTest {
                         new ToolMockRule(
                                 "mcp__crm_create",
                                 null,
-                                new ToolMockResponse("success", "{\"ok\":true}", null))),
-                "MOCK_EXTERNAL");
+                                new ToolMockResponse(EvalMockStatus.SUCCESS, "{\"ok\":true}", null))),
+                EvalToolExecutionMode.MOCK_EXTERNAL);
 
         assertThat(mockOnly.intercept("knowledge_search", Map.of("query", "x"), ToolInterceptTarget.BUILTIN))
                 .isNull();
@@ -175,7 +169,7 @@ class EvalToolMockDecoratorTest {
         assertThat(blockedRead.mocked()).isFalse();
         assertThat(blockedRead.errorCode()).isEqualTo("eval_tool_execution_blocked");
 
-        var readOnlyLive = new EvalToolMockDecorator(List.of(), "READ_ONLY_LIVE");
+        var readOnlyLive = new EvalToolMockDecorator(List.of(), EvalToolExecutionMode.READ_ONLY_LIVE);
         assertThat(readOnlyLive.intercept(
                 "mcp__crm_get", Map.of(), new ToolInterceptTarget(true, "READ_ONLY")))
                 .isNull();
@@ -186,7 +180,7 @@ class EvalToolMockDecoratorTest {
                 "mcp__crm_unknown", Map.of(), new ToolInterceptTarget(true, "UNKNOWN")).errorCode())
                 .isEqualTo("eval_tool_execution_blocked");
 
-        var liveWithMock = new EvalToolMockDecorator(List.of(), "LIVE_WITH_MOCK");
+        var liveWithMock = new EvalToolMockDecorator(List.of(), EvalToolExecutionMode.LIVE_WITH_MOCK);
         assertThat(liveWithMock.intercept(
                 "mcp__crm_create", Map.of(), new ToolInterceptTarget(true, "WRITE")))
                 .isNull();

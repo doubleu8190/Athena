@@ -1,5 +1,7 @@
 package com.athena.access.entity;
 
+import com.athena.access.enums.GrantTargetType;
+import com.athena.access.enums.ResourceType;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
@@ -14,9 +16,9 @@ public class ResourceVisibilityGrantEntity {
     @TableId(type = IdType.INPUT)
     private String id;
 
-    private String resourceType;
+    private ResourceType resourceType;
     private String resourceId;
-    private String targetType;
+    private GrantTargetType targetType;
     private String targetId;
     private Boolean includeSubdepartments;
     private Instant createdAt;
@@ -29,11 +31,11 @@ public class ResourceVisibilityGrantEntity {
         this.id = id;
     }
 
-    public String getResourceType() {
+    public ResourceType getResourceType() {
         return resourceType;
     }
 
-    public void setResourceType(String resourceType) {
+    public void setResourceType(ResourceType resourceType) {
         this.resourceType = resourceType;
     }
 
@@ -45,11 +47,11 @@ public class ResourceVisibilityGrantEntity {
         this.resourceId = resourceId;
     }
 
-    public String getTargetType() {
+    public GrantTargetType getTargetType() {
         return targetType;
     }
 
-    public void setTargetType(String targetType) {
+    public void setTargetType(GrantTargetType targetType) {
         this.targetType = targetType;
     }
 

@@ -2,6 +2,7 @@ package com.athena.message.service;
 
 import com.athena.common.Ids;
 import com.athena.message.entity.ExecutionMessageEntity;
+import com.athena.message.enums.ExecutionMessageRole;
 import com.athena.message.mapper.ExecutionMessageMapper;
 import com.athena.message.model.MessagePart;
 import java.time.Instant;
@@ -40,7 +41,7 @@ public class ExecutionMessageWriter {
             String id,
             String sessionId,
             String runId,
-            String role,
+            ExecutionMessageRole role,
             List<MessagePart> parts,
             String toolCallId,
             String sourceMessageId,
@@ -61,8 +62,28 @@ public class ExecutionMessageWriter {
         return msgId;
     }
 
+    public String writeParts(
+            String id,
+            String sessionId,
+            String runId,
+            String role,
+            List<MessagePart> parts,
+            String toolCallId,
+            String sourceMessageId,
+            Instant now) {
+        return writeParts(
+                id,
+                sessionId,
+                runId,
+                ExecutionMessageRole.fromValue(role),
+                parts,
+                toolCallId,
+                sourceMessageId,
+                now);
+    }
+
     public String writeText(
-            String sessionId, String runId, String role, String text, Instant now) {
+            String sessionId, String runId, ExecutionMessageRole role, String text, Instant now) {
         return writeParts(
                 null,
                 sessionId,
@@ -72,6 +93,11 @@ public class ExecutionMessageWriter {
                 null,
                 null,
                 now);
+    }
+
+    public String writeText(
+            String sessionId, String runId, String role, String text, Instant now) {
+        return writeText(sessionId, runId, ExecutionMessageRole.fromValue(role), text, now);
     }
 
     public String writeToolResult(
@@ -85,7 +111,7 @@ public class ExecutionMessageWriter {
                 id,
                 sessionId,
                 runId,
-                "tool",
+                ExecutionMessageRole.TOOL,
                 MessagePart.textParts(outputText),
                 toolCallId,
                 null,

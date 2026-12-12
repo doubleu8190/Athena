@@ -41,6 +41,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.multipart.MultipartFile;
 import com.athena.file.entity.SessionFileEntity;
+import com.athena.file.enums.FileExtractionStatus;
+import com.athena.file.enums.SessionFileSource;
 import com.athena.file.mapper.SessionFileMapper;
 
 /**
@@ -259,7 +261,7 @@ public class SessionFileService {
         entity.setId(fileId);
         entity.setSessionId(sessionId);
         entity.setOwnerId(ownerId);
-        entity.setSource("upload");
+        entity.setSource(SessionFileSource.UPLOAD);
         entity.setFilename(filename);
         entity.setLabel(null);
         entity.setMimeType(mimeType);
@@ -270,7 +272,7 @@ public class SessionFileService {
         entity.setOutputIndex(null);
         entity.setIdempotencyKey(idempotencyKey);
         entity.setRequestFingerprint(fingerprint);
-        entity.setExtractionStatus("none");
+        entity.setExtractionStatus(FileExtractionStatus.NONE);
         entity.setExtractedTextKey(null);
         entity.setExtractedTextBytes(null);
         entity.setExtractionErrorCode(null);
@@ -389,7 +391,7 @@ public class SessionFileService {
         entity.setId(fileId);
         entity.setSessionId(sessionId);
         entity.setOwnerId(ownerId);
-        entity.setSource("artifact");
+        entity.setSource(SessionFileSource.ARTIFACT);
         entity.setFilename(filename);
         entity.setLabel(null);
         entity.setMimeType(mimeType);
@@ -400,7 +402,7 @@ public class SessionFileService {
         entity.setOutputIndex(outputIndex);
         entity.setIdempotencyKey(null);
         entity.setRequestFingerprint(null);
-        entity.setExtractionStatus("none");
+        entity.setExtractionStatus(FileExtractionStatus.NONE);
         entity.setExtractedTextKey(null);
         entity.setExtractedTextBytes(null);
         entity.setExtractionErrorCode(null);
@@ -506,14 +508,14 @@ public class SessionFileService {
                     "raw_text");
         }
         if (EXTRACTABLE_EXTENSIONS.contains(ext)) {
-            if ("failed".equals(entity.getExtractionStatus())) {
+            if (entity.getExtractionStatus() == FileExtractionStatus.FAILED) {
                 String code =
                         entity.getExtractionErrorCode() != null
                                 ? entity.getExtractionErrorCode()
                                 : "document_parse_failed";
                 throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, code);
             }
-            if (!"ready".equals(entity.getExtractionStatus())
+            if (entity.getExtractionStatus() != FileExtractionStatus.READY
                     || entity.getExtractedTextKey() == null
                     || entity.getExtractedTextBytes() == null) {
                 throw new DomainException(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "file_not_text");

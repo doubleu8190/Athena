@@ -1,5 +1,6 @@
 package com.athena.sandbox;
 
+import com.athena.sandbox.enums.SandboxMode;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -37,7 +38,7 @@ class RemoteHttpSandboxClientTest {
 
     private static AthenaProperties remoteProps() {
         AthenaProperties props = new AthenaProperties();
-        props.getSandbox().setMode("remote");
+        props.getSandbox().setMode(SandboxMode.REMOTE);
         props.getSandbox().setEndpoint("http://sandbox-gateway:8090/");
         props.getSandbox().setAuthToken("token-xyz");
         props.getSandbox().setTimeoutSeconds(30);

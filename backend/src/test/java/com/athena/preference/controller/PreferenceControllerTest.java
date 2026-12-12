@@ -1,5 +1,9 @@
 package com.athena.preference.controller;
 
+
+
+import com.athena.org.enums.UserStatus;
+import com.athena.org.enums.AuthProvider;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -14,7 +18,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.athena.memory.model.MemoryModels.SaveMemoryOutcome;
-import com.athena.memory.model.MemoryModels.SaveMemoryStatus;
+import com.athena.memory.enums.SaveMemoryStatus;
 import com.athena.memory.service.MemoryService;
 import com.athena.preference.model.PreferenceModels.UserMemoryListResponse;
 import com.athena.preference.model.PreferenceModels.UserMemoryResponse;
@@ -22,7 +26,7 @@ import com.athena.preference.model.PreferenceModels.UserWorkProfileResponse;
 import com.athena.security.model.AuthContext;
 import com.athena.security.filter.AuthPrecheckFilter;
 import com.athena.security.model.AuthUser;
-import com.athena.security.model.UserRole;
+import com.athena.security.enums.UserRole;
 import com.athena.web.DomainException;
 import com.athena.web.GlobalExceptionHandler;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -38,7 +42,7 @@ import org.springframework.http.MediaType;
 import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
-import com.athena.preference.model.UserMemorySource;
+import com.athena.preference.enums.UserMemorySource;
 import com.athena.preference.service.PreferenceService;
 
 class PreferenceControllerTest {
@@ -70,9 +74,9 @@ class PreferenceControllerTest {
                         "usr_m1",
                         "m1@corp.com",
                         "Member",
-                        "active",
+                        UserStatus.ACTIVE,
                         UserRole.MEMBER,
-                        "local",
+                        AuthProvider.LOCAL,
                         null,
                         null,
                         Instant.now(),

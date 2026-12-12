@@ -1,5 +1,6 @@
 package com.athena.knowledge.entity;
 
+import com.athena.access.enums.VisibilityScope;
 import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
@@ -19,7 +20,7 @@ public class KnowledgeBaseEntity {
     private String ownerId;
     private String name;
     private String description;
-    private String visibilityScope;
+    private VisibilityScope visibilityScope;
 
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String ownerDepartmentId;
@@ -59,11 +60,11 @@ public class KnowledgeBaseEntity {
         this.description = description;
     }
 
-    public String getVisibilityScope() {
+    public VisibilityScope getVisibilityScope() {
         return visibilityScope;
     }
 
-    public void setVisibilityScope(String visibilityScope) {
+    public void setVisibilityScope(VisibilityScope visibilityScope) {
         this.visibilityScope = visibilityScope;
     }
 

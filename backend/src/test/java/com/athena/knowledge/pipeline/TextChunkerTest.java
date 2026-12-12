@@ -1,5 +1,7 @@
 package com.athena.knowledge.pipeline;
 
+import com.athena.knowledge.enums.TextBlockKind;
+import com.athena.knowledge.enums.ChunkLocatorKind;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
@@ -23,16 +25,16 @@ class TextChunkerTest {
         assertThat(chunker.chunk(List.of())).isEmpty();
         List<TextBlock> blanks = new ArrayList<>();
         blanks.add(null);
-        blanks.add(new TextBlock(null, new ChunkLocator("text")));
-        blanks.add(new TextBlock("   \n\t ", new ChunkLocator("text")));
+        blanks.add(new TextBlock(null, new ChunkLocator(ChunkLocatorKind.TEXT)));
+        blanks.add(new TextBlock("   \n\t ", new ChunkLocator(ChunkLocatorKind.TEXT)));
         assertThat(chunker.chunk(blanks)).isEmpty();
     }
 
     @Test
     void chunk_mergesSameRegionShortBlocksAndSplitsAcrossDifferentRegions() {
-        ChunkLocator loc1 = new ChunkLocator("pdf", 1, 1, 2, "Intro", null, null, null, "s1", null);
-        ChunkLocator loc2 = new ChunkLocator("pdf", 1, 3, 5, "Intro", null, null, null, "s2", null);
-        ChunkLocator loc3 = new ChunkLocator("pdf", 2, 1, 2, "Intro", null, null, null, "s3", null);
+        ChunkLocator loc1 = new ChunkLocator(ChunkLocatorKind.PDF, 1, 1, 2, "Intro", null, null, null, "s1", null);
+        ChunkLocator loc2 = new ChunkLocator(ChunkLocatorKind.PDF, 1, 3, 5, "Intro", null, null, null, "s2", null);
+        ChunkLocator loc3 = new ChunkLocator(ChunkLocatorKind.PDF, 2, 1, 2, "Intro", null, null, null, "s3", null);
 
         List<ChunkPiece> pieces = chunker.chunk(List.of(
                 new TextBlock("First paragraph.", loc1),
@@ -50,14 +52,14 @@ class TextChunkerTest {
 
     @Test
     void chunk_isolatesCodeBlocksAndSplitsOversizedCode() {
-        ChunkLocator textLoc = new ChunkLocator("md", null, 1, 1, "Sec", null, null, null, null, null);
-        ChunkLocator codeLoc = new ChunkLocator("md", null, 2, 10, "Sec", null, null, null, null, null);
+        ChunkLocator textLoc = new ChunkLocator(ChunkLocatorKind.MD, null, 1, 1, "Sec", null, null, null, null, null);
+        ChunkLocator codeLoc = new ChunkLocator(ChunkLocatorKind.MD, null, 2, 10, "Sec", null, null, null, null, null);
         String longCode = "int x = 123456789;\n".repeat(200);
 
         List<ChunkPiece> pieces = chunker.chunk(List.of(
                 new TextBlock("Before code", textLoc),
-                new TextBlock("short code()", codeLoc, "code"),
-                new TextBlock(longCode, codeLoc, "code"),
+                new TextBlock("short code()", codeLoc, TextBlockKind.CODE),
+                new TextBlock(longCode, codeLoc, TextBlockKind.CODE),
                 new TextBlock("After code", textLoc)));
 
         assertThat(pieces.get(0).content()).isEqualTo("Before code");
@@ -68,19 +70,19 @@ class TextChunkerTest {
 
     @Test
     void chunk_mergesTableRowsRepeatsHeaderOnOverflowAndMergesCellRanges() {
-        ChunkLocator hLoc = new ChunkLocator("xlsx", null, 1, 1, null, "Sheet1", "A1:C1", null, null, null);
-        ChunkLocator r1Loc = new ChunkLocator("xlsx", null, 2, 2, null, "Sheet1", "A2:C2", null, null, null);
-        ChunkLocator r2Loc = new ChunkLocator("xlsx", null, 3, 3, null, "Sheet1", "A3:C3", null, null, null);
+        ChunkLocator hLoc = new ChunkLocator(ChunkLocatorKind.XLSX, null, 1, 1, null, "Sheet1", "A1:C1", null, null, null);
+        ChunkLocator r1Loc = new ChunkLocator(ChunkLocatorKind.XLSX, null, 2, 2, null, "Sheet1", "A2:C2", null, null, null);
+        ChunkLocator r2Loc = new ChunkLocator(ChunkLocatorKind.XLSX, null, 3, 3, null, "Sheet1", "A3:C3", null, null, null);
 
         String header = "ColA | ColB | ColC";
         String bigRow = "val_" + "data ".repeat(550);
 
         List<ChunkPiece> pieces = chunker.chunk(List.of(
-                new TextBlock("Preamble text", new ChunkLocator("md")),
-                new TextBlock(header, hLoc, "table_row"),
-                new TextBlock("1 | 2 | 3", r1Loc, "table_row"),
-                new TextBlock(bigRow, r2Loc, "table_row"),
-                new TextBlock(bigRow, r2Loc, "table_row")));
+                new TextBlock("Preamble text", new ChunkLocator(ChunkLocatorKind.MD)),
+                new TextBlock(header, hLoc, TextBlockKind.TABLE_ROW),
+                new TextBlock("1 | 2 | 3", r1Loc, TextBlockKind.TABLE_ROW),
+                new TextBlock(bigRow, r2Loc, TextBlockKind.TABLE_ROW),
+                new TextBlock(bigRow, r2Loc, TextBlockKind.TABLE_ROW)));
 
         assertThat(pieces.get(0).content()).isEqualTo("Preamble text");
         assertThat(pieces.get(1).content()).contains(header).contains("1 | 2 | 3");
@@ -100,26 +102,26 @@ class TextChunkerTest {
         String sentences = "Hello world 3.14 is pi. ".repeat(40);
         String clauses = "item_one, item_two, ".repeat(50);
 
-        List<ChunkPiece> p1 = charChunker.chunk(List.of(new TextBlock(para1, new ChunkLocator("text"))));
+        List<ChunkPiece> p1 = charChunker.chunk(List.of(new TextBlock(para1, new ChunkLocator(ChunkLocatorKind.TEXT))));
         assertThat(p1.size()).isGreaterThanOrEqualTo(2);
 
-        List<ChunkPiece> p2 = charChunker.chunk(List.of(new TextBlock(sentences, new ChunkLocator("text"))));
+        List<ChunkPiece> p2 = charChunker.chunk(List.of(new TextBlock(sentences, new ChunkLocator(ChunkLocatorKind.TEXT))));
         assertThat(p2.size()).isGreaterThanOrEqualTo(2);
 
-        List<ChunkPiece> p3 = charChunker.chunk(List.of(new TextBlock(clauses, new ChunkLocator("text"))));
+        List<ChunkPiece> p3 = charChunker.chunk(List.of(new TextBlock(clauses, new ChunkLocator(ChunkLocatorKind.TEXT))));
         assertThat(p3.size()).isGreaterThanOrEqualTo(2);
     }
 
     @Test
     void buildIndexText_includesTitleValidHeadingSheetSlideAndIgnoresPlaceholders() {
-        ChunkLocator full = new ChunkLocator("pptx", null, null, null, "Architecture", "Summary", null, 3, null, null);
+        ChunkLocator full = new ChunkLocator(ChunkLocatorKind.PPTX, null, null, null, "Architecture", "Summary", null, 3, null, null);
         assertThat(TextChunker.buildIndexText("body", full, "Design Doc"))
                 .isEqualTo("Design Doc | Architecture | Sheet: Summary | Slide 3\nbody");
 
-        ChunkLocator ignoredHeading = new ChunkLocator("docx", null, null, null, "Normal", null, null, null, null, null);
+        ChunkLocator ignoredHeading = new ChunkLocator(ChunkLocatorKind.DOCX, null, null, null, "Normal", null, null, null, null, null);
         assertThat(TextChunker.buildIndexText("body", ignoredHeading, null)).isEqualTo("body");
 
-        ChunkLocator tablePlaceholder = new ChunkLocator("docx", null, null, null, "Table 12", null, null, null, null, null);
+        ChunkLocator tablePlaceholder = new ChunkLocator(ChunkLocatorKind.DOCX, null, null, null, "Table 12", null, null, null, null, null);
         assertThat(TextChunker.buildIndexText("body", tablePlaceholder, "  ")).isEqualTo("body");
     }
 }

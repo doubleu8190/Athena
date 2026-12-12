@@ -7,6 +7,7 @@ import com.athena.message.mapper.ExecutionMessageMapper;
 import com.athena.message.model.MessageModels;
 import com.athena.run.entity.RunEntity;
 import com.athena.run.entity.RunToolCallEntity;
+import com.athena.run.enums.ToolKind;
 import com.athena.sandbox.SandboxModels;
 import com.athena.sandbox.SandboxModels.SafeSandboxApprovalProjection;
 import com.athena.tool.model.ToolModels;
@@ -50,7 +51,7 @@ public class ToolCallProjectionHelper {
 
     public McpToolEntity loadMcpToolMeta(RunToolCallEntity call) {
         if (call != null
-                && "mcp".equalsIgnoreCase(call.getToolKind())
+                && call.getToolKind() == ToolKind.MCP
                 && call.getToolId() != null) {
             return mcpToolMapper.selectById(call.getToolId());
         }
@@ -105,7 +106,7 @@ public class ToolCallProjectionHelper {
         ApprovalCardProjection base =
                 toolApprovalFormatter.formatApprovalCard(
                         call.getToolId(),
-                        call.getToolKind(),
+                        call.getToolKind() != null ? call.getToolKind().value() : null,
                         call.getFunctionName(),
                         metaDisplayName,
                         summaryTemplate,

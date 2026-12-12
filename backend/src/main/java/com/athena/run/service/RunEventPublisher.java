@@ -4,6 +4,7 @@ import com.athena.common.Ids;
 import com.athena.config.AthenaProperties;
 import com.athena.config.AthenaProperties.RunStreamProperties;
 import com.athena.run.entity.RunEventEntity;
+import com.athena.run.enums.RunEventType;
 import com.athena.run.mapper.RunEventMapper;
 import com.athena.run.mapper.RunMapper;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -192,7 +193,7 @@ public class RunEventPublisher {
      */
     @Transactional(rollbackFor = Exception.class)
     public RunEventEntity publish(
-            String runId, String sessionId, String type, Map<String, Object> payload) {
+            String runId, String sessionId, RunEventType type, Map<String, Object> payload) {
         return publish(runId, sessionId, type, payload, true);
     }
 
@@ -203,7 +204,7 @@ public class RunEventPublisher {
     public RunEventEntity publish(
             String runId,
             String sessionId,
-            String type,
+            RunEventType type,
             Map<String, Object> payload,
             boolean realtimeBroadcast) {
         Instant now = clock.instant();

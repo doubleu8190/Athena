@@ -1,5 +1,11 @@
 package com.athena.memory.service;
 
+
+
+
+import com.athena.preference.enums.UserMemorySource;
+import com.athena.memory.enums.MemoryScope;
+import com.athena.memory.enums.MemoryCategory;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.mock;
@@ -30,11 +36,11 @@ class MemoryIndexServiceTest {
             UserMemoryEntity entity = new UserMemoryEntity();
             entity.setId("umem_race");
             entity.setUserId("u1");
-            entity.setScope("personal");
-            entity.setCategory("fact");
+            entity.setScope(MemoryScope.PERSONAL);
+            entity.setCategory(MemoryCategory.FACT);
             entity.setPinned(false);
             entity.setContent("测试竞态记忆");
-            entity.setSource("manual");
+            entity.setSource(UserMemorySource.MANUAL);
             entity.setCreatedAt(Instant.now());
             entity.setUpdatedAt(Instant.now());
 

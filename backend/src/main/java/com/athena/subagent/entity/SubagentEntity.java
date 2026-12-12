@@ -1,5 +1,6 @@
 package com.athena.subagent.entity;
 
+import com.athena.access.enums.VisibilityScope;
 import com.athena.config.typehandler.StringListJsonbTypeHandler;
 import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.TableField;
@@ -27,7 +28,7 @@ public class SubagentEntity {
     private List<String> allowedToolIds;
 
     private Boolean enabled;
-    private String visibilityScope;
+    private VisibilityScope visibilityScope;
 
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String ownerDepartmentId;
@@ -103,11 +104,11 @@ public class SubagentEntity {
         this.enabled = enabled;
     }
 
-    public String getVisibilityScope() {
+    public VisibilityScope getVisibilityScope() {
         return visibilityScope;
     }
 
-    public void setVisibilityScope(String visibilityScope) {
+    public void setVisibilityScope(VisibilityScope visibilityScope) {
         this.visibilityScope = visibilityScope;
     }
 

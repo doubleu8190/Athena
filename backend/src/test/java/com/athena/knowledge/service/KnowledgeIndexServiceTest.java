@@ -1,5 +1,6 @@
 package com.athena.knowledge.service;
 
+import com.athena.knowledge.enums.ChunkLocatorKind;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 import com.athena.knowledge.client.QdrantClient;
@@ -24,7 +25,7 @@ class KnowledgeIndexServiceTest {
         row.setId("c1");
         row.setDocumentId("d1");
         row.setContent("报销 报销 报销");
-        row.setLocator(new ChunkLocator("text"));
+        row.setLocator(new ChunkLocator(ChunkLocatorKind.TEXT));
         when(chunks.versionChunks("v1")).thenReturn(List.of(row));
         when(stages.load("v1")).thenReturn(List.of(new KnowledgeIndexStageMapper.Stage("[1,0]", "Title")));
         new KnowledgeIndexService(chunks, stages, qdrant, embeddings, new ChineseTokenizer())

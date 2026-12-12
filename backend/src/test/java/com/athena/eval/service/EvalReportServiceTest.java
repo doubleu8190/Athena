@@ -1,5 +1,9 @@
 package com.athena.eval.service;
 
+
+
+import com.athena.org.enums.UserStatus;
+import com.athena.org.enums.AuthProvider;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -12,6 +16,9 @@ import com.athena.eval.entity.EvalGraderResultEntity;
 import com.athena.eval.entity.EvalRunEntity;
 import com.athena.eval.entity.EvalTrialEntity;
 import com.athena.eval.entity.EvalVersionCaseEntity;
+import com.athena.eval.enums.EvalGraderType;
+import com.athena.eval.enums.EvalRunStatus;
+import com.athena.eval.enums.EvalTrialStatus;
 import com.athena.eval.mapper.EvalDatasetMapper;
 import com.athena.eval.mapper.EvalDatasetVersionMapper;
 import com.athena.eval.mapper.EvalGraderResultMapper;
@@ -22,7 +29,7 @@ import com.athena.eval.model.EvalModels.EvalCostReportResponse;
 import com.athena.eval.model.EvalRunModels.RunSummaryMetrics;
 import com.athena.security.model.AuthContext;
 import com.athena.security.model.AuthUser;
-import com.athena.security.model.UserRole;
+import com.athena.security.enums.UserRole;
 import java.io.StringReader;
 import java.math.BigDecimal;
 import java.time.Clock;
@@ -75,9 +82,9 @@ class EvalReportServiceTest {
                                 "usr_admin",
                                 "admin@athena.local",
                                 "Admin",
-                                "active",
+                                UserStatus.ACTIVE,
                                 UserRole.SUPER_ADMIN,
-                                "local",
+                                AuthProvider.LOCAL,
                                 null,
                                 null,
                                 NOW,
@@ -92,7 +99,7 @@ class EvalReportServiceTest {
         run.setName("PR #42 Regression");
         run.setDatasetId("eds_1");
         run.setDatasetVersionId("edv_1");
-        run.setStatus("completed");
+        run.setStatus(EvalRunStatus.COMPLETED);
         run.setGitCommit("abc1234");
         run.setCreatedAt(NOW);
         run.setSummaryMetrics(
@@ -107,9 +114,9 @@ class EvalReportServiceTest {
         ver.setId("edv_1");
         ver.setVersionNo(2);
 
-        EvalTrialEntity t1 = trial("et1", "evc_1", 1, "completed", true, 500L, null);
-        EvalTrialEntity t2 = trial("et2", "evc_2", 1, "completed", false, 800L, null);
-        EvalTrialEntity t3 = trial("et3", "evc_3", 1, "failed", false, 1200L, "Err <xml> & \"quote\"");
+        EvalTrialEntity t1 = trial("et1", "evc_1", 1, EvalTrialStatus.COMPLETED, true, 500L, null);
+        EvalTrialEntity t2 = trial("et2", "evc_2", 1, EvalTrialStatus.COMPLETED, false, 800L, null);
+        EvalTrialEntity t3 = trial("et3", "evc_3", 1, EvalTrialStatus.FAILED, false, 1200L, "Err <xml> & \"quote\"");
 
         EvalVersionCaseEntity vc1 = vc("evc_1", "case_ok");
         EvalVersionCaseEntity vc2 = vc("evc_2", "case_fail");
@@ -118,7 +125,7 @@ class EvalReportServiceTest {
         EvalGraderResultEntity gr = new EvalGraderResultEntity();
         gr.setId("es1");
         gr.setTrialId("et2");
-        gr.setGraderType("rule");
+        gr.setGraderType(EvalGraderType.RULE);
         gr.setGraderName("contains_kw");
         gr.setScore(BigDecimal.ZERO);
         gr.setMaxScore(BigDecimal.ONE);
@@ -198,7 +205,7 @@ class EvalReportServiceTest {
             String id,
             String vcId,
             int idx,
-            String status,
+            EvalTrialStatus status,
             boolean passed,
             long latencyMs,
             String err) {

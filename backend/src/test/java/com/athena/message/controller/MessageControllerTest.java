@@ -1,17 +1,23 @@
 package com.athena.message.controller;
 
+
+
+import com.athena.org.enums.UserStatus;
+import com.athena.org.enums.AuthProvider;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.athena.message.enums.ConversationMessageRole;
+import com.athena.message.enums.ConversationMessageStatus;
 import com.athena.message.model.MessageModels.ConversationMessageListResponse;
 import com.athena.message.model.MessageModels.ConversationMessageResponse;
 import com.athena.security.model.AuthContext;
 import com.athena.security.filter.AuthPrecheckFilter;
 import com.athena.security.model.AuthUser;
-import com.athena.security.model.UserRole;
+import com.athena.security.enums.UserRole;
 import com.athena.web.DomainException;
 import com.athena.web.GlobalExceptionHandler;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -55,9 +61,9 @@ class MessageControllerTest {
                         "usr_m1",
                         "m1@corp.com",
                         "Member",
-                        "active",
+                        UserStatus.ACTIVE,
                         UserRole.MEMBER,
-                        "local",
+                        AuthProvider.LOCAL,
                         null,
                         null,
                         Instant.now(),
@@ -73,8 +79,8 @@ class MessageControllerTest {
         ConversationMessageResponse msg = new ConversationMessageResponse(
                 "msg_1",
                 "sess_1",
-                "user",
-                "completed",
+                ConversationMessageRole.USER,
+                ConversationMessageStatus.COMPLETED,
                 1L,
                 List.of(
                         Map.of("type", "text", "text", "请分析这份文件"),

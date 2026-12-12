@@ -1,5 +1,9 @@
 package com.athena.run.controller;
 
+
+
+import com.athena.org.enums.UserStatus;
+import com.athena.org.enums.AuthProvider;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -10,6 +14,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.athena.run.enums.RunEventType;
+import com.athena.run.enums.RunStatus;
+import com.athena.run.enums.RunToolCallStatus;
+import com.athena.run.enums.ToolKind;
 import com.athena.run.model.RunModels.RunEventListResponse;
 import com.athena.run.model.RunModels.RunEventResponse;
 import com.athena.run.model.RunModels.RunListResponse;
@@ -22,7 +30,7 @@ import com.athena.run.model.RunModels.RunUsageResponse;
 import com.athena.security.model.AuthContext;
 import com.athena.security.filter.AuthPrecheckFilter;
 import com.athena.security.model.AuthUser;
-import com.athena.security.model.UserRole;
+import com.athena.security.enums.UserRole;
 import com.athena.web.GlobalExceptionHandler;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
@@ -76,9 +84,9 @@ class RunControllerTest {
                         "usr_1",
                         "u1@corp.com",
                         "User1",
-                        "active",
+                        UserStatus.ACTIVE,
                         UserRole.MEMBER,
-                        "local",
+                        AuthProvider.LOCAL,
                         null,
                         null,
                         now,
@@ -86,7 +94,7 @@ class RunControllerTest {
                 "ses_auth_1");
     }
 
-    private RunResponse sampleRun(String statusValue) {
+    private RunResponse sampleRun(RunStatus statusValue) {
         return new RunResponse(
                 "run_1",
                 "ses_1",
@@ -147,7 +155,7 @@ class RunControllerTest {
     @Test
     void allElevenRunEndpointsMatchContract() throws Exception {
         AuthContext ctx = userCtx();
-        RunResponse queued = sampleRun("queued");
+        RunResponse queued = sampleRun(RunStatus.QUEUED);
 
         // 1. POST /api/v1/sessions/{session_id}/runs
         when(runService.createRun(eq("ses_1"), eq("usr_1"), eq("ses_auth_1"), any()))
@@ -180,7 +188,7 @@ class RunControllerTest {
                 .andExpect(jsonPath("$.id").value("run_1"));
 
         // 4. POST /api/v1/sessions/{session_id}/runs/{run_id}/cancel
-        when(runService.cancelRun("ses_1", "usr_1", "run_1")).thenReturn(sampleRun("cancelled"));
+        when(runService.cancelRun("ses_1", "usr_1", "run_1")).thenReturn(sampleRun(RunStatus.CANCELLED));
         mvc.perform(
                         post("/api/v1/sessions/ses_1/runs/run_1/cancel")
                                 .requestAttr(AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR, ctx))
@@ -220,7 +228,7 @@ class RunControllerTest {
                                                 "evt_1",
                                                 "run_1",
                                                 1L,
-                                                "run_queued",
+                                                RunEventType.RUN_QUEUED,
                                                 now,
                                                 Map.of("status", "queued"))),
                                 null));
@@ -241,10 +249,10 @@ class RunControllerTest {
                                                 1L,
                                                 1,
                                                 null,
-                                                "builtin",
+                                                ToolKind.BUILTIN,
                                                 "search",
                                                 "search",
-                                                "completed",
+                                                RunToolCallStatus.COMPLETED,
                                                 now,
                                                 now,
                                                 10L,
@@ -267,10 +275,10 @@ class RunControllerTest {
                                 1L,
                                 1,
                                 null,
-                                "builtin",
+                                ToolKind.BUILTIN,
                                 "search",
                                 "search",
-                                "completed",
+                                RunToolCallStatus.COMPLETED,
                                 now,
                                 now,
                                 10L,

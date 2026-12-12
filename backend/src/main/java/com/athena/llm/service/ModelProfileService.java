@@ -4,7 +4,7 @@ import com.athena.auth.entity.AuthSessionEntity;
 import com.athena.auth.mapper.AuthSessionMapper;
 import com.athena.common.Ids;
 import com.athena.common.SecretCipherException;
-import com.athena.common.SecretPurpose;
+import com.athena.common.enums.SecretPurpose;
 import com.athena.config.AthenaProperties;
 import com.athena.llm.model.LlmModels.CompressionPolicyRequest;
 import com.athena.llm.model.LlmModels.CompressionPolicyResponse;
@@ -18,10 +18,11 @@ import com.athena.llm.model.LlmModels.UserModelCatalogItemResponse;
 import com.athena.llm.model.LlmModels.UserModelCatalogResponse;
 import com.athena.llm.model.LlmModels.ValidatedProfileFields;
 import com.athena.org.entity.UserEntity;
+import com.athena.org.enums.UserStatus;
 import com.athena.org.mapper.UserMapper;
 import com.athena.security.model.AuthContext;
 import com.athena.security.crypto.SecretCipher;
-import com.athena.security.model.UserRole;
+import com.athena.security.enums.UserRole;
 import com.athena.web.DomainException;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import java.time.Clock;
@@ -36,6 +37,7 @@ import com.athena.llm.entity.LlmCompressionPolicyVersionEntity;
 import com.athena.llm.entity.LlmCurrentCompressionPolicyEntity;
 import com.athena.llm.entity.LlmDefaultModelProfileEntity;
 import com.athena.llm.entity.LlmModelProfileVersionEntity;
+import com.athena.llm.enums.LlmProtocol;
 import com.athena.llm.mapper.LlmCompressionPolicyVersionMapper;
 import com.athena.llm.mapper.LlmCurrentCompressionPolicyMapper;
 import com.athena.llm.mapper.LlmDefaultModelProfileMapper;
@@ -209,7 +211,7 @@ public class ModelProfileService {
         LlmModelProfileVersionEntity row = new LlmModelProfileVersionEntity();
         row.setId(profileId);
         row.setName(validated.name());
-        row.setProtocol("chat_completions");
+        row.setProtocol(LlmProtocol.CHAT_COMPLETIONS);
         row.setBaseUrl(validated.baseUrl());
         row.setModel(validated.model());
         row.setApiKeyCiphertext(sealed.ciphertext());
@@ -613,9 +615,9 @@ public class ModelProfileService {
         UserEntity user = userMapper.selectOne(
                 new LambdaQueryWrapper<UserEntity>()
                         .eq(UserEntity::getId, actor.user().id())
-                        .eq(UserEntity::getStatus, "active")
+                        .eq(UserEntity::getStatus, UserStatus.ACTIVE)
                         .isNull(UserEntity::getDeletedAt));
-        if (user == null || !UserRole.SUPER_ADMIN.value().equals(user.getRole())) {
+        if (user == null || user.getRole() != UserRole.SUPER_ADMIN) {
             throw new DomainException(HttpStatus.FORBIDDEN, "llm_model_profile_forbidden");
         }
     }

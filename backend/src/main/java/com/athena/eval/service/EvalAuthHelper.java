@@ -1,7 +1,7 @@
 package com.athena.eval.service;
 
 import com.athena.security.model.AuthContext;
-import com.athena.security.model.UserRole;
+import com.athena.security.enums.UserRole;
 import com.athena.web.DomainException;
 import org.springframework.http.HttpStatus;
 

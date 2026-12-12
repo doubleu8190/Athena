@@ -1,9 +1,13 @@
 package com.athena.org.model;
 
 import com.athena.auth.model.AuthModels.UserDepartmentItem;
-import com.athena.security.model.UserRole;
+import com.athena.org.enums.AuthProvider;
+import com.athena.org.enums.DepartmentStatus;
+import com.athena.org.enums.UserStatus;
+import com.athena.security.enums.UserRole;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import java.time.Instant;
 import java.util.List;
@@ -22,7 +26,7 @@ public final class OrgModels {
             String name,
             String path,
             int orderIndex,
-            String status,
+            DepartmentStatus status,
             long userCount,
             Instant syncedAt,
             Instant createdAt,
@@ -41,8 +45,8 @@ public final class OrgModels {
             String email,
             String displayName,
             UserRole role,
-            String status,
-            String authProvider,
+            UserStatus status,
+            AuthProvider authProvider,
             String employeeNo,
             String jobTitle,
             String avatarUrl,
@@ -64,10 +68,10 @@ public final class OrgModels {
             boolean includeSubdepartments) {}
 
     public record UpdateUserRoleRequest(
-            @NotBlank String role,
+            @NotNull UserRole role,
             @Valid List<ManagedDepartmentInput> managedDepartments) {}
 
-    public record UpdateUserStatusRequest(@NotBlank String status) {}
+    public record UpdateUserStatusRequest(@NotNull UserStatus status) {}
 
     public record FeishuSyncResponse(
             int departmentsUpserted,

@@ -1,7 +1,7 @@
 package com.athena.security.crypto;
 
 import com.athena.common.SecretCipherException;
-import com.athena.common.SecretPurpose;
+import com.athena.common.enums.SecretPurpose;
 import com.athena.config.JacksonConfig;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;

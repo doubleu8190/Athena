@@ -13,6 +13,7 @@ import com.athena.sandbox.SandboxModels;
 import com.athena.sandbox.SandboxModels.SavedArtifactInfo;
 import com.athena.skill.entity.SkillEntity;
 import com.athena.skill.entity.SkillVersionEntity;
+import com.athena.skill.enums.SkillFormat;
 import com.athena.skill.model.SkillModels;
 import com.athena.skill.runtime.SkillScriptExecutor;
 import com.athena.skill.runtime.SkillScriptExecutor.ScriptExecutionOutcome;
@@ -167,7 +168,7 @@ public class SkillToolProvider implements ToolProvider {
             if (selectedSkillIds.contains(s.getId())) {
                 skillHint.append("[项目默认/已选]");
             }
-            if (SkillModels.FORMAT_PACKAGE.equals(s.getFormat())) {
+            if (s.getFormat() == SkillFormat.PACKAGE) {
                 hasPackage = true;
                 if (ver != null && !SkillModels.extractScripts(manifest).isEmpty()) {
                     hasScripts = true;

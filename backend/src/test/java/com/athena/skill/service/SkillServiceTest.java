@@ -1,5 +1,10 @@
 package com.athena.skill.service;
 
+
+
+import com.athena.skill.enums.SkillFormat;
+import com.athena.org.enums.AuthProvider;
+import com.athena.org.enums.UserStatus;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
@@ -11,11 +16,11 @@ import static org.mockito.Mockito.when;
 
 import com.athena.access.model.AccessModels.ResolvedVisibilityConfig;
 import com.athena.access.service.AccessPolicyService;
-import com.athena.access.model.ResourceType;
-import com.athena.access.model.VisibilityScope;
+import com.athena.access.enums.ResourceType;
+import com.athena.access.enums.VisibilityScope;
 import com.athena.security.model.AuthContext;
 import com.athena.security.model.AuthUser;
-import com.athena.security.model.UserRole;
+import com.athena.security.enums.UserRole;
 import com.athena.skill.model.SkillModels.SkillAdminDetailsResponse;
 import com.athena.skill.model.SkillModels.SkillPersonalCreateRequest;
 import com.athena.skill.model.SkillModels.SkillPersonalToggleRequest;
@@ -30,7 +35,9 @@ import java.util.zip.ZipOutputStream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
+import com.athena.access.enums.VisibilityScope;
 import com.athena.skill.entity.SkillEntity;
+import com.athena.skill.enums.SkillFormat;
 import com.athena.skill.entity.SkillVersionEntity;
 import com.athena.skill.mapper.SkillExecutionMapper;
 import com.athena.skill.mapper.SkillMapper;
@@ -90,7 +97,7 @@ class SkillServiceTest {
     private static AuthContext ctx(String id, UserRole role) {
         Instant t = Instant.parse("2026-06-01T00:00:00Z");
         return new AuthContext(
-                new AuthUser(id, id + "@athena.local", id, "active", role, "local", null, null, t, t),
+                new AuthUser(id, id + "@athena.local", id, UserStatus.ACTIVE, role, AuthProvider.LOCAL, null, null, t, t),
                 "sess_" + id);
     }
 
@@ -101,9 +108,9 @@ class SkillServiceTest {
         SkillEntity personal = new SkillEntity();
         personal.setId("skill_p1");
         personal.setSlug("my-note");
-        personal.setScope("personal");
+        personal.setScope(VisibilityScope.PERSONAL);
         personal.setOwnerId("usr_owner");
-        personal.setFormat("markdown");
+        personal.setFormat(SkillFormat.MARKDOWN);
         personal.setRevision(1);
         when(skillMapper.selectById("skill_p1")).thenReturn(personal);
 
@@ -129,7 +136,7 @@ class SkillServiceTest {
 
         SkillEntity personal = new SkillEntity();
         personal.setId("skill_p1");
-        personal.setScope("personal");
+        personal.setScope(VisibilityScope.PERSONAL);
         personal.setOwnerId("usr_1");
         personal.setRevision(3);
         when(skillMapper.selectByIdForUpdate("skill_p1")).thenReturn(personal);
@@ -207,8 +214,8 @@ class SkillServiceTest {
                         auth,
                         new SkillPersonalCreateRequest("代码审查", "辅助审查 PR", "# 审查清单\n1. 安全"),
                         "idem-create-1");
-        assertEquals("personal", res.scope());
-        assertEquals("markdown", res.format());
+        assertEquals(VisibilityScope.PERSONAL, res.scope());
+        assertEquals(SkillFormat.MARKDOWN, res.format());
         assertEquals("代码审查", res.name());
         verify(skillMapper).insert(any(SkillEntity.class));
         verify(versionMapper).insert(any(SkillVersionEntity.class));

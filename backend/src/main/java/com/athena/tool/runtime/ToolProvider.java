@@ -22,10 +22,6 @@ public interface ToolProvider {
 
     int order();
 
-    default boolean isFallback() {
-        return false;
-    }
-
     List<ToolDescriptor> listTools(RunEntity run, ToolOptions options);
 
     boolean supports(String toolName);

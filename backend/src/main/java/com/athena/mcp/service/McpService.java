@@ -650,7 +650,7 @@ public class McpService {
                         HttpStatus.INTERNAL_SERVER_ERROR, "mcp_tool_id_factory_invalid");
             }
             String uuidHex = toolId.substring("tool_".length());
-            String functionName = "mcp__" + uuidHex;
+            String functionName = McpModels.FUNCTION_NAME_PREFIX + uuidHex;
             prepared.add(
                     new PreparedTool(
                             toolId,

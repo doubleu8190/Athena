@@ -239,8 +239,8 @@ class AthenaToolExecutionBridgeExtendedTest {
         srv.setId("srv_1"); srv.setEnabled(true); srv.setVisibilityScope("company"); srv.setTransport("streamable_http");
         srv.setConfig(new StreamableHttpConfig("https://mcp.example.com/rpc"));
         McpToolEntity mcpTool = new McpToolEntity();
-        mcpTool.setId("mt_1"); mcpTool.setServerId("srv_1"); mcpTool.setFunctionName("crm__get"); mcpTool.setRemoteName("get");
-        when(mcpToolMapper.selectByFunctionName("crm__get")).thenReturn(mcpTool);
+        mcpTool.setId("mt_1"); mcpTool.setServerId("srv_1"); mcpTool.setFunctionName("mcp__crm_get"); mcpTool.setRemoteName("get");
+        when(mcpToolMapper.selectByFunctionName("mcp__crm_get")).thenReturn(mcpTool);
         when(mcpServerMapper.selectById("srv_1")).thenReturn(srv);
         when(accessPolicy.canReadTarget(eq("u1"), any())).thenReturn(true);
         when(mcpService.decryptServerSecrets(srv)).thenReturn(Map.of());
@@ -249,19 +249,19 @@ class AthenaToolExecutionBridgeExtendedTest {
         when(mcpClient.callTool(any(), any(), eq("get"), any(), any()))
                 .thenReturn(om.readTree("{\"content\":[{\"type\":\"text\",\"text\":\"ok\"}],\"structuredContent\":{\"k\":1}}"));
         ToolExecutionResult mcpOk = bridge.executeToolCall(
-                run, ctx("r1", "s1", "u1", "c10", "crm__get", "{}", null));
+                run, ctx("r1", "s1", "u1", "c10", "mcp__crm_get", "{}", null));
         assertThat(mcpOk.success()).isTrue();
         assertThat(mcpOk.outcome()).containsKey("structured");
 
         when(mcpClient.callTool(any(), any(), eq("get"), any(), any()))
                 .thenReturn(om.readTree("{\"isError\":true,\"content\":[{\"type\":\"text\",\"text\":\"bad req\"}]}"));
         assertThat(bridge.executeToolCall(
-                run, ctx("r1", "s1", "u1", "c11", "crm__get", "{}", null)).errorCode())
+                run, ctx("r1", "s1", "u1", "c11", "mcp__crm_get", "{}", null)).errorCode())
                 .isEqualTo("mcp_tool_error");
 
         when(mcpClient.callTool(any(), any(), eq("get"), any(), any())).thenThrow(new RuntimeException("net"));
         assertThat(bridge.executeToolCall(
-                run, ctx("r1", "s1", "u1", "c12", "crm__get", "{}", null)).errorCode())
+                run, ctx("r1", "s1", "u1", "c12", "mcp__crm_get", "{}", null)).errorCode())
                 .isEqualTo("mcp_call_failed");
     }
 }

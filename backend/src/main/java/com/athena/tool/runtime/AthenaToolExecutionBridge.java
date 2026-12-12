@@ -23,8 +23,7 @@ import org.springframework.stereotype.Component;
 @Primary
 public class AthenaToolExecutionBridge implements ToolExecutionBridge {
 
-    private final List<ToolProvider> orderedProviders;
-    private final List<ToolProvider> routingProviders;
+    private final List<ToolProvider> providers;
     private final RunMapper runMapper;
     private final RunSnapshotService runSnapshotService;
 
@@ -32,13 +31,8 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
             List<ToolProvider> providers,
             RunMapper runMapper,
             RunSnapshotService runSnapshotService) {
-        List<ToolProvider> sorted =
+        this.providers =
                 providers.stream().sorted(Comparator.comparingInt(ToolProvider::order)).toList();
-        this.orderedProviders = sorted;
-        this.routingProviders =
-                sorted.stream()
-                        .sorted(Comparator.comparing(ToolProvider::isFallback))
-                        .toList();
         this.runMapper = runMapper;
         this.runSnapshotService = runSnapshotService;
     }
@@ -50,7 +44,7 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
         }
         ToolOptions effectiveOptions = options != null ? options : ToolOptions.DEFAULT;
         List<ToolDescriptor> descriptors = new ArrayList<>();
-        for (ToolProvider provider : orderedProviders) {
+        for (ToolProvider provider : providers) {
             descriptors.addAll(provider.listTools(run, effectiveOptions));
         }
 
@@ -98,7 +92,7 @@ public class AthenaToolExecutionBridge implements ToolExecutionBridge {
         Set<String> subagentAllowedIds =
                 isSubagentRun ? resolveSubagentAllowedToolIds(currentRun) : Set.of();
 
-        for (ToolProvider provider : routingProviders) {
+        for (ToolProvider provider : providers) {
             if (provider.supports(name)) {
                 return provider.prepare(currentRun, context, isSubagentRun, subagentAllowedIds);
             }

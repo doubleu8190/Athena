@@ -155,7 +155,7 @@ class AthenaToolExecutionBridgeTest {
         McpToolEntity mcpTool = new McpToolEntity();
         mcpTool.setId("tool_1");
         mcpTool.setServerId("srv_1");
-        mcpTool.setFunctionName("crm__query_customer");
+        mcpTool.setFunctionName("mcp__crm_query_customer");
         mcpTool.setDescription("查询客户");
         mcpTool.setRequiresApproval(true);
         mcpTool.setInputSchemaJson(Map.of("type", "object", "properties", Map.of()));
@@ -182,7 +182,7 @@ class AthenaToolExecutionBridgeTest {
                         .toList();
 
         assertTrue(names.contains("memory_save"));
-        assertTrue(names.contains("crm__query_customer"));
+        assertTrue(names.contains("mcp__crm_query_customer"));
         assertTrue(names.contains("skill_load"));
         assertTrue(names.contains("dispatch_subagents"));
 
@@ -209,7 +209,7 @@ class AthenaToolExecutionBridgeTest {
                                 "sess_1",
                                 "usr_1",
                                 "c_meta_m",
-                                "crm__query_customer",
+                                "mcp__crm_query_customer",
                                 "{}", null, ToolOptions.DEFAULT));
         assertTrue(mcpIns.requiresApproval());
         assertTrue(mcpIns.isValid());
@@ -244,7 +244,7 @@ class AthenaToolExecutionBridgeTest {
         mcpTool.setId("tool_1");
         mcpTool.setServerId("srv_1");
         mcpTool.setRemoteName("query_crm");
-        mcpTool.setFunctionName("crm__query_crm");
+        mcpTool.setFunctionName("mcp__crm_query_crm");
         mcpTool.setResultLabelsJson(Map.of("customer_name", "客户名称"));
         allowMcpLookup(srv, mcpTool);
         when(mcpService.decryptServerSecrets(srv)).thenReturn(Map.of("Authorization", "Bearer t"));
@@ -261,7 +261,7 @@ class AthenaToolExecutionBridgeTest {
                                 "sess_1",
                                 "usr_1",
                                 "call_2",
-                                "crm__query_crm",
+                                "mcp__crm_query_crm",
                                 "{\"id\":\"123\"}", null, ToolOptions.DEFAULT));
         assertTrue(mcpRes.success());
         assertEquals("{\"customer_name\":\"字节\"}", mcpRes.outputText());
@@ -278,15 +278,15 @@ class AthenaToolExecutionBridgeTest {
         McpToolEntity tool = new McpToolEntity();
         tool.setId("tool_lookup");
         tool.setServerId(server.getId());
-        tool.setFunctionName("hr__lookup");
-        when(mcpToolMapper.selectByFunctionName("hr__lookup")).thenReturn(tool);
+        tool.setFunctionName("mcp__hr_lookup");
+        when(mcpToolMapper.selectByFunctionName("mcp__hr_lookup")).thenReturn(tool);
         when(mcpServerMapper.selectById("srv_hr")).thenReturn(server);
         ResourceAccessTarget target = new ResourceAccessTarget(
                 ResourceType.MCP_SERVER, "srv_hr", VisibilityScope.DEPARTMENT, null, "dept_hr");
         when(accessPolicyService.canReadTarget("usr_1", target)).thenReturn(true, false);
 
         ToolExecutionContext context =
-                new ToolExecutionContext("run_1", "sess_1", "usr_1", "call_1", "hr__lookup", "{}", null, ToolOptions.DEFAULT);
+                new ToolExecutionContext("run_1", "sess_1", "usr_1", "call_1", "mcp__hr_lookup", "{}", null, ToolOptions.DEFAULT);
         assertTrue(bridge.prepareToolCall(null, context).isValid());
         assertEquals("tool_unavailable", bridge.executeToolCall(null, context).errorCode());
 
@@ -445,7 +445,7 @@ class AthenaToolExecutionBridgeTest {
         mcpTool.setId("tool_1");
         mcpTool.setServerId("srv_1");
         mcpTool.setRemoteName("submit_leave");
-        mcpTool.setFunctionName("hroa__submit_leave");
+        mcpTool.setFunctionName("mcp__hroa_submit_leave");
         mcpTool.setRequiresApproval(true);
         mcpTool.setInputSchemaJson(
                 Map.of(
@@ -476,7 +476,7 @@ class AthenaToolExecutionBridgeTest {
                                 "sess_1",
                                 "usr_1",
                                 "call_m1",
-                                "hroa__submit_leave",
+                                "mcp__hroa_submit_leave",
                                 "{\"leave_type\":\"annual\"}", null, ToolOptions.DEFAULT));
         assertFalse(missingIns.isValid());
         assertEquals("tool_arguments_invalid", missingIns.validationError().errorCode());
@@ -490,7 +490,7 @@ class AthenaToolExecutionBridgeTest {
                                 "sess_1",
                                 "usr_1",
                                 "call_m2",
-                                "hroa__submit_leave",
+                                "mcp__hroa_submit_leave",
                                 "{\"leave_type\":\"other\",\"days\":1.5,\"extra\":1}", null, ToolOptions.DEFAULT));
         assertFalse(invalidEnum.success());
         assertEquals("tool_arguments_invalid", invalidEnum.errorCode());
@@ -506,7 +506,7 @@ class AthenaToolExecutionBridgeTest {
                                         "sess_1",
                                         "usr_1",
                                         "call_m3",
-                                        "hroa__submit_leave",
+                                        "mcp__hroa_submit_leave",
                                         validArgs, null, ToolOptions.DEFAULT))
                         .isValid());
         when(mcpService.decryptServerSecrets(srv)).thenReturn(Map.of());
@@ -521,7 +521,7 @@ class AthenaToolExecutionBridgeTest {
                                 "sess_1",
                                 "usr_1",
                                 "call_m3",
-                                "hroa__submit_leave",
+                                "mcp__hroa_submit_leave",
                                 validArgs, null, ToolOptions.DEFAULT));
         assertTrue(okRes.success());
         verify(mcpTransportClient).callTool(any(), any(), eq("submit_leave"), any(), any());
@@ -790,14 +790,14 @@ class AthenaToolExecutionBridgeTest {
         McpToolEntity allowedMcp = new McpToolEntity();
         allowedMcp.setId("mcp_tool_allowed");
         allowedMcp.setServerId("srv_1");
-        allowedMcp.setFunctionName("crm__search");
+        allowedMcp.setFunctionName("mcp__crm_search");
         allowedMcp.setDescription("搜索客户");
         allowedMcp.setInputSchemaJson(Map.of("type", "object", "properties", Map.of()));
 
         McpToolEntity forbiddenMcp = new McpToolEntity();
         forbiddenMcp.setId("mcp_tool_forbidden");
         forbiddenMcp.setServerId("srv_1");
-        forbiddenMcp.setFunctionName("crm__delete");
+        forbiddenMcp.setFunctionName("mcp__crm_delete");
         forbiddenMcp.setDescription("删除客户");
         forbiddenMcp.setInputSchemaJson(Map.of("type", "object", "properties", Map.of()));
 
@@ -812,7 +812,7 @@ class AthenaToolExecutionBridgeTest {
                 tools.stream()
                         .map(t -> (String) ((Map<?, ?>) t.get("function")).get("name"))
                         .toList();
-        assertEquals(List.of("knowledge_search", "crm__search"), names);
+        assertEquals(List.of("knowledge_search", "mcp__crm_search"), names);
 
         // 禁止嵌套委派
         ToolExecutionContext nestedCtx =
@@ -847,7 +847,7 @@ class AthenaToolExecutionBridgeTest {
         // 禁止未授权 MCP 工具
         ToolExecutionContext unauthorizedMcp =
                 new ToolExecutionContext(
-                        "sub_run_1", "sess_1", "usr_1", "c_del", "crm__delete", "{}", null, ToolOptions.DEFAULT);
+                        "sub_run_1", "sess_1", "usr_1", "c_del", "mcp__crm_delete", "{}", null, ToolOptions.DEFAULT);
         assertEquals(
                 "subagent_tool_forbidden",
                 bridge.prepareToolCall(subRun, unauthorizedMcp).validationError().errorCode());
@@ -868,7 +868,7 @@ class AthenaToolExecutionBridgeTest {
                 bridge.prepareToolCall(
                                 subRun,
                                 new ToolExecutionContext(
-                                        "sub_run_1", "sess_1", "usr_1", "c_crm", "crm__search", "{}", null, ToolOptions.DEFAULT))
+                                        "sub_run_1", "sess_1", "usr_1", "c_crm", "mcp__crm_search", "{}", null, ToolOptions.DEFAULT))
                         .isValid());
     }
 
@@ -884,7 +884,7 @@ class AthenaToolExecutionBridgeTest {
         mcpTool.setId("tool_1");
         mcpTool.setServerId("srv_1");
         mcpTool.setRemoteName("submit_leave");
-        mcpTool.setFunctionName("hroa__submit_leave");
+        mcpTool.setFunctionName("mcp__hroa_submit_leave");
         mcpTool.setInputSchemaJson(Map.of("type", "object", "properties", Map.of()));
         allowMcpLookup(srv, mcpTool);
         when(mcpService.decryptServerSecrets(srv)).thenReturn(Map.of());
@@ -897,7 +897,7 @@ class AthenaToolExecutionBridgeTest {
         ToolExecutionResult res =
                 bridge.executeToolCall(null, 
                         new ToolExecutionContext(
-                                "run_1", "sess_1", "usr_1", "c_err", "hroa__submit_leave", "{}", null, ToolOptions.DEFAULT));
+                                "run_1", "sess_1", "usr_1", "c_err", "mcp__hroa_submit_leave", "{}", null, ToolOptions.DEFAULT));
 
         assertFalse(res.success());
         assertEquals("mcp_tool_error", res.errorCode());
@@ -1367,7 +1367,7 @@ class AthenaToolExecutionBridgeTest {
         mcpTool.setId("tool_hr_terminate");
         mcpTool.setServerId("srv_hr");
         mcpTool.setRemoteName("hr_terminate");
-        mcpTool.setFunctionName("hr__terminate");
+        mcpTool.setFunctionName("mcp__hr_terminate");
         mcpTool.setDescription("办理离职");
         mcpTool.setRequiresApproval(false);
         mcpTool.setInputSchemaJson(
@@ -1408,7 +1408,7 @@ class AthenaToolExecutionBridgeTest {
                 exposedTools.stream()
                         .filter(
                                 t ->
-                                        "hr__terminate"
+                                        "mcp__hr_terminate"
                                                 .equals(
                                                         ((Map<?, ?>) t.get("function"))
                                                                 .get("name")))
@@ -1426,7 +1426,7 @@ class AthenaToolExecutionBridgeTest {
                                 "sess_1",
                                 "usr_1",
                                 "c_hr_1",
-                                "hr__terminate",
+                                "mcp__hr_terminate",
                                 "{\"employee_no\":\"XC1001\",\"operator_no\":\"ADMIN001\"}", null, ToolOptions.DEFAULT));
         assertTrue(res.success());
 
@@ -1455,7 +1455,7 @@ class AthenaToolExecutionBridgeTest {
         readOnlyTool.setId("tool_ro");
         readOnlyTool.setServerId("srv_ro");
         readOnlyTool.setRemoteName("ro_query");
-        readOnlyTool.setFunctionName("ro__query");
+        readOnlyTool.setFunctionName("mcp__ro_query");
         readOnlyTool.setSideEffectLevel("READ_ONLY");
         allowMcpLookup(srv, readOnlyTool);
 
@@ -1469,7 +1469,7 @@ class AthenaToolExecutionBridgeTest {
 
         ToolExecutionResult roRes =
                 bridge.executeToolCall(null, 
-                        new ToolExecutionContext("r1", "s1", "usr_1", "c1", "ro__query", "{}", null, ToolOptions.DEFAULT));
+                        new ToolExecutionContext("r1", "s1", "usr_1", "c1", "mcp__ro_query", "{}", null, ToolOptions.DEFAULT));
         assertTrue(roRes.success());
         assertEquals("ok_after_retry", roRes.outputText());
         assertEquals(3, roRes.outcome().get("attempts"));
@@ -1483,7 +1483,7 @@ class AthenaToolExecutionBridgeTest {
         writeTool.setId("tool_wr");
         writeTool.setServerId("srv_ro");
         writeTool.setRemoteName("wr_create");
-        writeTool.setFunctionName("wr__create");
+        writeTool.setFunctionName("mcp__wr_create");
         writeTool.setSideEffectLevel("WRITE");
         allowMcpLookup(srv, writeTool);
         when(mcpTransportClient.callTool(any(), any(), eq("wr_create"), any(), any()))
@@ -1491,7 +1491,7 @@ class AthenaToolExecutionBridgeTest {
 
         ToolExecutionResult wrRes =
                 bridge.executeToolCall(null, 
-                        new ToolExecutionContext("r1", "s1", "usr_1", "c2", "wr__create", "{}", null, ToolOptions.DEFAULT));
+                        new ToolExecutionContext("r1", "s1", "usr_1", "c2", "mcp__wr_create", "{}", null, ToolOptions.DEFAULT));
         assertFalse(wrRes.success());
         assertEquals("mcp_tool_timeout", wrRes.errorCode());
         assertEquals(1, wrRes.outcome().get("attempts"));
@@ -1507,7 +1507,7 @@ class AthenaToolExecutionBridgeTest {
                 .thenReturn(bizErrNode);
         ToolExecutionResult bizRes =
                 bridge.executeToolCall(null, 
-                        new ToolExecutionContext("r1", "s1", "usr_1", "c3", "ro__query", "{}", null, ToolOptions.DEFAULT));
+                        new ToolExecutionContext("r1", "s1", "usr_1", "c3", "mcp__ro_query", "{}", null, ToolOptions.DEFAULT));
         assertFalse(bizRes.success());
         assertEquals("mcp_tool_error", bizRes.errorCode());
         assertEquals(1, bizRes.outcome().get("attempts"));
@@ -1550,7 +1550,7 @@ class AthenaToolExecutionBridgeTest {
         McpToolEntity tool = new McpToolEntity();
         tool.setId("mt_once");
         tool.setServerId("srv_once");
-        tool.setFunctionName("crm__lookup");
+        tool.setFunctionName("mcp__crm_lookup");
         tool.setRemoteName("lookup");
         tool.setRequiresApproval(false);
         tool.setSideEffectLevel("READ_ONLY");
@@ -1566,7 +1566,7 @@ class AthenaToolExecutionBridgeTest {
                         "s_once",
                         "usr_1",
                         "call_1",
-                        "crm__lookup",
+                        "mcp__crm_lookup",
                         "{}",
                         "rtc_1",
                         ToolOptions.DEFAULT);
@@ -1574,12 +1574,30 @@ class AthenaToolExecutionBridgeTest {
         assertTrue(prepared.isValid());
         ToolExecutionResult res = bridge.executePreparedToolCall(prepared, ctx);
         assertTrue(res.success());
-        verify(mcpToolMapper, org.mockito.Mockito.times(1)).selectByFunctionName("crm__lookup");
+        verify(mcpToolMapper, org.mockito.Mockito.times(1)).selectByFunctionName("mcp__crm_lookup");
 
         // 审批恢复路径走 executeToolCall 会重新 prepare：权限撤销后立即拒绝执行
         when(accessPolicyService.canReadTarget("usr_1", srv.toAccessTarget())).thenReturn(false);
         ToolExecutionResult revoked = bridge.executeToolCall(null, ctx);
         assertFalse(revoked.success());
         assertEquals("tool_unavailable", revoked.errorCode());
+    }
+
+    @Test
+    void unknownNonMcpToolNameDoesNotQueryMcpDatabase() {
+        ToolExecutionContext ctx =
+                new ToolExecutionContext(
+                        "r_unk",
+                        "s_unk",
+                        "usr_1",
+                        "call_unk",
+                        "unknown_hallucinated_tool",
+                        "{}",
+                        null,
+                        ToolOptions.DEFAULT);
+        PreparedToolCall prepared = bridge.prepareToolCall(null, ctx);
+        assertFalse(prepared.isValid());
+        assertEquals("tool_unavailable", prepared.validationError().errorCode());
+        verifyNoInteractions(mcpToolMapper);
     }
 }

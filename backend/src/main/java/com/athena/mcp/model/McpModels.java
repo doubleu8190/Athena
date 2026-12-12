@@ -45,6 +45,7 @@ public final class McpModels {
 
     private McpModels() {}
 
+    public static final String FUNCTION_NAME_PREFIX = "mcp__";
     public static final int MAX_NAME_LENGTH = 120;
     public static final int MAX_TOOL_DESCRIPTION_LENGTH = 8192;
     public static final int MAX_REMOTE_NAME_LENGTH = 256;

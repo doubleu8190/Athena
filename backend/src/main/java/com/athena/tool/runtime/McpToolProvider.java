@@ -9,6 +9,7 @@ import com.athena.mcp.entity.McpServerEntity;
 import com.athena.mcp.entity.McpToolEntity;
 import com.athena.mcp.mapper.McpServerMapper;
 import com.athena.mcp.mapper.McpToolMapper;
+import com.athena.mcp.model.McpModels;
 import com.athena.mcp.model.McpModels.McpServerConfig;
 import com.athena.mcp.service.McpService;
 import com.athena.run.entity.RunEntity;
@@ -80,11 +81,6 @@ public class McpToolProvider implements ToolProvider {
     }
 
     @Override
-    public boolean isFallback() {
-        return true;
-    }
-
-    @Override
     public List<ToolDescriptor> listTools(RunEntity run, ToolOptions options) {
         List<McpToolEntity> mcpTools = listReadableEnabledMcpTools(run.getOwnerId());
         List<ToolDescriptor> descriptors = new ArrayList<>();
@@ -111,7 +107,7 @@ public class McpToolProvider implements ToolProvider {
 
     @Override
     public boolean supports(String toolName) {
-        return toolName != null && !toolName.isBlank();
+        return toolName != null && toolName.trim().startsWith(McpModels.FUNCTION_NAME_PREFIX);
     }
 
     @Override

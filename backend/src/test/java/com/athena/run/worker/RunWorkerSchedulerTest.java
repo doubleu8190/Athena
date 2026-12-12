@@ -178,6 +178,7 @@ class RunWorkerSchedulerTest {
 
         RunEntity timedOutMain = new RunEntity();
         timedOutMain.setId("run_main_to");
+        timedOutMain.setExecutionEpoch(2L);
         timedOutMain.setSessionId("ses_1");
         timedOutMain.setParentRunId(null);
 
@@ -189,6 +190,7 @@ class RunWorkerSchedulerTest {
 
         RunEntity lostMain = new RunEntity();
         lostMain.setId("run_main_lost");
+        lostMain.setExecutionEpoch(3L);
         lostMain.setSessionId("ses_1");
         lostMain.setParentRunId(null);
 
@@ -213,8 +215,8 @@ class RunWorkerSchedulerTest {
                         lostSub, RunModels.STATUS_FAILED, null, "run_worker_lost");
         verify(coordinator).stopChildrenAfterParentFailure(eq(timedOutMain), any());
         verify(coordinator).stopChildrenAfterParentFailure(eq(lostMain), any());
-        verify(eventPublisher).applyTerminalRetention("run_main_to");
-        verify(eventPublisher).applyTerminalRetention("run_main_lost");
+        verify(eventPublisher).applyTerminalRetention("run_main_to", 2L);
+        verify(eventPublisher).applyTerminalRetention("run_main_lost", 3L);
         verify(coordinator).reconcileWaitingParent("run_parent_2");
     }
 

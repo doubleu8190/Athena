@@ -357,7 +357,8 @@ public interface RunMapper extends BaseMapper<RunEntity> {
                         + "worker_id = NULL, lease_expires_at = NULL, "
                         + "finished_at = #{now}, updated_at = #{now} "
                         + "WHERE id = #{runId} AND worker_id = #{workerId} "
-                        + "AND execution_epoch = #{executionEpoch} AND status = 'running'")
+                        + "AND execution_epoch = #{executionEpoch} AND status = 'running' "
+                        + "AND (execution_deadline_at IS NULL OR execution_deadline_at > #{now})")
         int markCompletedIfOwner(
                         @Param("runId") String runId,
                         @Param("workerId") String workerId,

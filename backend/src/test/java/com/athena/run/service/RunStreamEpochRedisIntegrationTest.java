@@ -134,6 +134,26 @@ class RunStreamEpochRedisIntegrationTest {
     }
 
     @Test
+    void reclaimRevokesOnlyTheReclaimedEpochAndKeepsStreamHistory() {
+        String id = run(2L);
+        assertThat(registry.register(id, "worker-a", 2L)).isTrue();
+        assertThat(publisher.publishEphemeral(id, 2L, 1, 1L, "text_delta", "保留")).isTrue();
+
+        publisher.applyTerminalRetention(id, 1L);
+        assertThat(redis.getExpire(RunStreamProtocol.streamKey(id), TimeUnit.SECONDS)).isEqualTo(-1L);
+        assertThat(publisher.publishEphemeral(id, 2L, 1, 2L, "text_delta", "保留")).isTrue();
+
+        jdbc.update("UPDATE runs SET status = 'failed' WHERE id = ?", id);
+        publisher.applyTerminalRetention(id, 2L);
+
+        assertThat(publisher.publishEphemeral(id, 2L, 1, 3L, "text_delta", "过期")).isFalse();
+        assertThat(registry.register(id, "worker-a", 2L)).isFalse();
+        assertThat(redis.opsForStream().size(RunStreamProtocol.streamKey(id))).isEqualTo(3L);
+        assertThat(redis.getExpire(RunStreamProtocol.streamKey(id), TimeUnit.SECONDS)).isPositive();
+        assertThat(redis.getExpire(RunStreamProtocol.metaKey(id), TimeUnit.SECONDS)).isPositive();
+    }
+
+    @Test
     void missingGateCannotBeCreatedByPublishingOrByAnOldDatabaseOwner() {
         String id = run(1L);
         assertThat(publisher.publishEphemeral(id, 1L, 1, 1L, "text_delta", "missing")).isFalse();
@@ -193,7 +213,7 @@ class RunStreamEpochRedisIntegrationTest {
     void capacityLimitMarksStreamIncompleteAndRetentionSetsTtl() {
         String id = run(1L);
         AthenaProperties smallCap = new AthenaProperties();
-        smallCap.getRunStream().setMaxPayloadBytesPerRun(120L);
+        smallCap.getRunStream().setMaxPayloadBytesPerRun(1024L);
         RunEventPublisher cappedPublisher =
                 new RunEventPublisher(
                         mock(RunMapper.class),
@@ -204,7 +224,7 @@ class RunStreamEpochRedisIntegrationTest {
                         smallCap);
         assertThat(registry.register(id, "worker-a", 1L)).isTrue();
         assertThat(cappedPublisher.publishEphemeral(id, 1L, 1, 1L, "text_delta", "ok")).isTrue();
-        assertThat(cappedPublisher.publishEphemeral(id, 1L, 1, 2L, "text_delta", "x".repeat(200)))
+        assertThat(cappedPublisher.publishEphemeral(id, 1L, 1, 2L, "text_delta", "x".repeat(1024)))
                 .isFalse();
         assertThat(redis.opsForHash().get(RunStreamProtocol.metaKey(id), "completeness"))
                 .isEqualTo("incomplete");

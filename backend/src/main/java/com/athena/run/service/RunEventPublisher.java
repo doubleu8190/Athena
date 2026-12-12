@@ -109,11 +109,16 @@ public class RunEventPublisher {
             Long.class);
 
     /**
-     * KEYS: [1]=metaKey, [2]=streamKey
-     * ARGV: [1]=ttlSeconds
+     * KEYS: [1]=metaKey, [2]=streamKey, [3]=epochKey
+     * ARGV: [1]=ttlSeconds, [2]=reclaimedEpoch
      */
     private static final DefaultRedisScript<Long> APPLY_TTL_SCRIPT = new DefaultRedisScript<>(
             "local ttl = tonumber(ARGV[1]) or 86400 "
+                    + "if ARGV[2] ~= '' then "
+                    + "  local current = redis.call('GET', KEYS[3]) "
+                    + "  if current and current ~= ARGV[2] then return 0 end "
+                    + "  if current then redis.call('DEL', KEYS[3]) end "
+                    + "end "
                     + "for i = 1, 2 do "
                     + "  if redis.call('EXISTS', KEYS[i]) == 1 and redis.call('TTL', KEYS[i]) == -1 then "
                     + "    redis.call('EXPIRE', KEYS[i], ttl) "
@@ -308,14 +313,20 @@ public class RunEventPublisher {
      * 在终态或人工等待态落库后，为 Stream 与 Metadata 设置 24 小时保留期（幂等，仅在无 TTL 时设置）。
      */
     public void applyTerminalRetention(String runId) {
+        applyTerminalRetention(runId, null);
+    }
+
+    public void applyTerminalRetention(String runId, Long reclaimedEpoch) {
         if (isRealtimeSuppressed() || redisTemplate == null || runId == null || runId.isBlank()) {
             return;
         }
         try {
             redisTemplate.execute(
                     APPLY_TTL_SCRIPT,
-                    List.of(RunStreamProtocol.metaKey(runId), RunStreamProtocol.streamKey(runId)),
-                    Long.toString(terminalRetentionSeconds));
+                    List.of(RunStreamProtocol.metaKey(runId), RunStreamProtocol.streamKey(runId),
+                            RunStreamProtocol.epochKey(runId)),
+                    Long.toString(terminalRetentionSeconds),
+                    reclaimedEpoch == null ? "" : reclaimedEpoch.toString());
         } catch (Exception e) {
             log.debug("run_stream_ttl_apply_failed run_id={} err={}", runId, e.getMessage());
         }

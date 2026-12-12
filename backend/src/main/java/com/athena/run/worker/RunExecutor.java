@@ -610,46 +610,51 @@ public class RunExecutor {
         boolean subagentRun = isSubagentRun(run);
         List<MessagePart> parts = MessagePart.textParts(answerText);
 
-        String assistantMsgId = null;
-        if (!subagentRun) {
-            SessionEntity lockedSession = sessionMapper.selectActiveByIdAndOwnerForUpdate(sessionId, run.getOwnerId());
-            long nextConvSeq = (lockedSession != null && lockedSession.getLastMessageSequence() != null
-                    ? lockedSession.getLastMessageSequence()
-                    : 0L)
-                    + 1L;
-            if (lockedSession != null) {
-                lockedSession.setLastMessageSequence(nextConvSeq);
-                lockedSession.setUpdatedAt(now);
-                sessionMapper.updateById(lockedSession);
+        String assistantMsgId = subagentRun ? null : Ids.newId("msg");
+        long epoch = run.getExecutionEpoch() != null ? run.getExecutionEpoch() : 1L;
+        RunUsage runUsage = usage.toRunUsage();
+        boolean completed = Boolean.TRUE.equals(transactionTemplate.execute(transaction -> {
+            SessionEntity lockedSession = assistantMsgId == null
+                    ? null
+                    : sessionMapper.selectActiveByIdAndOwnerForUpdate(sessionId, run.getOwnerId());
+            int updated = runMapper.markCompletedIfOwner(
+                    runId, run.getWorkerId(), epoch, assistantMsgId, runUsage, clock.instant());
+            if (updated == 0) {
+                return false;
+            }
+            if (assistantMsgId != null) {
+                long nextConvSeq = (lockedSession != null && lockedSession.getLastMessageSequence() != null
+                        ? lockedSession.getLastMessageSequence()
+                        : 0L)
+                        + 1L;
+                if (lockedSession != null) {
+                    lockedSession.setLastMessageSequence(nextConvSeq);
+                    lockedSession.setUpdatedAt(now);
+                    sessionMapper.updateById(lockedSession);
+                }
+
+                ConversationMessageEntity convMsg = new ConversationMessageEntity();
+                convMsg.setId(assistantMsgId);
+                convMsg.setSessionId(sessionId);
+                convMsg.setRole(ConversationMessageRole.ASSISTANT);
+                convMsg.setStatus(ConversationMessageStatus.COMPLETED);
+                convMsg.setSequence(nextConvSeq);
+                convMsg.setParts(parts);
+                convMsg.setReplyToMessageId(run.getTriggerMessageId());
+                convMsg.setRunId(runId);
+                convMsg.setContextTurnId(run.getTriggerMessageId());
+                convMsg.setCreatedAt(now);
+                convMsg.setCompletedAt(now);
+                convMsg.setMetadata(Map.of());
+                conversationMessageMapper.insert(convMsg);
             }
 
-            assistantMsgId = Ids.newId("msg");
-            ConversationMessageEntity convMsg = new ConversationMessageEntity();
-            convMsg.setId(assistantMsgId);
-            convMsg.setSessionId(sessionId);
-            convMsg.setRole(ConversationMessageRole.ASSISTANT);
-            convMsg.setStatus(ConversationMessageStatus.COMPLETED);
-            convMsg.setSequence(nextConvSeq);
-            convMsg.setParts(parts);
-            convMsg.setReplyToMessageId(run.getTriggerMessageId());
-            convMsg.setRunId(runId);
-            convMsg.setContextTurnId(run.getTriggerMessageId());
-            convMsg.setCreatedAt(now);
-            convMsg.setCompletedAt(now);
-            convMsg.setMetadata(Map.of());
-            conversationMessageMapper.insert(convMsg);
-        }
+            executionMessageWriter.writeParts(
+                    null, sessionId, runId, "assistant", parts, null, assistantMsgId, now);
 
-        executionMessageWriter.writeParts(
-                null, sessionId, runId, "assistant", parts, null, assistantMsgId, now);
-
-        RunUsage runUsage = usage.toRunUsage();
-        run.setUsage(runUsage);
-
-        long epoch = run.getExecutionEpoch() != null ? run.getExecutionEpoch() : 1L;
-        int completedRows = runMapper.markCompletedIfOwner(
-                runId, run.getWorkerId(), epoch, assistantMsgId, runUsage, now);
-        if (completedRows == 0) {
+            return true;
+        }));
+        if (!completed) {
             log.warn(
                     "run_lease_lost_or_cancelled_before_complete run_id={} worker_id={} epoch={}",
                     runId,
@@ -657,6 +662,7 @@ public class RunExecutor {
                     epoch);
             return;
         }
+        run.setUsage(runUsage);
         usage.markPersisted();
 
         Map<String, Object> completedPayload = assistantMsgId != null

@@ -6,9 +6,9 @@ import com.athena.config.AthenaProperties.RunWorkerProperties;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import java.time.Instant;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.Semaphore;
@@ -48,7 +48,8 @@ public class RunWorkerScheduler {
     private final Semaphore concurrencyLimiter;
     private final AtomicBoolean accepting = new AtomicBoolean(false);
     private final AtomicBoolean heartbeatRunning = new AtomicBoolean(false);
-    private final Set<Thread> activeExecThreads = ConcurrentHashMap.newKeySet();
+    private final Set<Thread> activeExecThreads = new HashSet<>();
+    private final Set<Thread> activeHeartbeatThreads = new HashSet<>();
     private final Object drainMonitor = new Object();
     private int inFlightCount = 0;
     private ScheduledExecutorService scheduler;
@@ -96,85 +97,92 @@ public class RunWorkerScheduler {
 
     @PreDestroy
     public void stop() {
-        if (!accepting.compareAndSet(true, false)) {
-            heartbeatRunning.set(false);
-            return;
-        }
-        if (scheduler != null) {
-            scheduler.shutdownNow();
-        }
-        long drainMs = Math.max(0L, (long) (props.getShutdownDrainSeconds() * 1000.0));
-        if (drainMs > 0L) {
+        synchronized (drainMonitor) {
+            if (!accepting.compareAndSet(true, false)) {
+                return;
+            }
+            scheduler.shutdown();
+            long drainMs = Math.max(0L, (long) (props.getShutdownDrainSeconds() * 1000.0));
             long deadlineNs = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(drainMs);
-            synchronized (drainMonitor) {
-                while (inFlightCount > 0) {
-                    long remainingMs = TimeUnit.NANOSECONDS.toMillis(deadlineNs - System.nanoTime());
-                    if (remainingMs <= 0L) {
-                        break;
-                    }
-                    try {
-                        drainMonitor.wait(remainingMs);
-                    } catch (InterruptedException e) {
-                        Thread.currentThread().interrupt();
-                        break;
-                    }
+            while (inFlightCount > 0) {
+                long remainingNs = deadlineNs - System.nanoTime();
+                if (remainingNs <= 0L) {
+                    break;
+                }
+                try {
+                    TimeUnit.NANOSECONDS.timedWait(drainMonitor, remainingNs);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    break;
                 }
             }
-        }
-        heartbeatRunning.set(false);
-        if (!activeExecThreads.isEmpty()) {
-            log.warn(
-                    "run_worker_shutdown_drain_timeout worker_id={} remaining_threads={}",
-                    workerId,
-                    activeExecThreads.size());
-            for (Thread thread : activeExecThreads) {
-                thread.interrupt();
+            heartbeatRunning.set(false);
+            if (inFlightCount > 0) {
+                log.warn("run_worker_shutdown_drain_timeout worker_id={} remaining_runs={}",
+                        workerId, inFlightCount);
+                activeHeartbeatThreads.forEach(Thread::interrupt);
+                activeExecThreads.forEach(Thread::interrupt);
             }
         }
+        scheduler.shutdownNow();
     }
 
     /**
      * 轮询抢占队列中的 Run，并在虚拟线程中执行（受并发信号量保护）。
      */
     void pollAndDispatch() {
-        if (!accepting.get()) {
-            return;
-        }
-        while (accepting.get() && concurrencyLimiter.tryAcquire()) {
-            RunEntity claimed = null;
+        while (reserveDispatch()) {
+            boolean started = false;
             try {
                 Instant now = Instant.now();
                 Instant leaseExpiresAt = now.plusSeconds(Math.max(5, props.getLeaseSeconds()));
                 Instant deadlineAt = now.plusSeconds(Math.max(10, props.getExecutionSeconds()));
-                claimed = runMapper.claimNextQueuedRun(workerId, now, leaseExpiresAt, deadlineAt);
-            } catch (Exception e) {
-                log.warn("run_worker_claim_failed err={}", e.getMessage());
-            }
-
-            if (claimed == null) {
-                concurrencyLimiter.release();
-                return;
-            }
-            runSnapshotService.hydrate(claimed);
-
-            final RunEntity targetRun = claimed;
-            synchronized (drainMonitor) {
-                inFlightCount++;
-            }
-            Thread.ofVirtual()
-                    .name("athena-run-exec-", 0)
-                    .start(() -> {
+                RunEntity claimed = runMapper.claimNextQueuedRun(workerId, now, leaseExpiresAt, deadlineAt);
+                if (claimed == null) {
+                    return;
+                }
+                runSnapshotService.hydrate(claimed);
+                synchronized (drainMonitor) {
+                    if (!heartbeatRunning.get()) {
+                        return;
+                    }
+                    Thread.ofVirtual().name("athena-run-exec-", 0).start(() -> {
                         try {
-                            executeWithLeaseHeartbeat(targetRun);
+                            executeWithLeaseHeartbeat(claimed);
                         } finally {
-                            synchronized (drainMonitor) {
-                                inFlightCount--;
-                                if (inFlightCount == 0) {
-                                    drainMonitor.notifyAll();
-                                }
-                            }
+                            finishDispatch();
                         }
                     });
+                    started = true;
+                }
+            } catch (Exception e) {
+                log.warn("run_worker_claim_failed err={}", e.getMessage());
+                return;
+            } finally {
+                if (!started) {
+                    concurrencyLimiter.release();
+                    finishDispatch();
+                }
+            }
+        }
+    }
+
+    private boolean reserveDispatch() {
+        synchronized (drainMonitor) {
+            if (!accepting.get() || !concurrencyLimiter.tryAcquire()) {
+                return false;
+            }
+            inFlightCount++;
+            return true;
+        }
+    }
+
+    private void finishDispatch() {
+        synchronized (drainMonitor) {
+            inFlightCount--;
+            if (inFlightCount == 0) {
+                drainMonitor.notifyAll();
+            }
         }
     }
 
@@ -249,7 +257,7 @@ public class RunWorkerScheduler {
         }
         for (RunEntity reclaimed : reclaimedRuns) {
             if (reclaimed.getParentRunId() == null || reclaimed.getParentRunId().isBlank()) {
-                eventPublisher.applyTerminalRetention(reclaimed.getId());
+                eventPublisher.applyTerminalRetention(reclaimed.getId(), reclaimed.getExecutionEpoch());
                 continue;
             }
             try {
@@ -262,19 +270,18 @@ public class RunWorkerScheduler {
 
     void executeWithLeaseHeartbeat(RunEntity run) {
         final Thread execThread = Thread.currentThread();
-        activeExecThreads.add(execThread);
         AtomicBoolean active = new AtomicBoolean(true);
         long epoch = run.getExecutionEpoch() != null ? run.getExecutionEpoch() : 1L;
         long heartbeatMs = Math.max(1000L, props.getHeartbeatSeconds() * 1000L);
 
         Thread heartbeatThread = Thread.ofVirtual()
                 .name("athena-run-hb-", 0)
-                .start(
+                .unstarted(
                         () -> {
                             while (active.get() && heartbeatRunning.get()) {
                                 try {
                                     Thread.sleep(heartbeatMs);
-                                    if (!active.get()) {
+                                    if (!active.get() || !heartbeatRunning.get()) {
                                         break;
                                     }
                                     Instant now = Instant.now();
@@ -308,6 +315,16 @@ public class RunWorkerScheduler {
                             }
                         });
 
+        synchronized (drainMonitor) {
+            if (!heartbeatRunning.get()) {
+                concurrencyLimiter.release();
+                return;
+            }
+            activeExecThreads.add(execThread);
+            activeHeartbeatThreads.add(heartbeatThread);
+            heartbeatThread.start();
+        }
+
         try {
             // 在执行虚拟线程内注册当前代次的流式推流资格，避免阻塞主抢占循环，并跳过无需直推的子 Run
             boolean subagentRun = run.getParentRunId() != null && !run.getParentRunId().isBlank();
@@ -334,8 +351,11 @@ public class RunWorkerScheduler {
             runExecutor.execute(run, streamAllowed);
         } finally {
             active.set(false);
-            activeExecThreads.remove(execThread);
             heartbeatThread.interrupt();
+            synchronized (drainMonitor) {
+                activeExecThreads.remove(execThread);
+                activeHeartbeatThreads.remove(heartbeatThread);
+            }
             // 清理虚拟线程可能残留的中断标志后再释放并发信号量
             Thread.interrupted();
             concurrencyLimiter.release();

@@ -86,8 +86,9 @@ class SubagentRoundPgIntegrationTest {
                     """);
 
             fixture.jdbc().update("""
-                    UPDATE runs SET status = 'queued', worker_id = NULL, lease_expires_at = NULL WHERE id = 'parent'
-                    """);
+                    UPDATE runs SET status = 'queued', worker_id = NULL, lease_expires_at = NULL, queued_at = ?
+                    WHERE id = 'parent'
+                    """, java.sql.Timestamp.from(NOW.plusSeconds(2)));
             RunEntity child = fixture.runs().claimNextQueuedRun(
                     "worker_child", NOW.plusSeconds(2), NOW.plusSeconds(40), NOW.plusSeconds(60));
             assertThat(child.getId()).isEqualTo(dispatched.subRunIds().getFirst());
@@ -131,8 +132,9 @@ class SubagentRoundPgIntegrationTest {
                     null, null, NOW);
             assertThat(fixture.calls().listProtocolToolCallIds("parent")).isEmpty();
             fixture.jdbc().update("""
-                    UPDATE runs SET status = 'queued', worker_id = NULL, lease_expires_at = NULL WHERE id = 'parent'
-                    """);
+                    UPDATE runs SET status = 'queued', worker_id = NULL, lease_expires_at = NULL, queued_at = ?
+                    WHERE id = 'parent'
+                    """, java.sql.Timestamp.from(NOW.plusSeconds(2)));
             RunEntity resumed = fixture.runs().claimNextQueuedRun(
                     "worker_new", NOW.plusSeconds(2), NOW.plusSeconds(30), NOW.plusSeconds(60));
 
@@ -217,6 +219,8 @@ class SubagentRoundPgIntegrationTest {
                     afterDeadlineBeforeLease.plusSeconds(30)))
                     .isZero();
 
+            assertThat(fixture.runs().markCompletedIfOwner(
+                    "parent", "worker_alive", 1L, null, null, afterDeadlineBeforeLease)).isZero();
             assertThat(fixture.scheduler().failLeaseExpiredRuns(afterDeadlineBeforeLease)).isEmpty();
             assertThat(fixture.scheduler().failTimedOutRuns(afterDeadlineBeforeLease))
                     .extracting(RunEntity::getId)

@@ -1,7 +1,7 @@
 package com.athena.sandbox;
 
+import com.athena.common.ArchivePaths;
 import com.athena.common.Hashes;
-import com.athena.skill.runtime.SkillPackageService;
 import com.athena.web.DomainException;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
@@ -21,16 +21,15 @@ import org.springframework.http.HttpStatus;
  */
 public final class SandboxModels {
 
-    private SandboxModels() {}
+    private SandboxModels() {
+    }
 
     public static final String SANDBOX_EXECUTE_TOOL_ID = "builtin_sandbox_execute";
     public static final String SANDBOX_EXECUTE_FUNCTION_NAME = "sandbox_execute";
 
-    public static final Set<String> ALLOWED_RUNTIMES =
-            Set.of("python", "bash", "sh", "node", "auto");
+    public static final Set<String> ALLOWED_RUNTIMES = Set.of("python", "bash", "sh", "node", "auto");
 
-    public static final Set<String> ALLOWED_SCRIPT_EXTENSIONS =
-            Set.of(".py", ".sh", ".bash", ".js", ".mjs", ".cjs");
+    public static final Set<String> ALLOWED_SCRIPT_EXTENSIONS = Set.of(".py", ".sh", ".bash", ".js", ".mjs", ".cjs");
 
     public static final int MAX_INLINE_SCRIPT_CHARS = 64_000;
     public static final int MAX_LOG_BYTES = 512 * 1024;
@@ -44,7 +43,7 @@ public final class SandboxModels {
             return false;
         }
         try {
-            String normalized = SkillPackageService.validateMemberPath(path, false);
+            String normalized = ArchivePaths.validateMemberPath(path, false);
             if (!normalized.startsWith("scripts/")) {
                 return false;
             }
@@ -218,9 +217,11 @@ public final class SandboxModels {
         };
     }
 
-    public record SandboxInputFile(String filename, byte[] content) {}
+    public record SandboxInputFile(String filename, byte[] content) {
+    }
 
-    public record SandboxArtifactFile(String filename, byte[] content, long sizeBytes) {}
+    public record SandboxArtifactFile(String filename, byte[] content, long sizeBytes) {
+    }
 
     public record SandboxExecutionRequest(
             String executionId,
@@ -230,7 +231,8 @@ public final class SandboxModels {
             String inlineScript,
             String parametersJson,
             Duration timeout,
-            List<SandboxInputFile> inputFiles) {}
+            List<SandboxInputFile> inputFiles) {
+    }
 
     public record SandboxExecutionResult(
             int exitCode,
@@ -264,6 +266,40 @@ public final class SandboxModels {
             map.put("size_bytes", sizeBytes);
             map.put("output_index", outputIndex);
             return map;
+        }
+    }
+
+    /**
+     * 通用沙盒脚本工具调用入参（与 run 模块解耦）。
+     */
+    public record SandboxToolInvocation(
+            String runId,
+            String sessionId,
+            String ownerId,
+            String toolCallRecordId,
+            List<String> runInputFileIds,
+            Map<String, Object> arguments) {
+    }
+
+    /**
+     * 通用沙盒脚本工具执行结果（与 run 模块解耦）。
+     */
+    public record SandboxToolOutcome(
+            boolean success,
+            String outputText,
+            String errorCode,
+            Map<String, Object> outcome) {
+
+        public static SandboxToolOutcome ok(String outputText, Map<String, Object> outcome) {
+            return new SandboxToolOutcome(true, outputText, null, outcome);
+        }
+
+        public static SandboxToolOutcome error(String errorCode, String message) {
+            Map<String, Object> errOutcome = new LinkedHashMap<>();
+            errOutcome.put("status", "error");
+            errOutcome.put("error_code", errorCode);
+            errOutcome.put("summary", message);
+            return new SandboxToolOutcome(false, message, errorCode, errOutcome);
         }
     }
 }

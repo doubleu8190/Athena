@@ -1,12 +1,12 @@
 package com.athena.sandbox;
 
+import com.athena.common.ArchivePaths;
 import com.athena.config.properties.SandboxProperties;
 import com.athena.config.properties.SkillProperties;
 import com.athena.sandbox.SandboxModels.SandboxArtifactFile;
 import com.athena.sandbox.SandboxModels.SandboxExecutionRequest;
 import com.athena.sandbox.SandboxModels.SandboxExecutionResult;
 import com.athena.sandbox.SandboxModels.SandboxInputFile;
-import com.athena.skill.runtime.SkillPackageService;
 import com.athena.web.DomainException;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -19,11 +19,13 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Stream;
@@ -39,7 +41,6 @@ import org.springframework.http.HttpStatus;
 public class LocalProcessSandboxClient implements SandboxExecutionClient {
 
     private static final Logger log = LoggerFactory.getLogger(LocalProcessSandboxClient.class);
-    private static final Duration DEFAULT_TIMEOUT = Duration.ofSeconds(60);
 
     private final SandboxProperties sandboxProperties;
     private final SkillProperties skillProperties;
@@ -54,10 +55,8 @@ public class LocalProcessSandboxClient implements SandboxExecutionClient {
             SandboxProperties sandboxProperties,
             SkillProperties skillProperties,
             Duration defaultTimeoutOverride) {
-        this.sandboxProperties =
-                Objects.requireNonNull(sandboxProperties, "sandboxProperties must not be null");
-        this.skillProperties =
-                Objects.requireNonNull(skillProperties, "skillProperties must not be null");
+        this.sandboxProperties = Objects.requireNonNull(sandboxProperties, "sandboxProperties must not be null");
+        this.skillProperties = Objects.requireNonNull(skillProperties, "skillProperties must not be null");
         this.defaultTimeoutOverride = defaultTimeoutOverride;
     }
 
@@ -73,84 +72,26 @@ public class LocalProcessSandboxClient implements SandboxExecutionClient {
 
     @Override
     public SandboxExecutionResult execute(SandboxExecutionRequest request) {
-        if (request == null) {
-            throw new DomainException(
-                    HttpStatus.UNPROCESSABLE_ENTITY, "sandbox_request_invalid");
-        }
-        String executionId =
-                request.executionId() != null && !request.executionId().isBlank()
-                        ? request.executionId().trim()
-                        : "sbxexec_local";
-        String runtime = SandboxModels.normalizeRuntime(request.runtime());
-        boolean hasPackage =
-                request.packageZipBytes() != null && request.packageZipBytes().length > 0;
-        boolean hasInline =
-                request.inlineScript() != null && !request.inlineScript().isEmpty();
-        if (hasPackage == hasInline) {
-            throw new DomainException(
-                    HttpStatus.UNPROCESSABLE_ENTITY, "sandbox_request_invalid");
-        }
-
+        ValidatedRequest validated = validateRequest(request);
         Duration effectiveTimeout = resolveEffectiveTimeout(request.timeout());
         Path workDir = null;
         try {
-            workDir = createIsolatedWorkDir(executionId);
+            workDir = createIsolatedWorkDir(validated.executionId());
             Path inputsDir = workDir.resolve("inputs");
             Path outputsDir = workDir.resolve("outputs");
             Files.createDirectories(inputsDir);
             Files.createDirectories(outputsDir);
 
-            String effectiveEntrypoint;
-            if (hasPackage) {
-                effectiveEntrypoint =
-                        SkillPackageService.validateMemberPath(request.entrypoint(), false);
-                extractPackageToDir(request.packageZipBytes(), workDir);
-            } else {
-                effectiveEntrypoint = SandboxModels.inlineScriptFilename(runtime);
-                Path inlinePath = workDir.resolve(effectiveEntrypoint).normalize();
-                if (!inlinePath.startsWith(workDir)) {
-                    throw new DomainException(
-                            HttpStatus.UNPROCESSABLE_ENTITY, "sandbox_request_invalid");
-                }
-                Files.createDirectories(inlinePath.getParent());
-                Files.writeString(inlinePath, request.inlineScript(), StandardCharsets.UTF_8);
-            }
+            String effectiveEntrypoint = prepareEntrypoint(request, validated.runtime(), validated.hasPackage(),
+                    workDir);
+            writeInputFiles(request.inputFiles(), inputsDir);
 
-            if (request.inputFiles() != null) {
-                java.util.Set<String> allocatedInputNames = new java.util.HashSet<>();
-                Map<String, Integer> nextInputSuffix = new LinkedHashMap<>();
-                for (SandboxInputFile input : request.inputFiles()) {
-                    if (input == null || input.filename() == null || input.content() == null) {
-                        continue;
-                    }
-                    String safeName =
-                            dedupeFilename(
-                                    sanitizeFlatFilename(input.filename()),
-                                    allocatedInputNames,
-                                    nextInputSuffix);
-                    Path dest = inputsDir.resolve(safeName).normalize();
-                    if (!dest.startsWith(inputsDir)) {
-                        throw new DomainException(
-                                HttpStatus.UNPROCESSABLE_ENTITY, "sandbox_request_invalid");
-                    }
-                    Files.write(dest, input.content());
-                }
-            }
-
-            String paramsJson =
-                    request.parametersJson() != null && !request.parametersJson().isBlank()
-                            ? request.parametersJson()
-                            : "{}";
+            String paramsJson = resolveParamsJson(request.parametersJson());
             Files.writeString(workDir.resolve("params.json"), paramsJson, StandardCharsets.UTF_8);
 
-            Path scriptFile = workDir.resolve(effectiveEntrypoint).normalize();
-            if (!scriptFile.startsWith(workDir) || !Files.isRegularFile(scriptFile)) {
-                throw new DomainException(HttpStatus.NOT_FOUND, "skill_script_missing");
-            }
-
-            String executable = resolveExecutable(runtime, effectiveEntrypoint);
-            ProcessResult procResult =
-                    runProcess(executable, workDir, scriptFile, paramsJson, effectiveTimeout);
+            Path scriptFile = resolveEntrypointFile(workDir, effectiveEntrypoint);
+            String executable = resolveExecutable(validated.runtime(), effectiveEntrypoint);
+            ProcessResult procResult = runProcess(executable, workDir, scriptFile, paramsJson, effectiveTimeout);
             ArtifactCollectionResult collected = collectArtifacts(outputsDir);
             return new SandboxExecutionResult(
                     procResult.exitCode(),
@@ -163,50 +104,123 @@ public class LocalProcessSandboxClient implements SandboxExecutionClient {
         } catch (DomainException e) {
             throw e;
         } catch (Exception e) {
-            log.error("local_sandbox_execution_error execution_id={}", executionId, e);
+            log.error("local_sandbox_execution_error execution_id={}", validated.executionId(), e);
             throw new DomainException(
                     HttpStatus.INTERNAL_SERVER_ERROR, "skill_execution_failed");
         } finally {
-            if (workDir != null) {
-                try {
-                    deleteDirectoryRecursively(workDir);
-                } catch (IOException cleanupEx) {
-                    log.warn("skill_temp_cleanup_failed work_dir={}", workDir, cleanupEx);
-                }
-            }
+            cleanupWorkDirQuietly(workDir);
         }
     }
 
+    private record ValidatedRequest(String executionId, String runtime, boolean hasPackage) {
+    }
+
+    private static ValidatedRequest validateRequest(SandboxExecutionRequest request) {
+        if (request == null) {
+            throw new DomainException(
+                    HttpStatus.UNPROCESSABLE_ENTITY, "sandbox_request_invalid");
+        }
+        String executionId = request.executionId() != null && !request.executionId().isBlank()
+                ? request.executionId().trim()
+                : "sbxexec_local";
+        String runtime = SandboxModels.normalizeRuntime(request.runtime());
+        boolean hasPackage = request.packageZipBytes() != null && request.packageZipBytes().length > 0;
+        boolean hasInline = request.inlineScript() != null && !request.inlineScript().isEmpty();
+        if (hasPackage == hasInline) {
+            throw new DomainException(
+                    HttpStatus.UNPROCESSABLE_ENTITY, "sandbox_request_invalid");
+        }
+        return new ValidatedRequest(executionId, runtime, hasPackage);
+    }
+
+    private String prepareEntrypoint(
+            SandboxExecutionRequest request, String runtime, boolean hasPackage, Path workDir)
+            throws IOException {
+        if (hasPackage) {
+            String entry = ArchivePaths.validateMemberPath(request.entrypoint(), false);
+            extractPackageToDir(request.packageZipBytes(), workDir);
+            return entry;
+        }
+        String inlineEntry = SandboxModels.inlineScriptFilename(runtime);
+        Path inlinePath = workDir.resolve(inlineEntry).normalize();
+        if (!inlinePath.startsWith(workDir)) {
+            throw new DomainException(
+                    HttpStatus.UNPROCESSABLE_ENTITY, "sandbox_request_invalid");
+        }
+        Files.createDirectories(inlinePath.getParent());
+        Files.writeString(inlinePath, request.inlineScript(), StandardCharsets.UTF_8);
+        return inlineEntry;
+    }
+
+    private static void writeInputFiles(List<SandboxInputFile> inputFiles, Path inputsDir)
+            throws IOException {
+        if (inputFiles == null || inputFiles.isEmpty()) {
+            return;
+        }
+        Set<String> allocatedInputNames = new HashSet<>();
+        Map<String, Integer> nextInputSuffix = new LinkedHashMap<>();
+        for (SandboxInputFile input : inputFiles) {
+            if (input == null || input.filename() == null || input.content() == null) {
+                continue;
+            }
+            String safeName = dedupeFilename(
+                    sanitizeFlatFilename(input.filename()),
+                    allocatedInputNames,
+                    nextInputSuffix);
+            Path dest = inputsDir.resolve(safeName).normalize();
+            if (!dest.startsWith(inputsDir)) {
+                throw new DomainException(
+                        HttpStatus.UNPROCESSABLE_ENTITY, "sandbox_request_invalid");
+            }
+            Files.write(dest, input.content());
+        }
+    }
+
+    private static String resolveParamsJson(String rawParamsJson) {
+        return rawParamsJson != null && !rawParamsJson.isBlank() ? rawParamsJson : "{}";
+    }
+
+    private static Path resolveEntrypointFile(Path workDir, String effectiveEntrypoint) {
+        Path scriptFile = workDir.resolve(effectiveEntrypoint).normalize();
+        if (!scriptFile.startsWith(workDir) || !Files.isRegularFile(scriptFile)) {
+            throw new DomainException(HttpStatus.NOT_FOUND, "skill_script_missing");
+        }
+        return scriptFile;
+    }
+
     private Duration resolveEffectiveTimeout(Duration requested) {
-        if (requested != null && !requested.isZero() && !requested.isNegative()) {
+        if (isPositiveDuration(requested)) {
             return requested;
         }
-        if (defaultTimeoutOverride != null
-                && !defaultTimeoutOverride.isZero()
-                && !defaultTimeoutOverride.isNegative()) {
+        if (isPositiveDuration(defaultTimeoutOverride)) {
             return defaultTimeoutOverride;
         }
         int configuredSec = sandboxProperties.getTimeoutSeconds();
-        return configuredSec > 0 ? Duration.ofSeconds(configuredSec) : DEFAULT_TIMEOUT;
+        if (configuredSec <= 0) {
+            throw new DomainException(
+                    HttpStatus.UNPROCESSABLE_ENTITY, "sandbox_timeout_invalid");
+        }
+        return Duration.ofSeconds(configuredSec);
+    }
+
+    private static boolean isPositiveDuration(Duration d) {
+        return d != null && !d.isZero() && !d.isNegative();
     }
 
     private Path createIsolatedWorkDir(String executionId) throws IOException {
         String configuredRoot = skillProperties.getTempRoot();
-        Path baseRoot =
-                (configuredRoot != null && !configuredRoot.isBlank())
-                        ? Path.of(configuredRoot.trim())
-                        : Path.of(System.getProperty("java.io.tmpdir"), "athena-skill-runtime");
+        Path baseRoot = (configuredRoot != null && !configuredRoot.isBlank())
+                ? Path.of(configuredRoot.trim())
+                : Path.of(System.getProperty("java.io.tmpdir"), "athena-skill-runtime");
         Files.createDirectories(baseRoot);
         return Files.createTempDirectory(baseRoot, executionId + "_");
     }
 
     private void extractPackageToDir(byte[] zipBytes, Path targetDir) throws IOException {
-        try (ZipInputStream zis =
-                new ZipInputStream(new ByteArrayInputStream(zipBytes), StandardCharsets.UTF_8)) {
+        try (ZipInputStream zis = new ZipInputStream(new ByteArrayInputStream(zipBytes), StandardCharsets.UTF_8)) {
             ZipEntry entry;
             while ((entry = zis.getNextEntry()) != null) {
-                String safeRelative =
-                        SkillPackageService.validateMemberPath(entry.getName(), entry.isDirectory());
+                String safeRelative = ArchivePaths.validateMemberPath(entry.getName(), entry.isDirectory());
                 if (safeRelative.isEmpty() || entry.isDirectory()) {
                     zis.closeEntry();
                     continue;
@@ -223,7 +237,8 @@ public class LocalProcessSandboxClient implements SandboxExecutionClient {
         }
     }
 
-    private record ProcessResult(int exitCode, boolean timedOut, String output, boolean truncated) {}
+    private record ProcessResult(int exitCode, boolean timedOut, String output, boolean truncated) {
+    }
 
     private ProcessResult runProcess(
             String executable,
@@ -235,61 +250,14 @@ public class LocalProcessSandboxClient implements SandboxExecutionClient {
         ProcessBuilder pb = new ProcessBuilder(executable, scriptFile.toString());
         pb.directory(workDir.toFile());
         pb.redirectErrorStream(true);
-
-        // 严禁透传宿主 ATHENA_* 密钥，仅注入受控最小环境变量
-        Map<String, String> env = pb.environment();
-        String pathEnv = env.get("PATH");
-        String tmpDirEnv = env.get("TMPDIR");
-        env.clear();
-        if (pathEnv != null) {
-            env.put("PATH", pathEnv);
-        }
-        env.put("HOME", tmpDirEnv != null && !tmpDirEnv.isBlank() ? tmpDirEnv : "/tmp");
-        env.put("TMPDIR", tmpDirEnv != null && !tmpDirEnv.isBlank() ? tmpDirEnv : "/tmp");
-        env.put("MPLBACKEND", "Agg");
-        env.put("LANG", "C.UTF-8");
-        env.put("LC_ALL", "C.UTF-8");
-        env.put("PYTHONIOENCODING", "utf-8");
-        env.put("ATHENA_SKILL_WORK_DIR", workDir.toString());
-        env.put("ATHENA_SANDBOX_PARAMS_FILE", workDir.resolve("params.json").toString());
-        env.put("ATHENA_SANDBOX_INPUT_DIR", workDir.resolve("inputs").toString());
-        env.put("ATHENA_SANDBOX_OUTPUT_DIR", workDir.resolve("outputs").toString());
-        env.put("ATHENA_SKILL_PARAMETERS", paramsJson);
+        configureIsolatedEnvironment(pb.environment(), workDir, paramsJson);
 
         Process process = pb.start();
         ByteArrayOutputStream outputBuf = new ByteArrayOutputStream();
         AtomicBoolean truncated = new AtomicBoolean(false);
+        Thread readerThread = startOutputReader(process, outputBuf, truncated);
 
-        Thread readerThread =
-                new Thread(
-                        () -> {
-                            try (InputStream stdout = process.getInputStream()) {
-                                byte[] buf = new byte[8192];
-                                int read;
-                                while ((read = stdout.read(buf)) != -1) {
-                                    if (outputBuf.size() < SandboxModels.MAX_LOG_BYTES) {
-                                        int allowed =
-                                                Math.min(
-                                                        read,
-                                                        SandboxModels.MAX_LOG_BYTES
-                                                                - outputBuf.size());
-                                        outputBuf.write(buf, 0, allowed);
-                                        if (allowed < read) {
-                                            truncated.set(true);
-                                        }
-                                    } else {
-                                        truncated.set(true);
-                                    }
-                                }
-                            } catch (IOException ignored) {
-                            }
-                        },
-                        "athena-sandbox-stdout-reader");
-        readerThread.setDaemon(true);
-        readerThread.start();
-
-        boolean finished =
-                process.waitFor(Math.max(1L, timeout.toMillis()), TimeUnit.MILLISECONDS);
+        boolean finished = process.waitFor(Math.max(1L, timeout.toMillis()), TimeUnit.MILLISECONDS);
         if (!finished) {
             process.destroyForcibly();
             process.waitFor(5, TimeUnit.SECONDS);
@@ -308,8 +276,63 @@ public class LocalProcessSandboxClient implements SandboxExecutionClient {
                 truncated.get());
     }
 
+    private static void configureIsolatedEnvironment(
+            Map<String, String> env, Path workDir, String paramsJson) {
+        // 严禁透传宿主 ATHENA_* 密钥，仅注入受控最小环境变量
+        String pathEnv = env.get("PATH");
+        String tmpDirEnv = env.get("TMPDIR");
+        String effectiveTmp = tmpDirEnv != null && !tmpDirEnv.isBlank() ? tmpDirEnv : "/tmp";
+        env.clear();
+        if (pathEnv != null) {
+            env.put("PATH", pathEnv);
+        }
+        env.put("HOME", effectiveTmp);
+        env.put("TMPDIR", effectiveTmp);
+        env.put("MPLBACKEND", "Agg");
+        env.put("LANG", "C.UTF-8");
+        env.put("LC_ALL", "C.UTF-8");
+        env.put("PYTHONIOENCODING", "utf-8");
+        env.put("ATHENA_SKILL_WORK_DIR", workDir.toString());
+        env.put("ATHENA_SANDBOX_PARAMS_FILE", workDir.resolve("params.json").toString());
+        env.put("ATHENA_SANDBOX_INPUT_DIR", workDir.resolve("inputs").toString());
+        env.put("ATHENA_SANDBOX_OUTPUT_DIR", workDir.resolve("outputs").toString());
+        env.put("ATHENA_SKILL_PARAMETERS", paramsJson);
+    }
+
+    private static Thread startOutputReader(
+            Process process, ByteArrayOutputStream outputBuf, AtomicBoolean truncated) {
+        Thread readerThread = new Thread(
+                () -> drainBoundedOutput(process.getInputStream(), outputBuf, truncated),
+                "athena-sandbox-stdout-reader");
+        readerThread.setDaemon(true);
+        readerThread.start();
+        return readerThread;
+    }
+
+    private static void drainBoundedOutput(
+            InputStream stdout, ByteArrayOutputStream outputBuf, AtomicBoolean truncated) {
+        try (InputStream in = stdout) {
+            byte[] buf = new byte[8192];
+            int read;
+            while ((read = in.read(buf)) != -1) {
+                int remaining = SandboxModels.MAX_LOG_BYTES - outputBuf.size();
+                if (remaining <= 0) {
+                    truncated.set(true);
+                    continue;
+                }
+                int allowed = Math.min(read, remaining);
+                outputBuf.write(buf, 0, allowed);
+                if (allowed < read) {
+                    truncated.set(true);
+                }
+            }
+        } catch (IOException ignored) {
+        }
+    }
+
     private record ArtifactCollectionResult(
-            List<SandboxArtifactFile> artifacts, boolean truncated) {}
+            List<SandboxArtifactFile> artifacts, boolean truncated) {
+    }
 
     private ArtifactCollectionResult collectArtifacts(Path outputsDir) throws IOException {
         if (!Files.isDirectory(outputsDir)) {
@@ -320,18 +343,11 @@ public class LocalProcessSandboxClient implements SandboxExecutionClient {
         long maxTotalBytes = sandboxProperties.getMaxArtifactsTotalBytes();
         List<SandboxArtifactFile> result = new ArrayList<>();
         boolean truncated = false;
-        java.util.Set<String> allocatedNames = new java.util.HashSet<>();
+        Set<String> allocatedNames = new HashSet<>();
         Map<String, Integer> nextSuffix = new LinkedHashMap<>();
         long totalBytes = 0L;
 
-        List<Path> candidates;
-        try (Stream<Path> walk = Files.walk(outputsDir)) {
-            candidates =
-                    walk.filter(p -> !p.equals(outputsDir))
-                            .sorted(Comparator.comparing(Path::toString))
-                            .toList();
-        }
-        for (Path p : candidates) {
+        for (Path p : listSortedCandidates(outputsDir)) {
             if (!Files.isRegularFile(p, LinkOption.NOFOLLOW_LINKS)) {
                 continue;
             }
@@ -354,11 +370,18 @@ public class LocalProcessSandboxClient implements SandboxExecutionClient {
         return new ArtifactCollectionResult(List.copyOf(result), truncated);
     }
 
+    private static List<Path> listSortedCandidates(Path outputsDir) throws IOException {
+        try (Stream<Path> walk = Files.walk(outputsDir)) {
+            return walk.filter(p -> !p.equals(outputsDir))
+                    .sorted(Comparator.comparing(Path::toString))
+                    .toList();
+        }
+    }
+
     private String resolveExecutable(String runtime, String entrypoint) {
-        String effectiveRuntime =
-                "auto".equals(runtime)
-                        ? SandboxModels.inferRuntimeFromPath(entrypoint)
-                        : runtime;
+        String effectiveRuntime = "auto".equals(runtime)
+                ? SandboxModels.inferRuntimeFromPath(entrypoint)
+                : runtime;
         return switch (effectiveRuntime) {
             case "python" -> resolvePythonExecutable();
             case "node" -> "node";
@@ -382,7 +405,7 @@ public class LocalProcessSandboxClient implements SandboxExecutionClient {
     }
 
     private static String dedupeFilename(
-            String filename, java.util.Set<String> allocatedLower, Map<String, Integer> nextSuffix) {
+            String filename, Set<String> allocatedLower, Map<String, Integer> nextSuffix) {
         String baseKey = filename.toLowerCase(Locale.ROOT);
         if (allocatedLower.add(baseKey)) {
             return filename;
@@ -398,6 +421,17 @@ public class LocalProcessSandboxClient implements SandboxExecutionClient {
                 nextSuffix.put(baseKey, idx);
                 return candidate;
             }
+        }
+    }
+
+    private static void cleanupWorkDirQuietly(Path workDir) {
+        if (workDir == null) {
+            return;
+        }
+        try {
+            deleteDirectoryRecursively(workDir);
+        } catch (IOException cleanupEx) {
+            log.warn("skill_temp_cleanup_failed work_dir={}", workDir, cleanupEx);
         }
     }
 

@@ -1,8 +1,8 @@
 package com.athena.sandbox;
 
-import com.athena.config.properties.SandboxProperties;
 import com.athena.config.HttpClientConfig;
 import com.athena.config.JacksonConfig;
+import com.athena.config.properties.SandboxProperties;
 import com.athena.sandbox.SandboxModels.SandboxArtifactFile;
 import com.athena.sandbox.SandboxModels.SandboxExecutionRequest;
 import com.athena.sandbox.SandboxModels.SandboxExecutionResult;
@@ -34,7 +34,6 @@ import org.springframework.http.HttpStatus;
 public class RemoteHttpSandboxClient implements SandboxExecutionClient {
 
     private static final ObjectMapper JSON_MAPPER = JacksonConfig.sharedJsonMapper();
-    private static final int DEFAULT_MAX_RESPONSE_BYTES = 96 * 1024 * 1024;
     private static final long RESPONSE_ENVELOPE_OVERHEAD_BYTES = 8L * 1024 * 1024;
     private static final Duration GATEWAY_OVERHEAD_BUFFER = Duration.ofSeconds(15);
 
@@ -51,34 +50,31 @@ public class RemoteHttpSandboxClient implements SandboxExecutionClient {
     }
 
     static int resolveDefaultMaxResponseBytes(SandboxProperties sandboxProperties) {
-        SandboxProperties requiredProps =
-                Objects.requireNonNull(sandboxProperties, "sandboxProperties must not be null");
+        SandboxProperties requiredProps = Objects.requireNonNull(sandboxProperties,
+                "sandboxProperties must not be null");
+        long configuredBase = Math.max(0L, requiredProps.getMaxResponseBytes());
         long rawArtifactsQuota = Math.max(0L, requiredProps.getMaxArtifactsTotalBytes());
         long base64ArtifactsBytes = ((rawArtifactsQuota + 2L) / 3L) * 4L;
         long required = base64ArtifactsBytes + RESPONSE_ENVELOPE_OVERHEAD_BYTES;
-        long effective = Math.max(DEFAULT_MAX_RESPONSE_BYTES, required);
+        long effective = Math.max(configuredBase, required);
         return (int) Math.min(Integer.MAX_VALUE - 8L, effective);
     }
 
     RemoteHttpSandboxClient(
             SandboxProperties sandboxProperties, OkHttpClient okHttpClient, int maxResponseBytes) {
-        this.sandboxProperties =
-                Objects.requireNonNull(sandboxProperties, "sandboxProperties must not be null");
-        this.httpClient =
-                (okHttpClient != null ? okHttpClient : new OkHttpClient())
-                        .newBuilder()
-                        .followRedirects(false)
-                        .followSslRedirects(false)
-                        .connectTimeout(Duration.ofSeconds(10))
-                        .build();
+        this.sandboxProperties = Objects.requireNonNull(sandboxProperties, "sandboxProperties must not be null");
+        this.httpClient = (okHttpClient != null ? okHttpClient : new OkHttpClient())
+                .newBuilder()
+                .followRedirects(false)
+                .followSslRedirects(false)
+                .connectTimeout(Duration.ofSeconds(10))
+                .build();
         this.maxResponseBytes = maxResponseBytes;
+        int maxStringLen = Math.max(Math.max(1, sandboxProperties.getMaxResponseBytes()), maxResponseBytes);
         ObjectMapper copied = JSON_MAPPER.copy();
         copied.getFactory()
                 .setStreamReadConstraints(
-                        StreamReadConstraints.builder()
-                                .maxStringLength(
-                                        Math.max(DEFAULT_MAX_RESPONSE_BYTES, maxResponseBytes))
-                                .build());
+                        StreamReadConstraints.builder().maxStringLength(maxStringLen).build());
         this.responseMapper = copied;
     }
 
@@ -93,54 +89,35 @@ public class RemoteHttpSandboxClient implements SandboxExecutionClient {
             throw new DomainException(
                     HttpStatus.UNPROCESSABLE_ENTITY, "sandbox_request_invalid");
         }
-        SandboxProperties cfg = sandboxProperties;
-        String endpoint = cfg != null && cfg.getEndpoint() != null ? cfg.getEndpoint().trim() : "";
-        String authToken =
-                cfg != null && cfg.getAuthToken() != null ? cfg.getAuthToken().trim() : "";
+        String endpoint = trimOrEmpty(sandboxProperties.getEndpoint());
+        String authToken = trimOrEmpty(sandboxProperties.getAuthToken());
         if (endpoint.isEmpty() || authToken.isEmpty()) {
             throw new DomainException(HttpStatus.SERVICE_UNAVAILABLE, "sandbox_unavailable");
         }
 
         String url = stripTrailingSlash(endpoint) + "/v1/execute";
-        int timeoutSec = resolveTimeoutSeconds(request.timeout(), cfg);
+        int timeoutSec = resolveTimeoutSeconds(request.timeout(), sandboxProperties);
         Duration callTimeout = Duration.ofSeconds(timeoutSec).plus(GATEWAY_OVERHEAD_BUFFER);
 
         try {
             byte[] payloadBytes = JSON_MAPPER.writeValueAsBytes(buildPayload(request, timeoutSec));
-            Request httpReq =
-                    new Request.Builder()
-                            .url(url)
-                            .header("Content-Type", "application/json")
-                            .header("X-Sandbox-Token", authToken)
-                            .post(
-                                    RequestBody.create(
-                                            payloadBytes, HttpClientConfig.JSON_MEDIA_TYPE))
-                            .build();
+            Request httpReq = new Request.Builder()
+                    .url(url)
+                    .header("Content-Type", "application/json")
+                    .header("X-Sandbox-Token", authToken)
+                    .post(
+                            RequestBody.create(
+                                    payloadBytes, HttpClientConfig.JSON_MEDIA_TYPE))
+                    .build();
 
-            OkHttpClient callClient =
-                    httpClient
-                            .newBuilder()
-                            .callTimeout(callTimeout)
-                            .readTimeout(callTimeout)
-                            .build();
+            OkHttpClient callClient = httpClient
+                    .newBuilder()
+                    .callTimeout(callTimeout)
+                    .readTimeout(callTimeout)
+                    .build();
 
             try (Response response = callClient.newCall(httpReq).execute()) {
-                int status = response.code();
-                if (status == 401 || status == 403) {
-                    throw new DomainException(HttpStatus.BAD_GATEWAY, "sandbox_auth_failed");
-                }
-                if (status == 429) {
-                    throw new DomainException(HttpStatus.TOO_MANY_REQUESTS, "sandbox_busy");
-                }
-                if (status == 400 || status == 413 || status == 422) {
-                    throw new DomainException(
-                            HttpStatus.UNPROCESSABLE_ENTITY, "sandbox_request_invalid");
-                }
-                if (status < 200 || status >= 300) {
-                    throw new DomainException(
-                            HttpStatus.SERVICE_UNAVAILABLE, "sandbox_unavailable");
-                }
-
+                verifyHttpStatus(response.code());
                 ResponseBody body = response.body();
                 if (body == null) {
                     throw new DomainException(
@@ -157,6 +134,22 @@ public class RemoteHttpSandboxClient implements SandboxExecutionClient {
             }
             throw new DomainException(HttpStatus.SERVICE_UNAVAILABLE, "sandbox_unavailable");
         } catch (Exception e) {
+            throw new DomainException(HttpStatus.SERVICE_UNAVAILABLE, "sandbox_unavailable");
+        }
+    }
+
+    private static void verifyHttpStatus(int status) {
+        if (status == 401 || status == 403) {
+            throw new DomainException(HttpStatus.BAD_GATEWAY, "sandbox_auth_failed");
+        }
+        if (status == 429) {
+            throw new DomainException(HttpStatus.TOO_MANY_REQUESTS, "sandbox_busy");
+        }
+        if (status == 400 || status == 413 || status == 422) {
+            throw new DomainException(
+                    HttpStatus.UNPROCESSABLE_ENTITY, "sandbox_request_invalid");
+        }
+        if (status < 200 || status >= 300) {
             throw new DomainException(HttpStatus.SERVICE_UNAVAILABLE, "sandbox_unavailable");
         }
     }
@@ -185,65 +178,70 @@ public class RemoteHttpSandboxClient implements SandboxExecutionClient {
                         ? request.parametersJson()
                         : "{}");
         payload.put("timeout_seconds", timeoutSec);
-
-        List<Map<String, Object>> filesPayload = new ArrayList<>();
-        if (request.inputFiles() != null) {
-            for (SandboxInputFile f : request.inputFiles()) {
-                if (f == null || f.filename() == null || f.content() == null) {
-                    continue;
-                }
-                filesPayload.add(
-                        Map.of(
-                                "filename",
-                                f.filename(),
-                                "content_base64",
-                                Base64.getEncoder().encodeToString(f.content())));
-            }
-        }
-        payload.put("input_files", filesPayload);
+        payload.put("input_files", buildInputFilesPayload(request.inputFiles()));
         return payload;
+    }
+
+    private static List<Map<String, Object>> buildInputFilesPayload(
+            List<SandboxInputFile> inputFiles) {
+        List<Map<String, Object>> filesPayload = new ArrayList<>();
+        if (inputFiles == null) {
+            return filesPayload;
+        }
+        for (SandboxInputFile f : inputFiles) {
+            if (f == null || f.filename() == null || f.content() == null) {
+                continue;
+            }
+            filesPayload.add(
+                    Map.of(
+                            "filename",
+                            f.filename(),
+                            "content_base64",
+                            Base64.getEncoder().encodeToString(f.content())));
+        }
+        return filesPayload;
     }
 
     private SandboxExecutionResult parseResponse(byte[] respBytes) throws IOException {
         JsonNode root = responseMapper.readTree(respBytes);
-        int exitCode = root.path("exit_code").asInt(-1);
-        boolean timedOut = root.path("timed_out").asBoolean(false);
-        String output = root.path("output").asText("");
-        boolean truncated = root.path("truncated").asBoolean(false);
-        boolean artifactsTruncated = root.path("artifacts_truncated").asBoolean(false);
-
-        List<SandboxArtifactFile> artifacts = new ArrayList<>();
-        JsonNode artifactsNode = root.get("artifacts");
-        if (artifactsNode != null && artifactsNode.isArray()) {
-            for (JsonNode item : artifactsNode) {
-                String filename = item.path("filename").asText("");
-                String contentB64 = item.path("content_base64").asText("");
-                if (filename.isBlank()) {
-                    continue;
-                }
-                byte[] decoded = Base64.getDecoder().decode(contentB64);
-                artifacts.add(new SandboxArtifactFile(filename, decoded, decoded.length));
-            }
-        }
-
-        List<String> warnings = new ArrayList<>();
-        JsonNode warningsNode = root.get("warnings");
-        if (warningsNode != null && warningsNode.isArray()) {
-            for (JsonNode w : warningsNode) {
-                if (w.isTextual()) {
-                    warnings.add(w.asText());
-                }
-            }
-        }
-
         return new SandboxExecutionResult(
-                exitCode,
-                timedOut,
-                output,
-                truncated,
-                List.copyOf(artifacts),
-                artifactsTruncated,
-                List.copyOf(warnings));
+                root.path("exit_code").asInt(-1),
+                root.path("timed_out").asBoolean(false),
+                root.path("output").asText(""),
+                root.path("truncated").asBoolean(false),
+                parseArtifacts(root.get("artifacts")),
+                root.path("artifacts_truncated").asBoolean(false),
+                parseWarnings(root.get("warnings")));
+    }
+
+    private static List<SandboxArtifactFile> parseArtifacts(JsonNode artifactsNode) {
+        List<SandboxArtifactFile> artifacts = new ArrayList<>();
+        if (artifactsNode == null || !artifactsNode.isArray()) {
+            return List.of();
+        }
+        for (JsonNode item : artifactsNode) {
+            String filename = item.path("filename").asText("");
+            String contentB64 = item.path("content_base64").asText("");
+            if (filename.isBlank()) {
+                continue;
+            }
+            byte[] decoded = Base64.getDecoder().decode(contentB64);
+            artifacts.add(new SandboxArtifactFile(filename, decoded, decoded.length));
+        }
+        return List.copyOf(artifacts);
+    }
+
+    private static List<String> parseWarnings(JsonNode warningsNode) {
+        if (warningsNode == null || !warningsNode.isArray()) {
+            return List.of();
+        }
+        List<String> warnings = new ArrayList<>();
+        for (JsonNode w : warningsNode) {
+            if (w.isTextual()) {
+                warnings.add(w.asText());
+            }
+        }
+        return List.copyOf(warnings);
     }
 
     private static byte[] readBoundedBytes(BufferedSource source, int maxBytes)
@@ -265,16 +263,17 @@ public class RemoteHttpSandboxClient implements SandboxExecutionClient {
         return out.readByteArray();
     }
 
-    private static int resolveTimeoutSeconds(
-            Duration requested, SandboxProperties cfg) {
-        int defaultSec = cfg != null && cfg.getTimeoutSeconds() > 0 ? cfg.getTimeoutSeconds() : 60;
-        int maxSec =
-                cfg != null && cfg.getMaxTimeoutSeconds() > 0 ? cfg.getMaxTimeoutSeconds() : 180;
-        int target =
-                requested != null && !requested.isZero() && !requested.isNegative()
-                        ? (int) Math.max(1L, requested.toSeconds())
-                        : defaultSec;
-        return Math.min(Math.max(1, target), Math.max(defaultSec, maxSec));
+    private static int resolveTimeoutSeconds(Duration requested, SandboxProperties cfg) {
+        int defaultSec = Math.max(1, cfg.getTimeoutSeconds());
+        int maxSec = Math.max(defaultSec, cfg.getMaxTimeoutSeconds());
+        int target = requested != null && !requested.isZero() && !requested.isNegative()
+                ? (int) Math.max(1L, requested.toSeconds())
+                : defaultSec;
+        return Math.min(Math.max(1, target), maxSec);
+    }
+
+    private static String trimOrEmpty(String value) {
+        return value != null ? value.trim() : "";
     }
 
     private static String stripTrailingSlash(String url) {

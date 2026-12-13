@@ -1,6 +1,6 @@
 package com.athena.sandbox;
 
-import com.athena.config.AthenaProperties;
+import com.athena.config.properties.SandboxProperties;
 import com.athena.file.entity.SessionFileEntity;
 import com.athena.file.mapper.SessionFileMapper;
 import com.athena.file.model.FileModels.SessionFileResponse;
@@ -15,11 +15,13 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -38,18 +40,18 @@ public class SandboxWorkspaceService {
     private final SessionFileMapper sessionFileMapper;
     private final ObjectStorageService objectStorageService;
     private final SessionFileService sessionFileService;
-    private final AthenaProperties properties;
+    private final SandboxProperties sandboxProperties;
 
     @Autowired
     public SandboxWorkspaceService(
             SessionFileMapper sessionFileMapper,
             ObjectStorageService objectStorageService,
             SessionFileService sessionFileService,
-            AthenaProperties properties) {
+            SandboxProperties sandboxProperties) {
         this.sessionFileMapper = sessionFileMapper;
         this.objectStorageService = objectStorageService;
         this.sessionFileService = sessionFileService;
-        this.properties = properties;
+        this.sandboxProperties = Objects.requireNonNull(sandboxProperties, "sandboxProperties must not be null");
     }
 
     /**
@@ -57,53 +59,31 @@ public class SandboxWorkspaceService {
      */
     public List<SandboxInputFile> loadInputFiles(
             String sessionId, String ownerId, List<String> inputFileIds) {
-        if (inputFileIds == null
-                || inputFileIds.isEmpty()
-                || sessionId == null
-                || sessionId.isBlank()
-                || ownerId == null
-                || ownerId.isBlank()) {
+        if (isBlank(sessionId) || isBlank(ownerId)) {
             return List.of();
         }
-        Set<String> uniqueIds = new LinkedHashSet<>();
-        for (String id : inputFileIds) {
-            if (id != null && !id.isBlank()) {
-                uniqueIds.add(id.trim());
-            }
-        }
+        Set<String> uniqueIds = normalizeUniqueIds(inputFileIds);
         if (uniqueIds.isEmpty()) {
             return List.of();
         }
 
-        long maxTotalBytes =
-                properties.getSandbox() != null
-                        ? properties.getSandbox().getMaxInputTotalBytes()
-                        : 30L * 1024 * 1024;
+        long maxTotalBytes = sandboxProperties.getMaxInputTotalBytes();
         long totalRead = 0L;
         List<SandboxInputFile> loaded = new ArrayList<>(uniqueIds.size());
-        Set<String> allocatedLower = new java.util.HashSet<>();
+        Set<String> allocatedLower = new HashSet<>();
         Map<String, Integer> nextSuffix = new LinkedHashMap<>();
 
         for (String fileId : uniqueIds) {
-            SessionFileEntity entity = sessionFileMapper.getVisible(sessionId, ownerId, fileId);
-            if (entity == null) {
-                throw new DomainException(HttpStatus.NOT_FOUND, "session_file_not_found");
-            }
-            long declaredSize = entity.getSizeBytes() != null ? entity.getSizeBytes() : 0L;
-            if (declaredSize < 0 || totalRead + declaredSize > maxTotalBytes) {
-                throw new DomainException(
-                        HttpStatus.UNPROCESSABLE_ENTITY, "sandbox_input_files_too_large");
-            }
-            long remaining = maxTotalBytes - totalRead;
-            byte[] content = readBoundedStream(entity.getObjectKey(), remaining);
-            totalRead += content.length;
-
-            String safeName =
-                    dedupeFilename(
-                            sanitizeFlatFilename(entity.getFilename()),
-                            allocatedLower,
-                            nextSuffix);
-            loaded.add(new SandboxInputFile(safeName, content));
+            SandboxInputFile loadedFile = loadSingleInputFile(
+                    sessionId,
+                    ownerId,
+                    fileId,
+                    totalRead,
+                    maxTotalBytes,
+                    allocatedLower,
+                    nextSuffix);
+            totalRead += loadedFile.content().length;
+            loaded.add(loadedFile);
         }
         return List.copyOf(loaded);
     }
@@ -118,69 +98,114 @@ public class SandboxWorkspaceService {
             List<SandboxArtifactFile> artifacts) {
         if (artifacts == null
                 || artifacts.isEmpty()
-                || sessionId == null
-                || sessionId.isBlank()
-                || ownerId == null
-                || ownerId.isBlank()
-                || toolCallRecordId == null
-                || toolCallRecordId.isBlank()) {
+                || isBlank(sessionId)
+                || isBlank(ownerId)
+                || isBlank(toolCallRecordId)) {
             return List.of();
         }
-        int maxFiles =
-                properties.getSandbox() != null ? properties.getSandbox().getMaxArtifacts() : 10;
-        long maxFileBytes =
-                properties.getSandbox() != null
-                        ? properties.getSandbox().getMaxArtifactBytes()
-                        : 20L * 1024 * 1024;
-        long maxTotalBytes =
-                properties.getSandbox() != null
-                        ? properties.getSandbox().getMaxArtifactsTotalBytes()
-                        : 50L * 1024 * 1024;
+        int maxFiles = sandboxProperties.getMaxArtifacts();
+        long maxFileBytes = sandboxProperties.getMaxArtifactBytes();
+        long maxTotalBytes = sandboxProperties.getMaxArtifactsTotalBytes();
 
         List<SavedArtifactInfo> saved = new ArrayList<>();
         long totalPersistedBytes = 0L;
         int count = Math.min(artifacts.size(), maxFiles);
         for (int i = 0; i < count; i++) {
             SandboxArtifactFile artifact = artifacts.get(i);
-            if (artifact == null || artifact.content() == null || artifact.filename() == null) {
+            if (!isEligibleArtifact(artifact, totalPersistedBytes, maxFileBytes, maxTotalBytes, toolCallRecordId)) {
                 continue;
             }
-            if (artifact.content().length > maxFileBytes
-                    || totalPersistedBytes + artifact.content().length > maxTotalBytes) {
-                log.warn(
-                        "sandbox_artifact_skipped_too_large tool_call_id={} filename={} size={}",
-                        toolCallRecordId,
-                        artifact.filename(),
-                        artifact.content().length);
-                continue;
-            }
-            try {
-                SessionFileResponse res =
-                        sessionFileService.saveArtifact(
-                                sessionId,
-                                ownerId,
-                                toolCallRecordId,
-                                i,
-                                artifact.filename(),
-                                artifact.content());
+            SavedArtifactInfo info = persistSingleArtifact(sessionId, ownerId, toolCallRecordId, i, artifact);
+            if (info != null) {
                 totalPersistedBytes += artifact.content().length;
-                saved.add(
-                        new SavedArtifactInfo(
-                                res.id(),
-                                res.filename(),
-                                res.mimeType(),
-                                res.sizeBytes(),
-                                i));
-            } catch (Exception e) {
-                log.warn(
-                        "sandbox_artifact_persist_failed tool_call_id={} index={} filename={}",
-                        toolCallRecordId,
-                        i,
-                        artifact.filename(),
-                        e);
+                saved.add(info);
             }
         }
         return List.copyOf(saved);
+    }
+
+    private SandboxInputFile loadSingleInputFile(
+            String sessionId,
+            String ownerId,
+            String fileId,
+            long totalRead,
+            long maxTotalBytes,
+            Set<String> allocatedLower,
+            Map<String, Integer> nextSuffix) {
+        SessionFileEntity entity = sessionFileMapper.getVisible(sessionId, ownerId, fileId);
+        if (entity == null) {
+            throw new DomainException(HttpStatus.NOT_FOUND, "session_file_not_found");
+        }
+        long declaredSize = entity.getSizeBytes() != null ? entity.getSizeBytes() : 0L;
+        if (declaredSize < 0 || totalRead + declaredSize > maxTotalBytes) {
+            throw new DomainException(
+                    HttpStatus.UNPROCESSABLE_ENTITY, "sandbox_input_files_too_large");
+        }
+        byte[] content = readBoundedStream(entity.getObjectKey(), maxTotalBytes - totalRead);
+        String safeName = dedupeFilename(
+                sanitizeFlatFilename(entity.getFilename()), allocatedLower, nextSuffix);
+        return new SandboxInputFile(safeName, content);
+    }
+
+    private boolean isEligibleArtifact(
+            SandboxArtifactFile artifact,
+            long totalPersistedBytes,
+            long maxFileBytes,
+            long maxTotalBytes,
+            String toolCallRecordId) {
+        if (artifact == null || artifact.content() == null || artifact.filename() == null) {
+            return false;
+        }
+        if (artifact.content().length > maxFileBytes
+                || totalPersistedBytes + artifact.content().length > maxTotalBytes) {
+            log.warn(
+                    "sandbox_artifact_skipped_too_large tool_call_id={} filename={} size={}",
+                    toolCallRecordId,
+                    artifact.filename(),
+                    artifact.content().length);
+            return false;
+        }
+        return true;
+    }
+
+    private SavedArtifactInfo persistSingleArtifact(
+            String sessionId,
+            String ownerId,
+            String toolCallRecordId,
+            int index,
+            SandboxArtifactFile artifact) {
+        try {
+            SessionFileResponse res = sessionFileService.saveArtifact(
+                    sessionId,
+                    ownerId,
+                    toolCallRecordId,
+                    index,
+                    artifact.filename(),
+                    artifact.content());
+            return new SavedArtifactInfo(
+                    res.id(), res.filename(), res.mimeType(), res.sizeBytes(), index);
+        } catch (Exception e) {
+            log.warn(
+                    "sandbox_artifact_persist_failed tool_call_id={} index={} filename={}",
+                    toolCallRecordId,
+                    index,
+                    artifact.filename(),
+                    e);
+            return null;
+        }
+    }
+
+    private static Set<String> normalizeUniqueIds(List<String> inputFileIds) {
+        if (inputFileIds == null || inputFileIds.isEmpty()) {
+            return Set.of();
+        }
+        Set<String> uniqueIds = new LinkedHashSet<>();
+        for (String id : inputFileIds) {
+            if (!isBlank(id)) {
+                uniqueIds.add(id.trim());
+            }
+        }
+        return uniqueIds;
     }
 
     private byte[] readBoundedStream(String objectKey, long maxBytes) {
@@ -206,8 +231,12 @@ public class SandboxWorkspaceService {
         }
     }
 
+    private static boolean isBlank(String s) {
+        return s == null || s.isBlank();
+    }
+
     private static String sanitizeFlatFilename(String raw) {
-        if (raw == null || raw.isBlank()) {
+        if (isBlank(raw)) {
             return "input_file";
         }
         String base = Path.of(raw.replace('\\', '/')).getFileName().toString().trim();

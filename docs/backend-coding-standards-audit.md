@@ -13,28 +13,28 @@
 | 维度 | 现状指标 | 门禁基线状态 |
 | :--- | :--- | :--- |
 | 模块与规模 | 26 个顶层业务/基础包；23 个文件超过 600 行（原 25 个，最高 1,604 行） | 已通过 `checkstyle.xml`（`FileLength ≤ 600`）冻结基线 |
-| 控制流与复杂度 | 最高花括号深度 11 层（`OpenAiStreamingClient.java:427`）；单方法最长 334 行（`RunExecutor.execute`）；Checkstyle 存量豁免 **59 个文件**（原 71 个，已清零 `config` 2 处、`cli` 1 处、`storage` 1 处、`systemprompt` 1 处、`session` 1 处、`security` 3 处、`auth` 1 处、`access` 2 处） | 已在 `backend/config/checkstyle/checkstyle-suppressions.xml` 精确冻结并收紧 |
-| 模块耦合与循环依赖 | 剩余 **6 对双向包级循环依赖**（原 14 对），强连通分量（SCC）降至 **22 条循环依赖边**（原 120 条） | 已通过 `ArchitectureGuardrailTest` + `legacy-cycle-edges-baseline.txt` 冻结并收紧 |
+| 控制流与复杂度 | 最高花括号深度 11 层（`OpenAiStreamingClient.java:427`）；单方法最长 334 行（`RunExecutor.execute`）；Checkstyle 存量豁免 **55 个文件**（原 71 个，已清零 `config` 2 处、`cli` 1 处、`storage` 1 处、`systemprompt` 1 处、`session` 1 处、`security` 3 处、`auth` 1 处、`access` 2 处、`sandbox` 4 处） | 已在 `backend/config/checkstyle/checkstyle-suppressions.xml` 精确冻结并收紧 |
+| 模块耦合与循环依赖 | 剩余 **4 对双向包级循环依赖**（原 14 对），强连通分量（SCC）降至 **17 条循环依赖边**（原 120 条） | 已通过 `ArchitectureGuardrailTest` + `legacy-cycle-edges-baseline.txt` 冻结并收紧 |
 | 接口与参数默认值 | 外部 Controller 合计 48 处 `@RequestParam(defaultValue=...)`；内部 Service/Client/Model 存在多处 `DEFAULT_*` 隐式默认值与未显式暴露的并发/缓存内存状态 | 待按模块逐步上移至外部边界并显式传参 |
 | 注释与静态约束 | 生产代码原含 **904 块 Javadoc**（已清理 `config` 28 块、`maintenance` 5 块、`cli` 3 块、`storage` 11 块、`common` 13 块）；已接入 Java Lint 与后端 CI | 已落地 `maven-checkstyle-plugin:3.6.0` + `archunit-junit5:1.3.0` + `.github/workflows/backend-ci.yml` |
-| 测试策略 | 共 164 个存量测试类，ArchUnit 字节码替身基线收紧至 **93 个类**（已清零 `config` 2 个、`maintenance` 2 个、`cli` 2 个、`storage` 1 个、`web` 1 个、`systemprompt` 2 个、`preference` 2 个、`message` 3 个、`session` 2 个、`project` 3 个、`security` 1 个、`auth` 4 个、`access` 2 个替身测试，含 `java.lang.reflect.Proxy` 检测），无后端文档驱动 E2E 套件 | 已通过 `TestStrategyGuardrailTest` + `legacy-mock-tests-baseline.txt` 冻结并收紧 |
+| 测试策略 | 共 164 个存量测试类，ArchUnit 字节码替身基线收紧至 **90 个类**（已清零 `config` 2 个、`maintenance` 2 个、`cli` 2 个、`storage` 1 个、`web` 1 个、`systemprompt` 2 个、`preference` 2 个、`message` 3 个、`session` 2 个、`project` 3 个、`security` 1 个、`auth` 4 个、`access` 2 个、`sandbox` 3 个替身测试，含 `java.lang.reflect.Proxy` 检测），无后端文档驱动 E2E 套件 | 已通过 `TestStrategyGuardrailTest` + `legacy-mock-tests-baseline.txt` 冻结并收紧 |
 
 ## 2. 全后端 26 个模块总览表
 
 | 模块 | 文件/行数 | 最大文件（行） | 最大嵌套（层） | 循环依赖对 | 注释占比 | 测试（Mock/总数） |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `run` | 51 / 13,856 | `RunContextAssembler` (1604) | 9 | `sandbox`, `tool` | 4.1% | 21 / 27 |
-| `eval` | 58 / 8,483 | `EvalRunService` (778) | 8 | `config` | 2.8% | 11 / 18 |
+| `run` | 51 / 13,856 | `RunContextAssembler` (1604) | 9 | `tool` | 4.1% | 21 / 27 |
+| `eval` | 58 / 8,483 | `EvalRunService` (778) | 8 | 无 | 2.8% | 11 / 18 |
 | `knowledge` | 42 / 7,967 | `DocumentParserService` (799) | 7 | 无 | 6.4% | 20 / 24 |
 | `tool` | 17 / 5,073 | `SkillToolProvider` (686) | 6 | `mcp`, `run`, `skill`, `subagent` | 2.6% | 9 / 14 |
 | `llm` | 16 / 2,947 | `LlmModels` (787) | 11 | 无 | 4.9% | 5 / 6 |
-| `skill` | 20 / 4,056 | `SkillService` (925) | 7 | `sandbox`, `tool` | 4.2% | 7 / 9 |
+| `skill` | 20 / 4,056 | `SkillService` (925) | 7 | `tool` | 4.2% | 7 / 9 |
 | `mcp` | 10 / 2,840 | `McpModels` (948) | 7 | `tool` | 3.8% | 3 / 3 |
 | `org` | 14 / 2,282 | `OrgService` (922) | 5 | 无 | 3.9% | 3 / 4 |
 | `memory` | 7 / 2,030 | `MemoryService` (1007) | 7 | 无 | 4.2% | 3 / 4 |
 | `file` | 7 / 1,422 | `SessionFileService` (846) | 7 | 无 | 3.1% | 4 / 4 |
 | `subagent` | 6 / 1,205 | `SubagentService` (728) | 5 | `tool` | 3.2% | 3 / 3 |
-| `sandbox` | 8 / 1,579 | `LocalProcessSandboxClient` (415) | 7 | `run`, `skill` | 4.4% | 3 / 7 |
+| `sandbox` ✅ | 7 / 1,652 | `LocalProcessSandboxClient` (449) | 5 | 无 | 4.4% | 0 / 7 |
 | `access` ✅ | 10 / 1,219 | `AccessPolicyService` (489) | 4 | 无 | 7.0% | 0 / 2 |
 | `auth` ✅ | 9 / 1,600 | `AuthService` (582) | 5 | 无 | 6.5% | 0 / 4 |
 | `security` ✅ | 11 / 1,086 | `UploadAdmissionFilter` (327) | 6 | 无 | 9.0% | 0 / 8 |
@@ -124,11 +124,11 @@
 - **代码与静态约束（一般）**：11 块 Javadoc、38 行注释（3.2%）；存在无用导入。
 - **测试策略（严重不符）**：3 个测试全部使用 Mockito。
 
-#### 3.12 `sandbox`（8 文件 / 1,579 行）
-- **架构与控制流（不符）**：单文件均 ≤ 415 行，但 `LocalProcessSandboxClient.execute` 长 104 行、行 269 嵌套达 7 层；与 `config`、`run`、`skill` 存在 **3 对循环依赖**。
-- **接口与参数（不符）**：无外部接口，但 `LocalProcessSandboxClient`（`DEFAULT_TIMEOUT`）与 `RemoteHttpSandboxClient`（`DEFAULT_MAX_RESPONSE_BYTES`）存在内部默认值。
-- **代码与静态约束（不符）**：23 块 Javadoc、70 行注释（4.4%）。
-- **测试策略（部分符合）**：7 个测试中 3 个 Mockito、4 个无 Mock。
+#### 3.12 `sandbox`（7 文件 / 1,652 行）— ✅ 已完成（2026-12-13）
+- **架构与控制流（已符合）**：将归档成员路径防 Zip Slip 校验抽离至 `com.athena.common.ArchivePaths`（`SkillPackageService.validateMemberPath` 委派复用），彻底切断 `sandbox -> skill`；在 `SandboxModels` 新增与 `run` 解耦的 `SandboxToolInvocation` / `SandboxToolOutcome` 契约记录并由 `SandboxToolProvider` 完成适配，彻底切断 `sandbox -> run`（全局环路对 6 → 4，SCC 边 22 → 17，`sandbox` 完全退出强连通分量，“执行与沙箱环”全部清零）；拆分 `LocalProcessSandboxClient`、`RemoteHttpSandboxClient`、`SandboxWorkspaceService` 与 `SandboxToolExecutor`（含清理无用导入）的深层嵌套与高复杂度方法，移除全部 4 条 Checkstyle 豁免（全局豁免 59 → 55）。
+- **接口与参数（已符合）**：在 `SandboxProperties` 外部配置边界新增 `maxResponseBytes`，移除 `LocalProcessSandboxClient`（`DEFAULT_TIMEOUT`）与 `RemoteHttpSandboxClient`（`DEFAULT_MAX_RESPONSE_BYTES`）内部默认值；`SandboxWorkspaceService` 与 `SandboxToolExecutor` 改用最小配置切片 `SandboxProperties` 替代全量 `AthenaProperties`。
+- **代码与静态约束（按确认保留）**：按用户要求保留现有生产代码 Javadoc/注释，Checkstyle 0 违规。
+- **测试策略（已符合）**：彻底移除 `SandboxWorkspaceServiceTest`、`SandboxToolExecutorTest` 与 `SandboxToolExecutorExtendedTest` 全部 3 个测试类的 Mockito 替身（替身 0 / 7，全局基线 93 → 90）；新增 `SandboxIntegrationTestSupport` 基于真实 PostgreSQL 隔离 Schema + 真实 MinIO + 本地 JDK `HttpServer` 远程沙盒网关桩验证输入文件装载、产物持久化、日志上传、错误码映射及超时/非零退出处理（本地无 PG/MinIO 时按 `Assumptions` 跳过，CI 强制执行）。
 
 #### 3.13 `access`（10 文件 / 1,219 行）— ✅ 已完成（2026-12-13）
 - **架构与控制流（已符合）**：拆分 `AccessPolicyEvaluator.evaluateCanRead` 授权匹配辅助方法，将 `AccessPolicyService.getUserSnapshot`（原 111 行 / 8 层嵌套）拆分为 `loadDepartmentMembership`、`loadManagedDepartmentScopes` 与 `expandSubtreeManagedDepartments`（最大嵌套降至 4 层），并将可见性范围与显式授权清单纯规则校验抽离至包级 `VisibilityConfigValidator`（`AccessPolicyService` 瘦身至 489 行）；移除 `checkstyle-suppressions.xml` 中全部 2 条 `access` 豁免（全局豁免 61 → 59），无循环依赖。
@@ -224,7 +224,7 @@
 | :--- | :--- | :--- |
 | 配置反向依赖（3 对）✅ | ~~`config <-> eval`、`config <-> sandbox`、`config <-> security`~~ | **已解除**：3 个配置枚举已上提至 `com.athena.common.enums` |
 | 工具枢纽环（4 对） | `tool <-> mcp`、`tool <-> run`、`tool <-> skill`、`tool <-> subagent` | 抽出纯 SPI/契约接口包（如 `tool.spi`），让具体实现单向依赖 SPI |
-| 执行与沙箱环（2 对） | `run <-> sandbox`、`sandbox <-> skill` | 将沙箱执行请求/响应契约与 `run`/`skill` 领域实体解耦 |
+| 执行与沙箱环（0 对，原 2 对）✅ | ~~`run <-> sandbox`~~、~~`sandbox <-> skill`~~ | **已全部解除**：归档路径校验下沉至 `common.ArchivePaths`，沙盒工具执行通过 `SandboxToolInvocation`/`SandboxToolOutcome` 与 `run` 解耦 |
 | 身份与组织环（0 对，原 2 对）✅ | ~~`org <-> security`~~、~~`auth <-> org`~~ | **已全部解除**：将 `AuthProvider`/`UserStatus` 迁入 `security.enums`，将 `UserDepartmentItem`/`UserOrgMembership` 迁入 `org.model`，并通过 `security.model.AuthSessionPort` 反转会话状态/撤销依赖 |
 | 记忆与会话环（0 对，原 3 对）✅ | ~~`memory <-> preference`~~、~~`project <-> session`~~、~~`memory <-> project`~~ | **已全部解除**：拆分 `UserMemoryController`、下沉共享锁查询至 `SessionMapper`、通过 `ProjectDeletedEvent` 领域事件解耦 |
 

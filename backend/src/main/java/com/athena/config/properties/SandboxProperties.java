@@ -15,6 +15,7 @@ public class SandboxProperties {
     private long maxArtifactBytes = 20L * 1024 * 1024;
     private long maxArtifactsTotalBytes = 50L * 1024 * 1024;
     private int maxArtifacts = 10;
+    private int maxResponseBytes = 96 * 1024 * 1024;
 
     public SandboxMode getMode() {
         return mode;
@@ -61,6 +62,10 @@ public class SandboxProperties {
     }
 
     public void setTimeoutSeconds(int timeoutSeconds) {
+        if (timeoutSeconds <= 0) {
+            throw new IllegalArgumentException(
+                    "athena.sandbox.timeout-seconds 必须为正整数，当前值: " + timeoutSeconds);
+        }
         this.timeoutSeconds = timeoutSeconds;
     }
 
@@ -69,6 +74,10 @@ public class SandboxProperties {
     }
 
     public void setMaxTimeoutSeconds(int maxTimeoutSeconds) {
+        if (maxTimeoutSeconds <= 0) {
+            throw new IllegalArgumentException(
+                    "athena.sandbox.max-timeout-seconds 必须为正整数，当前值: " + maxTimeoutSeconds);
+        }
         this.maxTimeoutSeconds = maxTimeoutSeconds;
     }
 
@@ -102,5 +111,13 @@ public class SandboxProperties {
 
     public void setMaxArtifacts(int maxArtifacts) {
         this.maxArtifacts = maxArtifacts;
+    }
+
+    public int getMaxResponseBytes() {
+        return maxResponseBytes;
+    }
+
+    public void setMaxResponseBytes(int maxResponseBytes) {
+        this.maxResponseBytes = maxResponseBytes;
     }
 }

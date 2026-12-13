@@ -50,6 +50,7 @@ import com.athena.run.worker.ToolExecutionBridge.ToolInterceptTarget;
 import com.athena.run.worker.ToolExecutionBridge.ToolInterceptor;
 import com.athena.web.DomainException;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.athena.sandbox.SandboxModels.SandboxToolOutcome;
 import com.athena.sandbox.SandboxToolExecutor;
 import com.athena.skill.entity.SkillEntity;
 import com.athena.skill.entity.SkillVersionEntity;
@@ -1224,8 +1225,8 @@ class AthenaToolExecutionBridgeTest {
         assertEquals("builtin_sandbox_execute", ins.toolId());
         assertEquals("builtin", ins.toolKind());
 
-        when(sandboxToolExecutor.execute(any(), any(), any()))
-                .thenReturn(ToolExecutionResult.ok("1\n", Map.of("status", "ok")));
+        when(sandboxToolExecutor.execute(any()))
+                .thenReturn(SandboxToolOutcome.ok("1\n", Map.of("status", "ok")));
         ToolExecutionResult execRes =
                 sandboxBridge.executeToolCall(null, 
                         new ToolExecutionContext(
@@ -1237,7 +1238,7 @@ class AthenaToolExecutionBridgeTest {
                                 "{\"runtime\":\"python\",\"script\":\"print(1)\"}",
                                 "rtcall_sbx_1", ToolOptions.DEFAULT));
         assertTrue(execRes.success());
-        verify(sandboxToolExecutor).execute(any(), any(), any());
+        verify(sandboxToolExecutor).execute(any());
 
         // Subagent without builtin_sandbox_execute in allowed_tool_ids cannot see or invoke it
         RunEntity subWithoutSandbox = new RunEntity();

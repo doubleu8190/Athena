@@ -1,95 +1,203 @@
 package com.athena.sandbox;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.doThrow;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
 
-import com.athena.config.AthenaProperties;
-import com.athena.run.entity.RunEntity;
-import com.athena.run.worker.RunExecutionOptions.ToolOptions;
-import com.athena.run.worker.ToolExecutionBridge.ToolExecutionContext;
-import com.athena.run.worker.ToolExecutionBridge.ToolExecutionResult;
-import com.athena.sandbox.SandboxModels.SandboxArtifactFile;
-import com.athena.sandbox.SandboxModels.SandboxExecutionResult;
-import com.athena.sandbox.SandboxModels.SavedArtifactInfo;
+import com.athena.config.properties.SandboxProperties;
+import com.athena.config.properties.StorageProperties;
+import com.athena.sandbox.SandboxModels.SandboxToolInvocation;
+import com.athena.sandbox.SandboxModels.SandboxToolOutcome;
 import com.athena.storage.ObjectStorageService;
-import com.athena.web.DomainException;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
+import okhttp3.OkHttpClient;
 import org.junit.jupiter.api.Test;
-import org.springframework.http.HttpStatus;
 
 class SandboxToolExecutorExtendedTest {
 
-    private static ToolExecutionContext ctx() {
-        return new ToolExecutionContext("run_1", "ses_1", "usr_1", "call_1", "sandbox_execute", "{}", "rtc_1", ToolOptions.DEFAULT);
+    @Test
+    void executeValidatesContextRuntimeAndScriptOffline() {
+        SandboxProperties props = new SandboxProperties();
+        props.setToolEnabled(true);
+        props.setEndpoint("https://sandbox.example.invalid");
+        props.setAuthToken("tok");
+        RemoteHttpSandboxClient remoteClient =
+                new RemoteHttpSandboxClient(props, new OkHttpClient());
+        ObjectStorageService storage = new ObjectStorageService(new StorageProperties());
+        SandboxWorkspaceService workspace =
+                new SandboxWorkspaceService(null, storage, null, props);
+        SandboxToolExecutor executor =
+                new SandboxToolExecutor(props, remoteClient, workspace, storage);
+
+        assertThat(executor.execute(null).errorCode()).isEqualTo("tool_context_invalid");
+        assertThat(
+                        executor.execute(
+                                        new SandboxToolInvocation(
+                                                "r1", "s1", "  ", "tc1", List.of(), Map.of()))
+                                .errorCode())
+                .isEqualTo("tool_context_invalid");
+        assertThat(
+                        executor.execute(
+                                        new SandboxToolInvocation(
+                                                "r1",
+                                                "s1",
+                                                "u1",
+                                                "tc1",
+                                                List.of(),
+                                                Map.of("runtime", "ruby", "script", "1")))
+                                .errorCode())
+                .isEqualTo("sandbox_runtime_unsupported");
+        assertThat(
+                        executor.execute(
+                                        new SandboxToolInvocation(
+                                                "r1",
+                                                "s1",
+                                                "u1",
+                                                "tc1",
+                                                List.of(),
+                                                Map.of("script", "  ")))
+                                .errorCode())
+                .isEqualTo("sandbox_script_invalid");
+        assertThat(
+                        executor.execute(
+                                        new SandboxToolInvocation(
+                                                "r1",
+                                                "s1",
+                                                "u1",
+                                                "tc1",
+                                                List.of(),
+                                                Map.of("script", "a".repeat(65_000))))
+                                .errorCode())
+                .isEqualTo("sandbox_script_invalid");
     }
 
     @Test
-    void execute_coversValidationErrorsErrorMappingTimeoutFailureAndArtifacts() {
-        AthenaProperties props = new AthenaProperties();
-        SandboxExecutionClient client = mock(SandboxExecutionClient.class);
-        SandboxWorkspaceService workspace = mock(SandboxWorkspaceService.class);
-        ObjectStorageService storage = mock(ObjectStorageService.class);
-        SandboxToolExecutor executor = new SandboxToolExecutor(props, client, workspace, storage);
+    void executeCoversInputErrorGatewayMappingsTimeoutAndArtifactsTruncated() throws Exception {
+        SandboxIntegrationTestSupport.withIsolatedPgMinioAndGateway(
+                "it_sbx_ext",
+                props -> props.setToolEnabled(true),
+                (ctx, gateway, executor) -> {
+                    Instant now = ctx.clock().instant();
+                    SandboxIntegrationTestSupport.seedUserAndSession(
+                            ctx.jdbc(), "usr_1", "ses_1", now);
+                    SandboxIntegrationTestSupport.seedRunAndToolCall(
+                            ctx.jdbc(), "usr_1", "ses_1", "run_log_fail", "rtc_1", now);
 
-        // Unavailable when isolated runtime false
-        when(client.isIsolatedRuntimeAvailable()).thenReturn(false);
-        assertThat(executor.execute(null, ctx(), Map.of()).errorCode()).isEqualTo("sandbox_isolation_required");
+                    SandboxToolOutcome missingInput =
+                            executor.execute(
+                                    new SandboxToolInvocation(
+                                            "run_1",
+                                            "ses_1",
+                                            "usr_1",
+                                            "rtc_1",
+                                            List.of("f_missing"),
+                                            Map.of("script", "print(1)")));
+                    assertThat(missingInput.errorCode()).isEqualTo("session_file_not_found");
 
-        when(client.isIsolatedRuntimeAvailable()).thenReturn(true);
-        assertThat(executor.execute(null, null, Map.of()).errorCode()).isEqualTo("tool_context_invalid");
-        assertThat(executor.execute(null, ctx(), Map.of("runtime", "ruby", "script", "1")).errorCode())
-                .isEqualTo("sandbox_runtime_unsupported");
-        assertThat(executor.execute(null, ctx(), Map.of("script", "  ")).errorCode())
-                .isEqualTo("sandbox_script_invalid");
-        assertThat(executor.execute(null, ctx(), Map.of("script", "a".repeat(65_000))).errorCode())
-                .isEqualTo("sandbox_script_invalid");
+                    Map<Integer, String> statusToCode =
+                            Map.of(
+                                    429, "sandbox_busy",
+                                    401, "sandbox_auth_failed",
+                                    422, "sandbox_request_invalid",
+                                    503, "sandbox_unavailable");
+                    for (Map.Entry<Integer, String> entry : statusToCode.entrySet()) {
+                        gateway.respondJson(entry.getKey(), "{\"error\":\"fail\"}");
+                        SandboxToolOutcome err =
+                                executor.execute(
+                                        new SandboxToolInvocation(
+                                                null,
+                                                "ses_1",
+                                                "usr_1",
+                                                "rtc_1",
+                                                List.of(),
+                                                Map.of("script", "print(1)", "timeout_seconds", 10)));
+                        assertThat(err.success()).isFalse();
+                        assertThat(err.errorCode()).isEqualTo(entry.getValue());
+                    }
 
-        // Input file load error
-        RunEntity run = new RunEntity();
-        run.setInputFileIds(List.of("f_1"));
-        when(workspace.loadInputFiles("ses_1", "usr_1", List.of("f_1")))
-                .thenThrow(new DomainException(HttpStatus.NOT_FOUND, "session_file_not_found"));
-        assertThat(executor.execute(run, ctx(), Map.of("script", "print(1)")).errorCode())
-                .isEqualTo("session_file_not_found");
+                    gateway.respondJson(
+                            200, "{\"exit_code\":-1,\"timed_out\":true,\"output\":\"\"}");
+                    assertThat(
+                                    executor.execute(
+                                                    new SandboxToolInvocation(
+                                                            null,
+                                                            "ses_1",
+                                                            "usr_1",
+                                                            "rtc_1",
+                                                            List.of(),
+                                                            Map.of("script", "print(1)")))
+                                            .errorCode())
+                            .isEqualTo("sandbox_execution_timeout");
 
-        // Error mappings from sandboxExecutionClient
-        org.mockito.Mockito.doReturn(List.of()).when(workspace).loadInputFiles(any(), any(), any());
-        for (String code : List.of("sandbox_busy", "sandbox_timeout", "sandbox_auth_failed", "sandbox_request_invalid", "other")) {
-            doThrow(new DomainException(HttpStatus.SERVICE_UNAVAILABLE, code)).when(client).execute(any());
-            ToolExecutionResult r = executor.execute(null, ctx(), Map.of("script", "print(1)", "timeout_seconds", 10));
-            assertThat(r.errorCode()).isEqualTo(code);
-        }
-        doThrow(new RuntimeException("boom")).when(client).execute(any());
-        assertThat(executor.execute(null, ctx(), Map.of("script", "print(1)")).errorCode())
-                .isEqualTo("sandbox_execution_failed");
+                    gateway.respondJson(
+                            200, "{\"exit_code\":2,\"timed_out\":false,\"output\":\"\"}");
+                    assertThat(
+                                    executor.execute(
+                                                    new SandboxToolInvocation(
+                                                            null,
+                                                            "ses_1",
+                                                            "usr_1",
+                                                            "rtc_1",
+                                                            List.of(),
+                                                            Map.of("script", "print(1)")))
+                                            .errorCode())
+                            .isEqualTo("sandbox_execution_failed");
 
-        // Timeout & non-zero exit
-        org.mockito.Mockito.doReturn(new SandboxExecutionResult(-1, true, "", false, List.of()))
-                .when(client).execute(any());
-        assertThat(executor.execute(null, ctx(), Map.of("script", "print(1)")).errorCode())
-                .isEqualTo("sandbox_execution_timeout");
+                    String artB64 =
+                            Base64.getEncoder()
+                                    .encodeToString("a,b".getBytes(StandardCharsets.UTF_8));
+                    gateway.respondJson(
+                            200,
+                            """
+                            {
+                              "exit_code": 0,
+                              "timed_out": false,
+                              "output": "ok line",
+                              "truncated": false,
+                              "artifacts_truncated": true,
+                              "artifacts": [
+                                {"filename": "res.csv", "content_base64": "%s"}
+                              ]
+                            }
+                            """
+                                    .formatted(artB64));
 
-        org.mockito.Mockito.doReturn(new SandboxExecutionResult(2, false, "", false, List.of()))
-                .when(client).execute(any());
-        assertThat(executor.execute(null, ctx(), Map.of("script", "print(1)")).errorCode())
-                .isEqualTo("sandbox_execution_failed");
+                    RemoteHttpSandboxClient client =
+                            new RemoteHttpSandboxClient(
+                                    ctx.sandboxProperties(), new OkHttpClient());
+                    ObjectStorageService brokenLogStorage =
+                            new ObjectStorageService(new StorageProperties());
+                    SandboxToolExecutor executorWithBrokenLogStorage =
+                            new SandboxToolExecutor(
+                                    ctx.sandboxProperties(),
+                                    client,
+                                    ctx.workspaceService(),
+                                    brokenLogStorage);
 
-        // Success with artifacts + artifactsTruncated + log upload failure swallowed
-        SandboxArtifactFile af = new SandboxArtifactFile("res.csv", "a,b".getBytes(StandardCharsets.UTF_8), 3L);
-        org.mockito.Mockito.doReturn(new SandboxExecutionResult(0, false, "ok line", false, List.of(af), true, List.of()))
-                .when(client).execute(any());
-        when(workspace.persistArtifacts(eq("ses_1"), eq("usr_1"), eq("rtc_1"), any()))
-                .thenReturn(List.of(new SavedArtifactInfo("f_out", "res.csv", "text/csv", 3L, 0)));
-        doThrow(new RuntimeException("s3 err")).when(storage).putBytes(any(), any(), any());
+                    SandboxToolOutcome ok =
+                            executorWithBrokenLogStorage.execute(
+                                    new SandboxToolInvocation(
+                                            "run_log_fail",
+                                            "ses_1",
+                                            "usr_1",
+                                            "rtc_1",
+                                            List.of(),
+                                            Map.of("script", "print(1)")));
+                    assertThat(ok.success()).isTrue();
+                    assertThat(ok.outputText()).contains("res.csv").contains("跳过");
 
-        ToolExecutionResult ok = executor.execute(null, ctx(), Map.of("script", "print(1)"));
-        assertThat(ok.success()).isTrue();
-        assertThat(ok.outputText()).contains("res.csv").contains("跳过");
+                    String objectKey =
+                            ctx.jdbc()
+                                    .queryForObject(
+                                            "SELECT object_key FROM session_files"
+                                                    + " WHERE source_tool_call_id = ?",
+                                            String.class,
+                                            "rtc_1");
+                    assertThat(objectKey).isNotBlank();
+                    SandboxIntegrationTestSupport.deleteQuietly(
+                            ctx.objectStorageService(), objectKey);
+                });
     }
 }

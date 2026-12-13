@@ -189,4 +189,40 @@ class AthenaPropertiesConfigTest {
                             });
         }
     }
+
+    @Test
+    void validatesSandboxTimeoutBoundsAtConfigurationBindingTime() {
+        ApplicationContextRunner propertiesOnlyRunner =
+                new ApplicationContextRunner().withUserConfiguration(PropertiesRootConfig.class);
+
+        propertiesOnlyRunner
+                .withPropertyValues(
+                        "athena.sandbox.timeout-seconds=45",
+                        "athena.sandbox.max-timeout-seconds=120")
+                .run(
+                        context -> {
+                            assertThat(context).hasNotFailed();
+                            SandboxProperties sandbox =
+                                    context.getBean(AthenaProperties.class).getSandbox();
+                            assertThat(sandbox.getTimeoutSeconds()).isEqualTo(45);
+                            assertThat(sandbox.getMaxTimeoutSeconds()).isEqualTo(120);
+                        });
+
+        for (String prop :
+                new String[] {
+                    "athena.sandbox.timeout-seconds=0",
+                    "athena.sandbox.timeout-seconds=-5",
+                    "athena.sandbox.max-timeout-seconds=0",
+                    "athena.sandbox.max-timeout-seconds=-10"
+                }) {
+            propertiesOnlyRunner
+                    .withPropertyValues(prop)
+                    .run(
+                            context -> {
+                                assertThat(context).hasFailed();
+                                assertThat(context.getStartupFailure())
+                                        .hasRootCauseInstanceOf(IllegalArgumentException.class);
+                            });
+        }
+    }
 }

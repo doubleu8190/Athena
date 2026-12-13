@@ -69,9 +69,6 @@ com.athena.run.worker.RunExecutorTest
 com.athena.run.worker.RunWorkerSchedulerTest
 com.athena.run.worker.SubagentRunCoordinatorExtendedTest
 com.athena.run.worker.SubagentRunCoordinatorTest
-com.athena.sandbox.SandboxToolExecutorExtendedTest
-com.athena.sandbox.SandboxToolExecutorTest
-com.athena.sandbox.SandboxWorkspaceServiceTest
 com.athena.skill.controller.SkillControllerExtendedTest
 com.athena.skill.controller.SkillControllerTest
 com.athena.skill.runtime.SkillPackageServiceTest

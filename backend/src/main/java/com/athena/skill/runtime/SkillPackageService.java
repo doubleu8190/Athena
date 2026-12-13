@@ -1,5 +1,6 @@
 package com.athena.skill.runtime;
 
+import com.athena.common.ArchivePaths;
 import com.athena.common.Hashes;
 import com.athena.sandbox.SandboxModels;
 import com.athena.skill.model.SkillModels.PackageResource;
@@ -46,33 +47,29 @@ public class SkillPackageService {
 
     private static final double DEFAULT_MAXIMUM_RATIO = 200.0;
     private static final double PER_ENTRY_MAX_RATIO = 1000.0;
-    private static final int SAFE_MEMBER_PATH_CHARACTERS = 240;
     private static final Set<String> ALLOWED_ROOTS = Set.of("scripts", "templates", "references");
     private static final Set<String> ROOT_IGNORED_METADATA = Set.of("readme.md", "requirements.txt");
-    private static final Set<String> TEXT_EXTENSIONS =
-            Set.of(
-                    ".md",
-                    ".txt",
-                    ".py",
-                    ".sh",
-                    ".bash",
-                    ".js",
-                    ".mjs",
-                    ".cjs",
-                    ".json",
-                    ".yaml",
-                    ".yml",
-                    ".csv",
-                    ".tsv",
-                    ".html",
-                    ".xml",
-                    ".sql");
-    private static final Pattern FRONTMATTER_PATTERN =
-            Pattern.compile(
-                    "\\A---[ \\t]*\\r?\\n(?<metadata>.*?)(?:\\r?\\n)---[ \\t]*(?:\\r?\\n|\\Z)",
-                    Pattern.DOTALL);
-    private static final Pattern SLUG_PATTERN =
-            Pattern.compile("^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$");
+    private static final Set<String> TEXT_EXTENSIONS = Set.of(
+            ".md",
+            ".txt",
+            ".py",
+            ".sh",
+            ".bash",
+            ".js",
+            ".mjs",
+            ".cjs",
+            ".json",
+            ".yaml",
+            ".yml",
+            ".csv",
+            ".tsv",
+            ".html",
+            ".xml",
+            ".sql");
+    private static final Pattern FRONTMATTER_PATTERN = Pattern.compile(
+            "\\A---[ \\t]*\\r?\\n(?<metadata>.*?)(?:\\r?\\n)---[ \\t]*(?:\\r?\\n|\\Z)",
+            Pattern.DOTALL);
+    private static final Pattern SLUG_PATTERN = Pattern.compile("^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$");
 
     private final ObjectStorageService objectStorageService;
 
@@ -95,8 +92,7 @@ public class SkillPackageService {
         int entityCount = 0;
         long totalUncompressed = 0;
 
-        try (ZipInputStream zis =
-                new ZipInputStream(new ByteArrayInputStream(zipBytes), StandardCharsets.UTF_8)) {
+        try (ZipInputStream zis = new ZipInputStream(new ByteArrayInputStream(zipBytes), StandardCharsets.UTF_8)) {
             ZipEntry entry;
             while ((entry = zis.getNextEntry()) != null) {
                 String path = validateMemberPath(entry.getName(), entry.isDirectory());
@@ -223,8 +219,7 @@ public class SkillPackageService {
         }
 
         String name = requiredText(metadata, "name", SkillModels.MAX_SKILL_NAME_CHARACTERS);
-        String description =
-                requiredText(metadata, "description", SkillModels.MAX_SKILL_DESCRIPTION_CHARACTERS);
+        String description = requiredText(metadata, "description", SkillModels.MAX_SKILL_DESCRIPTION_CHARACTERS);
         String slug = requiredText(metadata, "slug", 64);
         if (!SLUG_PATTERN.matcher(slug).matches()) {
             throw memberError("skill_slug_invalid", "SKILL.md");
@@ -248,25 +243,22 @@ public class SkillPackageService {
             }
         }
 
-        List<SkillScriptResponse> scriptResponses =
-                scripts.stream()
-                        .map(s -> new SkillScriptResponse(s.path(), s.label(), s.purpose(), s.parameters()))
-                        .toList();
-        List<SkillPackageResourceResponse> fileResponses =
-                resources.stream()
-                        .map(r -> new SkillPackageResourceResponse(r.path(), r.sizeBytes(), r.sha256(), r.text()))
-                        .toList();
+        List<SkillScriptResponse> scriptResponses = scripts.stream()
+                .map(s -> new SkillScriptResponse(s.path(), s.label(), s.purpose(), s.parameters()))
+                .toList();
+        List<SkillPackageResourceResponse> fileResponses = resources.stream()
+                .map(r -> new SkillPackageResourceResponse(r.path(), r.sizeBytes(), r.sha256(), r.text()))
+                .toList();
 
-        SkillManifest manifest =
-                new SkillManifest(
-                        1,
-                        slug,
-                        name,
-                        description,
-                        dependencies,
-                        guide,
-                        scriptResponses,
-                        fileResponses);
+        SkillManifest manifest = new SkillManifest(
+                1,
+                slug,
+                name,
+                description,
+                dependencies,
+                guide,
+                scriptResponses,
+                fileResponses);
 
         return new ValidatedSkillPackage(
                 slug,
@@ -286,31 +278,7 @@ public class SkillPackageService {
      * 严格校验 ZIP 成员路径，阻断 Zip Slip（路径遍历、绝对路径、反斜杠、控制字符）。
      */
     public static String validateMemberPath(String rawName, boolean isDirectory) {
-        if (rawName == null || rawName.isEmpty() || rawName.length() > SAFE_MEMBER_PATH_CHARACTERS) {
-            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "skill_zip_path_invalid");
-        }
-        if (rawName.contains("\\") || rawName.startsWith("/") || rawName.contains(":")) {
-            throw memberError("skill_zip_path_invalid", rawName);
-        }
-        if (MarkdownSkillParser.containsAnyControlChar(rawName)) {
-            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "skill_zip_path_invalid");
-        }
-        String trimmed = isDirectory && rawName.endsWith("/")
-                ? rawName.substring(0, rawName.length() - 1)
-                : rawName;
-        if (trimmed.isEmpty()) {
-            if (isDirectory) {
-                return "";
-            }
-            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "skill_zip_path_invalid");
-        }
-        String[] parts = trimmed.split("/", -1);
-        for (String part : parts) {
-            if (part.isEmpty() || ".".equals(part) || "..".equals(part)) {
-                throw memberError("skill_zip_path_invalid", rawName);
-            }
-        }
-        return trimmed;
+        return ArchivePaths.validateMemberPath(rawName, isDirectory);
     }
 
     private static boolean isIgnoredMetadata(String[] segments) {
@@ -413,10 +381,9 @@ public class SkillPackageService {
             if (label.isEmpty() || label.length() > 160 || purpose.isEmpty() || purpose.length() > 1000) {
                 throw memberError("skill_scripts_invalid", "SKILL.md");
             }
-            Map<String, Object> params =
-                    m.get("parameters") instanceof Map<?, ?> p
-                            ? (Map<String, Object>) p
-                            : Map.of("type", "object", "properties", Map.of());
+            Map<String, Object> params = m.get("parameters") instanceof Map<?, ?> p
+                    ? (Map<String, Object>) p
+                    : Map.of("type", "object", "properties", Map.of());
             Object typeVal = params.getOrDefault("type", "object");
             if (!"object".equals(typeVal)) {
                 throw memberError("skill_parameter_schema_invalid", "SKILL.md");

@@ -28,9 +28,7 @@
     <suppress checks="CyclomaticComplexity|FileLength|MethodLength" files=".*src/main/java/com/athena/llm/client/OpenAiStreamingClient\.java$"/>
     <suppress checks="CyclomaticComplexity|FileLength" files=".*src/main/java/com/athena/llm/model/LlmModels\.java$"/>
     <suppress checks="CyclomaticComplexity|FileLength|MethodLength" files=".*src/main/java/com/athena/llm/service/ModelProfileService\.java$"/>
-    <suppress checks="CyclomaticComplexity|UnusedImports" files=".*src/main/java/com/athena/mcp/client/McpTransportClient\.java$"/>
-    <suppress checks="CyclomaticComplexity|FileLength|UnusedImports" files=".*src/main/java/com/athena/mcp/model/McpModels\.java$"/>
-    <suppress checks="CyclomaticComplexity|FileLength|MethodLength" files=".*src/main/java/com/athena/mcp/service/McpService\.java$"/>
+    <!-- mcp 模块已清零 -->
     <!-- org 模块已清零 -->
     <suppress checks="CyclomaticComplexity|FileLength|MethodLength|UnusedImports" files=".*src/main/java/com/athena/run/service/RunService\.java$"/>
     <suppress checks="CyclomaticComplexity|FileLength|MethodLength" files=".*src/main/java/com/athena/run/service/RunStreamService\.java$"/>

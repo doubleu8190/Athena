@@ -4,7 +4,7 @@ package com.athena.tool.runtime;
 
 
 import com.athena.skill.enums.SkillFormat;
-import com.athena.tool.enums.ToolSideEffectLevel;
+import com.athena.common.enums.ToolSideEffectLevel;
 import com.athena.mcp.enums.McpTransport;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;

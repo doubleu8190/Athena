@@ -1,7 +1,7 @@
 package com.athena.tool.model;
 
 import com.athena.mcp.entity.McpToolEntity;
-import com.athena.tool.enums.ToolSideEffectLevel;
+import com.athena.common.enums.ToolSideEffectLevel;
 import com.athena.web.DomainException;
 import com.fasterxml.jackson.databind.JsonNode;
 import java.util.Collections;
@@ -16,7 +16,8 @@ import org.springframework.http.HttpStatus;
  */
 public final class ToolModels {
 
-    private ToolModels() {}
+    private ToolModels() {
+    }
 
     public static final int MAX_TOOL_DISPLAY_NAME_LENGTH = 120;
     public static final int MAX_APPROVAL_SUMMARY_TEMPLATE_LENGTH = 500;
@@ -28,7 +29,8 @@ public final class ToolModels {
     public static final ToolSideEffectLevel SIDE_EFFECT_WRITE = ToolSideEffectLevel.WRITE;
     public static final ToolSideEffectLevel SIDE_EFFECT_UNKNOWN = ToolSideEffectLevel.UNKNOWN;
 
-    public record PublicToolResponse(String toolId, String displayName, String description) {}
+    public record PublicToolResponse(String toolId, String displayName, String description) {
+    }
 
     public record AdminToolResponse(
             String toolId,
@@ -73,17 +75,22 @@ public final class ToolModels {
     }
 
     public record PublicToolListResponse(
-            List<PublicToolResponse> items, long total, int page, int pageSize) {}
+            List<PublicToolResponse> items, long total, int page, int pageSize) {
+    }
 
     public record AdminToolListResponse(
-            List<AdminToolResponse> items, long total, int page, int pageSize) {}
+            List<AdminToolResponse> items, long total, int page, int pageSize) {
+    }
 
-    public record ToolBatchApprovalRequest(List<String> toolIds, Boolean requiresApproval) {}
+    public record ToolBatchApprovalRequest(List<String> toolIds, Boolean requiresApproval) {
+    }
 
     public record AdminToolBatchApprovalResponse(
-            int updatedCount, List<AdminToolResponse> items) {}
+            int updatedCount, List<AdminToolResponse> items) {
+    }
 
-    public record FormattedToolArgument(String key, String label, String value) {}
+    public record FormattedToolArgument(String key, String label, String value) {
+    }
 
     public record ApprovalCardProjection(
             String displayName,
@@ -148,14 +155,13 @@ public final class ToolModels {
             if (body == null || !body.isObject() || body.isEmpty()) {
                 throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_request_invalid");
             }
-            Set<String> allowed =
-                    Set.of(
-                            "requires_approval",
-                            "side_effect_level",
-                            "display_name",
-                            "approval_summary_template",
-                            "parameter_labels",
-                            "result_labels");
+            Set<String> allowed = Set.of(
+                    "requires_approval",
+                    "side_effect_level",
+                    "display_name",
+                    "approval_summary_template",
+                    "parameter_labels",
+                    "result_labels");
             var fieldNames = body.fieldNames();
             while (fieldNames.hasNext()) {
                 if (!allowed.contains(fieldNames.next())) {

@@ -1,8 +1,5 @@
-mcp -> tool
-run -> mcp
 run -> skill
 run -> tool
 skill -> tool
-tool -> mcp
 tool -> run
 tool -> skill

@@ -12,7 +12,7 @@ import com.athena.mcp.mapper.McpToolMapper;
 import com.athena.org.entity.UserEntity;
 import com.athena.security.enums.UserStatus;
 import com.athena.org.mapper.UserMapper;
-import com.athena.tool.enums.ToolSideEffectLevel;
+import com.athena.common.enums.ToolSideEffectLevel;
 import com.athena.security.model.AuthContext;
 import com.athena.security.enums.UserRole;
 import com.athena.tool.model.ToolModels.AdminToolListResponse;

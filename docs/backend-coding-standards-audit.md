@@ -12,12 +12,12 @@
 
 | 维度 | 现状指标 | 门禁基线状态 |
 | :--- | :--- | :--- |
-| 模块与规模 | 26 个顶层业务/基础包；19 个文件超过 600 行（原 25 个，最高 1,604 行） | 已通过 `checkstyle.xml`（`FileLength ≤ 600`）冻结基线 |
-| 控制流与复杂度 | 最高花括号深度 11 层（`OpenAiStreamingClient.java:427`）；单方法最长 334 行（`RunExecutor.execute`）；Checkstyle 存量豁免 **50 个文件**（原 71 个，已清零 `config` 2 处、`cli` 1 处、`storage` 1 处、`systemprompt` 1 处、`session` 1 处、`security` 3 处、`auth` 1 处、`access` 2 处、`sandbox` 4 处、`subagent` 1 处、`file` 1 处、`memory` 2 处、`org` 1 处） | 已在 `backend/config/checkstyle/checkstyle-suppressions.xml` 精确冻结并收紧 |
-| 模块耦合与循环依赖 | 剩余 **3 对双向包级循环依赖**（原 14 对），强连通分量（SCC）降至 **8 条循环依赖边**（原 120 条） | 已通过 `ArchitectureGuardrailTest` + `legacy-cycle-edges-baseline.txt` 冻结并收紧 |
+| 模块与规模 | 26 个顶层业务/基础包；17 个文件超过 600 行（原 25 个，最高 1,604 行） | 已通过 `checkstyle.xml`（`FileLength ≤ 600`）冻结基线 |
+| 控制流与复杂度 | 最高花括号深度 11 层（`OpenAiStreamingClient.java:427`）；单方法最长 334 行（`RunExecutor.execute`）；Checkstyle 存量豁免 **47 个文件**（原 71 个，已清零 `config` 2 处、`cli` 1 处、`storage` 1 处、`systemprompt` 1 处、`session` 1 处、`security` 3 处、`auth` 1 处、`access` 2 处、`sandbox` 4 处、`subagent` 1 处、`file` 1 处、`memory` 2 处、`org` 1 处、`mcp` 3 处） | 已在 `backend/config/checkstyle/checkstyle-suppressions.xml` 精确冻结并收紧 |
+| 模块耦合与循环依赖 | 剩余 **2 对双向包级循环依赖**（原 14 对），强连通分量（SCC）降至 **5 条循环依赖边**（原 120 条） | 已通过 `ArchitectureGuardrailTest` + `legacy-cycle-edges-baseline.txt` 冻结并收紧 |
 | 接口与参数默认值 | 外部 Controller 合计 48 处 `@RequestParam(defaultValue=...)`；内部 Service/Client/Model 存在多处 `DEFAULT_*` 隐式默认值与未显式暴露的并发/缓存内存状态 | 待按模块逐步上移至外部边界并显式传参 |
 | 注释与静态约束 | 生产代码原含 **904 块 Javadoc**（已清理 `config` 28 块、`maintenance` 5 块、`cli` 3 块、`storage` 11 块、`common` 13 块）；已接入 Java Lint 与后端 CI | 已落地 `maven-checkstyle-plugin:3.6.0` + `archunit-junit5:1.3.0` + `.github/workflows/backend-ci.yml` |
-| 测试策略 | 共 164 个存量测试类，ArchUnit 字节码替身基线收紧至 **77 个类**（已清零 `config` 2 个、`maintenance` 2 个、`cli` 2 个、`storage` 1 个、`web` 1 个、`systemprompt` 2 个、`preference` 2 个、`message` 3 个、`session` 2 个、`project` 3 个、`security` 1 个、`auth` 4 个、`access` 2 个、`sandbox` 3 个、`subagent` 3 个、`file` 4 个、`memory` 3 个、`org` 3 个替身测试，含 `java.lang.reflect.Proxy` 检测），无后端文档驱动 E2E 套件 | 已通过 `TestStrategyGuardrailTest` + `legacy-mock-tests-baseline.txt` 冻结并收紧 |
+| 测试策略 | 共 164 个存量测试类，ArchUnit 字节码替身基线收紧至 **74 个类**（已清零 `config` 2 个、`maintenance` 2 个、`cli` 2 个、`storage` 1 个、`web` 1 个、`systemprompt` 2 个、`preference` 2 个、`message` 3 个、`session` 2 个、`project` 3 个、`security` 1 个、`auth` 4 个、`access` 2 个、`sandbox` 3 个、`subagent` 3 个、`file` 4 个、`memory` 3 个、`org` 3 个、`mcp` 3 个替身测试，含 `java.lang.reflect.Proxy` 检测），无后端文档驱动 E2E 套件 | 已通过 `TestStrategyGuardrailTest` + `legacy-mock-tests-baseline.txt` 冻结并收紧 |
 
 ## 2. 全后端 26 个模块总览表
 
@@ -26,10 +26,10 @@
 | `run` | 51 / 13,856 | `RunContextAssembler` (1604) | 9 | `tool` | 4.1% | 21 / 27 |
 | `eval` | 58 / 8,483 | `EvalRunService` (778) | 8 | 无 | 2.8% | 11 / 18 |
 | `knowledge` | 42 / 7,967 | `DocumentParserService` (799) | 7 | 无 | 6.4% | 20 / 24 |
-| `tool` | 17 / 5,073 | `SkillToolProvider` (686) | 6 | `mcp`, `run`, `skill` | 2.6% | 9 / 14 |
+| `tool` | 17 / 5,073 | `SkillToolProvider` (686) | 6 | `run`, `skill` | 2.6% | 9 / 14 |
 | `llm` | 16 / 2,947 | `LlmModels` (787) | 11 | 无 | 4.9% | 5 / 6 |
 | `skill` | 20 / 4,056 | `SkillService` (925) | 7 | `tool` | 4.2% | 7 / 9 |
-| `mcp` | 10 / 2,840 | `McpModels` (948) | 7 | `tool` | 3.8% | 3 / 3 |
+| `mcp` ✅ | 12 / 3,279 | `McpConfigValidator` (597) | 5 | 无 | 3.8% | 0 / 3 |
 | `org` ✅ | 16 / 2,621 | `FeishuClient` (541) | 5 | 无 | 3.9% | 0 / 4 |
 | `memory` ✅ | 9 / 2,416 | `MemoryService` (556) | 5 | 无 | 4.2% | 0 / 4 |
 | `file` ✅ | 8 / 1,521 | `SessionFileService` (568) | 5 | 无 | 3.1% | 0 / 4 |
@@ -94,11 +94,11 @@
 - **代码与静态约束（不符）**：45 块 Javadoc、170 行注释（4.2%）。
 - **测试策略（不符）**：9 个测试中 7 个 Mockito，2 个无 Mock。
 
-#### 3.7 `mcp`（10 文件 / 2,840 行）
-- **架构与控制流（不符）**：`McpModels`（948 行，行 192 嵌套达 7 层）与 `McpService`（856 行）过长；`McpTransportClient.mapTransportException` 长 75 行；与 `tool` 循环依赖。
-- **接口与参数（部分符合）**：Controller 有 4 处 `defaultValue`；内部 `McpTransportClient` 硬编码 `DEFAULT_DEADLINE`、`DEFAULT_MAX_RESPONSE_BYTES`。
-- **代码与静态约束（不符）**：32 块 Javadoc、107 行注释（3.8%）。
-- **测试策略（严重不符）**：3 个测试全部使用替身（2 Mockito + 1 MockWebServer）。
+#### 3.7 `mcp`（12 文件 / 3,279 行）— ✅ 已完成（2026-12-13）
+- **架构与控制流（已符合）**：将 `ToolSideEffectLevel` 从 `com.athena.tool.enums` 迁入 `com.athena.common.enums` 并在 `McpModels` 新增 `McpServerToolResponse` / `McpServerToolListResponse`（保持 HTTP JSON 契约完全一致），彻底切断 `mcp -> tool` 依赖（全局环路对 3 → 2，SCC 边 8 → 5，`mcp` 完全退出强连通分量，`tool <-> mcp` 双向环解除）；抽离 `McpConfigValidator`（597 行）与 `McpServerToolSyncSupport`（399 行），将 `McpModels`（948 → 570 行）与 `McpService`（863 → 541 行）瘦身至 600 行以内，并拆分 `McpServerConfigDeserializer`、`McpServerPatchRequest.fromJsonNode` 及 `McpTransportClient`（571 行）的 `buildClient`/`mapTransportException`，清理无用导入，移除 `checkstyle-suppressions.xml` 中全部 3 条 `mcp` 豁免（全局豁免 50 → 47，超 600 行文件 19 → 17）；同步修复 `discover` / `callTool` 中初始化与多页 `tools/list` 各自重置超时的问题，统一共享单一总截止时间。
+- **接口与参数（已符合）**：在 `McpProperties` 外部配置边界新增 `deadlineSeconds`（默认 `30`，作用于整次发现或调用的总截止时间）与 `maxResponseBytes`（默认 `2 MiB`，仅作用于 Streamable HTTP 响应体上限，Stdio 传输不适用该限制），移除 `McpTransportClient` 内部 `DEFAULT_DEADLINE` / `DEFAULT_MAX_RESPONSE_BYTES` 硬编码；`McpTransportClient` 与 `McpService` 改用 `@Autowired` 注入最小配置切片 `McpProperties`（保留 `AthenaProperties` 兼容构造），并显式暴露 `getDeadline()`、`getMaxResponseBytes()` 与 `getAllowedStdioBaseEnvNames()`。
+- **代码与静态约束（按确认保留）**：按用户要求保留现有生产代码 Javadoc/注释，Checkstyle 0 违规。
+- **测试策略（已符合）**：彻底移除 `McpTransportClientTest`、`McpServiceTest` 与 `McpControllerTest` 全部 3 个测试类的 Mockito / MockWebServer 替身（替身 0 / 3，全局基线 77 → 74）；`McpTransportClientTest` 改用本地 JDK `HttpsServer`（自签名回环 TLS）验证传输、重定向拦截、响应上限与超时，`McpServiceTest` 与 `McpControllerTest` 通过 `McpPostgresTestSupport` 对接真实 PostgreSQL 隔离 Schema + Spring `@EnableTransactionManagement` + 真实 `AccessPolicyService` + 真实 `/bin/sh` JSON-RPC 2.0 Stdio MCP 子进程 + `MockMvc` 完整验证 CRUD、鉴权与可见性、加密密钥存储、真实工具发现/增量同步及管理端 HTTP 链路（本地无 PostgreSQL 时按 `Assumptions` 跳过，CI `-Dathena.it.require-postgres=true` 强制执行）。
 
 #### 3.8 `org`（16 文件 / 2,621 行）— ✅ 已完成（2026-12-13）
 - **架构与控制流（已符合）**：抽离包级协作者 `FeishuDirectorySyncSupport`（518 行）承载飞书部门拓扑排序、归档与员工合并/离职禁用，抽离 `OrgQuerySupport`（339 行）承载部门树统计、多维用户分页查询与归属映射，将 `OrgService` 从 926 行瘦身至 303 行（圈复杂度 ≤ 15，保留公开构造器与 `validateAndOrderDepartments` 静态方法兼容）；将 `MockOrgSeeder.seed()`（原 83 行）拆分为 `seedDepartments`、`seedUsers`、`seedUserDepartments` 与 `seedDeptAdminScopes`；移除 `checkstyle-suppressions.xml` 中 `OrgService.java` 豁免（全局豁免 51 → 50，超 600 行文件 20 → 19）；循环依赖已在 `3.14 auth` / `3.15 security` 彻底清零；同步修复飞书子部门升为根部门后 `DepartmentEntity.parentId` 未落库 `NULL` 的缺陷（补充 `@TableField(updateStrategy = FieldStrategy.ALWAYS)`）。
@@ -223,7 +223,7 @@
 | 环路类别 | 涉及包对 | 建议解耦方案 |
 | :--- | :--- | :--- |
 | 配置反向依赖（3 对）✅ | ~~`config <-> eval`、`config <-> sandbox`、`config <-> security`~~ | **已解除**：3 个配置枚举已上提至 `com.athena.common.enums` |
-| 工具枢纽环（3 对，原 4 对） | `tool <-> mcp`、`tool <-> run`、`tool <-> skill`、~~`tool <-> subagent`~~ | `tool <-> subagent` 已解除（内置工具 ID 常量下沉至 `common.BuiltinToolIds`，可见性授权 DTO 迁入 `access.model.AccessModels`，MCP 只读投影查询下沉至 `SubagentMapper`）；其余 3 对待抽出纯 SPI/契约接口包（如 `tool.spi`） |
+| 工具枢纽环（2 对，原 4 对） | ~~`tool <-> mcp`~~、`tool <-> run`、`tool <-> skill`、~~`tool <-> subagent`~~ | `tool <-> subagent` 已解除（内置工具 ID 常量下沉至 `common.BuiltinToolIds`，可见性授权 DTO 迁入 `access.model.AccessModels`，MCP 只读投影查询下沉至 `SubagentMapper`）；`tool <-> mcp` 已解除（`ToolSideEffectLevel` 上提至 `common.enums`，`McpModels` 新增 `McpServerToolListResponse`）；其余 2 对待抽出纯 SPI/契约接口包（如 `tool.spi`） |
 | 执行与沙箱环（0 对，原 2 对）✅ | ~~`run <-> sandbox`~~、~~`sandbox <-> skill`~~ | **已全部解除**：归档路径校验下沉至 `common.ArchivePaths`，沙盒工具执行通过 `SandboxToolInvocation`/`SandboxToolOutcome` 与 `run` 解耦 |
 | 身份与组织环（0 对，原 2 对）✅ | ~~`org <-> security`~~、~~`auth <-> org`~~ | **已全部解除**：将 `AuthProvider`/`UserStatus` 迁入 `security.enums`，将 `UserDepartmentItem`/`UserOrgMembership` 迁入 `org.model`，并通过 `security.model.AuthSessionPort` 反转会话状态/撤销依赖 |
 | 记忆与会话环（0 对，原 3 对）✅ | ~~`memory <-> preference`~~、~~`project <-> session`~~、~~`memory <-> project`~~ | **已全部解除**：拆分 `UserMemoryController`、下沉共享锁查询至 `SessionMapper`、通过 `ProjectDeletedEvent` 领域事件解耦 |

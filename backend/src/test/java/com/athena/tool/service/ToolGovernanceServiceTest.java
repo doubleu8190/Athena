@@ -3,7 +3,7 @@ package com.athena.tool.service;
 
 
 
-import com.athena.tool.enums.ToolSideEffectLevel;
+import com.athena.common.enums.ToolSideEffectLevel;
 import com.athena.security.enums.UserStatus;
 import com.athena.security.enums.AuthProvider;
 import static org.junit.jupiter.api.Assertions.assertEquals;

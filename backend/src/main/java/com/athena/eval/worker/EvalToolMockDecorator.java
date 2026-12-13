@@ -7,7 +7,7 @@ import com.athena.eval.model.EvalCaseModels.ToolMockRule;
 import com.athena.run.worker.ToolExecutionBridge.ToolExecutionResult;
 import com.athena.run.worker.ToolExecutionBridge.ToolInterceptTarget;
 import com.athena.run.worker.ToolExecutionBridge.ToolInterceptor;
-import com.athena.tool.enums.ToolSideEffectLevel;
+import com.athena.common.enums.ToolSideEffectLevel;
 import com.athena.tool.model.ToolModels;
 import java.math.BigDecimal;
 import java.math.BigInteger;
@@ -49,12 +49,11 @@ final class EvalToolMockDecorator implements ToolInterceptor {
             }
             ToolExecutionResult mockedResult = buildMockedResult(response);
             ToolMockMatch condition = mock.match();
-            Map<String, Object> expectedArgs =
-                    condition != null && condition.args() != null && !condition.args().isEmpty()
+            Map<String, Object> expectedArgs = condition != null && condition.args() != null
+                    && !condition.args().isEmpty()
                             ? condition.args()
                             : null;
-            Map<String, Pattern> argPatterns =
-                    compilePatterns(condition != null ? condition.argsRegex() : null);
+            Map<String, Pattern> argPatterns = compilePatterns(condition != null ? condition.argsRegex() : null);
             compiled.add(new CompiledRule(mock.toolName(), expectedArgs, argPatterns, mockedResult));
         }
         this.rules = List.copyOf(compiled);

@@ -5,10 +5,11 @@ import com.athena.mcp.model.McpModels.McpServerEnabledRequest;
 import com.athena.mcp.model.McpModels.McpServerListResponse;
 import com.athena.mcp.model.McpModels.McpServerPatchRequest;
 import com.athena.mcp.model.McpModels.McpServerResponse;
+import com.athena.mcp.model.McpModels.McpServerToolListResponse;
 import com.athena.mcp.model.McpModels.McpServerUpdateRequest;
-import com.athena.security.model.AuthContext;
+import com.athena.mcp.service.McpService;
 import com.athena.security.filter.AuthPrecheckFilter;
-import com.athena.tool.model.ToolModels.AdminToolListResponse;
+import com.athena.security.model.AuthContext;
 import com.athena.web.DomainException;
 import com.fasterxml.jackson.databind.JsonNode;
 import jakarta.servlet.http.HttpServletRequest;
@@ -25,7 +26,6 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
-import com.athena.mcp.service.McpService;
 
 /**
  * 管理员 MCP Server 配置、启停、增量重发现与来源工具目录控制器（9 个端点）。
@@ -105,7 +105,7 @@ public class McpController {
     }
 
     @GetMapping("/{server_id}/tools")
-    public AdminToolListResponse listServerTools(
+    public McpServerToolListResponse listServerTools(
             HttpServletRequest request,
             @PathVariable("server_id") String serverId,
             @RequestParam(name = "page", defaultValue = "1") int page,

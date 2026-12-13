@@ -2,7 +2,7 @@ package com.athena.mcp.entity;
 
 import com.athena.config.typehandler.JsonbMapTypeHandler;
 import com.athena.config.typehandler.JsonbStringMapTypeHandler;
-import com.athena.tool.enums.ToolSideEffectLevel;
+import com.athena.common.enums.ToolSideEffectLevel;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;

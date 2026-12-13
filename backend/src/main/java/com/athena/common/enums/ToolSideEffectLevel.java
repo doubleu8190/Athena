@@ -1,10 +1,8 @@
-package com.athena.tool.enums;
+package com.athena.common.enums;
 
-import com.athena.common.enums.CodedEnum;
 import com.baomidou.mybatisplus.annotation.EnumValue;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonValue;
-
 import java.util.Locale;
 
 /**

@@ -4,8 +4,6 @@ com.athena.auth.controller.AuthControllerTest
 com.athena.auth.service.AuthServiceTest
 com.athena.auth.service.LoginRateLimiterTest
 com.athena.auth.service.OAuthStateStoreTest
-com.athena.cli.OpsCliRunnerExtendedTest
-com.athena.cli.OpsCliRunnerTest
 com.athena.eval.grader.EvalGraderEngineTest
 com.athena.eval.service.EvalDatasetExchangeServiceTest
 com.athena.eval.service.EvalHumanReviewTest

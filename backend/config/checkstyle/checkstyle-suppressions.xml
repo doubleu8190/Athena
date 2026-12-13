@@ -7,7 +7,6 @@
     <suppress checks="CyclomaticComplexity" files=".*src/main/java/com/athena/access/service/AccessPolicyEvaluator\.java$"/>
     <suppress checks="CyclomaticComplexity|MethodLength" files=".*src/main/java/com/athena/access/service/AccessPolicyService\.java$"/>
     <suppress checks="CyclomaticComplexity|FileLength" files=".*src/main/java/com/athena/auth/service/AuthService\.java$"/>
-    <suppress checks="CyclomaticComplexity" files=".*src/main/java/com/athena/cli/OpsCliRunner\.java$"/>
     <suppress checks="CyclomaticComplexity" files=".*src/main/java/com/athena/eval/grader/LlmJudgeGrader\.java$"/>
     <suppress checks="CyclomaticComplexity|MethodLength" files=".*src/main/java/com/athena/eval/grader/RuleGraderEvaluator\.java$"/>
     <suppress checks="CyclomaticComplexity" files=".*src/main/java/com/athena/eval/model/EvalCaseValidator\.java$"/>

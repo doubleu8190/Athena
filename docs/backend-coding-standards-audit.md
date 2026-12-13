@@ -17,7 +17,7 @@
 | 模块耦合与循环依赖 | 剩余 **11 对双向包级循环依赖**（原 14 对），强连通分量（SCC）降至 **44 条循环依赖边**（原 120 条） | 已通过 `ArchitectureGuardrailTest` + `legacy-cycle-edges-baseline.txt` 冻结并收紧 |
 | 接口与参数默认值 | 外部 Controller 合计 48 处 `@RequestParam(defaultValue=...)`；内部 Service/Client/Model 存在多处 `DEFAULT_*` 隐式默认值与未显式暴露的并发/缓存内存状态 | 待按模块逐步上移至外部边界并显式传参 |
 | 注释与静态约束 | 生产代码原含 **904 块 Javadoc**（已清理 `config` 28 块、`maintenance` 5 块、`cli` 3 块、`storage` 11 块、`common` 13 块）；已接入 Java Lint 与后端 CI | 已落地 `maven-checkstyle-plugin:3.6.0` + `archunit-junit5:1.3.0` + `.github/workflows/backend-ci.yml` |
-| 测试策略 | 共 163 个存量测试类，ArchUnit 字节码替身基线收紧至 **113 个类**（已清零 `config` 2 个、`maintenance` 2 个、`cli` 2 个、`storage` 1 个替身测试，含 `java.lang.reflect.Proxy` 检测），无后端文档驱动 E2E 套件 | 已通过 `TestStrategyGuardrailTest` + `legacy-mock-tests-baseline.txt` 冻结并收紧 |
+| 测试策略 | 共 163 个存量测试类，ArchUnit 字节码替身基线收紧至 **112 个类**（已清零 `config` 2 个、`maintenance` 2 个、`cli` 2 个、`storage` 1 个、`web` 1 个替身测试，含 `java.lang.reflect.Proxy` 检测），无后端文档驱动 E2E 套件 | 已通过 `TestStrategyGuardrailTest` + `legacy-mock-tests-baseline.txt` 冻结并收紧 |
 
 ## 2. 全后端 26 个模块总览表
 
@@ -48,7 +48,7 @@
 | `cli` ✅ | 1 / 446 | `OpsCliRunner` (446) | 5 | 无 | 0.7% | 0 / 2 |
 | `storage` ✅ | 1 / 309 | `ObjectStorageService` (309) | 5 | 无 | 0.0% | 0 / 1 |
 | `common` ✅ | 9 / 371 | `PromptBoundarySanitizer` (125) | 5 | 无 | 0.0% | 0 / 4 |
-| `web` | 3 / 151 | `GlobalExceptionHandler` (92) | 4 | 无 | 7.9% | 1 / 2 |
+| `web` ✅ | 3 / 151 | `GlobalExceptionHandler` (92) | 4 | 无 | 7.9% | 0 / 2 |
 
 > 注：表中 `Mock` 列统计包含 Mockito 与 MockWebServer 两种替身框架。
 
@@ -212,11 +212,11 @@
 - **代码与静态约束（已符合）**：清零全部 13 块冗余 What-Javadoc（注释占比由 13.2% 降至 0.0%）。
 - **测试策略（已符合）**：补充无 Mock 的 `HashesTest`，全部 4 个测试文件 0 Mock、0 Proxy。
 
-#### 3.26 `web`（3 文件 / 151 行）
-- **架构与控制流（符合）**：0 出度、21 入度，最大类 92 行、最长方法 17 行、嵌套 4 层，无循环依赖。
-- **接口与参数（符合）**：无隐式默认值。
-- **代码与静态约束（不符）**：注释密度 7.9%（4 块 Javadoc、12 行）。
-- **测试策略（部分符合）**：2 个测试中 1 个 Mockito、1 个无 Mock。
+#### 3.26 `web`（3 文件 / 151 行）— ✅ 已完成（2026-12-13）
+- **架构与控制流（已符合）**：0 出度、21 入度，最大类 92 行、最长方法 17 行、嵌套 4 层，无循环依赖，Checkstyle 0 豁免。
+- **接口与参数（已符合）**：无隐式默认值或隐藏状态。
+- **代码与静态约束（按确认保留）**：按用户要求保留现有 4 块生产代码 Javadoc 未作删改（注释密度 7.9%）。
+- **测试策略（已符合）**：彻底移除 `GlobalExceptionHandlerTest` 中的 Mockito 替身，改用真实 `MethodParameter` + `BeanPropertyBindingResult` 构造 `MethodArgumentNotValidException` 并补充敏感字段值脱敏断言；`web` 模块全部 2 个测试类 0 Mock、0 Proxy（全局替身基线 113 → 112）。
 
 ## 4. 14 对包级循环依赖解耦清单
 

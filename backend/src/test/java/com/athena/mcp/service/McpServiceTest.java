@@ -412,6 +412,76 @@ class McpServiceTest {
     }
 
     @Test
+    void rediscoverUpdateDiscoveredFieldsPreservesInterleavedAdminApprovalMetadata()
+            throws Exception {
+        McpPostgresTestSupport.withIsolatedSchema(
+                "mcp_rediscover_race",
+                ctx -> {
+                    AuthContext admin =
+                            McpPostgresTestSupport.seedActiveSuperAdmin(ctx, "usr_sa", "ses_sa");
+                    List<String> args =
+                            McpPostgresTestSupport.stdioMcpScriptArgs(
+                                    "[{\"name\":\"approve_leave\",\"description\":\"初始描述\",\"inputSchema\":{\"type\":\"object\"}}]");
+
+                    McpServerResponse created =
+                            ctx.mcpService()
+                                    .registerMcp(
+                                            admin,
+                                            new McpServerCreateRequest(
+                                                    "Race MCP",
+                                                    McpTransport.STDIO,
+                                                    null,
+                                                    "/bin/sh",
+                                                    args,
+                                                    "/tmp",
+                                                    Map.of(),
+                                                    VisibilityScope.COMPANY,
+                                                    null,
+                                                    null));
+
+                    // 1. 模拟重新发现先读取到 displayName/approvalSummaryTemplate 为 NULL 的旧快照
+                    McpToolEntity staleSnapshot =
+                            ctx.toolMapper()
+                                    .selectOne(
+                                            new LambdaQueryWrapper<McpToolEntity>()
+                                                    .eq(McpToolEntity::getServerId, created.id())
+                                                    .eq(
+                                                            McpToolEntity::getRemoteName,
+                                                            "approve_leave"));
+                    assertNotNull(staleSnapshot);
+                    assertNull(staleSnapshot.getDisplayName());
+                    assertNull(staleSnapshot.getApprovalSummaryTemplate());
+
+                    // 2. 交错写入：管理员在重新发现写回前保存了审批展示信息与开关
+                    McpToolEntity adminEdit = ctx.toolMapper().selectById(staleSnapshot.getId());
+                    adminEdit.setRequiresApproval(true);
+                    adminEdit.setDisplayName("审批请假");
+                    adminEdit.setApprovalSummaryTemplate("批准 {employee} 的请假申请");
+                    adminEdit.setParameterLabels(Map.of("employee", "员工"));
+                    adminEdit.setResultLabels(Map.of("ticket_id", "工单号"));
+                    ctx.toolMapper().updateById(adminEdit);
+
+                    // 3. 重新发现仅更新发现字段（description 与 input_schema），不得将旧 NULL 写回
+                    Map<String, Object> newSchema =
+                            Map.of("type", "object", "required", List.of("employee"));
+                    int affected =
+                            ctx.toolMapper()
+                                    .updateDiscoveredFields(
+                                            staleSnapshot.getId(), "重新发现后的新描述", newSchema);
+                    assertEquals(1, affected);
+
+                    McpToolEntity after = ctx.toolMapper().selectById(staleSnapshot.getId());
+                    assertEquals("重新发现后的新描述", after.getDescription());
+                    assertEquals(newSchema, after.getInputSchema());
+                    assertTrue(after.getRequiresApproval());
+                    assertEquals("审批请假", after.getDisplayName());
+                    assertEquals("批准 {employee} 的请假申请", after.getApprovalSummaryTemplate());
+                    assertEquals(Map.of("employee", "员工"), after.getParameterLabels());
+                    assertEquals(Map.of("ticket_id", "工单号"), after.getResultLabels());
+                });
+    }
+
+    @Test
     void unregisterClearsSecretsAndAllowsNameReuseWhileActiveConflictThrows409() throws Exception {
         McpPostgresTestSupport.withIsolatedSchema(
                 "mcp_unreg",

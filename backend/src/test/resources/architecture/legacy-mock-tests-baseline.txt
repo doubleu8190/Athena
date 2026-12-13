@@ -51,12 +51,3 @@ com.athena.run.worker.RunExecutorTest
 com.athena.run.worker.RunWorkerSchedulerTest
 com.athena.run.worker.SubagentRunCoordinatorExtendedTest
 com.athena.run.worker.SubagentRunCoordinatorTest
-com.athena.tool.controller.ToolControllerTest
-com.athena.tool.runtime.AthenaToolExecutionBridgeExtendedTest
-com.athena.tool.runtime.AthenaToolExecutionBridgeTest
-com.athena.tool.runtime.BuiltinToolExecutorExtendedTest
-com.athena.tool.runtime.BuiltinToolExecutorTest
-com.athena.tool.runtime.McpIdentityArgumentBinderExtendedTest
-com.athena.tool.runtime.McpIdentityArgumentBinderTest
-com.athena.tool.service.ToolGovernanceServiceExtendedTest
-com.athena.tool.service.ToolGovernanceServiceTest

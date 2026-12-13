@@ -151,89 +151,41 @@ public final class ToolModels {
                     resultLabels);
         }
 
+        private static final Set<String> ALLOWED_FIELDS = Set.of(
+                "requires_approval",
+                "side_effect_level",
+                "display_name",
+                "approval_summary_template",
+                "parameter_labels",
+                "result_labels");
+
         public static ToolMetadataPatch fromJsonNode(JsonNode body) {
             if (body == null || !body.isObject() || body.isEmpty()) {
                 throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_request_invalid");
             }
-            Set<String> allowed = Set.of(
-                    "requires_approval",
-                    "side_effect_level",
-                    "display_name",
-                    "approval_summary_template",
-                    "parameter_labels",
-                    "result_labels");
-            var fieldNames = body.fieldNames();
-            while (fieldNames.hasNext()) {
-                if (!allowed.contains(fieldNames.next())) {
-                    throw new DomainException(
-                            HttpStatus.UNPROCESSABLE_ENTITY, "mcp_request_invalid");
-                }
-            }
+            validateAllowedFields(body);
 
             boolean requiresApprovalSet = body.has("requires_approval");
-            Boolean requiresApproval = null;
-            if (requiresApprovalSet) {
-                JsonNode ra = body.get("requires_approval");
-                if (ra.isNull() || !ra.isBoolean()) {
-                    throw new DomainException(
-                            HttpStatus.UNPROCESSABLE_ENTITY, "mcp_request_invalid");
-                }
-                requiresApproval = ra.asBoolean();
-            }
+            Boolean requiresApproval = requiresApprovalSet ? parseRequiredBoolean(body.get("requires_approval")) : null;
 
             boolean sideEffectLevelSet = body.has("side_effect_level");
-            ToolSideEffectLevel sideEffectLevel = null;
-            if (sideEffectLevelSet) {
-                JsonNode sel = body.get("side_effect_level");
-                if (sel.isNull() || !sel.isTextual() || sel.asText().isBlank()) {
-                    throw new DomainException(
-                            HttpStatus.UNPROCESSABLE_ENTITY, "mcp_request_invalid");
-                }
-                try {
-                    sideEffectLevel = ToolSideEffectLevel.fromValue(sel.asText());
-                } catch (IllegalArgumentException e) {
-                    throw new DomainException(
-                            HttpStatus.UNPROCESSABLE_ENTITY, "mcp_tool_metadata_invalid");
-                }
-            }
+            ToolSideEffectLevel sideEffectLevel = sideEffectLevelSet
+                    ? parseSideEffectLevel(body.get("side_effect_level"))
+                    : null;
 
             boolean displayNameSet = body.has("display_name");
-            String displayName = null;
-            if (displayNameSet) {
-                JsonNode dn = body.get("display_name");
-                if (!dn.isNull()) {
-                    if (!dn.isTextual()) {
-                        throw new DomainException(
-                                HttpStatus.UNPROCESSABLE_ENTITY, "mcp_request_invalid");
-                    }
-                    displayName = dn.asText();
-                }
-            }
+            String displayName = displayNameSet ? parseNullableString(body.get("display_name")) : null;
 
             boolean templateSet = body.has("approval_summary_template");
-            String template = null;
-            if (templateSet) {
-                JsonNode tpl = body.get("approval_summary_template");
-                if (!tpl.isNull()) {
-                    if (!tpl.isTextual()) {
-                        throw new DomainException(
-                                HttpStatus.UNPROCESSABLE_ENTITY, "mcp_request_invalid");
-                    }
-                    template = tpl.asText();
-                }
-            }
+            String template = templateSet
+                    ? parseNullableString(body.get("approval_summary_template"))
+                    : null;
 
             boolean paramLabelsSet = body.has("parameter_labels");
-            Map<String, String> paramLabels = null;
-            if (paramLabelsSet) {
-                paramLabels = parseStringMap(body.get("parameter_labels"));
-            }
+            Map<String, String> paramLabels = paramLabelsSet ? parseStringMap(body.get("parameter_labels")) : null;
 
             boolean resultLabelsSet = body.has("result_labels");
-            Map<String, String> resultLabels = null;
-            if (resultLabelsSet) {
-                resultLabels = parseStringMap(body.get("result_labels"));
-            }
+            Map<String, String> resultLabels = resultLabelsSet ? parseStringMap(body.get("result_labels")) : null;
 
             return new ToolMetadataPatch(
                     requiresApprovalSet,
@@ -248,6 +200,45 @@ public final class ToolModels {
                     paramLabels,
                     resultLabelsSet,
                     resultLabels);
+        }
+
+        private static void validateAllowedFields(JsonNode body) {
+            var fieldNames = body.fieldNames();
+            while (fieldNames.hasNext()) {
+                if (!ALLOWED_FIELDS.contains(fieldNames.next())) {
+                    throw new DomainException(
+                            HttpStatus.UNPROCESSABLE_ENTITY, "mcp_request_invalid");
+                }
+            }
+        }
+
+        private static boolean parseRequiredBoolean(JsonNode node) {
+            if (node == null || node.isNull() || !node.isBoolean()) {
+                throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_request_invalid");
+            }
+            return node.asBoolean();
+        }
+
+        private static ToolSideEffectLevel parseSideEffectLevel(JsonNode node) {
+            if (node == null || node.isNull() || !node.isTextual() || node.asText().isBlank()) {
+                throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_request_invalid");
+            }
+            try {
+                return ToolSideEffectLevel.fromValue(node.asText());
+            } catch (IllegalArgumentException e) {
+                throw new DomainException(
+                        HttpStatus.UNPROCESSABLE_ENTITY, "mcp_tool_metadata_invalid");
+            }
+        }
+
+        private static String parseNullableString(JsonNode node) {
+            if (node == null || node.isNull()) {
+                return null;
+            }
+            if (!node.isTextual()) {
+                throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_request_invalid");
+            }
+            return node.asText();
         }
 
         public boolean hasUpdates() {

@@ -1,20 +1,20 @@
 package com.athena.tool.runtime;
 
 import com.athena.config.AthenaProperties;
-import com.athena.run.entity.RunEntity;
-import com.athena.run.worker.RunExecutionOptions.ToolOptions;
-import com.athena.run.worker.ToolExecutionBridge.PreparedToolCall;
-import com.athena.run.worker.ToolExecutionBridge.ToolExecutionContext;
-import com.athena.run.worker.ToolExecutionBridge.ToolExecutionResult;
-import com.athena.run.worker.ToolExecutionBridge.ToolInterceptTarget;
+import com.athena.config.properties.SandboxProperties;
 import com.athena.sandbox.SandboxModels;
 import com.athena.sandbox.SandboxModels.SandboxToolInvocation;
 import com.athena.sandbox.SandboxModels.SandboxToolOutcome;
 import com.athena.sandbox.SandboxToolExecutor;
 import com.athena.tool.runtime.ToolArgumentsValidator.ValidationResult;
+import com.athena.tool.runtime.ToolExecutionBridge.PreparedToolCall;
+import com.athena.tool.runtime.ToolExecutionBridge.ToolExecutionContext;
+import com.athena.tool.runtime.ToolExecutionBridge.ToolExecutionResult;
+import com.athena.tool.runtime.ToolExecutionBridge.ToolInterceptTarget;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 /**
@@ -80,16 +80,27 @@ public class SandboxToolProvider implements ToolProvider {
                         false);
 
         private final SandboxToolExecutor sandboxToolExecutor;
-        private final AthenaProperties athenaProperties;
+        private final SandboxProperties sandboxProperties;
         private final ToolArgumentsValidator argumentsValidator;
+
+        @Autowired
+        public SandboxToolProvider(
+                        SandboxToolExecutor sandboxToolExecutor,
+                        SandboxProperties sandboxProperties,
+                        ToolArgumentsValidator argumentsValidator) {
+                this.sandboxToolExecutor = sandboxToolExecutor;
+                this.sandboxProperties = sandboxProperties != null ? sandboxProperties : new SandboxProperties();
+                this.argumentsValidator = argumentsValidator;
+        }
 
         public SandboxToolProvider(
                         SandboxToolExecutor sandboxToolExecutor,
                         AthenaProperties athenaProperties,
                         ToolArgumentsValidator argumentsValidator) {
-                this.sandboxToolExecutor = sandboxToolExecutor;
-                this.athenaProperties = athenaProperties;
-                this.argumentsValidator = argumentsValidator;
+                this(
+                                sandboxToolExecutor,
+                                athenaProperties != null ? athenaProperties.getSandbox() : new SandboxProperties(),
+                                argumentsValidator);
         }
 
         @Override
@@ -98,7 +109,7 @@ public class SandboxToolProvider implements ToolProvider {
         }
 
         @Override
-        public List<ToolDescriptor> listTools(RunEntity run, ToolOptions options) {
+        public List<ToolDescriptor> listTools(ToolRunView run, ToolOptions options) {
                 if (!isSandboxToolEnabled()) {
                         return List.of();
                 }
@@ -124,7 +135,7 @@ public class SandboxToolProvider implements ToolProvider {
 
         @Override
         public PreparedToolCall prepare(
-                        RunEntity run,
+                        ToolRunView run,
                         ToolExecutionContext context,
                         boolean isSubagentRun,
                         Set<String> subagentAllowedToolIds) {
@@ -178,7 +189,7 @@ public class SandboxToolProvider implements ToolProvider {
         }
 
         private ToolExecutionResult executeSandbox(
-                        RunEntity resolvedRun, ToolExecutionContext context, Map<String, Object> args) {
+                        ToolRunView resolvedRun, ToolExecutionContext context, Map<String, Object> args) {
                 if (!isSandboxToolEnabled()) {
                         return ToolExecutionResult.error(
                                         "sandbox_isolation_required", "即时脚本执行仅在远程隔离沙盒可用时启用。");
@@ -188,7 +199,7 @@ public class SandboxToolProvider implements ToolProvider {
                                 context != null ? context.sessionId() : null,
                                 context != null ? context.ownerId() : null,
                                 context != null ? context.toolCallRecordId() : null,
-                                resolvedRun != null ? resolvedRun.getInputFileIds() : null,
+                                resolvedRun != null ? resolvedRun.inputFileIds() : null,
                                 args);
                 SandboxToolOutcome outcome = sandboxToolExecutor.execute(invocation);
                 if (!outcome.success()) {
@@ -200,10 +211,10 @@ public class SandboxToolProvider implements ToolProvider {
         }
 
         private boolean isSandboxToolEnabled() {
-                return sandboxToolExecutor.isAvailable() && athenaProperties.getSandbox().isToolEnabled();
+                return sandboxToolExecutor.isAvailable() && sandboxProperties.isToolEnabled();
         }
 
         private boolean isSandboxRequiresApproval() {
-                return athenaProperties.getSandbox().isToolRequiresApproval();
+                return sandboxProperties.isToolRequiresApproval();
         }
 }

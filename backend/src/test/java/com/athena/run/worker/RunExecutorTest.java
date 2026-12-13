@@ -58,11 +58,13 @@ import com.athena.org.service.OrgService;
 import com.athena.preference.service.PreferenceService;
 import com.athena.project.entity.ProjectEntity;
 import com.athena.project.mapper.ProjectMapper;
-import com.athena.run.worker.RunExecutionOptions.ToolOptions;
-import com.athena.run.worker.ToolExecutionBridge.PreparedToolCall;
-import com.athena.run.worker.ToolExecutionBridge.ToolInterceptTarget;
-import com.athena.run.worker.ToolExecutionBridge.ToolExecutionContext;
-import com.athena.run.worker.ToolExecutionBridge.ToolExecutionResult;
+import com.athena.tool.runtime.RetrievalOptions;
+import com.athena.tool.runtime.ToolExecutionBridge;
+import com.athena.tool.runtime.ToolExecutionBridge.PreparedToolCall;
+import com.athena.tool.runtime.ToolExecutionBridge.ToolExecutionContext;
+import com.athena.tool.runtime.ToolExecutionBridge.ToolExecutionResult;
+import com.athena.tool.runtime.ToolExecutionBridge.ToolInterceptTarget;
+import com.athena.tool.runtime.ToolOptions;
 import com.athena.session.entity.SessionEntity;
 import com.athena.session.mapper.SessionMapper;
 import com.athena.skill.service.SkillService;
@@ -549,7 +551,7 @@ class RunExecutorTest {
         when(runMapper.markWaitingForApprovalIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any()))
                 .thenReturn(1);
 
-        when(toolBridge.prepareToolCall(eq(run), any()))
+        when(toolBridge.prepareToolCall(eq(RunEntityToolRunResolver.from(run)), any()))
                 .thenReturn(
                         preparedOk(
                                 "mcp_tool_99", "mcp", true, Map.of("can_approve", true)));
@@ -757,7 +759,7 @@ class RunExecutorTest {
                         eq("run_1"), eq("wrk_1"), eq(2L), any(), any(), any()))
                 .thenReturn(1);
 
-        when(toolBridge.prepareToolCall(eq(run), any()))
+        when(toolBridge.prepareToolCall(eq(RunEntityToolRunResolver.from(run)), any()))
                 .thenReturn(
                         PreparedToolCall.failed(
                                 "mcp_tool_99",
@@ -833,7 +835,7 @@ class RunExecutorTest {
                 .thenReturn(1);
 
         when(toolBridge.prepareToolCall(
-                        eq(run),
+                        eq(RunEntityToolRunResolver.from(run)),
                         eq(
                                 new ToolExecutionContext(
                                         "run_1",
@@ -850,7 +852,7 @@ class RunExecutorTest {
                                 ToolExecutionResult.error(
                                         "tool_arguments_invalid", "缺少必填参数 \"title\"")));
         when(toolBridge.prepareToolCall(
-                        eq(run),
+                        eq(RunEntityToolRunResolver.from(run)),
                         eq(
                                 new ToolExecutionContext(
                                         "run_1",
@@ -924,7 +926,7 @@ class RunExecutorTest {
         when(runMapper.markCancelledIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any()))
                 .thenReturn(1);
 
-        when(toolBridge.prepareToolCall(eq(run), any()))
+        when(toolBridge.prepareToolCall(eq(RunEntityToolRunResolver.from(run)), any()))
                 .thenReturn(preparedOk("builtin_knowledge_search", "builtin", false));
         when(toolBridge.executePreparedToolCall(any(), any()))
                 .thenAnswer(
@@ -1051,7 +1053,7 @@ class RunExecutorTest {
         when(runMapper.incrementLlmRequestCountIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any()))
                 .thenReturn(1);
 
-        when(toolBridge.prepareToolCall(eq(run), any()))
+        when(toolBridge.prepareToolCall(eq(RunEntityToolRunResolver.from(run)), any()))
                 .thenReturn(
                         preparedOk(
                                 "builtin_dispatch_subagents", "builtin", false));
@@ -1117,11 +1119,11 @@ class RunExecutorTest {
                 .thenReturn(1);
 
         when(toolBridge.prepareToolCall(
-                        eq(run),
+                        eq(RunEntityToolRunResolver.from(run)),
                         argThat(ctx -> ctx != null && "crm__create_ticket".equals(ctx.toolName()))))
                 .thenReturn(preparedOk("mcp_1", "mcp", true));
         when(toolBridge.prepareToolCall(
-                        eq(run),
+                        eq(RunEntityToolRunResolver.from(run)),
                         argThat(ctx -> ctx != null && "dispatch_subagents".equals(ctx.toolName()))))
                 .thenReturn(
                         preparedOk(
@@ -1237,7 +1239,7 @@ class RunExecutorTest {
         when(executionMessageMapper.selectList(any())).thenReturn(List.of());
         when(runMapper.incrementLlmRequestCountIfOwner(eq("sub_app"), eq("wrk_1"), eq(2L), any()))
                 .thenReturn(1);
-        when(toolBridge.prepareToolCall(eq(subRun), any()))
+        when(toolBridge.prepareToolCall(eq(RunEntityToolRunResolver.from(subRun)), any()))
                 .thenReturn(preparedOk("mcp_danger", "mcp", true));
         when(runMapper.markWaitingForApprovalIfOwner(eq("sub_app"), eq("wrk_1"), eq(2L), any()))
                 .thenReturn(1);
@@ -1359,7 +1361,7 @@ class RunExecutorTest {
         when(runMapper.markCompletedIfOwner(
                         eq("run_1"), eq("wrk_1"), eq(2L), any(), any(), any()))
                 .thenReturn(1);
-        when(toolBridge.prepareToolCall(eq(run), any()))
+        when(toolBridge.prepareToolCall(eq(RunEntityToolRunResolver.from(run)), any()))
                 .thenReturn(preparedOk("builtin_knowledge_search", "builtin", false));
         when(toolBridge.executePreparedToolCall(any(), any()))
                 .thenReturn(
@@ -1552,7 +1554,7 @@ class RunExecutorTest {
         when(runMapper.incrementLlmRequestCountIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any()))
                 .thenReturn(1);
 
-        when(toolBridge.prepareToolCall(eq(run), any()))
+        when(toolBridge.prepareToolCall(eq(RunEntityToolRunResolver.from(run)), any()))
                 .thenReturn(
                         preparedOk(
                                 "builtin_dispatch_subagents", "builtin", false));
@@ -1617,7 +1619,7 @@ class RunExecutorTest {
         when(runMapper.markCompletedIfOwner(
                         eq("run_exhausted"), eq("wrk_1"), eq(2L), any(), any(), any()))
                 .thenReturn(1);
-        when(toolBridge.prepareToolCall(eq(exhaustedRun), any()))
+        when(toolBridge.prepareToolCall(eq(RunEntityToolRunResolver.from(exhaustedRun)), any()))
                 .thenReturn(
                         preparedOk(
                                 "builtin_dispatch_subagents", "builtin", false));
@@ -1691,7 +1693,7 @@ class RunExecutorTest {
         when(runMapper.incrementLlmRequestCountIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any()))
                 .thenReturn(1);
         when(runMapper.countByParentRunId("run_1")).thenReturn(0L);
-        when(toolBridge.prepareToolCall(eq(firstRun), any()))
+        when(toolBridge.prepareToolCall(eq(RunEntityToolRunResolver.from(firstRun)), any()))
                 .thenReturn(
                         preparedOk(
                                 "builtin_dispatch_subagents", "builtin", false));
@@ -1777,7 +1779,7 @@ class RunExecutorTest {
         when(runMapper.incrementLlmRequestCountIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any()))
                 .thenReturn(1);
         when(runMapper.countByParentRunId("run_1")).thenReturn(0L);
-        when(toolBridge.prepareToolCall(eq(firstRun), any()))
+        when(toolBridge.prepareToolCall(eq(RunEntityToolRunResolver.from(firstRun)), any()))
                 .thenReturn(
                         preparedOk(
                                 "builtin_dispatch_subagents", "builtin", false));
@@ -1864,11 +1866,11 @@ class RunExecutorTest {
         when(runMapper.markWaitingForApprovalIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any()))
                 .thenReturn(1);
         when(toolBridge.prepareToolCall(
-                        eq(stage1),
+                        eq(RunEntityToolRunResolver.from(stage1)),
                         argThat(ctx -> ctx != null && "crm__create_ticket".equals(ctx.toolName()))))
                 .thenReturn(preparedOk("mcp_1", "mcp", true));
         when(toolBridge.prepareToolCall(
-                        eq(stage1),
+                        eq(RunEntityToolRunResolver.from(stage1)),
                         argThat(ctx -> ctx != null && "dispatch_subagents".equals(ctx.toolName()))))
                 .thenReturn(
                         preparedOk(
@@ -2016,7 +2018,7 @@ class RunExecutorTest {
         when(runMapper.markFailedIfOwner(
                         eq("run_1"), eq("wrk_1"), eq(2L), eq("llm_timeout"), any()))
                 .thenReturn(1);
-        when(toolBridge.prepareToolCall(eq(run), any()))
+        when(toolBridge.prepareToolCall(eq(RunEntityToolRunResolver.from(run)), any()))
                 .thenReturn(preparedOk("builtin_knowledge_search", "builtin", false));
         when(toolBridge.executePreparedToolCall(any(), any()))
                 .thenReturn(
@@ -2226,7 +2228,7 @@ class RunExecutorTest {
         when(runMapper.markCompletedIfOwner(
                         eq("run_1"), eq("wrk_1"), eq(2L), any(), any(), any()))
                 .thenReturn(1);
-        when(toolBridge.prepareToolCall(eq(run), any()))
+        when(toolBridge.prepareToolCall(eq(RunEntityToolRunResolver.from(run)), any()))
                 .thenReturn(
                         PreparedToolCall.ready(
                                 "dispatch_subagents",
@@ -2259,12 +2261,12 @@ class RunExecutorTest {
                         new UsageInfo(20, 10, 30));
         when(llmClient.stream(any(), any(), any(), any(), any())).thenReturn(round1, round2);
 
-        RunExecutionOptions.ToolOptions toolOptions =
-                new RunExecutionOptions.ToolOptions(
+        ToolOptions toolOptions =
+                new ToolOptions(
                         null,
                         null,
                         null,
-                        RunExecutionOptions.RetrievalOptions.DEFAULT,
+                        RetrievalOptions.DEFAULT,
                         (name, args) -> {
                             if ("dispatch_subagents".equals(name)
                                     && "analyst".equals(args.get("subagent_slug"))) {
@@ -2329,7 +2331,7 @@ class RunExecutorTest {
                         eq("run_1"), eq("wrk_1"), eq(2L), any(), any(), any()))
                 .thenReturn(1);
 
-        when(toolBridge.prepareToolCall(eq(run), any()))
+        when(toolBridge.prepareToolCall(eq(RunEntityToolRunResolver.from(run)), any()))
                 .thenReturn(preparedOk("tool_kb", "builtin", false));
         when(toolBridge.executePreparedToolCall(any(), any()))
                 .thenReturn(ToolExecutionResult.error("knowledge_search_unavailable", "检索服务超时"));
@@ -2409,7 +2411,7 @@ class RunExecutorTest {
         when(runMapper.markCompletedIfOwner(
                         eq("run_1"), eq("wrk_1"), eq(2L), any(), any(), any()))
                 .thenReturn(1);
-        when(toolBridge.prepareToolCall(eq(run), any()))
+        when(toolBridge.prepareToolCall(eq(RunEntityToolRunResolver.from(run)), any()))
                 .thenReturn(preparedOk("tool_kb", "builtin", false));
 
         CountDownLatch allStarted = new CountDownLatch(3);
@@ -2483,7 +2485,7 @@ class RunExecutorTest {
         when(runMapper.markCompletedIfOwner(
                         eq("run_1"), eq("wrk_1"), eq(2L), any(), any(), any()))
                 .thenReturn(1);
-        when(toolBridge.prepareToolCall(eq(run), any()))
+        when(toolBridge.prepareToolCall(eq(RunEntityToolRunResolver.from(run)), any()))
                 .thenReturn(preparedOk("tool_kb", "builtin", false));
 
         AtomicInteger inFlight = new AtomicInteger(0);
@@ -2590,7 +2592,7 @@ class RunExecutorTest {
                 .thenReturn(1);
         when(runMapper.markCancelledIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any()))
                 .thenReturn(1);
-        when(toolBridge.prepareToolCall(eq(run), any()))
+        when(toolBridge.prepareToolCall(eq(RunEntityToolRunResolver.from(run)), any()))
                 .thenReturn(preparedOk("tool_kb", "builtin", false));
 
         CountDownLatch bothStarted = new CountDownLatch(2);
@@ -2641,7 +2643,7 @@ class RunExecutorTest {
         when(executionMessageMapper.selectList(any())).thenReturn(List.of());
         when(runMapper.incrementLlmRequestCountIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any()))
                 .thenReturn(1);
-        when(toolBridge.prepareToolCall(eq(run), any()))
+        when(toolBridge.prepareToolCall(eq(RunEntityToolRunResolver.from(run)), any()))
                 .thenReturn(preparedOk("tool_kb", "builtin", false));
 
         CountDownLatch bothStarted = new CountDownLatch(2);
@@ -2716,9 +2718,9 @@ class RunExecutorTest {
         when(runMapper.markCompletedIfOwner(
                         eq("run_1"), eq("wrk_1"), eq(2L), any(), any(), any()))
                 .thenReturn(1);
-        when(toolBridge.listToolsForRun(eq(mainRun), eq(ToolOptions.DEFAULT)))
+        when(toolBridge.listToolsForRun(eq(RunEntityToolRunResolver.from(mainRun)), eq(ToolOptions.DEFAULT)))
                 .thenReturn(List.of(Map.of("type", "function", "function", Map.of("name", "knowledge_search"))));
-        when(toolBridge.prepareToolCall(eq(mainRun), any()))
+        when(toolBridge.prepareToolCall(eq(RunEntityToolRunResolver.from(mainRun)), any()))
                 .thenReturn(preparedOk("tool_kb", "builtin", false));
         when(toolBridge.executePreparedToolCall(any(), any()))
                 .thenReturn(ToolExecutionResult.ok("ok", Map.of("status", "ok", "truncated", false)));
@@ -2756,7 +2758,7 @@ class RunExecutorTest {
         when(runMapper.markCompletedIfOwner(
                         eq("sub_1"), eq("wrk_1"), eq(2L), any(), any(), any()))
                 .thenReturn(1);
-        when(toolBridge.prepareToolCall(eq(subRun), any()))
+        when(toolBridge.prepareToolCall(eq(RunEntityToolRunResolver.from(subRun)), any()))
                 .thenReturn(preparedOk("tool_kb", "builtin", false));
         when(llmClient.stream(any(), any(), any(), any(), any()))
                 .thenReturn(
@@ -2811,7 +2813,7 @@ class RunExecutorTest {
                 .thenReturn(1);
         when(runMapper.markWaitingForApprovalIfOwner(eq("run_1"), eq("wrk_1"), eq(1L), any()))
                 .thenReturn(1);
-        when(toolBridge.prepareToolCall(eq(run), any()))
+        when(toolBridge.prepareToolCall(eq(RunEntityToolRunResolver.from(run)), any()))
                 .thenReturn(preparedOk("tool_danger", "builtin", true));
 
         StreamResult approvalRound =
@@ -2911,7 +2913,7 @@ class RunExecutorTest {
         when(executionMessageMapper.selectList(any())).thenReturn(List.of());
         when(runMapper.incrementLlmRequestCountIfOwner(eq("run_1"), eq("wrk_1"), eq(1L), any()))
                 .thenReturn(1);
-        when(toolBridge.prepareToolCall(eq(run), any()))
+        when(toolBridge.prepareToolCall(eq(RunEntityToolRunResolver.from(run)), any()))
                 .thenReturn(
                         PreparedToolCall.ready(
                                 "dispatch_subagents",

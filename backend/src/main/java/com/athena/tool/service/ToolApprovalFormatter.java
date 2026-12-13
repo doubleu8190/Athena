@@ -24,38 +24,37 @@ public class ToolApprovalFormatter {
     private static final Pattern SUMMARY_PLACEHOLDER_PATTERN = Pattern.compile("\\{([^{}]+)\\}");
     private static final ObjectMapper JSON_MAPPER = JacksonConfig.sharedJsonMapper();
 
-    private static final Map<String, String> BUILTIN_DISPLAY_NAMES =
-            Map.ofEntries(
-                    Map.entry("builtin_knowledge_search", "查阅企业知识库"),
-                    Map.entry("knowledge_search", "查阅企业知识库"),
-                    Map.entry("builtin_session_file_list", "查看会话文件"),
-                    Map.entry("list_session_files", "查看会话文件"),
-                    Map.entry("builtin_session_file_read", "读取会话文件"),
-                    Map.entry("read_session_file", "读取会话文件"),
-                    Map.entry("builtin_memory_save", "记录长期记忆"),
-                    Map.entry("memory_save", "记录长期记忆"),
-                    Map.entry("builtin_memory_search", "检索长期记忆"),
-                    Map.entry("memory_search", "检索长期记忆"),
-                    Map.entry("builtin_memory_update", "更新长期记忆"),
-                    Map.entry("memory_update", "更新长期记忆"),
-                    Map.entry("builtin_memory_delete", "删除长期记忆"),
-                    Map.entry("memory_delete", "删除长期记忆"),
-                    Map.entry("builtin_session_history_search", "检索会话历史记录"),
-                    Map.entry("search_session_history", "检索会话历史记录"),
-                    Map.entry("builtin_tool_call_result_get", "读取工具调用原值"),
-                    Map.entry("get_tool_call_result", "读取工具调用原值"),
-                    Map.entry("builtin_dispatch_subagents", "协调协作助手"),
-                    Map.entry("dispatch_subagents", "协调协作助手"),
-                    Map.entry("builtin_request_user_input", "请求补充信息"),
-                    Map.entry("request_user_input", "请求补充信息"),
-                    Map.entry("builtin_skill_load", "加载技能指南"),
-                    Map.entry("skill_load", "加载技能指南"),
-                    Map.entry("builtin_skill_read_resource", "读取技能资源"),
-                    Map.entry("skill_read_resource", "读取技能资源"),
-                    Map.entry("builtin_skill_execute", "执行技能脚本"),
-                    Map.entry("skill_execute", "执行技能脚本"),
-                    Map.entry("builtin_sandbox_execute", "沙盒执行脚本"),
-                    Map.entry("sandbox_execute", "沙盒执行脚本"));
+    private static final Map<String, String> BUILTIN_DISPLAY_NAMES = Map.ofEntries(
+            Map.entry("builtin_knowledge_search", "查阅企业知识库"),
+            Map.entry("knowledge_search", "查阅企业知识库"),
+            Map.entry("builtin_session_file_list", "查看会话文件"),
+            Map.entry("list_session_files", "查看会话文件"),
+            Map.entry("builtin_session_file_read", "读取会话文件"),
+            Map.entry("read_session_file", "读取会话文件"),
+            Map.entry("builtin_memory_save", "记录长期记忆"),
+            Map.entry("memory_save", "记录长期记忆"),
+            Map.entry("builtin_memory_search", "检索长期记忆"),
+            Map.entry("memory_search", "检索长期记忆"),
+            Map.entry("builtin_memory_update", "更新长期记忆"),
+            Map.entry("memory_update", "更新长期记忆"),
+            Map.entry("builtin_memory_delete", "删除长期记忆"),
+            Map.entry("memory_delete", "删除长期记忆"),
+            Map.entry("builtin_session_history_search", "检索会话历史记录"),
+            Map.entry("search_session_history", "检索会话历史记录"),
+            Map.entry("builtin_tool_call_result_get", "读取工具调用原值"),
+            Map.entry("get_tool_call_result", "读取工具调用原值"),
+            Map.entry("builtin_dispatch_subagents", "协调协作助手"),
+            Map.entry("dispatch_subagents", "协调协作助手"),
+            Map.entry("builtin_request_user_input", "请求补充信息"),
+            Map.entry("request_user_input", "请求补充信息"),
+            Map.entry("builtin_skill_load", "加载技能指南"),
+            Map.entry("skill_load", "加载技能指南"),
+            Map.entry("builtin_skill_read_resource", "读取技能资源"),
+            Map.entry("skill_read_resource", "读取技能资源"),
+            Map.entry("builtin_skill_execute", "执行技能脚本"),
+            Map.entry("skill_execute", "执行技能脚本"),
+            Map.entry("builtin_sandbox_execute", "沙盒执行脚本"),
+            Map.entry("sandbox_execute", "沙盒执行脚本"));
 
     /**
      * 组装面向业务人员的中文待审批卡片投影。
@@ -113,10 +112,9 @@ public class ToolApprovalFormatter {
         StringBuilder sb = new StringBuilder(cleaned.length());
         while (matcher.find()) {
             String key = matcher.group(1);
-            String replacement =
-                    safeArgs.containsKey(key)
-                            ? formatArgumentValue(safeArgs.get(key))
-                            : matcher.group(0);
+            String replacement = safeArgs.containsKey(key)
+                    ? formatArgumentValue(safeArgs.get(key))
+                    : matcher.group(0);
             matcher.appendReplacement(sb, Matcher.quoteReplacement(replacement));
         }
         matcher.appendTail(sb);
@@ -124,7 +122,8 @@ public class ToolApprovalFormatter {
     }
 
     public record WhitelistedFieldsResult(
-            List<FormattedToolArgument> items, int hiddenCount) {}
+            List<FormattedToolArgument> items, int hiddenCount) {
+    }
 
     /**
      * 按白名单标签映射严格投影可读字段，未映射字段仅计入隐藏计数绝不透出原键名。
@@ -170,8 +169,8 @@ public class ToolApprovalFormatter {
             targetMapping = toStringObjectMap(rawMap);
         } else if (outcomeData.get("text") instanceof String rawText && !rawText.isBlank()) {
             try {
-                Map<String, Object> parsed =
-                        JSON_MAPPER.readValue(rawText, new TypeReference<>() {});
+                Map<String, Object> parsed = JSON_MAPPER.readValue(rawText, new TypeReference<>() {
+                });
                 if (parsed != null) {
                     targetMapping = parsed;
                 }
@@ -202,53 +201,50 @@ public class ToolApprovalFormatter {
             return truncateText(sanitizeDisplayText(s), MAX_FORMATTED_ARGUMENT_VALUE_CHARS);
         }
         if (value instanceof List<?> list) {
-            if (list.isEmpty()) {
-                return "无";
-            }
-            boolean allScalar = true;
-            for (Object item : list) {
-                if (item != null
-                        && !(item instanceof Boolean)
-                        && !(item instanceof Number)
-                        && !(item instanceof String)) {
-                    allScalar = false;
-                    break;
-                }
-            }
-            if (allScalar) {
-                List<String> rendered = new ArrayList<>(list.size());
-                for (Object item : list) {
-                    rendered.add(formatArgumentValue(item));
-                }
-                return truncateText(
-                        String.join("、", rendered), MAX_FORMATTED_ARGUMENT_VALUE_CHARS);
-            }
-            try {
-                String compact = JSON_MAPPER.writeValueAsString(list);
-                return truncateText(
-                        sanitizeDisplayText(compact), MAX_FORMATTED_ARGUMENT_VALUE_CHARS);
-            } catch (Exception e) {
-                return truncateText(
-                        sanitizeDisplayText(String.valueOf(list)),
-                        MAX_FORMATTED_ARGUMENT_VALUE_CHARS);
-            }
+            return formatListValue(list);
         }
         if (value instanceof Map<?, ?> map) {
-            if (map.isEmpty()) {
-                return "无";
-            }
-            try {
-                String compact = JSON_MAPPER.writeValueAsString(map);
-                return truncateText(
-                        sanitizeDisplayText(compact), MAX_FORMATTED_ARGUMENT_VALUE_CHARS);
-            } catch (Exception e) {
-                return truncateText(
-                        sanitizeDisplayText(String.valueOf(map)),
-                        MAX_FORMATTED_ARGUMENT_VALUE_CHARS);
-            }
+            return map.isEmpty() ? "无" : formatCompactJsonValue(map);
         }
         return truncateText(
                 sanitizeDisplayText(String.valueOf(value)), MAX_FORMATTED_ARGUMENT_VALUE_CHARS);
+    }
+
+    private String formatListValue(List<?> list) {
+        if (list.isEmpty()) {
+            return "无";
+        }
+        if (isAllScalar(list)) {
+            List<String> rendered = new ArrayList<>(list.size());
+            for (Object item : list) {
+                rendered.add(formatArgumentValue(item));
+            }
+            return truncateText(String.join("、", rendered), MAX_FORMATTED_ARGUMENT_VALUE_CHARS);
+        }
+        return formatCompactJsonValue(list);
+    }
+
+    private static boolean isAllScalar(List<?> list) {
+        for (Object item : list) {
+            if (item != null
+                    && !(item instanceof Boolean)
+                    && !(item instanceof Number)
+                    && !(item instanceof String)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static String formatCompactJsonValue(Object value) {
+        try {
+            String compact = JSON_MAPPER.writeValueAsString(value);
+            return truncateText(sanitizeDisplayText(compact), MAX_FORMATTED_ARGUMENT_VALUE_CHARS);
+        } catch (Exception e) {
+            return truncateText(
+                    sanitizeDisplayText(String.valueOf(value)),
+                    MAX_FORMATTED_ARGUMENT_VALUE_CHARS);
+        }
     }
 
     private static String sanitizeDisplayText(String text) {

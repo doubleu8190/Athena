@@ -31,20 +31,22 @@ import com.athena.run.service.RunEventPublisher;
 import com.athena.run.service.RunService;
 import com.athena.run.service.SubagentProjectionService;
 import com.athena.run.service.RunSnapshotService;
-import com.athena.run.worker.RunExecutionOptions.ToolOptions;
 import com.athena.run.worker.SubagentRunCoordinator.PendingSubagentDispatch;
 import com.athena.run.worker.SubagentRunCoordinator.PreDispatchOutcome;
 import com.athena.run.worker.SubagentRunCoordinator.PreparedSubagentDispatch;
-import com.athena.run.worker.ToolExecutionBridge.PreparedToolCall;
-import com.athena.run.worker.ToolExecutionBridge.ToolExecutionContext;
-import com.athena.run.worker.ToolExecutionBridge.ToolExecutionResult;
 import com.athena.run.worker.ToolRoundCoordinator.ToolRoundOutcome;
 import com.athena.security.crypto.SecretCipher;
 import com.athena.session.mapper.SessionMapper;
 import com.athena.subagent.entity.SubagentEntity;
 import com.athena.tool.runtime.AthenaToolExecutionBridge;
+import com.athena.tool.runtime.ToolExecutionBridge;
+import com.athena.tool.runtime.ToolExecutionBridge.PreparedToolCall;
+import com.athena.tool.runtime.ToolExecutionBridge.ToolExecutionContext;
+import com.athena.tool.runtime.ToolExecutionBridge.ToolExecutionResult;
+import com.athena.tool.runtime.ToolOptions;
 import com.athena.tool.runtime.ToolProvider;
 import com.athena.tool.runtime.ToolRetryPolicy;
+import com.athena.tool.runtime.ToolRunView;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.extension.spring.MybatisSqlSessionFactoryBean;
 import java.time.Clock;
@@ -382,7 +384,7 @@ class SubagentRoundPgIntegrationTest {
                     coordinator, null, null, snapshots);
             var modelProfiles = new ModelProfileService(sql.getMapper(LlmModelProfileVersionMapper.class),
                     null, null, null, null, null, properties, clock);
-            var bridge = new AthenaToolExecutionBridge(List.of(new RecordingTool(jdbc)), runs, snapshots);
+            var bridge = new AthenaToolExecutionBridge(List.of(new RecordingTool(jdbc)), new RunEntityToolRunResolver(runs, snapshots));
             var contexts = new RunContextAssembler(
                     null, null, executions, calls, null, null, null, modelProfiles,
                     null, null, clock, null, null, null, null);
@@ -449,7 +451,7 @@ class SubagentRoundPgIntegrationTest {
         }
 
         @Override
-        public List<ToolDescriptor> listTools(RunEntity run, ToolOptions options) {
+        public List<ToolDescriptor> listTools(ToolRunView run, ToolOptions options) {
             return List.of();
         }
 
@@ -460,7 +462,7 @@ class SubagentRoundPgIntegrationTest {
 
         @Override
         public PreparedToolCall prepare(
-                RunEntity run, ToolExecutionContext context, boolean subagent, Set<String> allowedTools) {
+                ToolRunView run, ToolExecutionContext context, boolean subagent, Set<String> allowedTools) {
             return PreparedToolCall.ready(
                     context.toolName(), "test_tool", "builtin", "approve_effect".equals(context.toolName()), false,
                     ToolExecutionBridge.ToolInterceptTarget.BUILTIN, Map.of(), null,

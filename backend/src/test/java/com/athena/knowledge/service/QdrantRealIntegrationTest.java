@@ -151,7 +151,7 @@ class QdrantRealIntegrationTest {
             assertThat(search.search("u1",List.of("kb"),"VPN",8,2000,false).hits()).isEmpty();
             when(access.filterReadableBaseIds("u1",List.of("kb"))).thenReturn(Set.of("kb"));
             var hook = new com.athena.knowledge.worker.KnowledgeSearchHookImpl(search);
-            var context = new com.athena.tool.runtime.BuiltinToolExecutor.BuiltinExecutionContext("u1","session",null,List.of("kb"),null,com.athena.run.worker.RunExecutionOptions.RetrievalOptions.DEFAULT);
+            var context = new com.athena.tool.runtime.BuiltinToolExecutor.BuiltinExecutionContext("u1","session",null,List.of("kb"),null,com.athena.tool.runtime.RetrievalOptions.DEFAULT);
             var tool = hook.search(context, Map.of("query","VPN","limit",8));
             assertThat(tool.success()).isTrue();
             @SuppressWarnings("unchecked")

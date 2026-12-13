@@ -203,29 +203,8 @@ public class ToolGovernanceService {
     public AdminToolResponse updateToolMetadata(
             AuthContext actor, String toolId, ToolMetadataPatch patch) {
         requireSuperAdmin(actor);
-        if (toolId == null || toolId.isEmpty() || toolId.length() > 64 || patch == null || !patch.hasUpdates()) {
-            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_tool_policy_invalid");
-        }
-        if (patch.requiresApprovalSet() && patch.requiresApproval() == null) {
-            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_tool_policy_invalid");
-        }
-
-        ToolSideEffectLevel normalizedSideEffectLevel = patch.sideEffectLevelSet()
-                ? ToolModels.validateSideEffectLevel(patch.sideEffectLevel())
-                : null;
-        String normalizedDisplayName = patch.displayNameSet()
-                ? ToolModels.validateDisplayName(patch.displayName())
-                : null;
-        String normalizedTemplate = patch.approvalSummaryTemplateSet()
-                ? ToolModels.validateApprovalSummaryTemplate(
-                        patch.approvalSummaryTemplate())
-                : null;
-        Map<String, String> normalizedParamLabels = patch.parameterLabelsSet()
-                ? ToolModels.validateLabelsMapping(patch.parameterLabels())
-                : null;
-        Map<String, String> normalizedResultLabels = patch.resultLabelsSet()
-                ? ToolModels.validateLabelsMapping(patch.resultLabels())
-                : null;
+        validateMetadataUpdateRequest(toolId, patch);
+        NormalizedMetadataPatch normalized = normalizeMetadataPatch(patch);
 
         return transactionTemplate.execute(
                 status -> {
@@ -234,27 +213,74 @@ public class ToolGovernanceService {
                     if (locked == null) {
                         throw new DomainException(HttpStatus.NOT_FOUND, "mcp_tool_not_found");
                     }
-                    if (patch.requiresApprovalSet()) {
-                        locked.setRequiresApproval(patch.requiresApproval());
-                    }
-                    if (patch.sideEffectLevelSet()) {
-                        locked.setSideEffectLevel(normalizedSideEffectLevel);
-                    }
-                    if (patch.displayNameSet()) {
-                        locked.setDisplayName(normalizedDisplayName);
-                    }
-                    if (patch.approvalSummaryTemplateSet()) {
-                        locked.setApprovalSummaryTemplate(normalizedTemplate);
-                    }
-                    if (patch.parameterLabelsSet()) {
-                        locked.setParameterLabels(normalizedParamLabels);
-                    }
-                    if (patch.resultLabelsSet()) {
-                        locked.setResultLabels(normalizedResultLabels);
-                    }
+                    applyMetadataPatch(locked, patch, normalized);
                     toolMapper.updateById(locked);
                     return ToolModels.toAdminResponse(locked);
                 });
+    }
+
+    private record NormalizedMetadataPatch(
+            ToolSideEffectLevel sideEffectLevel,
+            String displayName,
+            String approvalSummaryTemplate,
+            Map<String, String> parameterLabels,
+            Map<String, String> resultLabels) {
+    }
+
+    private static void validateMetadataUpdateRequest(String toolId, ToolMetadataPatch patch) {
+        if (toolId == null
+                || toolId.isEmpty()
+                || toolId.length() > 64
+                || patch == null
+                || !patch.hasUpdates()) {
+            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_tool_policy_invalid");
+        }
+        if (patch.requiresApprovalSet() && patch.requiresApproval() == null) {
+            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_tool_policy_invalid");
+        }
+    }
+
+    private static NormalizedMetadataPatch normalizeMetadataPatch(ToolMetadataPatch patch) {
+        ToolSideEffectLevel sideEffectLevel = patch.sideEffectLevelSet()
+                ? ToolModels.validateSideEffectLevel(patch.sideEffectLevel())
+                : null;
+        String displayName = patch.displayNameSet()
+                ? ToolModels.validateDisplayName(patch.displayName())
+                : null;
+        String template = patch.approvalSummaryTemplateSet()
+                ? ToolModels.validateApprovalSummaryTemplate(
+                        patch.approvalSummaryTemplate())
+                : null;
+        Map<String, String> paramLabels = patch.parameterLabelsSet()
+                ? ToolModels.validateLabelsMapping(patch.parameterLabels())
+                : null;
+        Map<String, String> resultLabels = patch.resultLabelsSet()
+                ? ToolModels.validateLabelsMapping(patch.resultLabels())
+                : null;
+        return new NormalizedMetadataPatch(
+                sideEffectLevel, displayName, template, paramLabels, resultLabels);
+    }
+
+    private static void applyMetadataPatch(
+            McpToolEntity locked, ToolMetadataPatch patch, NormalizedMetadataPatch normalized) {
+        if (patch.requiresApprovalSet()) {
+            locked.setRequiresApproval(patch.requiresApproval());
+        }
+        if (patch.sideEffectLevelSet()) {
+            locked.setSideEffectLevel(normalized.sideEffectLevel());
+        }
+        if (patch.displayNameSet()) {
+            locked.setDisplayName(normalized.displayName());
+        }
+        if (patch.approvalSummaryTemplateSet()) {
+            locked.setApprovalSummaryTemplate(normalized.approvalSummaryTemplate());
+        }
+        if (patch.parameterLabelsSet()) {
+            locked.setParameterLabels(normalized.parameterLabels());
+        }
+        if (patch.resultLabelsSet()) {
+            locked.setResultLabels(normalized.resultLabels());
+        }
     }
 
     /**
@@ -263,27 +289,7 @@ public class ToolGovernanceService {
     public List<AdminToolResponse> batchUpdateToolApproval(
             AuthContext actor, ToolBatchApprovalRequest request) {
         requireSuperAdmin(actor);
-        if (request == null
-                || request.toolIds() == null
-                || request.requiresApproval() == null
-                || request.toolIds().isEmpty()
-                || request.toolIds().size() > 100) {
-            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_tool_policy_invalid");
-        }
-        List<String> orderedIds = request.toolIds();
-        Set<String> seen = new HashSet<>(orderedIds.size());
-        for (String id : orderedIds) {
-            if (id == null || id.isEmpty() || id.length() > 64 || !seen.add(id)) {
-                throw new DomainException(
-                        HttpStatus.UNPROCESSABLE_ENTITY, "mcp_tool_policy_invalid");
-            }
-            for (int i = 0; i < id.length(); i++) {
-                if (Character.getType(id.charAt(i)) == Character.CONTROL) {
-                    throw new DomainException(
-                            HttpStatus.UNPROCESSABLE_ENTITY, "mcp_tool_policy_invalid");
-                }
-            }
-        }
+        List<String> orderedIds = validateBatchApprovalRequest(request);
         boolean requiresApproval = request.requiresApproval();
 
         return transactionTemplate.execute(
@@ -305,6 +311,34 @@ public class ToolGovernanceService {
                     }
                     return result;
                 });
+    }
+
+    private static List<String> validateBatchApprovalRequest(ToolBatchApprovalRequest request) {
+        if (request == null
+                || request.toolIds() == null
+                || request.requiresApproval() == null
+                || request.toolIds().isEmpty()
+                || request.toolIds().size() > 100) {
+            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_tool_policy_invalid");
+        }
+        List<String> orderedIds = request.toolIds();
+        Set<String> seen = new HashSet<>(orderedIds.size());
+        for (String id : orderedIds) {
+            if (id == null || id.isEmpty() || id.length() > 64 || !seen.add(id) || hasControlChar(id)) {
+                throw new DomainException(
+                        HttpStatus.UNPROCESSABLE_ENTITY, "mcp_tool_policy_invalid");
+            }
+        }
+        return orderedIds;
+    }
+
+    private static boolean hasControlChar(String text) {
+        for (int i = 0; i < text.length(); i++) {
+            if (Character.getType(text.charAt(i)) == Character.CONTROL) {
+                return true;
+            }
+        }
+        return false;
     }
 
     // ---------------- 内部权限复核 ----------------

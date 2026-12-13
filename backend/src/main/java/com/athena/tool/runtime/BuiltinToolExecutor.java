@@ -2,6 +2,7 @@ package com.athena.tool.runtime;
 
 import com.athena.common.BuiltinToolIds;
 import com.athena.config.JacksonConfig;
+import com.athena.config.properties.ToolProperties;
 import com.athena.file.model.FileModels.SessionFileContentResponse;
 import com.athena.file.model.FileModels.SessionFileListResponse;
 import com.athena.file.model.FileModels.SessionFileResponse;
@@ -11,17 +12,16 @@ import com.athena.memory.model.MemoryModels;
 import com.athena.memory.model.MemoryModels.SaveMemoryOutcome;
 import com.athena.memory.model.MemoryModels.SearchMemoriesOutcome;
 import com.athena.memory.service.MemoryService;
-import com.athena.preference.model.PreferenceModels.UserMemoryResponse;
 import com.athena.preference.enums.UserMemorySource;
-import com.athena.run.service.SessionHistoryRecallService;
-import com.athena.run.worker.RunExecutionOptions.RetrievalOptions;
-import com.athena.run.worker.ToolExecutionBridge.ToolExecutionResult;
+import com.athena.preference.model.PreferenceModels.UserMemoryResponse;
+import com.athena.tool.runtime.ToolExecutionBridge.ToolExecutionResult;
 import com.athena.web.DomainException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 /**
@@ -78,18 +78,39 @@ public class BuiltinToolExecutor {
 
     private final SessionFileService sessionFileService;
     private final KnowledgeSearchHook knowledgeSearchHook;
-    private final SessionHistoryRecallService sessionHistoryRecallService;
+    private final SessionHistoryRecallPort sessionHistoryRecallPort;
     private final MemoryService memoryService;
+    private final ToolProperties toolProperties;
+
+    @Autowired
+    public BuiltinToolExecutor(
+            SessionFileService sessionFileService,
+            KnowledgeSearchHook knowledgeSearchHook,
+            SessionHistoryRecallPort sessionHistoryRecallPort,
+            MemoryService memoryService,
+            ToolProperties toolProperties) {
+        this.sessionFileService = sessionFileService;
+        this.knowledgeSearchHook = knowledgeSearchHook;
+        this.sessionHistoryRecallPort = sessionHistoryRecallPort;
+        this.memoryService = memoryService;
+        this.toolProperties = toolProperties != null ? toolProperties : new ToolProperties();
+    }
 
     public BuiltinToolExecutor(
             SessionFileService sessionFileService,
             KnowledgeSearchHook knowledgeSearchHook,
-            SessionHistoryRecallService sessionHistoryRecallService,
+            SessionHistoryRecallPort sessionHistoryRecallPort,
             MemoryService memoryService) {
-        this.sessionFileService = sessionFileService;
-        this.knowledgeSearchHook = knowledgeSearchHook;
-        this.sessionHistoryRecallService = sessionHistoryRecallService;
-        this.memoryService = memoryService;
+        this(
+                sessionFileService,
+                knowledgeSearchHook,
+                sessionHistoryRecallPort,
+                memoryService,
+                new ToolProperties());
+    }
+
+    ToolProperties getToolProperties() {
+        return toolProperties;
     }
 
     /**
@@ -403,10 +424,10 @@ public class BuiltinToolExecutor {
         try {
             int limit = parseBoundedInt(
                     arguments.get("limit"),
-                    SessionHistoryRecallService.DEFAULT_SEARCH_LIMIT,
+                    toolProperties.effectiveHistorySearchDefaultLimit(),
                     1,
-                    SessionHistoryRecallService.MAX_SEARCH_LIMIT);
-            Map<String, Object> data = sessionHistoryRecallService.search(
+                    toolProperties.effectiveHistorySearchMaxLimit());
+            Map<String, Object> data = sessionHistoryRecallPort.search(
                     context.chatSessionId(),
                     context.ownerId(),
                     rawQuery instanceof String q ? q : null,
@@ -447,10 +468,10 @@ public class BuiltinToolExecutor {
             int offset = parseNonNegativeInt(arguments.get("offset"), 0);
             int length = parseBoundedInt(
                     arguments.get("length"),
-                    SessionHistoryRecallService.DEFAULT_RESULT_LENGTH,
+                    toolProperties.effectiveToolCallResultDefaultLength(),
                     1,
-                    SessionHistoryRecallService.MAX_RESULT_LENGTH);
-            Map<String, Object> data = sessionHistoryRecallService.getToolCallResult(
+                    toolProperties.effectiveToolCallResultMaxLength());
+            Map<String, Object> data = sessionHistoryRecallPort.getToolCallResult(
                     context.chatSessionId(),
                     context.ownerId(),
                     toolCallId,

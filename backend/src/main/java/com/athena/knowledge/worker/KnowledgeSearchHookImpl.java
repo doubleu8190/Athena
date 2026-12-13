@@ -2,7 +2,7 @@ package com.athena.knowledge.worker;
 
 import com.athena.knowledge.model.KnowledgeModels.SearchHit;
 import com.athena.knowledge.model.KnowledgeModels.SearchResult;
-import com.athena.run.worker.ToolExecutionBridge.ToolExecutionResult;
+import com.athena.tool.runtime.ToolExecutionBridge.ToolExecutionResult;
 import com.athena.tool.runtime.BuiltinToolExecutor;
 import com.athena.tool.runtime.BuiltinToolExecutor.BuiltinExecutionContext;
 import com.athena.tool.runtime.BuiltinToolExecutor.KnowledgeSearchHook;
@@ -16,7 +16,8 @@ import org.springframework.stereotype.Component;
 import com.athena.knowledge.service.KnowledgeSearchService;
 
 /**
- * 内置知识库检索工具钩子实现：将 builtin_knowledge_search 接入 KnowledgeSearchService 三层权限隔离混合检索。
+ * 内置知识库检索工具钩子实现：将 builtin_knowledge_search 接入 KnowledgeSearchService
+ * 三层权限隔离混合检索。
  */
 @Component
 @Primary
@@ -60,9 +61,8 @@ public class KnowledgeSearchHookImpl implements KnowledgeSearchHook {
 
         Optional<List<String>> resolvedIds;
         try {
-            resolvedIds =
-                    searchService.resolveSearchableBaseIds(
-                            context.ownerId(), context.projectId(), context.knowledgeBaseIds());
+            resolvedIds = searchService.resolveSearchableBaseIds(
+                    context.ownerId(), context.projectId(), context.knowledgeBaseIds());
         } catch (DomainException e) {
             return ToolExecutionResult.error(e.getCode(), "知识库查询范围不可用。");
         } catch (Exception e) {
@@ -81,19 +81,16 @@ public class KnowledgeSearchHookImpl implements KnowledgeSearchHook {
                     ? searchService.search(context.ownerId(), baseIds, queryStr.trim(), effectiveLimit,
                             2000, true, !Boolean.FALSE.equals(retrieval.rerankEnabled()), retrieval.scoreThreshold())
                     : searchService.search(context.ownerId(), baseIds, queryStr.trim(), effectiveLimit, 2000, true);
-            List<Map<String, Object>> hitMaps =
-                    result.hits().stream().map(KnowledgeSearchHookImpl::hitToMap).toList();
+            List<Map<String, Object>> hitMaps = result.hits().stream().map(KnowledgeSearchHookImpl::hitToMap).toList();
             Map<String, Object> data = new LinkedHashMap<>();
             data.put("hits", hitMaps);
             data.put("channels", result.channels());
             data.put("degraded_reasons", result.degradedReasons());
             data.put("searched_base_ids", baseIds);
 
-            boolean degraded =
-                    result.degradedReasons() != null && !result.degradedReasons().isEmpty();
+            boolean degraded = result.degradedReasons() != null && !result.degradedReasons().isEmpty();
             String code = degraded ? "knowledge_degraded" : "knowledge_search_ok";
-            String msg =
-                    degraded ? "已完成知识库检索（部分通道降级）。" : "已完成知识库检索。";
+            String msg = degraded ? "已完成知识库检索（部分通道降级）。" : "已完成知识库检索。";
             return BuiltinToolExecutor.okResult(code, msg, data);
         } catch (DomainException e) {
             return ToolExecutionResult.error(e.getCode(), "知识检索暂时不可用。");

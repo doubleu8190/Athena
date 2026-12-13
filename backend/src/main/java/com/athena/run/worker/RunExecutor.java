@@ -21,10 +21,11 @@ import com.athena.message.mapper.ConversationMessageMapper;
 import com.athena.message.model.MessageModels;
 import com.athena.message.model.MessagePart;
 import com.athena.message.service.ExecutionMessageWriter;
-import com.athena.run.worker.RunExecutionOptions.ToolOptions;
 import com.athena.run.worker.SubagentRunCoordinator.FinalizeDispatchOutcome;
 import com.athena.run.worker.SubagentRunCoordinator.FinalizeDispatchStatus;
 import com.athena.run.worker.ToolRoundCoordinator.ToolRoundOutcome;
+import com.athena.tool.runtime.ToolExecutionBridge;
+import com.athena.tool.runtime.ToolOptions;
 import com.athena.tool.runtime.ToolRetryPolicy;
 import com.athena.session.entity.SessionEntity;
 import com.athena.session.mapper.SessionMapper;
@@ -144,6 +145,7 @@ public class RunExecutor {
         execute(run, streamAllowed, RunExecutionOptions.DEFAULT);
     }
 
+    @SuppressWarnings("null")
     public void execute(RunEntity run, boolean streamAllowed, RunExecutionOptions options) {
         String runId = run.getId();
         String sessionId = run.getSessionId();
@@ -234,7 +236,8 @@ public class RunExecutor {
                 }
             }
 
-            List<Map<String, Object>> tools = toolBridge.listToolsForRun(run, toolOptions);
+            List<Map<String, Object>> tools = toolBridge.listToolsForRun(RunEntityToolRunResolver.from(run),
+                    toolOptions);
             CompressionEventListener compressionListener = buildCompressionEventListener(run, subagentRun);
             boolean hasRecallTool = MidRunContextCompactor.hasGetToolCallResultTool(tools);
 

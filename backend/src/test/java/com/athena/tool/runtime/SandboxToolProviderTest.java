@@ -6,15 +6,13 @@ import com.athena.common.enums.SandboxMode;
 import com.athena.config.AthenaProperties;
 import com.athena.config.properties.SandboxProperties;
 import com.athena.config.properties.StorageProperties;
-import com.athena.run.entity.RunEntity;
-import com.athena.run.worker.RunExecutionOptions.ToolOptions;
-import com.athena.run.worker.ToolExecutionBridge.PreparedToolCall;
-import com.athena.run.worker.ToolExecutionBridge.ToolExecutionContext;
-import com.athena.run.worker.ToolExecutionBridge.ToolExecutionResult;
 import com.athena.sandbox.RemoteHttpSandboxClient;
 import com.athena.sandbox.SandboxToolExecutor;
 import com.athena.sandbox.SandboxWorkspaceService;
 import com.athena.storage.ObjectStorageService;
+import com.athena.tool.runtime.ToolExecutionBridge.PreparedToolCall;
+import com.athena.tool.runtime.ToolExecutionBridge.ToolExecutionContext;
+import com.athena.tool.runtime.ToolExecutionBridge.ToolExecutionResult;
 import java.time.Duration;
 import java.util.Set;
 import okhttp3.MediaType;
@@ -55,17 +53,18 @@ class SandboxToolProviderTest {
                 new SandboxWorkspaceService(null, storage, null, sandbox);
         SandboxToolExecutor executor =
                 new SandboxToolExecutor(sandbox, client, workspace, storage);
-        return new SandboxToolProvider(executor, props, new ToolArgumentsValidator());
+        return new SandboxToolProvider(executor, sandbox, new ToolArgumentsValidator());
+    }
+
+    private static ToolRunView runView(String runId) {
+        return new ToolRunView("usr_1", "sess_1", 0, null, null, null, null, null);
     }
 
     @Test
     void failureOutcomePreservesTruncatedFalseWithoutEmbeddedErrorCode() {
         SandboxToolProvider provider =
                 createProvider("{\"exit_code\":1,\"timed_out\":false,\"output\":\"Traceback boom\"}");
-        RunEntity run = new RunEntity();
-        run.setId("run_1");
-        run.setSessionId("sess_1");
-        run.setOwnerId("usr_1");
+        ToolRunView run = runView("run_1");
 
         ToolExecutionContext ctx =
                 new ToolExecutionContext(
@@ -96,10 +95,7 @@ class SandboxToolProviderTest {
     void timeoutOutcomePreservesTruncatedFalseWithoutEmbeddedErrorCode() {
         SandboxToolProvider provider =
                 createProvider("{\"exit_code\":-1,\"timed_out\":true,\"output\":\"hung\"}");
-        RunEntity run = new RunEntity();
-        run.setId("run_2");
-        run.setSessionId("sess_1");
-        run.setOwnerId("usr_1");
+        ToolRunView run = runView("run_2");
 
         ToolExecutionContext ctx =
                 new ToolExecutionContext(
@@ -118,6 +114,7 @@ class SandboxToolProviderTest {
         ToolExecutionResult result = prepared.action().invoke(ctx, Duration.ofSeconds(30));
         assertThat(result.success()).isFalse();
         assertThat(result.errorCode()).isEqualTo("sandbox_execution_timeout");
+        assertThat(result.outputText()).contains("hung");
         assertThat(result.outcome())
                 .containsEntry("status", "error")
                 .containsEntry("summary", result.outputText())
@@ -130,10 +127,7 @@ class SandboxToolProviderTest {
         SandboxToolProvider provider =
                 createProvider(
                         "{\"exit_code\":0,\"timed_out\":false,\"output\":\"hello\\n\",\"truncated\":false}");
-        RunEntity run = new RunEntity();
-        run.setId("run_3");
-        run.setSessionId("sess_1");
-        run.setOwnerId("usr_1");
+        ToolRunView run = runView("run_3");
 
         ToolExecutionContext ctx =
                 new ToolExecutionContext(

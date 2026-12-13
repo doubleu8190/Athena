@@ -3,7 +3,6 @@ package com.athena.run.worker;
 import com.athena.run.enums.RunEventType;
 import com.athena.access.model.AccessModels.ResourceAccessTarget;
 import com.athena.access.enums.ResourceType;
-import com.athena.access.enums.VisibilityScope;
 import com.athena.access.service.AccessPolicyService;
 import com.athena.common.Ids;
 import com.athena.config.JacksonConfig;
@@ -29,12 +28,12 @@ import com.athena.run.model.RunSnapshotModels.RunToolSnapshot;
 import com.athena.run.service.RunContextSnapshotStore;
 import com.athena.run.service.RunEventPublisher;
 import com.athena.run.service.RunSnapshotService;
-import com.athena.run.worker.RunExecutionOptions.ToolOptions;
-import com.athena.run.worker.ToolExecutionBridge.ToolExecutionResult;
 import com.athena.subagent.entity.SubagentEntity;
 import com.athena.subagent.mapper.SubagentMapper;
 import com.athena.subagent.model.SubagentModels;
 import com.athena.tool.runtime.BuiltinToolExecutor;
+import com.athena.tool.runtime.ToolExecutionBridge.ToolExecutionResult;
+import com.athena.tool.runtime.ToolOptions;
 import com.athena.web.DomainException;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
@@ -345,6 +344,7 @@ public class SubagentRunCoordinator {
         return prepareSubagentDispatch(parentRun, argumentsJson, ToolOptions.DEFAULT);
     }
 
+    @SuppressWarnings("null")
     public PreparedSubagentDispatch prepareSubagentDispatch(
             RunEntity parentRun, String argumentsJson, ToolOptions options) {
         if (parentRun == null) {
@@ -563,6 +563,7 @@ public class SubagentRunCoordinator {
         });
     }
 
+    @SuppressWarnings("null")
     private void backfillUnrecordedToolCalls(RunEntity run, long executionEpoch, Instant now) {
         Set<String> recorded = new HashSet<>(runToolCallMapper.listProtocolToolCallIds(run.getId()));
         long ordinal = runToolCallMapper.selectMaxOrdinal(run.getId());
@@ -609,6 +610,7 @@ public class SubagentRunCoordinator {
         }
     }
 
+    @SuppressWarnings("null")
     private ExecutionMessageEntity findToolResult(RunEntity run, String callId) {
         return executionMessageMapper.selectOne(
                 new LambdaQueryWrapper<ExecutionMessageEntity>()

@@ -156,14 +156,10 @@ final class McpServerToolSyncSupport {
             if (existing == null) {
                 toolMapper.insert(newToolEntity(serverId, tool, now));
             } else {
-                // 仅更新描述与输入 Schema，完整保留 id、function_name、requires_approval、side_effect_level
-                // 与中文审批元信息
-                existing.setDescription(tool.description());
-                existing.setInputSchema(tool.inputSchema());
-                if (existing.getSideEffectLevel() == null) {
-                    existing.setSideEffectLevel(ToolSideEffectLevel.UNKNOWN);
-                }
-                toolMapper.updateById(existing);
+                // 仅更新描述、输入 Schema 以及缺失时的默认副作用等级，
+                // 避免整行写回覆盖管理员并发保存的审批开关与中文审批展示元信息
+                toolMapper.updateDiscoveredFields(
+                        existing.getId(), tool.description(), tool.inputSchema());
             }
         }
     }

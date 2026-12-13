@@ -21,7 +21,6 @@ import com.athena.run.model.RunModels;
 import com.athena.run.service.RunContextSnapshotStore;
 import com.athena.run.service.RunContextSnapshotStore.RunContextSnapshot;
 import com.athena.run.service.RunEventPublisher;
-import com.athena.run.worker.RunExecutionOptions.ToolOptions;
 import com.athena.run.worker.SubagentRunCoordinator.CompletedDispatchMessage;
 import com.athena.run.worker.SubagentRunCoordinator.FinalizeDispatchOutcome;
 import com.athena.run.worker.SubagentRunCoordinator.FinalizeDispatchStatus;
@@ -30,12 +29,14 @@ import com.athena.run.worker.SubagentRunCoordinator.PreDispatchOutcome;
 import com.athena.run.worker.SubagentRunCoordinator.PreDispatchStatus;
 import com.athena.run.worker.SubagentRunCoordinator.PreparedSubagentDispatch;
 import com.athena.run.worker.SubagentRunCoordinator.RejectedDispatchMessage;
-import com.athena.run.worker.ToolExecutionBridge.PreparedToolCall;
-import com.athena.run.worker.ToolExecutionBridge.ToolExecutionContext;
-import com.athena.run.worker.ToolExecutionBridge.ToolExecutionResult;
-import com.athena.run.worker.ToolExecutionBridge.ToolInterceptTarget;
-import com.athena.run.worker.ToolExecutionBridge.ToolInterceptor;
 import com.athena.subagent.model.SubagentModels;
+import com.athena.tool.runtime.ToolExecutionBridge;
+import com.athena.tool.runtime.ToolExecutionBridge.PreparedToolCall;
+import com.athena.tool.runtime.ToolExecutionBridge.ToolExecutionContext;
+import com.athena.tool.runtime.ToolExecutionBridge.ToolExecutionResult;
+import com.athena.tool.runtime.ToolExecutionBridge.ToolInterceptTarget;
+import com.athena.tool.runtime.ToolExecutionBridge.ToolInterceptor;
+import com.athena.tool.runtime.ToolOptions;
 import com.athena.tool.runtime.ToolRetryPolicy;
 import java.time.Clock;
 import java.time.Duration;
@@ -201,6 +202,7 @@ public class ToolRoundCoordinator {
         return executeRound(run, result, messages, round, options, circuitBreaker, hasRecallTool, 0);
     }
 
+    @SuppressWarnings("null")
     public ToolRoundOutcome executeRound(
             RunEntity run,
             StreamResult result,
@@ -300,7 +302,7 @@ public class ToolRoundCoordinator {
                     tc.arguments(),
                     null,
                     options);
-            PreparedToolCall rawPrepared = toolBridge.prepareToolCall(run, toolCtx);
+            PreparedToolCall rawPrepared = toolBridge.prepareToolCall(RunEntityToolRunResolver.from(run), toolCtx);
             PreparedToolCall prepared = rawPrepared != null
                     ? rawPrepared
                     : PreparedToolCall.ready(
@@ -582,7 +584,7 @@ public class ToolRoundCoordinator {
                         argumentsJson,
                         entity.getId(),
                         options);
-                PreparedToolCall prepared = toolBridge.prepareToolCall(run, ctx);
+                PreparedToolCall prepared = toolBridge.prepareToolCall(RunEntityToolRunResolver.from(run), ctx);
                 if (!stageSubagentDispatch(
                         run,
                         entity,
@@ -834,7 +836,7 @@ public class ToolRoundCoordinator {
         try {
             rawRes = task.prepared() != null
                     ? toolBridge.executePreparedToolCall(task.prepared(), context)
-                    : toolBridge.executeToolCall(run, context);
+                    : toolBridge.executeToolCall(RunEntityToolRunResolver.from(run), context);
         } catch (RuntimeException ex) {
             if (batchAborted == null) {
                 throw ex;

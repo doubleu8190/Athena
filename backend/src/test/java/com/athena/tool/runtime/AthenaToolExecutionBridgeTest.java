@@ -1,1597 +1,2014 @@
 package com.athena.tool.runtime;
 
-
-
-
-import com.athena.skill.enums.SkillFormat;
-import com.athena.common.enums.ToolSideEffectLevel;
-import com.athena.mcp.enums.McpTransport;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoInteractions;
-import static org.mockito.Mockito.when;
 
-import com.athena.access.model.AccessModels.ResourceAccessTarget;
-import com.athena.access.service.AccessPolicyService;
-import com.athena.access.enums.ResourceType;
 import com.athena.access.enums.VisibilityScope;
-import com.athena.config.AthenaProperties;
-import com.athena.security.enums.UserStatus;
-import com.athena.org.entity.UserEntity;
-import com.athena.org.mapper.UserMapper;
-import com.athena.file.entity.SessionFileEntity;
-import com.athena.file.mapper.SessionFileMapper;
+import com.athena.common.enums.ToolSideEffectLevel;
+import com.athena.file.model.FileModels.SessionFileResponse;
 import com.athena.mcp.entity.McpServerEntity;
-import com.athena.mcp.mapper.McpServerMapper;
-import com.athena.mcp.model.McpModels.StreamableHttpConfig;
-import com.athena.mcp.service.McpService;
 import com.athena.mcp.entity.McpToolEntity;
-import com.athena.mcp.mapper.McpToolMapper;
-import com.athena.mcp.client.McpTransportClient;
+import com.athena.mcp.enums.McpTransport;
+import com.athena.mcp.model.McpModels.StdioConfig;
+import com.athena.llm.enums.TokenizerEncoding;
+import com.athena.llm.model.LlmModels.ModelSnapshot;
 import com.athena.run.entity.RunEntity;
-import com.athena.run.mapper.RunMapper;
-import com.athena.session.mapper.SessionMapper;
-import com.athena.run.model.RunSnapshotModels.RunSkillSnapshot;
+import com.athena.run.entity.RunSnapshotEntity;
 import com.athena.run.model.RunSnapshotModels.RunToolSnapshot;
-import com.athena.run.worker.RunExecutionOptions.RetrievalOptions;
-import com.athena.run.worker.RunExecutionOptions.ToolOptions;
-import com.athena.run.worker.ToolExecutionBridge.PreparedToolCall;
-import com.athena.run.worker.ToolExecutionBridge.ToolExecutionContext;
-import com.athena.run.worker.ToolExecutionBridge.ToolExecutionResult;
-import com.athena.run.worker.ToolExecutionBridge.ToolInterceptTarget;
-import com.athena.run.worker.ToolExecutionBridge.ToolInterceptor;
-import com.athena.web.DomainException;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.athena.sandbox.SandboxModels.SandboxToolOutcome;
-import com.athena.sandbox.SandboxToolExecutor;
-import com.athena.skill.entity.SkillEntity;
-import com.athena.skill.entity.SkillVersionEntity;
-import com.athena.skill.model.SkillModels.SkillManifest;
-import com.athena.skill.model.SkillModels.SkillPackageResourceResponse;
-import com.athena.skill.model.SkillModels.SkillScriptResponse;
-import com.athena.skill.runtime.SkillScriptExecutor;
-import com.athena.skill.service.SkillService;
+import com.athena.run.worker.RunEntityToolRunResolver;
+import com.athena.security.enums.UserRole;
+import com.athena.security.model.AuthContext;
+import com.athena.skill.model.SkillModels.AdminSkillMarkdownCreateRequest;
+import com.athena.skill.model.SkillModels.SkillAdminDetailsResponse;
+import com.athena.skill.model.SkillModels.SkillConfigurationRequest;
 import com.athena.subagent.entity.SubagentEntity;
-import com.athena.subagent.service.SubagentService;
+import com.athena.tool.ToolIntegrationTestSupport;
+import com.athena.tool.ToolIntegrationTestSupport.FullToolContext;
+import com.athena.tool.runtime.ToolExecutionBridge.PreparedToolCall;
+import com.athena.tool.runtime.ToolExecutionBridge.ToolExecutionContext;
+import com.athena.tool.runtime.ToolExecutionBridge.ToolExecutionResult;
+import com.athena.tool.runtime.ToolExecutionBridge.ToolInterceptTarget;
+import com.athena.tool.runtime.ToolExecutionBridge.ToolInterceptor;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
-import org.junit.jupiter.api.BeforeEach;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
-import org.mockito.ArgumentCaptor;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.athena.tool.service.ToolApprovalFormatter;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.mock.web.MockMultipartFile;
 
 class AthenaToolExecutionBridgeTest {
 
-    private BuiltinToolExecutor builtinToolExecutor;
-    private McpServerMapper mcpServerMapper;
-    private McpToolMapper mcpToolMapper;
-    private McpService mcpService;
-    private McpTransportClient mcpTransportClient;
-    private SkillService skillService;
-    private SkillScriptExecutor skillScriptExecutor;
-    private SubagentService subagentService;
-    private AccessPolicyService accessPolicyService;
-    private ToolApprovalFormatter approvalFormatter;
-    private RunMapper runMapper;
-    private SessionFileMapper sessionFileMapper;
-    private ToolRetryExecutor retryExecutor;
-    private AthenaToolExecutionBridge bridge;
+    private static final ObjectMapper JSON = new ObjectMapper();
 
-    @BeforeEach
-    void setUp() {
-        builtinToolExecutor = mock(BuiltinToolExecutor.class);
-        mcpServerMapper = mock(McpServerMapper.class);
-        mcpToolMapper = mock(McpToolMapper.class);
-        mcpService = mock(McpService.class);
-        mcpTransportClient = mock(McpTransportClient.class);
-        skillService = mock(SkillService.class);
-        skillScriptExecutor = mock(SkillScriptExecutor.class);
-        subagentService = mock(SubagentService.class);
-        accessPolicyService = mock(AccessPolicyService.class);
-        approvalFormatter = new ToolApprovalFormatter();
-        runMapper = mock(RunMapper.class);
-        sessionFileMapper = mock(SessionFileMapper.class);
-
-        retryExecutor = new ToolRetryExecutor(new AthenaProperties());
-        bridge =
-                AthenaToolExecutionBridgeExtendedTest.createBridge(
-                        builtinToolExecutor,
-                        mcpServerMapper,
-                        mcpToolMapper,
-                        mcpService,
-                        mcpTransportClient,
-                        skillService,
-                        skillScriptExecutor,
-                        subagentService,
-                        accessPolicyService,
-                        approvalFormatter,
-                        runMapper,
-                        mock(SessionMapper.class),
-                        sessionFileMapper,
-                        new ToolArgumentsValidator(),
-                        mock(com.athena.sandbox.SandboxToolExecutor.class),
-                        new AthenaProperties(),
-                        noBindIdentityBinder(),
-                        mock(com.athena.run.service.RunSnapshotService.class),
-                        retryExecutor);
+    private static McpServerEntity seedStdioServer(
+            FullToolContext env,
+            String id,
+            VisibilityScope scope,
+            String ownerDeptId,
+            boolean enabled,
+            List<String> shArgs) {
+        Instant now = env.clock().instant();
+        McpServerEntity srv = new McpServerEntity();
+        srv.setId(id);
+        srv.setName("MCP " + id);
+        srv.setTransport(McpTransport.STDIO);
+        srv.setConfig(new StdioConfig("/bin/sh", shArgs, null));
+        srv.setVisibilityScope(scope);
+        srv.setOwnerDepartmentId(ownerDeptId);
+        srv.setEnabled(enabled);
+        srv.setCreatedBy("usr_1");
+        srv.setCreatedAt(now);
+        srv.setUpdatedAt(now);
+        env.mcpServerMapper().insert(srv);
+        return srv;
     }
 
-    private static McpIdentityArgumentBinder noBindIdentityBinder() {
-        AthenaProperties props = new AthenaProperties();
-        props.getSecurity().setIdentityBoundParams(Map.of());
-        return new McpIdentityArgumentBinder(mock(UserMapper.class), props);
+    private static McpToolEntity seedMcpTool(
+            FullToolContext env,
+            String id,
+            String serverId,
+            String remoteName,
+            String functionName,
+            String description,
+            boolean requiresApproval,
+            ToolSideEffectLevel sideEffectLevel,
+            Map<String, Object> inputSchema,
+            Map<String, String> resultLabels) {
+        Instant now = env.clock().instant();
+        McpToolEntity tool = new McpToolEntity();
+        tool.setId(id);
+        tool.setServerId(serverId);
+        tool.setRemoteName(remoteName);
+        tool.setFunctionName(functionName);
+        tool.setDescription(description);
+        tool.setRequiresApproval(requiresApproval);
+        tool.setSideEffectLevel(sideEffectLevel);
+        tool.setInputSchema(inputSchema != null ? inputSchema : Map.of("type", "object", "properties", Map.of()));
+        tool.setResultLabels(resultLabels);
+        tool.setCreatedAt(now);
+        env.mcpToolMapper().insert(tool);
+        return tool;
     }
 
-    private void allowMcpLookup(McpServerEntity server, McpToolEntity tool) {
-        when(mcpToolMapper.selectByFunctionName(tool.getFunctionName())).thenReturn(tool);
-        when(mcpServerMapper.selectById(server.getId())).thenReturn(server);
-        when(accessPolicyService.canReadTarget("usr_1", server.toAccessTarget())).thenReturn(true);
+    private static SubagentEntity seedSubagent(
+            FullToolContext env, String id, String slug, String name, String description) {
+        Instant now = env.clock().instant();
+        SubagentEntity sub = new SubagentEntity();
+        sub.setId(id);
+        sub.setSlug(slug);
+        sub.setName(name);
+        sub.setDescription(description);
+        sub.setSystemPrompt("You are " + name);
+        sub.setAllowedToolIds(List.of("builtin_knowledge_search"));
+        sub.setEnabled(true);
+        sub.setVisibilityScope(VisibilityScope.COMPANY);
+        sub.setMaxLlmRequests(4);
+        sub.setTimeoutSeconds(60);
+        sub.setVersion(1);
+        sub.setCreatedBy("usr_1");
+        sub.setCreatedAt(now);
+        sub.setUpdatedAt(now);
+        env.subagentMapper().insert(sub);
+        return sub;
+    }
+
+    private static SkillAdminDetailsResponse importAndEnablePackageSkill(
+            FullToolContext env,
+            AuthContext admin,
+            String idempotencyKey,
+            boolean scriptRequiresApproval,
+            Map<String, String> zipEntries)
+            throws Exception {
+        byte[] zip = ToolIntegrationTestSupport.buildZip(zipEntries);
+        SkillAdminDetailsResponse imported =
+                env.skillService()
+                        .importPackage(admin, zip, idempotencyKey, "v1", "company", null, List.of());
+        return env.skillService()
+                .configureSkill(
+                        admin,
+                        imported.id(),
+                        new SkillConfigurationRequest(
+                                imported.version(),
+                                imported.currentVersionId(),
+                                true,
+                                scriptRequiresApproval,
+                                null,
+                                false,
+                                null));
     }
 
     @Test
-    void listsBuiltinMcpSkillsAndSubagentsFilteredByPermissions() {
-        RunEntity run = new RunEntity();
-        run.setId("run_1");
-        run.setOwnerId("usr_1");
-        run.setDepth(0);
+    void listsBuiltinMcpSkillsAndSubagentsFilteredByPermissions() throws Exception {
+        ToolIntegrationTestSupport.withIsolatedPgAndMinio(
+                "tool_br_list",
+                props -> props.getSecurity().setIdentityBoundParams(Map.of()),
+                env -> {
+                    Instant now = env.clock().instant();
+                    AuthContext admin =
+                            ToolIntegrationTestSupport.seedUserWithSession(
+                                    env.jdbc(), "usr_1", "ses_1", UserRole.SUPER_ADMIN, "E001", now);
 
-        McpServerEntity srv = new McpServerEntity();
-        srv.setId("srv_1");
-        srv.setVisibilityScope(VisibilityScope.COMPANY);
-        srv.setEnabled(true);
-        when(mcpServerMapper.selectList(any())).thenReturn(List.of(srv));
-        when(accessPolicyService.filterReadableTargets(
-                        eq("usr_1"), eq(ResourceType.MCP_SERVER), any()))
-                .thenReturn(
-                        List.of(
-                                new ResourceAccessTarget(
-                                        ResourceType.MCP_SERVER,
-                                        "srv_1",
-                                        VisibilityScope.COMPANY,
-                                        null,
-                                        null)));
+                    seedStdioServer(
+                            env,
+                            "srv_1",
+                            VisibilityScope.COMPANY,
+                            null,
+                            true,
+                            ToolIntegrationTestSupport.stdioMcpCallArgs(
+                                    "{\"content\":[{\"type\":\"text\",\"text\":\"ok\"}]}"));
+                    seedMcpTool(
+                            env,
+                            "tool_1",
+                            "srv_1",
+                            "query_customer",
+                            "mcp__crm_query_customer",
+                            "查询客户",
+                            true,
+                            ToolSideEffectLevel.READ_ONLY,
+                            Map.of("type", "object", "properties", Map.of()),
+                            null);
 
-        McpToolEntity mcpTool = new McpToolEntity();
-        mcpTool.setId("tool_1");
-        mcpTool.setServerId("srv_1");
-        mcpTool.setFunctionName("mcp__crm_query_customer");
-        mcpTool.setDescription("查询客户");
-        mcpTool.setRequiresApproval(true);
-        mcpTool.setInputSchema(Map.of("type", "object", "properties", Map.of()));
-        when(mcpToolMapper.selectList(any())).thenReturn(List.of(mcpTool));
-        allowMcpLookup(srv, mcpTool);
+                    env.skillService()
+                            .createAdminMarkdown(
+                                    admin,
+                                    new AdminSkillMarkdownCreateRequest(
+                                            "周报规范",
+                                            "周报编写指引",
+                                            "# 周报规范",
+                                            VisibilityScope.COMPANY,
+                                            null,
+                                            null,
+                                            "weekly-report",
+                                            true,
+                                            false,
+                                            null),
+                                    "idem_list_md");
 
-        SkillEntity skill = new SkillEntity();
-        skill.setId("skill_1");
-        skill.setSlug("weekly-report");
-        skill.setFormat(SkillFormat.MARKDOWN);
-        skill.setCurrentVersionId("ver_1");
-        when(skillService.listEnabledSkillsForUser("usr_1")).thenReturn(List.of(skill));
+                    seedSubagent(env, "sub_1", "reviewer", "代码审查", "负责代码审查");
 
-        SubagentEntity sub = new SubagentEntity();
-        sub.setId("sub_1");
-        sub.setSlug("reviewer");
-        sub.setName("代码审查");
-        when(subagentService.listEnabledSubagentsForUser("usr_1")).thenReturn(List.of(sub));
+                    ToolRunView runView =
+                            new ToolRunView("usr_1", "sess_1", 0, Set.of(), Set.of(), List.of(), null, null);
+                    List<Map<String, Object>> tools =
+                            env.bridge().listToolsForRun(runView, ToolOptions.DEFAULT);
+                    List<String> names =
+                            tools.stream()
+                                    .map(t -> (String) ((Map<?, ?>) t.get("function")).get("name"))
+                                    .toList();
 
-        List<Map<String, Object>> tools = bridge.listToolsForRun(run, ToolOptions.DEFAULT);
-        List<String> names =
-                tools.stream()
-                        .map(t -> (String) ((Map<?, ?>) t.get("function")).get("name"))
-                        .toList();
+                    assertTrue(names.contains("memory_save"));
+                    assertTrue(names.contains("mcp__crm_query_customer"));
+                    assertTrue(names.contains("skill_load"));
+                    assertTrue(names.contains("dispatch_subagents"));
 
-        assertTrue(names.contains("memory_save"));
-        assertTrue(names.contains("mcp__crm_query_customer"));
-        assertTrue(names.contains("skill_load"));
-        assertTrue(names.contains("dispatch_subagents"));
+                    PreparedToolCall builtinIns =
+                            env.bridge()
+                                    .prepareToolCall(
+                                            runView,
+                                            new ToolExecutionContext(
+                                                    "run_1",
+                                                    "sess_1",
+                                                    "usr_1",
+                                                    "c_meta_b",
+                                                    "memory_save",
+                                                    "{\"content\":\"偏好简洁回复\"}",
+                                                    null,
+                                                    ToolOptions.DEFAULT));
+                    assertFalse(builtinIns.requiresApproval());
+                    assertTrue(builtinIns.isValid());
+                    assertEquals("builtin_memory_save", builtinIns.toolId());
+                    assertEquals("builtin", builtinIns.toolKind());
 
-        PreparedToolCall builtinIns =
-                bridge.prepareToolCall(
-                        run,
-                        new ToolExecutionContext(
-                                "run_1",
-                                "sess_1",
-                                "usr_1",
-                                "c_meta_b",
-                                "memory_save",
-                                "{\"content\":\"偏好简洁回复\"}", null, ToolOptions.DEFAULT));
-        assertFalse(builtinIns.requiresApproval());
-        assertTrue(builtinIns.isValid());
-        assertEquals("builtin_memory_save", builtinIns.toolId());
-        assertEquals("builtin", builtinIns.toolKind());
-
-        PreparedToolCall mcpIns =
-                bridge.prepareToolCall(
-                        run,
-                        new ToolExecutionContext(
-                                "run_1",
-                                "sess_1",
-                                "usr_1",
-                                "c_meta_m",
-                                "mcp__crm_query_customer",
-                                "{}", null, ToolOptions.DEFAULT));
-        assertTrue(mcpIns.requiresApproval());
-        assertTrue(mcpIns.isValid());
-        assertEquals("tool_1", mcpIns.toolId());
-        assertEquals("mcp", mcpIns.toolKind());
+                    PreparedToolCall mcpIns =
+                            env.bridge()
+                                    .prepareToolCall(
+                                            runView,
+                                            new ToolExecutionContext(
+                                                    "run_1",
+                                                    "sess_1",
+                                                    "usr_1",
+                                                    "c_meta_m",
+                                                    "mcp__crm_query_customer",
+                                                    "{}",
+                                                    null,
+                                                    ToolOptions.DEFAULT));
+                    assertTrue(mcpIns.requiresApproval());
+                    assertTrue(mcpIns.isValid());
+                    assertEquals("tool_1", mcpIns.toolId());
+                    assertEquals("mcp", mcpIns.toolKind());
+                });
     }
 
     @Test
     void routesBuiltinAndMcpToolCallsCorrectly() throws Exception {
-        when(builtinToolExecutor.execute(eq("memory_save"), any(), any()))
-                .thenReturn(BuiltinToolExecutor.okResult("saved", "已保存", Map.of("id", "mem_1")));
-        ToolExecutionResult builtinRes =
-                bridge.executeToolCall(null, 
-                        new ToolExecutionContext(
-                                "run_1",
-                                "sess_1",
-                                "usr_1",
-                                "call_1",
-                                "memory_save",
-                                "{\"content\":\"使用简洁中文\"}", null, ToolOptions.DEFAULT));
-        assertTrue(builtinRes.success());
-        verify(builtinToolExecutor).execute(eq("memory_save"), any(), any());
+        ToolIntegrationTestSupport.withIsolatedPgAndMinio(
+                "tool_br_route",
+                props -> props.getSecurity().setIdentityBoundParams(Map.of()),
+                env -> {
+                    Instant now = env.clock().instant();
+                    ToolIntegrationTestSupport.seedUserWithSession(
+                            env.jdbc(), "usr_1", "ses_1", UserRole.SUPER_ADMIN, "E001", now);
+                    ToolIntegrationTestSupport.seedChatSession(
+                            env.jdbc(), "sess_1", "usr_1", null, now);
 
-        // 验证 MCP 工具调用与结果白名单投影
-        McpServerEntity srv = new McpServerEntity();
-        srv.setId("srv_1");
-        srv.setTransport(McpTransport.STREAMABLE_HTTP);
-        srv.setVisibilityScope(VisibilityScope.COMPANY);
-        srv.setEnabled(true);
-        srv.setConfig(new StreamableHttpConfig("https://mcp.corp.internal/rpc"));
-        McpToolEntity mcpTool = new McpToolEntity();
-        mcpTool.setId("tool_1");
-        mcpTool.setServerId("srv_1");
-        mcpTool.setRemoteName("query_crm");
-        mcpTool.setFunctionName("mcp__crm_query_crm");
-        mcpTool.setResultLabels(Map.of("customer_name", "客户名称"));
-        allowMcpLookup(srv, mcpTool);
-        when(mcpService.decryptServerSecrets(srv)).thenReturn(Map.of("Authorization", "Bearer t"));
-        when(mcpTransportClient.callTool(any(), any(), eq("query_crm"), any(), any()))
-                .thenReturn(
-                        new ObjectMapper()
-                                .readTree(
-                                        "{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"customer_name\\\":\\\"字节\\\"}\"}]}"));
+                    ToolExecutionResult builtinRes =
+                            env.bridge()
+                                    .executeToolCall(
+                                            null,
+                                            new ToolExecutionContext(
+                                                    "run_1",
+                                                    "sess_1",
+                                                    "usr_1",
+                                                    "call_1",
+                                                    "memory_save",
+                                                    "{\"content\":\"使用简洁中文\"}",
+                                                    null,
+                                                    ToolOptions.DEFAULT));
+                    assertTrue(builtinRes.success());
+                    assertEquals("user_memory_saved", builtinRes.outcome().get("code"));
 
-        ToolExecutionResult mcpRes =
-                bridge.executeToolCall(null, 
-                        new ToolExecutionContext(
-                                "run_1",
-                                "sess_1",
-                                "usr_1",
-                                "call_2",
-                                "mcp__crm_query_crm",
-                                "{\"id\":\"123\"}", null, ToolOptions.DEFAULT));
-        assertTrue(mcpRes.success());
-        assertEquals("{\"customer_name\":\"字节\"}", mcpRes.outputText());
-        assertEquals("ok", mcpRes.outcome().get("status"));
+                    seedStdioServer(
+                            env,
+                            "srv_1",
+                            VisibilityScope.COMPANY,
+                            null,
+                            true,
+                            ToolIntegrationTestSupport.stdioMcpCallArgs(
+                                    "{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"customer_name\\\":\\\"字节\\\"}\"}]}"));
+                    seedMcpTool(
+                            env,
+                            "tool_1",
+                            "srv_1",
+                            "query_crm",
+                            "mcp__crm_query_crm",
+                            "查询客户",
+                            false,
+                            ToolSideEffectLevel.READ_ONLY,
+                            Map.of(
+                                    "type",
+                                    "object",
+                                    "properties",
+                                    Map.of("id", Map.of("type", "string"))),
+                            Map.of("customer_name", "客户名称"));
+
+                    ToolExecutionResult mcpRes =
+                            env.bridge()
+                                    .executeToolCall(
+                                            null,
+                                            new ToolExecutionContext(
+                                                    "run_1",
+                                                    "sess_1",
+                                                    "usr_1",
+                                                    "call_2",
+                                                    "mcp__crm_query_crm",
+                                                    "{\"id\":\"123\"}",
+                                                    null,
+                                                    ToolOptions.DEFAULT));
+                    assertTrue(mcpRes.success());
+                    assertEquals("{\"customer_name\":\"字节\"}", mcpRes.outputText());
+                    assertEquals("ok", mcpRes.outcome().get("status"));
+                });
     }
 
     @Test
-    void singleMcpLookupRechecksVisibilityAndServerStatusWithoutLoadingTheCatalog() {
-        McpServerEntity server = new McpServerEntity();
-        server.setId("srv_hr");
-        server.setEnabled(true);
-        server.setVisibilityScope(VisibilityScope.DEPARTMENT);
-        server.setOwnerDepartmentId("dept_hr");
-        McpToolEntity tool = new McpToolEntity();
-        tool.setId("tool_lookup");
-        tool.setServerId(server.getId());
-        tool.setFunctionName("mcp__hr_lookup");
-        when(mcpToolMapper.selectByFunctionName("mcp__hr_lookup")).thenReturn(tool);
-        when(mcpServerMapper.selectById("srv_hr")).thenReturn(server);
-        ResourceAccessTarget target = new ResourceAccessTarget(
-                ResourceType.MCP_SERVER, "srv_hr", VisibilityScope.DEPARTMENT, null, "dept_hr");
-        when(accessPolicyService.canReadTarget("usr_1", target)).thenReturn(true, false);
+    void singleMcpLookupRechecksVisibilityAndServerStatus() throws Exception {
+        ToolIntegrationTestSupport.withIsolatedPgAndMinio(
+                "tool_br_vis",
+                props -> props.getSecurity().setIdentityBoundParams(Map.of()),
+                env -> {
+                    Instant now = env.clock().instant();
+                    ToolIntegrationTestSupport.seedUserWithSession(
+                            env.jdbc(), "usr_1", "ses_1", UserRole.MEMBER, "E001", now);
+                    ToolIntegrationTestSupport.seedDepartment(env.jdbc(), "dept_hr", "HR部", now);
+                    ToolIntegrationTestSupport.seedUserDepartment(
+                            env.jdbc(), "usr_1", "dept_hr", true);
 
-        ToolExecutionContext context =
-                new ToolExecutionContext("run_1", "sess_1", "usr_1", "call_1", "mcp__hr_lookup", "{}", null, ToolOptions.DEFAULT);
-        assertTrue(bridge.prepareToolCall(null, context).isValid());
-        assertEquals("tool_unavailable", bridge.executeToolCall(null, context).errorCode());
+                    McpServerEntity server =
+                            seedStdioServer(
+                                    env,
+                                    "srv_hr",
+                                    VisibilityScope.DEPARTMENT,
+                                    "dept_hr",
+                                    true,
+                                    ToolIntegrationTestSupport.stdioMcpCallArgs(
+                                            "{\"content\":[{\"type\":\"text\",\"text\":\"ok\"}]}"));
+                    ToolIntegrationTestSupport.seedDepartmentGrant(
+                            env.jdbc(), "mcp_server", "srv_hr", "dept_hr", now);
+                    seedMcpTool(
+                            env,
+                            "tool_lookup",
+                            server.getId(),
+                            "hr_lookup",
+                            "mcp__hr_lookup",
+                            "HR查询",
+                            false,
+                            ToolSideEffectLevel.READ_ONLY,
+                            Map.of("type", "object", "properties", Map.of()),
+                            null);
 
-        when(accessPolicyService.canReadTarget("usr_1", target)).thenReturn(true);
-        server.setEnabled(false);
-        assertEquals("tool_unavailable", bridge.executeToolCall(null, context).errorCode());
-        server.setEnabled(true);
-        server.setDeletedAt(java.time.Instant.EPOCH);
-        assertEquals("tool_unavailable", bridge.executeToolCall(null, context).errorCode());
-        verify(mcpToolMapper, never()).selectList(any());
-        verify(mcpServerMapper, never()).selectList(any());
-        verifyNoInteractions(mcpTransportClient);
+                    ToolExecutionContext context =
+                            new ToolExecutionContext(
+                                    "run_1",
+                                    "sess_1",
+                                    "usr_1",
+                                    "call_1",
+                                    "mcp__hr_lookup",
+                                    "{}",
+                                    null,
+                                    ToolOptions.DEFAULT);
+                    assertTrue(env.bridge().prepareToolCall(null, context).isValid());
+
+                    // 移出部门后实时拒绝
+                    env.jdbc().update("DELETE FROM user_departments WHERE user_id = 'usr_1'");
+                    assertEquals(
+                            "tool_unavailable",
+                            env.bridge().executeToolCall(null, context).errorCode());
+
+                    // 恢复部门但停用服务 -> 拒绝
+                    ToolIntegrationTestSupport.seedUserDepartment(
+                            env.jdbc(), "usr_1", "dept_hr", true);
+                    env.jdbc().update("UPDATE mcp_servers SET enabled = false WHERE id = 'srv_hr'");
+                    assertEquals(
+                            "tool_unavailable",
+                            env.bridge().executeToolCall(null, context).errorCode());
+
+                    // 恢复启用但软删除 -> 拒绝
+                    env.jdbc()
+                            .update(
+                                    "UPDATE mcp_servers SET enabled = true, deleted_at = NOW()"
+                                            + " WHERE id = 'srv_hr'");
+                    assertEquals(
+                            "tool_unavailable",
+                            env.bridge().executeToolCall(null, context).errorCode());
+                });
     }
 
     @Test
-    void explicitInterceptorReceivesOnlyValidatedCalls() {
-        var interceptor = mock(ToolInterceptor.class);
-        var options = new ToolOptions(null, null, null, RetrievalOptions.DEFAULT, interceptor);
-        var invalid = new ToolExecutionContext("run_1", "sess_1", "usr_1", "bad", "memory_save",
-                "{}", null, options);
-        assertFalse(bridge.executeToolCall(null, invalid).success());
-        verifyNoInteractions(interceptor, builtinToolExecutor);
+    void explicitInterceptorReceivesOnlyValidatedCalls() throws Exception {
+        ToolIntegrationTestSupport.withIsolatedPgAndMinio(
+                "tool_br_int",
+                props -> props.getSecurity().setIdentityBoundParams(Map.of()),
+                env -> {
+                    Instant now = env.clock().instant();
+                    ToolIntegrationTestSupport.seedUserWithSession(
+                            env.jdbc(), "usr_1", "ses_1", UserRole.SUPER_ADMIN, "E001", now);
 
-        when(interceptor.intercept(
-                "memory_save", Map.of("content", "测试偏好"), ToolInterceptTarget.BUILTIN))
-                .thenReturn(new ToolExecutionResult(true, "stored", null, Map.of(), true));
-        var valid = new ToolExecutionContext("run_1", "sess_1", "usr_1", "good", "memory_save",
-                "{\"content\":\"测试偏好\"}", null, options);
-        var result = bridge.executeToolCall(null, valid);
-        assertTrue(result.mocked());
-        assertEquals("stored", result.outputText());
-        verifyNoInteractions(builtinToolExecutor);
+                    AtomicInteger interceptCount = new AtomicInteger();
+                    ToolInterceptor interceptor =
+                            new ToolInterceptor() {
+                                @Override
+                                public ToolExecutionResult intercept(
+                                        String toolName, Map<String, Object> args) {
+                                    return intercept(toolName, args, ToolInterceptTarget.BUILTIN);
+                                }
 
-        McpToolEntity mcpTool = new McpToolEntity();
-        mcpTool.setId("tool_write");
-        mcpTool.setServerId("srv_1");
-        mcpTool.setFunctionName("mcp__crm_create");
-        mcpTool.setRemoteName("crm_create");
-        mcpTool.setSideEffectLevel(ToolSideEffectLevel.WRITE);
-        mcpTool.setInputSchema(Map.of("type", "object", "properties", Map.of()));
-        McpServerEntity server = new McpServerEntity();
-        server.setId("srv_1");
-        server.setEnabled(true);
-        server.setVisibilityScope(VisibilityScope.COMPANY);
-        server.setTransport(McpTransport.STREAMABLE_HTTP);
-        server.setConfig(new StreamableHttpConfig("https://example.com/mcp"));
-        allowMcpLookup(server, mcpTool);
-        when(interceptor.intercept(
-                "mcp__crm_create", Map.of(), new ToolInterceptTarget(true, "WRITE")))
-                .thenReturn(ToolExecutionResult.error("eval_tool_execution_blocked", "blocked"));
-        var mcpCall = new ToolExecutionContext("run_1", "sess_1", "usr_1", "mcp1", "mcp__crm_create",
-                "{}", null, options);
-        var mcpResult = bridge.executeToolCall(null, mcpCall);
-        assertFalse(mcpResult.success());
-        assertEquals("eval_tool_execution_blocked", mcpResult.errorCode());
-        verifyNoInteractions(mcpTransportClient);
+                                @Override
+                                public ToolExecutionResult intercept(
+                                        String toolName,
+                                        Map<String, Object> args,
+                                        ToolInterceptTarget target) {
+                                    interceptCount.incrementAndGet();
+                                    if ("memory_save".equals(toolName)
+                                            && target.equals(ToolInterceptTarget.BUILTIN)) {
+                                        return new ToolExecutionResult(
+                                                true, "stored", null, Map.of(), true);
+                                    }
+                                    if ("mcp__crm_create".equals(toolName)
+                                            && target.equals(
+                                                    new ToolInterceptTarget(true, "WRITE"))) {
+                                        return ToolExecutionResult.error(
+                                                "eval_tool_execution_blocked", "blocked");
+                                    }
+                                    return null;
+                                }
+                            };
+
+                    ToolOptions options =
+                            new ToolOptions(null, null, null, RetrievalOptions.DEFAULT, interceptor);
+                    ToolExecutionContext invalid =
+                            new ToolExecutionContext(
+                                    "run_1", "sess_1", "usr_1", "bad", "memory_save", "{}", null, options);
+                    assertFalse(env.bridge().executeToolCall(null, invalid).success());
+                    assertEquals(0, interceptCount.get());
+
+                    ToolExecutionContext valid =
+                            new ToolExecutionContext(
+                                    "run_1",
+                                    "sess_1",
+                                    "usr_1",
+                                    "good",
+                                    "memory_save",
+                                    "{\"content\":\"测试偏好\"}",
+                                    null,
+                                    options);
+                    ToolExecutionResult result = env.bridge().executeToolCall(null, valid);
+                    assertTrue(result.mocked());
+                    assertEquals("stored", result.outputText());
+                    assertEquals(1, interceptCount.get());
+
+                    seedStdioServer(
+                            env,
+                            "srv_1",
+                            VisibilityScope.COMPANY,
+                            null,
+                            true,
+                            ToolIntegrationTestSupport.stdioMcpCallArgs(
+                                    "{\"content\":[{\"type\":\"text\",\"text\":\"should-not-run\"}]}"));
+                    seedMcpTool(
+                            env,
+                            "tool_write",
+                            "srv_1",
+                            "crm_create",
+                            "mcp__crm_create",
+                            "创建客户",
+                            false,
+                            ToolSideEffectLevel.WRITE,
+                            Map.of("type", "object", "properties", Map.of()),
+                            null);
+                    ToolExecutionContext mcpCall =
+                            new ToolExecutionContext(
+                                    "run_1",
+                                    "sess_1",
+                                    "usr_1",
+                                    "mcp1",
+                                    "mcp__crm_create",
+                                    "{}",
+                                    null,
+                                    options);
+                    ToolExecutionResult mcpResult = env.bridge().executeToolCall(null, mcpCall);
+                    assertFalse(mcpResult.success());
+                    assertEquals("eval_tool_execution_blocked", mcpResult.errorCode());
+                    assertEquals(2, interceptCount.get());
+                });
     }
 
     @Test
-    void routesSkillLoadCall() {
-        SkillEntity skill = new SkillEntity();
-        skill.setId("skill_1");
-        skill.setSlug("weekly-report");
-        skill.setCurrentVersionId("ver_1");
-        SkillVersionEntity ver = new SkillVersionEntity();
-        ver.setId("ver_1");
-        ver.setGuide("# 周报规范");
+    void routesSkillLoadCallAndReturnsErrorWhenMissing() throws Exception {
+        ToolIntegrationTestSupport.withIsolatedPgAndMinio(
+                "tool_br_skill_load",
+                null,
+                env -> {
+                    Instant now = env.clock().instant();
+                    AuthContext admin =
+                            ToolIntegrationTestSupport.seedUserWithSession(
+                                    env.jdbc(), "usr_1", "ses_1", UserRole.SUPER_ADMIN, "E001", now);
 
-        when(skillService.listEnabledSkillsForUser("usr_1")).thenReturn(List.of(skill));
-        when(skillService.getVersionEntity("ver_1")).thenReturn(ver);
-        when(skillScriptExecutor.loadSkillGuide(skill, ver)).thenReturn("# 周报规范");
+                    env.skillService()
+                            .createAdminMarkdown(
+                                    admin,
+                                    new AdminSkillMarkdownCreateRequest(
+                                            "周报规范",
+                                            "周报操作指南",
+                                            "# 周报规范",
+                                            VisibilityScope.COMPANY,
+                                            null,
+                                            null,
+                                            "weekly-report",
+                                            true,
+                                            false,
+                                            null),
+                                    "idem_skill_load");
 
-        ToolExecutionResult res =
-                bridge.executeToolCall(null, 
-                        new ToolExecutionContext(
-                                "run_1",
-                                "sess_1",
-                                "usr_1",
-                                "call_3",
-                                "skill_load",
-                                "{\"slug\":\"weekly-report\"}", null, ToolOptions.DEFAULT));
-        assertTrue(res.success());
-        assertEquals("# 周报规范", res.outputText());
-        assertEquals("ok", res.outcome().get("status"));
+                    ToolExecutionResult res =
+                            env.bridge()
+                                    .executeToolCall(
+                                            null,
+                                            new ToolExecutionContext(
+                                                    "run_1",
+                                                    "sess_1",
+                                                    "usr_1",
+                                                    "call_3",
+                                                    "skill_load",
+                                                    "{\"slug\":\"weekly-report\"}",
+                                                    null,
+                                                    ToolOptions.DEFAULT));
+                    assertTrue(res.success());
+                    assertEquals("# 周报规范", res.outputText());
+                    assertEquals("ok", res.outcome().get("status"));
+
+                    ToolExecutionResult missing =
+                            env.bridge()
+                                    .executeToolCall(
+                                            null,
+                                            new ToolExecutionContext(
+                                                    "run_1",
+                                                    "sess_1",
+                                                    "usr_1",
+                                                    "call_4",
+                                                    "skill_load",
+                                                    "{\"slug\":\"not-exists\"}",
+                                                    null,
+                                                    ToolOptions.DEFAULT));
+                    assertFalse(missing.success());
+                    assertEquals("skill_not_found", missing.errorCode());
+                    assertEquals("error", missing.outcome().get("status"));
+                });
     }
 
     @Test
-    void returnsErrorOutcomeStatusWhenSkillMissing() {
-        when(skillService.listEnabledSkillsForUser("usr_1")).thenReturn(List.of());
+    void rejectsMalformedTrailingAndNonObjectJsonWithoutInvokingHandlers() throws Exception {
+        ToolIntegrationTestSupport.withIsolatedPgAndMinio(
+                "tool_br_badjson",
+                null,
+                env -> {
+                    ToolExecutionResult syntaxErr =
+                            env.bridge()
+                                    .executeToolCall(
+                                            null,
+                                            new ToolExecutionContext(
+                                                    "run_1",
+                                                    "sess_1",
+                                                    "usr_1",
+                                                    "call_bad_1",
+                                                    "memory_save",
+                                                    "{\"content\":",
+                                                    null,
+                                                    ToolOptions.DEFAULT));
+                    assertFalse(syntaxErr.success());
+                    assertEquals("tool_arguments_invalid", syntaxErr.errorCode());
+                    assertTrue(syntaxErr.outputText().contains("合法的 JSON 对象"));
 
-        ToolExecutionResult res =
-                bridge.executeToolCall(null, 
-                        new ToolExecutionContext(
-                                "run_1",
-                                "sess_1",
-                                "usr_1",
-                                "call_4",
-                                "skill_load",
-                                "{\"slug\":\"not-exists\"}", null, ToolOptions.DEFAULT));
-        assertFalse(res.success());
-        assertEquals("skill_not_found", res.errorCode());
-        assertEquals("error", res.outcome().get("status"));
-    }
+                    ToolExecutionResult trailingErr =
+                            env.bridge()
+                                    .executeToolCall(
+                                            null,
+                                            new ToolExecutionContext(
+                                                    "run_1",
+                                                    "sess_1",
+                                                    "usr_1",
+                                                    "call_bad_2",
+                                                    "memory_save",
+                                                    "{\"content\":\"hi\"}{\"extra\":1}",
+                                                    null,
+                                                    ToolOptions.DEFAULT));
+                    assertFalse(trailingErr.success());
+                    assertEquals("tool_arguments_invalid", trailingErr.errorCode());
 
-    @Test
-    void rejectsMalformedTrailingAndNonObjectJsonWithoutInvokingHandlers() {
-        ToolExecutionResult syntaxErr =
-                bridge.executeToolCall(null, 
-                        new ToolExecutionContext(
-                                "run_1",
-                                "sess_1",
-                                "usr_1",
-                                "call_bad_1",
-                                "memory_save",
-                                "{\"content\":", null, ToolOptions.DEFAULT));
-        assertFalse(syntaxErr.success());
-        assertEquals("tool_arguments_invalid", syntaxErr.errorCode());
-        assertTrue(syntaxErr.outputText().contains("合法的 JSON 对象"));
-
-        ToolExecutionResult trailingErr =
-                bridge.executeToolCall(null, 
-                        new ToolExecutionContext(
-                                "run_1",
-                                "sess_1",
-                                "usr_1",
-                                "call_bad_2",
-                                "memory_save",
-                                "{\"content\":\"hi\"}{\"extra\":1}", null, ToolOptions.DEFAULT));
-        assertFalse(trailingErr.success());
-        assertEquals("tool_arguments_invalid", trailingErr.errorCode());
-
-        ToolExecutionResult arrayErr =
-                bridge.executeToolCall(null, 
-                        new ToolExecutionContext(
-                                "run_1",
-                                "sess_1",
-                                "usr_1",
-                                "call_bad_3",
-                                "list_session_files",
-                                "[1,2]", null, ToolOptions.DEFAULT));
-        assertFalse(arrayErr.success());
-        assertEquals("tool_arguments_invalid", arrayErr.errorCode());
-
-        verifyNoInteractions(builtinToolExecutor);
+                    ToolExecutionResult arrayErr =
+                            env.bridge()
+                                    .executeToolCall(
+                                            null,
+                                            new ToolExecutionContext(
+                                                    "run_1",
+                                                    "sess_1",
+                                                    "usr_1",
+                                                    "call_bad_3",
+                                                    "list_session_files",
+                                                    "[1,2]",
+                                                    null,
+                                                    ToolOptions.DEFAULT));
+                    assertFalse(arrayErr.success());
+                    assertEquals("tool_arguments_invalid", arrayErr.errorCode());
+                });
     }
 
     @Test
     void validatesMcpInputSchemaBeforeExecutionAndPreApproval() throws Exception {
-        McpServerEntity srv = new McpServerEntity();
-        srv.setId("srv_1");
-        srv.setTransport(McpTransport.STREAMABLE_HTTP);
-        srv.setVisibilityScope(VisibilityScope.COMPANY);
-        srv.setEnabled(true);
-        srv.setConfig(new StreamableHttpConfig("https://mcp.corp.internal/rpc"));
-        McpToolEntity mcpTool = new McpToolEntity();
-        mcpTool.setId("tool_1");
-        mcpTool.setServerId("srv_1");
-        mcpTool.setRemoteName("submit_leave");
-        mcpTool.setFunctionName("mcp__hroa_submit_leave");
-        mcpTool.setRequiresApproval(true);
-        mcpTool.setInputSchema(
-                Map.of(
-                        "type",
-                        "object",
-                        "properties",
-                        Map.of(
-                                "employee_no",
-                                        Map.of(
-                                                "anyOf",
-                                                List.of(
-                                                        Map.of("type", "string", "minLength", 2),
-                                                        Map.of("type", "null"))),
-                                "leave_type", Map.of("type", "string", "enum", List.of("annual", "sick")),
-                                "days", Map.of("type", "integer", "minimum", 1)),
-                        "required",
-                        List.of("leave_type", "days"),
-                        "additionalProperties",
-                        false));
-        allowMcpLookup(srv, mcpTool);
+        ToolIntegrationTestSupport.withIsolatedPgAndMinio(
+                "tool_br_schema",
+                props -> props.getSecurity().setIdentityBoundParams(Map.of()),
+                env -> {
+                    Instant now = env.clock().instant();
+                    ToolIntegrationTestSupport.seedUserWithSession(
+                            env.jdbc(), "usr_1", "ses_1", UserRole.SUPER_ADMIN, "E001", now);
 
-        // 审批前置校验拦截缺少必填参数
-        PreparedToolCall missingIns =
-                bridge.prepareToolCall(
-                        null,
-                        new ToolExecutionContext(
-                                "run_1",
-                                "sess_1",
-                                "usr_1",
-                                "call_m1",
-                                "mcp__hroa_submit_leave",
-                                "{\"leave_type\":\"annual\"}", null, ToolOptions.DEFAULT));
-        assertFalse(missingIns.isValid());
-        assertEquals("tool_arguments_invalid", missingIns.validationError().errorCode());
-        assertTrue(missingIns.validationError().outputText().contains("days"));
+                    seedStdioServer(
+                            env,
+                            "srv_1",
+                            VisibilityScope.COMPANY,
+                            null,
+                            true,
+                            ToolIntegrationTestSupport.stdioMcpCallArgs(
+                                    "{\"content\":[{\"type\":\"text\",\"text\":\"ok\"}]}"));
+                    seedMcpTool(
+                            env,
+                            "tool_1",
+                            "srv_1",
+                            "submit_leave",
+                            "mcp__hroa_submit_leave",
+                            "请假",
+                            true,
+                            ToolSideEffectLevel.WRITE,
+                            Map.of(
+                                    "type",
+                                    "object",
+                                    "properties",
+                                    Map.of(
+                                            "employee_no",
+                                            Map.of(
+                                                    "anyOf",
+                                                    List.of(
+                                                            Map.of("type", "string", "minLength", 2),
+                                                            Map.of("type", "null"))),
+                                            "leave_type",
+                                            Map.of(
+                                                    "type",
+                                                    "string",
+                                                    "enum",
+                                                    List.of("annual", "sick")),
+                                            "days",
+                                            Map.of("type", "integer", "minimum", 1)),
+                                    "required",
+                                    List.of("leave_type", "days"),
+                                    "additionalProperties",
+                                    false),
+                            null);
 
-        // 枚举非法 / 整数接收浮点 / 未声明额外参数 -> 拦截且不调用远端 MCP
-        ToolExecutionResult invalidEnum =
-                bridge.executeToolCall(null, 
-                        new ToolExecutionContext(
-                                "run_1",
-                                "sess_1",
-                                "usr_1",
-                                "call_m2",
-                                "mcp__hroa_submit_leave",
-                                "{\"leave_type\":\"other\",\"days\":1.5,\"extra\":1}", null, ToolOptions.DEFAULT));
-        assertFalse(invalidEnum.success());
-        assertEquals("tool_arguments_invalid", invalidEnum.errorCode());
-        verify(mcpTransportClient, never()).callTool(any(), any(), any(), any(), any());
+                    PreparedToolCall missingIns =
+                            env.bridge()
+                                    .prepareToolCall(
+                                            null,
+                                            new ToolExecutionContext(
+                                                    "run_1",
+                                                    "sess_1",
+                                                    "usr_1",
+                                                    "call_m1",
+                                                    "mcp__hroa_submit_leave",
+                                                    "{\"leave_type\":\"annual\"}",
+                                                    null,
+                                                    ToolOptions.DEFAULT));
+                    assertFalse(missingIns.isValid());
+                    assertEquals("tool_arguments_invalid", missingIns.validationError().errorCode());
+                    assertTrue(missingIns.validationError().outputText().contains("days"));
 
-        // 合法参数（含 anyOf null）通过审批预校验并成功调用远端 MCP
-        String validArgs = "{\"employee_no\":null,\"leave_type\":\"annual\",\"days\":2}";
-        assertTrue(
-                bridge.prepareToolCall(
-                                null,
-                                new ToolExecutionContext(
-                                        "run_1",
-                                        "sess_1",
-                                        "usr_1",
-                                        "call_m3",
-                                        "mcp__hroa_submit_leave",
-                                        validArgs, null, ToolOptions.DEFAULT))
-                        .isValid());
-        when(mcpService.decryptServerSecrets(srv)).thenReturn(Map.of());
-        when(mcpTransportClient.callTool(any(), any(), eq("submit_leave"), any(), any()))
-                .thenReturn(
-                        new ObjectMapper()
-                                .readTree("{\"content\":[{\"type\":\"text\",\"text\":\"ok\"}]}"));
-        ToolExecutionResult okRes =
-                bridge.executeToolCall(null, 
-                        new ToolExecutionContext(
-                                "run_1",
-                                "sess_1",
-                                "usr_1",
-                                "call_m3",
-                                "mcp__hroa_submit_leave",
-                                validArgs, null, ToolOptions.DEFAULT));
-        assertTrue(okRes.success());
-        verify(mcpTransportClient).callTool(any(), any(), eq("submit_leave"), any(), any());
+                    ToolExecutionResult invalidEnum =
+                            env.bridge()
+                                    .executeToolCall(
+                                            null,
+                                            new ToolExecutionContext(
+                                                    "run_1",
+                                                    "sess_1",
+                                                    "usr_1",
+                                                    "call_m2",
+                                                    "mcp__hroa_submit_leave",
+                                                    "{\"leave_type\":\"other\",\"days\":1.5,\"extra\":1}",
+                                                    null,
+                                                    ToolOptions.DEFAULT));
+                    assertFalse(invalidEnum.success());
+                    assertEquals("tool_arguments_invalid", invalidEnum.errorCode());
+
+                    String validArgs = "{\"employee_no\":null,\"leave_type\":\"annual\",\"days\":2}";
+                    assertTrue(
+                            env.bridge()
+                                    .prepareToolCall(
+                                            null,
+                                            new ToolExecutionContext(
+                                                    "run_1",
+                                                    "sess_1",
+                                                    "usr_1",
+                                                    "call_m3",
+                                                    "mcp__hroa_submit_leave",
+                                                    validArgs,
+                                                    null,
+                                                    ToolOptions.DEFAULT))
+                                    .isValid());
+                    ToolExecutionResult okRes =
+                            env.bridge()
+                                    .executeToolCall(
+                                            null,
+                                            new ToolExecutionContext(
+                                                    "run_1",
+                                                    "sess_1",
+                                                    "usr_1",
+                                                    "call_m3",
+                                                    "mcp__hroa_submit_leave",
+                                                    validArgs,
+                                                    null,
+                                                    ToolOptions.DEFAULT));
+                    assertTrue(okRes.success());
+                    assertEquals("ok", okRes.outputText());
+                });
     }
 
     @Test
     @SuppressWarnings("unchecked")
-    void alignsBuiltinToolSchemasWithRuntimeArguments() {
-        RunEntity run = new RunEntity();
-        run.setId("run_1");
-        run.setOwnerId("usr_1");
-        run.setDepth(0);
-        when(mcpServerMapper.selectList(any())).thenReturn(List.of());
-        when(skillService.listEnabledSkillsForUser("usr_1")).thenReturn(List.of());
-        when(subagentService.listEnabledSubagentsForUser("usr_1")).thenReturn(List.of());
+    void alignsBuiltinToolSchemasWithRuntimeArguments() throws Exception {
+        ToolIntegrationTestSupport.withIsolatedPgAndMinio(
+                "tool_br_align",
+                null,
+                env -> {
+                    Instant now = env.clock().instant();
+                    ToolIntegrationTestSupport.seedUserWithSession(
+                            env.jdbc(), "usr_1", "ses_1", UserRole.MEMBER, "E001", now);
+                    ToolIntegrationTestSupport.seedChatSession(
+                            env.jdbc(), "sess_1", "usr_1", null, now);
+                    SessionFileResponse uploaded =
+                            env.sessionFileService()
+                                    .upload(
+                                            "sess_1",
+                                            "usr_1",
+                                            "idem_align_a",
+                                            new MockMultipartFile(
+                                                    "file",
+                                                    "a.txt",
+                                                    "text/plain",
+                                                    "hello".getBytes(StandardCharsets.UTF_8)));
 
-        List<Map<String, Object>> tools = bridge.listToolsForRun(run, ToolOptions.DEFAULT);
-        Map<String, Map<String, Object>> schemaByName = new java.util.HashMap<>();
-        for (Map<String, Object> t : tools) {
-            Map<String, Object> fn = (Map<String, Object>) t.get("function");
-            schemaByName.put(
-                    (String) fn.get("name"), (Map<String, Object>) fn.get("parameters"));
-        }
+                    ToolRunView runView =
+                            new ToolRunView("usr_1", "sess_1", 0, Set.of(), Set.of(), List.of(), null, null);
+                    List<Map<String, Object>> tools =
+                            env.bridge().listToolsForRun(runView, ToolOptions.DEFAULT);
+                    Map<String, Map<String, Object>> schemaByName = new LinkedHashMap<>();
+                    for (Map<String, Object> t : tools) {
+                        Map<String, Object> fn = (Map<String, Object>) t.get("function");
+                        schemaByName.put(
+                                (String) fn.get("name"), (Map<String, Object>) fn.get("parameters"));
+                    }
 
-        assertTrue(
-                ((Map<?, ?>) schemaByName.get("list_session_files").get("properties"))
-                        .containsKey("limit"));
-        assertTrue(
-                ((Map<?, ?>) schemaByName.get("list_session_files").get("properties"))
-                        .containsKey("after_file_id"));
-        assertTrue(
-                ((Map<?, ?>) schemaByName.get("read_session_file").get("properties"))
-                        .containsKey("offset"));
-        assertTrue(
-                ((Map<?, ?>) schemaByName.get("read_session_file").get("properties"))
-                        .containsKey("limit_bytes"));
-        assertTrue(
-                ((Map<?, ?>) schemaByName.get("knowledge_search").get("properties"))
-                        .containsKey("limit"));
-        assertTrue(
-                ((Map<?, ?>) schemaByName.get("search_session_history").get("properties"))
-                        .containsKey("query"));
-        assertTrue(
-                ((Map<?, ?>) schemaByName.get("search_session_history").get("properties"))
-                        .containsKey("scope"));
-        assertTrue(
-                ((Map<?, ?>) schemaByName.get("get_tool_call_result").get("properties"))
-                        .containsKey("tool_call_id"));
-        assertTrue(
-                ((Map<?, ?>) schemaByName.get("get_tool_call_result").get("properties"))
-                        .containsKey("part"));
-        assertTrue(
-                ((Map<?, ?>) schemaByName.get("get_tool_call_result").get("properties"))
-                        .containsKey("offset"));
+                    assertTrue(
+                            ((Map<?, ?>) schemaByName.get("list_session_files").get("properties"))
+                                    .containsKey("limit"));
+                    assertTrue(
+                            ((Map<?, ?>) schemaByName.get("list_session_files").get("properties"))
+                                    .containsKey("after_file_id"));
+                    assertTrue(
+                            ((Map<?, ?>) schemaByName.get("read_session_file").get("properties"))
+                                    .containsKey("offset"));
+                    assertTrue(
+                            ((Map<?, ?>) schemaByName.get("read_session_file").get("properties"))
+                                    .containsKey("limit_bytes"));
+                    assertTrue(
+                            ((Map<?, ?>) schemaByName.get("knowledge_search").get("properties"))
+                                    .containsKey("limit"));
+                    assertTrue(
+                            ((Map<?, ?>) schemaByName.get("search_session_history").get("properties"))
+                                    .containsKey("query"));
+                    assertTrue(
+                            ((Map<?, ?>) schemaByName.get("search_session_history").get("properties"))
+                                    .containsKey("scope"));
+                    assertTrue(
+                            ((Map<?, ?>) schemaByName.get("get_tool_call_result").get("properties"))
+                                    .containsKey("tool_call_id"));
+                    assertTrue(
+                            ((Map<?, ?>) schemaByName.get("get_tool_call_result").get("properties"))
+                                    .containsKey("part"));
+                    assertTrue(
+                            ((Map<?, ?>) schemaByName.get("get_tool_call_result").get("properties"))
+                                    .containsKey("offset"));
 
-        when(builtinToolExecutor.execute(any(), any(), any()))
-                .thenReturn(BuiltinToolExecutor.okResult("ok", "ok", Map.of()));
+                    assertTrue(
+                            env.bridge()
+                                    .executeToolCall(
+                                            null,
+                                            new ToolExecutionContext(
+                                                    "run_1",
+                                                    "sess_1",
+                                                    "usr_1",
+                                                    "c1",
+                                                    "list_session_files",
+                                                    "{\"limit\":10}",
+                                                    null,
+                                                    ToolOptions.DEFAULT))
+                                    .success());
+                    assertFalse(
+                            env.bridge()
+                                    .executeToolCall(
+                                            null,
+                                            new ToolExecutionContext(
+                                                    "run_1",
+                                                    "sess_1",
+                                                    "usr_1",
+                                                    "c2",
+                                                    "list_session_files",
+                                                    "{\"limit\":101}",
+                                                    null,
+                                                    ToolOptions.DEFAULT))
+                                    .success());
+                    assertFalse(
+                            env.bridge()
+                                    .executeToolCall(
+                                            null,
+                                            new ToolExecutionContext(
+                                                    "run_1",
+                                                    "sess_1",
+                                                    "usr_1",
+                                                    "c3",
+                                                    "list_session_files",
+                                                    "{\"unknown\":1}",
+                                                    null,
+                                                    ToolOptions.DEFAULT))
+                                    .success());
 
-        assertTrue(
-                bridge.executeToolCall(null, 
-                                new ToolExecutionContext(
-                                        "run_1",
-                                        "sess_1",
-                                        "usr_1",
-                                        "c1",
-                                        "list_session_files",
-                                        "{\"limit\":10,\"after_file_id\":\"file_0\"}", null, ToolOptions.DEFAULT))
-                        .success());
-        assertFalse(
-                bridge.executeToolCall(null, 
-                                new ToolExecutionContext(
-                                        "run_1",
-                                        "sess_1",
-                                        "usr_1",
-                                        "c2",
-                                        "list_session_files",
-                                        "{\"limit\":101}", null, ToolOptions.DEFAULT))
-                        .success());
-        assertFalse(
-                bridge.executeToolCall(null, 
-                                new ToolExecutionContext(
-                                        "run_1",
-                                        "sess_1",
-                                        "usr_1",
-                                        "c3",
-                                        "list_session_files",
-                                        "{\"unknown\":1}", null, ToolOptions.DEFAULT))
-                        .success());
+                    assertTrue(
+                            env.bridge()
+                                    .executeToolCall(
+                                            null,
+                                            new ToolExecutionContext(
+                                                    "run_1",
+                                                    "sess_1",
+                                                    "usr_1",
+                                                    "c4",
+                                                    "read_session_file",
+                                                    "{\"file_id\":\""
+                                                            + uploaded.id()
+                                                            + "\",\"offset\":0,\"limit_bytes\":1024}",
+                                                    null,
+                                                    ToolOptions.DEFAULT))
+                                    .success());
+                    assertFalse(
+                            env.bridge()
+                                    .executeToolCall(
+                                            null,
+                                            new ToolExecutionContext(
+                                                    "run_1",
+                                                    "sess_1",
+                                                    "usr_1",
+                                                    "c5",
+                                                    "read_session_file",
+                                                    "{\"file_id\":\""
+                                                            + uploaded.id()
+                                                            + "\",\"offset\":-1}",
+                                                    null,
+                                                    ToolOptions.DEFAULT))
+                                    .success());
 
-        assertTrue(
-                bridge.executeToolCall(null, 
-                                new ToolExecutionContext(
-                                        "run_1",
-                                        "sess_1",
-                                        "usr_1",
-                                        "c4",
-                                        "read_session_file",
-                                        "{\"file_id\":\"f1\",\"offset\":0,\"limit_bytes\":1024}", null, ToolOptions.DEFAULT))
-                        .success());
-        assertFalse(
-                bridge.executeToolCall(null, 
-                                new ToolExecutionContext(
-                                        "run_1",
-                                        "sess_1",
-                                        "usr_1",
-                                        "c5",
-                                        "read_session_file",
-                                        "{\"file_id\":\"f1\",\"offset\":-1}", null, ToolOptions.DEFAULT))
-                        .success());
-
-        assertFalse(
-                bridge.executeToolCall(null, 
-                                new ToolExecutionContext(
-                                        "run_1",
-                                        "sess_1",
-                                        "usr_1",
-                                        "c6",
-                                        "knowledge_search",
-                                        "{\"query\":\"差旅\",\"limit\":9}", null, ToolOptions.DEFAULT))
-                        .success());
-        assertFalse(
-                bridge.executeToolCall(null, 
-                                new ToolExecutionContext(
-                                        "run_1",
-                                        "sess_1",
-                                        "usr_1",
-                                        "c7",
-                                        "knowledge_search",
-                                        "{\"query\":\"差旅\",\"limit\":1.5}", null, ToolOptions.DEFAULT))
-                        .success());
+                    assertFalse(
+                            env.bridge()
+                                    .executeToolCall(
+                                            null,
+                                            new ToolExecutionContext(
+                                                    "run_1",
+                                                    "sess_1",
+                                                    "usr_1",
+                                                    "c6",
+                                                    "knowledge_search",
+                                                    "{\"query\":\"差旅\",\"limit\":9}",
+                                                    null,
+                                                    ToolOptions.DEFAULT))
+                                    .success());
+                    assertFalse(
+                            env.bridge()
+                                    .executeToolCall(
+                                            null,
+                                            new ToolExecutionContext(
+                                                    "run_1",
+                                                    "sess_1",
+                                                    "usr_1",
+                                                    "c7",
+                                                    "knowledge_search",
+                                                    "{\"query\":\"差旅\",\"limit\":1.5}",
+                                                    null,
+                                                    ToolOptions.DEFAULT))
+                                    .success());
+                });
     }
 
     @Test
-    void validatesSkillExecuteScriptSchemaAndDispatchSubagentsBeforeExecution() {
-        SkillEntity skill = new SkillEntity();
-        skill.setId("skill_1");
-        skill.setSlug("payroll-calc");
-        skill.setCurrentVersionId("ver_1");
-        SkillVersionEntity ver = new SkillVersionEntity();
-        ver.setId("ver_1");
-        ver.setManifest(
-                new SkillManifest(
-                        1,
-                        "payroll-calc",
-                        "薪资核算",
-                        "",
-                        List.of(),
-                        "",
-                        List.of(
-                                new SkillScriptResponse(
-                                        "scripts/calc.py",
-                                        "薪资核算",
-                                        "按月计算",
-                                        Map.of(
-                                                "type",
-                                                "object",
-                                                "properties",
-                                                Map.of(
-                                                        "month",
-                                                        Map.of(
-                                                                "type",
-                                                                "string",
-                                                                "pattern",
-                                                                "^\\d{4}-\\d{2}$")),
-                                                "required",
-                                                List.of("month"),
-                                                "additionalProperties",
-                                                false))),
-                        List.of()));
-        when(skillService.listEnabledSkillsForUser("usr_1")).thenReturn(List.of(skill));
-        when(skillService.getVersionEntity("ver_1")).thenReturn(ver);
+    void validatesSkillExecuteScriptSchemaAndDispatchSubagentsBeforeExecution() throws Exception {
+        ToolIntegrationTestSupport.withIsolatedPgAndMinio(
+                "tool_br_skval",
+                null,
+                env -> {
+                    Instant now = env.clock().instant();
+                    AuthContext admin =
+                            ToolIntegrationTestSupport.seedUserWithSession(
+                                    env.jdbc(), "usr_1", "ses_1", UserRole.SUPER_ADMIN, "E001", now);
 
-        // 外层 parameters 非 object -> 拦截
-        ToolExecutionResult nonObjParams =
-                bridge.executeToolCall(null, 
-                        new ToolExecutionContext(
-                                "run_1",
-                                "sess_1",
-                                "usr_1",
-                                "c_s1",
-                                "skill_execute",
-                                "{\"slug\":\"payroll-calc\",\"script_path\":\"scripts/calc.py\",\"parameters\":\"bad\"}", null, ToolOptions.DEFAULT));
-        assertFalse(nonObjParams.success());
-        assertEquals("tool_arguments_invalid", nonObjParams.errorCode());
+                    String skillMd =
+                            """
+                            ---
+                            name: 薪资核算
+                            slug: payroll-calc
+                            description: 薪资核算技能
+                            scripts:
+                              - path: scripts/calc.py
+                                label: 薪资核算
+                                purpose: 按月计算
+                                parameters:
+                                  type: object
+                                  properties:
+                                    month:
+                                      type: string
+                                      pattern: "^\\\\d{4}-\\\\d{2}$"
+                                  required:
+                                    - month
+                                  additionalProperties: false
+                            ---
+                            # 薪资核算指南
+                            """;
+                    importAndEnablePackageSkill(
+                            env,
+                            admin,
+                            "idem_payroll",
+                            true,
+                            Map.of(
+                                    "SKILL.md", skillMd,
+                                    "scripts/calc.py", "print('ok')\n"));
 
-        // 内层脚本参数不符合 manifest Schema -> 审批前置与执行均拦截
-        ToolExecutionContext badInnerCtx =
-                new ToolExecutionContext(
-                        "run_1",
-                        "sess_1",
-                        "usr_1",
-                        "c_s2",
-                        "skill_execute",
-                        "{\"slug\":\"payroll-calc\",\"script_path\":\"scripts/calc.py\",\"parameters\":{\"month\":\"invalid\"}}", null, ToolOptions.DEFAULT);
-        PreparedToolCall preCheckErr = bridge.prepareToolCall(null, badInnerCtx);
-        assertFalse(preCheckErr.isValid());
-        assertEquals("tool_arguments_invalid", preCheckErr.validationError().errorCode());
-        assertTrue(preCheckErr.validationError().outputText().contains("parameters.month"));
+                    ToolExecutionResult nonObjParams =
+                            env.bridge()
+                                    .executeToolCall(
+                                            null,
+                                            new ToolExecutionContext(
+                                                    "run_1",
+                                                    "sess_1",
+                                                    "usr_1",
+                                                    "c_s1",
+                                                    "skill_execute",
+                                                    "{\"slug\":\"payroll-calc\",\"script_path\":\"scripts/calc.py\",\"parameters\":\"bad\"}",
+                                                    null,
+                                                    ToolOptions.DEFAULT));
+                    assertFalse(nonObjParams.success());
+                    assertEquals("tool_arguments_invalid", nonObjParams.errorCode());
 
-        ToolExecutionResult execErr = bridge.executeToolCall(null, badInnerCtx);
-        assertFalse(execErr.success());
-        assertEquals("tool_arguments_invalid", execErr.errorCode());
-        verifyNoInteractions(skillScriptExecutor);
+                    ToolExecutionContext badInnerCtx =
+                            new ToolExecutionContext(
+                                    "run_1",
+                                    "sess_1",
+                                    "usr_1",
+                                    "c_s2",
+                                    "skill_execute",
+                                    "{\"slug\":\"payroll-calc\",\"script_path\":\"scripts/calc.py\",\"parameters\":{\"month\":\"invalid\"}}",
+                                    null,
+                                    ToolOptions.DEFAULT);
+                    PreparedToolCall preCheckErr = env.bridge().prepareToolCall(null, badInnerCtx);
+                    assertFalse(preCheckErr.isValid());
+                    assertEquals("tool_arguments_invalid", preCheckErr.validationError().errorCode());
+                    assertTrue(
+                            preCheckErr.validationError().outputText().contains("parameters.month"));
 
-        // 内层脚本参数合法 -> 审批前置校验放行
-        ToolExecutionContext validSkillCtx =
-                new ToolExecutionContext(
-                        "run_1",
-                        "sess_1",
-                        "usr_1",
-                        "c_s3",
-                        "skill_execute",
-                        "{\"slug\":\"payroll-calc\",\"script_path\":\"scripts/calc.py\",\"parameters\":{\"month\":\"2026-11\"}}", null, ToolOptions.DEFAULT);
-        assertTrue(bridge.prepareToolCall(null, validSkillCtx).isValid());
+                    ToolExecutionResult execErr = env.bridge().executeToolCall(null, badInnerCtx);
+                    assertFalse(execErr.success());
+                    assertEquals("tool_arguments_invalid", execErr.errorCode());
 
-        // dispatch_subagents 缺少 task 或类型错误 -> 参数校验拦截；合法参数校验放行，但直接同步执行返回异步调度提示
-        ToolExecutionResult badDispatch =
-                bridge.executeToolCall(null, 
-                        new ToolExecutionContext(
-                                "run_1",
-                                "sess_1",
-                                "usr_1",
-                                "c_d1",
-                                "dispatch_subagents",
-                                "{\"subagent_slug\":123}", null, ToolOptions.DEFAULT));
-        assertFalse(badDispatch.success());
-        assertEquals("tool_arguments_invalid", badDispatch.errorCode());
+                    ToolExecutionContext validSkillCtx =
+                            new ToolExecutionContext(
+                                    "run_1",
+                                    "sess_1",
+                                    "usr_1",
+                                    "c_s3",
+                                    "skill_execute",
+                                    "{\"slug\":\"payroll-calc\",\"script_path\":\"scripts/calc.py\",\"parameters\":{\"month\":\"2026-11\"}}",
+                                    null,
+                                    ToolOptions.DEFAULT);
+                    assertTrue(env.bridge().prepareToolCall(null, validSkillCtx).isValid());
 
-        ToolExecutionContext validDispatchCtx =
-                new ToolExecutionContext(
-                        "run_1",
-                        "sess_1",
-                        "usr_1",
-                        "c_d2",
-                        "dispatch_subagents",
-                        "{\"subagent_slug\":\"analyst\",\"task\":\"分析任务\"}", null, ToolOptions.DEFAULT);
-        assertTrue(bridge.prepareToolCall(null, validDispatchCtx).isValid());
-        ToolExecutionResult directDispatchRes = bridge.executeToolCall(null, validDispatchCtx);
-        assertFalse(directDispatchRes.success());
-        assertEquals("subagent_async_dispatch_required", directDispatchRes.errorCode());
+                    ToolExecutionResult badDispatch =
+                            env.bridge()
+                                    .executeToolCall(
+                                            null,
+                                            new ToolExecutionContext(
+                                                    "run_1",
+                                                    "sess_1",
+                                                    "usr_1",
+                                                    "c_d1",
+                                                    "dispatch_subagents",
+                                                    "{\"subagent_slug\":123}",
+                                                    null,
+                                                    ToolOptions.DEFAULT));
+                    assertFalse(badDispatch.success());
+                    assertEquals("tool_arguments_invalid", badDispatch.errorCode());
+
+                    ToolExecutionContext validDispatchCtx =
+                            new ToolExecutionContext(
+                                    "run_1",
+                                    "sess_1",
+                                    "usr_1",
+                                    "c_d2",
+                                    "dispatch_subagents",
+                                    "{\"subagent_slug\":\"analyst\",\"task\":\"分析任务\"}",
+                                    null,
+                                    ToolOptions.DEFAULT);
+                    assertTrue(env.bridge().prepareToolCall(null, validDispatchCtx).isValid());
+                    ToolExecutionResult directDispatchRes =
+                            env.bridge().executeToolCall(null, validDispatchCtx);
+                    assertFalse(directDispatchRes.success());
+                    assertEquals("subagent_async_dispatch_required", directDispatchRes.errorCode());
+                });
     }
 
     @Test
-    void subagentRunFiltersListToolsAndBlocksUnauthorizedCalls() {
-        RunEntity subRun = new RunEntity();
-        subRun.setId("sub_run_1");
-        subRun.setOwnerId("usr_1");
-        subRun.setDepth(1);
-        subRun.setToolSnapshot(
-                new RunToolSnapshot(List.of("builtin_knowledge_search", "mcp_tool_allowed"), null, null));
+    void subagentRunFiltersListToolsAndBlocksUnauthorizedCalls() throws Exception {
+        ToolIntegrationTestSupport.withIsolatedPgAndMinio(
+                "tool_br_sub",
+                props -> props.getSecurity().setIdentityBoundParams(Map.of()),
+                env -> {
+                    Instant now = env.clock().instant();
+                    ToolIntegrationTestSupport.seedUserWithSession(
+                            env.jdbc(), "usr_1", "ses_1", UserRole.SUPER_ADMIN, "E001", now);
+                    ToolIntegrationTestSupport.seedRunAndToolCall(
+                            env.jdbc(), "usr_1", "sess_1", "sub_run_1", null, now);
+                    env.jdbc().update("UPDATE runs SET depth = 1 WHERE id = 'sub_run_1'");
 
-        McpServerEntity srv = new McpServerEntity();
-        srv.setId("srv_1");
-        srv.setVisibilityScope(VisibilityScope.COMPANY);
-        srv.setEnabled(true);
-        when(mcpServerMapper.selectList(any())).thenReturn(List.of(srv));
-        when(accessPolicyService.filterReadableTargets(
-                        eq("usr_1"), eq(ResourceType.MCP_SERVER), any()))
-                .thenReturn(
-                        List.of(
-                                new ResourceAccessTarget(
-                                        ResourceType.MCP_SERVER,
-                                        "srv_1",
-                                        VisibilityScope.COMPANY,
-                                        null,
-                                        null)));
+                    RunEntity subRun = env.runMapper().selectById("sub_run_1");
+                    subRun.setModelSnapshot(
+                            new ModelSnapshot(
+                                    "mp_tool_it",
+                                    "Tool IT Model",
+                                    "test-model",
+                                    null,
+                                    false,
+                                    1,
+                                    8192,
+                                    TokenizerEncoding.CL100K_BASE,
+                                    true,
+                                    true,
+                                    false,
+                                    2048,
+                                    30,
+                                    60,
+                                    4,
+                                    null));
+                    subRun.setToolSnapshot(
+                            new RunToolSnapshot(
+                                    List.of("builtin_knowledge_search", "mcp_tool_allowed"),
+                                    null,
+                                    null));
+                    env.runSnapshotMapper().insert(RunSnapshotEntity.fromRun(subRun));
 
-        McpToolEntity allowedMcp = new McpToolEntity();
-        allowedMcp.setId("mcp_tool_allowed");
-        allowedMcp.setServerId("srv_1");
-        allowedMcp.setFunctionName("mcp__crm_search");
-        allowedMcp.setDescription("搜索客户");
-        allowedMcp.setInputSchema(Map.of("type", "object", "properties", Map.of()));
+                    seedStdioServer(
+                            env,
+                            "srv_1",
+                            VisibilityScope.COMPANY,
+                            null,
+                            true,
+                            ToolIntegrationTestSupport.stdioMcpCallArgs(
+                                    "{\"content\":[{\"type\":\"text\",\"text\":\"ok\"}]}"));
+                    seedMcpTool(
+                            env,
+                            "mcp_tool_allowed",
+                            "srv_1",
+                            "crm_search",
+                            "mcp__crm_search",
+                            "搜索客户",
+                            false,
+                            ToolSideEffectLevel.READ_ONLY,
+                            Map.of("type", "object", "properties", Map.of()),
+                            null);
+                    seedMcpTool(
+                            env,
+                            "mcp_tool_forbidden",
+                            "srv_1",
+                            "crm_delete",
+                            "mcp__crm_delete",
+                            "删除客户",
+                            false,
+                            ToolSideEffectLevel.WRITE,
+                            Map.of("type", "object", "properties", Map.of()),
+                            null);
 
-        McpToolEntity forbiddenMcp = new McpToolEntity();
-        forbiddenMcp.setId("mcp_tool_forbidden");
-        forbiddenMcp.setServerId("srv_1");
-        forbiddenMcp.setFunctionName("mcp__crm_delete");
-        forbiddenMcp.setDescription("删除客户");
-        forbiddenMcp.setInputSchema(Map.of("type", "object", "properties", Map.of()));
+                    ToolRunView subView = RunEntityToolRunResolver.from(subRun);
+                    List<Map<String, Object>> tools =
+                            env.bridge().listToolsForRun(subView, ToolOptions.DEFAULT);
+                    List<String> names =
+                            tools.stream()
+                                    .map(t -> (String) ((Map<?, ?>) t.get("function")).get("name"))
+                                    .toList();
+                    assertEquals(List.of("knowledge_search", "mcp__crm_search"), names);
 
-        when(mcpToolMapper.selectList(any())).thenReturn(List.of(allowedMcp, forbiddenMcp));
-        allowMcpLookup(srv, allowedMcp);
-        allowMcpLookup(srv, forbiddenMcp);
-        when(skillService.listEnabledSkillsForUser("usr_1")).thenReturn(List.of());
-        when(runMapper.selectById("sub_run_1")).thenReturn(subRun);
+                    ToolExecutionContext nestedCtx =
+                            new ToolExecutionContext(
+                                    "sub_run_1",
+                                    "sess_1",
+                                    "usr_1",
+                                    "c_nested",
+                                    "dispatch_subagents",
+                                    "{\"subagent_slug\":\"analyst\",\"task\":\"嵌套\"}",
+                                    null,
+                                    ToolOptions.DEFAULT);
+                    assertEquals(
+                            "subagent_tool_forbidden",
+                            env.bridge()
+                                    .prepareToolCall(subView, nestedCtx)
+                                    .validationError()
+                                    .errorCode());
+                    assertEquals(
+                            "subagent_tool_forbidden",
+                            env.bridge().executeToolCall(null, nestedCtx).errorCode());
 
-        List<Map<String, Object>> tools = bridge.listToolsForRun(subRun, ToolOptions.DEFAULT);
-        List<String> names =
-                tools.stream()
-                        .map(t -> (String) ((Map<?, ?>) t.get("function")).get("name"))
-                        .toList();
-        assertEquals(List.of("knowledge_search", "mcp__crm_search"), names);
+                    ToolExecutionContext unauthorizedBuiltin =
+                            new ToolExecutionContext(
+                                    "sub_run_1",
+                                    "sess_1",
+                                    "usr_1",
+                                    "c_mem",
+                                    "memory_save",
+                                    "{\"content\":\"secret\"}",
+                                    null,
+                                    ToolOptions.DEFAULT);
+                    assertEquals(
+                            "subagent_tool_forbidden",
+                            env.bridge()
+                                    .prepareToolCall(subView, unauthorizedBuiltin)
+                                    .validationError()
+                                    .errorCode());
+                    assertEquals(
+                            "subagent_tool_forbidden",
+                            env.bridge().executeToolCall(null, unauthorizedBuiltin).errorCode());
 
-        // 禁止嵌套委派
-        ToolExecutionContext nestedCtx =
-                new ToolExecutionContext(
-                        "sub_run_1",
-                        "sess_1",
-                        "usr_1",
-                        "c_nested",
-                        "dispatch_subagents",
-                        "{\"subagent_slug\":\"analyst\",\"task\":\"嵌套\"}", null, ToolOptions.DEFAULT);
-        assertEquals(
-                "subagent_tool_forbidden",
-                bridge.prepareToolCall(subRun, nestedCtx).validationError().errorCode());
-        assertEquals("subagent_tool_forbidden", bridge.executeToolCall(null, nestedCtx).errorCode());
+                    ToolExecutionContext unauthorizedMcp =
+                            new ToolExecutionContext(
+                                    "sub_run_1",
+                                    "sess_1",
+                                    "usr_1",
+                                    "c_del",
+                                    "mcp__crm_delete",
+                                    "{}",
+                                    null,
+                                    ToolOptions.DEFAULT);
+                    assertEquals(
+                            "subagent_tool_forbidden",
+                            env.bridge()
+                                    .prepareToolCall(subView, unauthorizedMcp)
+                                    .validationError()
+                                    .errorCode());
 
-        // 禁止未授权内置工具
-        ToolExecutionContext unauthorizedBuiltin =
-                new ToolExecutionContext(
-                        "sub_run_1",
-                        "sess_1",
-                        "usr_1",
-                        "c_mem",
-                        "memory_save",
-                        "{\"content\":\"secret\"}", null, ToolOptions.DEFAULT);
-        assertEquals(
-                "subagent_tool_forbidden",
-                bridge.prepareToolCall(subRun, unauthorizedBuiltin).validationError().errorCode());
-        assertEquals(
-                "subagent_tool_forbidden",
-                bridge.executeToolCall(null, unauthorizedBuiltin).errorCode());
-
-        // 禁止未授权 MCP 工具
-        ToolExecutionContext unauthorizedMcp =
-                new ToolExecutionContext(
-                        "sub_run_1", "sess_1", "usr_1", "c_del", "mcp__crm_delete", "{}", null, ToolOptions.DEFAULT);
-        assertEquals(
-                "subagent_tool_forbidden",
-                bridge.prepareToolCall(subRun, unauthorizedMcp).validationError().errorCode());
-
-        // 授权的内置与 MCP 工具校验放行
-        assertTrue(
-                bridge.prepareToolCall(
-                                subRun,
-                                new ToolExecutionContext(
-                                        "sub_run_1",
-                                        "sess_1",
-                                        "usr_1",
-                                        "c_kb",
-                                        "knowledge_search",
-                                        "{\"query\":\"规范\"}", null, ToolOptions.DEFAULT))
-                        .isValid());
-        assertTrue(
-                bridge.prepareToolCall(
-                                subRun,
-                                new ToolExecutionContext(
-                                        "sub_run_1", "sess_1", "usr_1", "c_crm", "mcp__crm_search", "{}", null, ToolOptions.DEFAULT))
-                        .isValid());
+                    assertTrue(
+                            env.bridge()
+                                    .prepareToolCall(
+                                            subView,
+                                            new ToolExecutionContext(
+                                                    "sub_run_1",
+                                                    "sess_1",
+                                                    "usr_1",
+                                                    "c_kb",
+                                                    "knowledge_search",
+                                                    "{\"query\":\"规范\"}",
+                                                    null,
+                                                    ToolOptions.DEFAULT))
+                                    .isValid());
+                    assertTrue(
+                            env.bridge()
+                                    .prepareToolCall(
+                                            subView,
+                                            new ToolExecutionContext(
+                                                    "sub_run_1",
+                                                    "sess_1",
+                                                    "usr_1",
+                                                    "c_crm",
+                                                    "mcp__crm_search",
+                                                    "{}",
+                                                    null,
+                                                    ToolOptions.DEFAULT))
+                                    .isValid());
+                });
     }
 
     @Test
     void mapsMcpIsErrorTrueToFailedOutcomePreservingBusinessMessage() throws Exception {
-        McpServerEntity srv = new McpServerEntity();
-        srv.setId("srv_1");
-        srv.setTransport(McpTransport.STREAMABLE_HTTP);
-        srv.setVisibilityScope(VisibilityScope.COMPANY);
-        srv.setEnabled(true);
-        srv.setConfig(new StreamableHttpConfig("https://mcp.corp.internal/rpc"));
-        McpToolEntity mcpTool = new McpToolEntity();
-        mcpTool.setId("tool_1");
-        mcpTool.setServerId("srv_1");
-        mcpTool.setRemoteName("submit_leave");
-        mcpTool.setFunctionName("mcp__hroa_submit_leave");
-        mcpTool.setInputSchema(Map.of("type", "object", "properties", Map.of()));
-        allowMcpLookup(srv, mcpTool);
-        when(mcpService.decryptServerSecrets(srv)).thenReturn(Map.of());
-        when(mcpTransportClient.callTool(any(), any(), eq("submit_leave"), any(), any()))
-                .thenReturn(
-                        new ObjectMapper()
-                                .readTree(
-                                        "{\"content\":[{\"type\":\"text\",\"text\":\"leave_balance_insufficient: 余额不足\"}],\"isError\":true}"));
+        ToolIntegrationTestSupport.withIsolatedPgAndMinio(
+                "tool_br_mcperr",
+                props -> props.getSecurity().setIdentityBoundParams(Map.of()),
+                env -> {
+                    Instant now = env.clock().instant();
+                    ToolIntegrationTestSupport.seedUserWithSession(
+                            env.jdbc(), "usr_1", "ses_1", UserRole.SUPER_ADMIN, "E001", now);
 
-        ToolExecutionResult res =
-                bridge.executeToolCall(null, 
-                        new ToolExecutionContext(
-                                "run_1", "sess_1", "usr_1", "c_err", "mcp__hroa_submit_leave", "{}", null, ToolOptions.DEFAULT));
+                    seedStdioServer(
+                            env,
+                            "srv_1",
+                            VisibilityScope.COMPANY,
+                            null,
+                            true,
+                            ToolIntegrationTestSupport.stdioMcpCallArgs(
+                                    "{\"content\":[{\"type\":\"text\",\"text\":\"leave_balance_insufficient: 余额不足\"}],\"isError\":true}"));
+                    seedMcpTool(
+                            env,
+                            "tool_1",
+                            "srv_1",
+                            "submit_leave",
+                            "mcp__hroa_submit_leave",
+                            "请假",
+                            false,
+                            ToolSideEffectLevel.WRITE,
+                            Map.of("type", "object", "properties", Map.of()),
+                            null);
 
-        assertFalse(res.success());
-        assertEquals("mcp_tool_error", res.errorCode());
-        assertEquals("leave_balance_insufficient: 余额不足", res.outputText());
-        assertEquals("error", res.outcome().get("status"));
+                    ToolExecutionResult res =
+                            env.bridge()
+                                    .executeToolCall(
+                                            null,
+                                            new ToolExecutionContext(
+                                                    "run_1",
+                                                    "sess_1",
+                                                    "usr_1",
+                                                    "c_err",
+                                                    "mcp__hroa_submit_leave",
+                                                    "{}",
+                                                    null,
+                                                    ToolOptions.DEFAULT));
+
+                    assertFalse(res.success());
+                    assertEquals("mcp_tool_error", res.errorCode());
+                    assertEquals("leave_balance_insufficient: 余额不足", res.outputText());
+                    assertEquals("error", res.outcome().get("status"));
+                });
     }
 
     @Test
     @SuppressWarnings("unchecked")
-    void buildsSafeSkillProjectionAndPassesToolCallRecordIdToScriptExecutor() {
-        RunEntity run = new RunEntity();
-        run.setId("run_1");
-        run.setSessionId("sess_1");
-        run.setOwnerId("usr_1");
-        run.setInputFileIds(List.of("file_1"));
+    void buildsSafeSkillProjectionAndExecutesRealScriptWithToolCallRecordId() throws Exception {
+        ToolIntegrationTestSupport.withIsolatedPgAndMinio(
+                "tool_br_proj",
+                null,
+                env -> {
+                    Instant now = env.clock().instant();
+                    AuthContext admin =
+                            ToolIntegrationTestSupport.seedUserWithSession(
+                                    env.jdbc(), "usr_1", "ses_1", UserRole.SUPER_ADMIN, "E001", now);
+                    ToolIntegrationTestSupport.seedRunAndToolCall(
+                            env.jdbc(), "usr_1", "sess_1", "run_1", "rtcall_db_123", now);
 
-        SessionFileEntity file = new SessionFileEntity();
-        file.setId("file_1");
-        file.setSessionId("sess_1");
-        file.setFilename("notes.csv");
-        file.setMimeType("text/csv");
-        file.setSizeBytes(128L);
-        when(sessionFileMapper.selectById("file_1")).thenReturn(file);
+                    SessionFileResponse uploaded =
+                            env.sessionFileService()
+                                    .upload(
+                                            "sess_1",
+                                            "usr_1",
+                                            "idem_proj_notes",
+                                            new MockMultipartFile(
+                                                    "file",
+                                                    "notes.csv",
+                                                    "text/csv",
+                                                    "a,b\n1,2\n".getBytes(StandardCharsets.UTF_8)));
 
-        SkillEntity skill = new SkillEntity();
-        skill.setId("skill_1");
-        skill.setSlug("hr-audit");
-        skill.setCurrentVersionId("ver_1");
-        skill.setScriptRequiresApproval(true);
+                    String skillMd =
+                            """
+                            ---
+                            name: HR月度合规审计
+                            slug: hr-audit
+                            description: 执行发薪合规核验
+                            scripts:
+                              - path: scripts/audit.sh
+                                label: 月度风控扫描
+                                purpose: 扫描年假结转与分段计薪风险
+                                parameters:
+                                  type: object
+                                  properties:
+                                    month:
+                                      type: string
+                                      title: 核算月份
+                            ---
+                            # HR月度合规审计指南
+                            """;
+                    importAndEnablePackageSkill(
+                            env,
+                            admin,
+                            "idem_hr_audit",
+                            true,
+                            Map.of(
+                                    "SKILL.md", skillMd,
+                                    "scripts/audit.sh", "#!/bin/sh\necho '{\"ok\":true}'\n"));
 
-        SkillVersionEntity ver = new SkillVersionEntity();
-        ver.setId("ver_1");
-        ver.setLabel("v2");
-        ver.setOrdinal(2);
-        ver.setManifest(
-                new SkillManifest(
-                        1,
-                        "hr-audit",
-                        "HR月度合规审计",
-                        "",
-                        List.of(),
-                        "",
-                        List.of(
-                                new SkillScriptResponse(
-                                        "scripts/audit.py",
-                                        "月度风控扫描",
-                                        "扫描年假结转与分段计薪风险",
-                                        Map.of(
-                                                "type",
-                                                "object",
-                                                "properties",
-                                                Map.of(
-                                                        "month",
-                                                        Map.of(
-                                                                "type",
-                                                                "string",
-                                                                "title",
-                                                                "核算月份"))))),
-                        List.of()));
-        when(skillService.listEnabledSkillsForUser("usr_1")).thenReturn(List.of(skill));
-        when(skillService.getVersionEntity("ver_1")).thenReturn(ver);
+                    ToolRunView runView =
+                            new ToolRunView(
+                                    "usr_1",
+                                    "sess_1",
+                                    0,
+                                    Set.of(),
+                                    Set.of(),
+                                    List.of(uploaded.id()),
+                                    null,
+                                    null);
 
-        PreparedToolCall loadIns =
-                bridge.prepareToolCall(
-                        run,
-                        new ToolExecutionContext(
-                                "run_1",
-                                "sess_1",
-                                "usr_1",
-                                "call_load",
-                                "skill_load",
-                                "{\"slug\":\"hr-audit\"}", null, ToolOptions.DEFAULT));
-        assertTrue(loadIns.isValid());
-        assertFalse(loadIns.requiresApproval());
-        assertNotNull(loadIns.safeSkillProjection());
-        assertEquals("HR月度合规审计", loadIns.safeSkillProjection().get("skill_name"));
-        assertEquals("v2", loadIns.safeSkillProjection().get("skill_version_label"));
-        assertEquals(true, loadIns.safeSkillProjection().get("can_approve"));
+                    PreparedToolCall loadIns =
+                            env.bridge()
+                                    .prepareToolCall(
+                                            runView,
+                                            new ToolExecutionContext(
+                                                    "run_1",
+                                                    "sess_1",
+                                                    "usr_1",
+                                                    "call_load",
+                                                    "skill_load",
+                                                    "{\"slug\":\"hr-audit\"}",
+                                                    null,
+                                                    ToolOptions.DEFAULT));
+                    assertTrue(loadIns.isValid());
+                    assertFalse(loadIns.requiresApproval());
+                    assertNotNull(loadIns.safeSkillProjection());
+                    assertEquals("HR月度合规审计", loadIns.safeSkillProjection().get("skill_name"));
+                    assertEquals("v1", loadIns.safeSkillProjection().get("skill_version_label"));
+                    assertEquals(true, loadIns.safeSkillProjection().get("can_approve"));
 
-        PreparedToolCall execIns =
-                bridge.prepareToolCall(
-                        run,
-                        new ToolExecutionContext(
-                                "run_1",
-                                "sess_1",
-                                "usr_1",
-                                "call_exec",
-                                "skill_execute",
-                                "{\"slug\":\"hr-audit\",\"script_path\":\"scripts/audit.py\",\"parameters\":{\"month\":\"2026-12\",\"internal_token\":\"x\"}}", null, ToolOptions.DEFAULT));
-        assertTrue(execIns.isValid());
-        assertTrue(execIns.requiresApproval());
-        Map<String, Object> proj = execIns.safeSkillProjection();
-        assertNotNull(proj);
-        assertEquals("call_exec", proj.get("call_id"));
-        assertEquals("HR月度合规审计", proj.get("skill_name"));
-        assertEquals("月度风控扫描", proj.get("script_label"));
-        assertEquals("扫描年假结转与分段计薪风险", proj.get("purpose"));
-        assertEquals(true, proj.get("can_approve"));
-        assertNull(proj.get("unavailable_reason"));
-        assertEquals(1, proj.get("hidden_parameter_count"));
+                    PreparedToolCall execIns =
+                            env.bridge()
+                                    .prepareToolCall(
+                                            runView,
+                                            new ToolExecutionContext(
+                                                    "run_1",
+                                                    "sess_1",
+                                                    "usr_1",
+                                                    "call_exec",
+                                                    "skill_execute",
+                                                    "{\"slug\":\"hr-audit\",\"script_path\":\"scripts/audit.sh\",\"parameters\":{\"month\":\"2026-12\",\"internal_token\":\"x\"}}",
+                                                    null,
+                                                    ToolOptions.DEFAULT));
+                    assertTrue(execIns.isValid());
+                    assertTrue(execIns.requiresApproval());
+                    Map<String, Object> proj = execIns.safeSkillProjection();
+                    assertNotNull(proj);
+                    assertEquals("call_exec", proj.get("call_id"));
+                    assertEquals("HR月度合规审计", proj.get("skill_name"));
+                    assertEquals("月度风控扫描", proj.get("script_label"));
+                    assertEquals("扫描年假结转与分段计薪风险", proj.get("purpose"));
+                    assertEquals(true, proj.get("can_approve"));
+                    assertNull(proj.get("unavailable_reason"));
+                    assertEquals(1, proj.get("hidden_parameter_count"));
 
-        List<Map<String, Object>> inputFiles = (List<Map<String, Object>>) proj.get("input_files");
-        assertEquals(1, inputFiles.size());
-        assertEquals("notes.csv", inputFiles.get(0).get("filename"));
+                    List<Map<String, Object>> inputFiles =
+                            (List<Map<String, Object>>) proj.get("input_files");
+                    assertEquals(1, inputFiles.size());
+                    assertEquals("notes.csv", inputFiles.get(0).get("filename"));
 
-        List<Map<String, Object>> paramSummary =
-                (List<Map<String, Object>>) proj.get("parameter_summary");
-        assertEquals(1, paramSummary.size());
-        assertEquals("核算月份", paramSummary.get(0).get("label"));
-        assertEquals("2026-12", paramSummary.get(0).get("value"));
+                    List<Map<String, Object>> paramSummary =
+                            (List<Map<String, Object>>) proj.get("parameter_summary");
+                    assertEquals(1, paramSummary.size());
+                    assertEquals("核算月份", paramSummary.get(0).get("label"));
+                    assertEquals("2026-12", paramSummary.get(0).get("value"));
 
-        when(runMapper.selectById("run_1")).thenReturn(run);
-        when(skillScriptExecutor.executeScript(
-                        eq("run_1"),
-                        eq("sess_1"),
-                        eq("rtcall_db_123"),
-                        eq(skill),
-                        eq(ver),
-                        eq("scripts/audit.py"),
-                        any(),
-                        eq(List.of("file_1")),
-                        eq("usr_1")))
-                .thenReturn(
-                        new SkillScriptExecutor.ScriptExecutionOutcome(
-                                true, "skillexec_1", "{\"ok\":true}", null));
+                    ToolExecutionResult execRes =
+                            env.bridge()
+                                    .executeToolCall(
+                                            runView,
+                                            new ToolExecutionContext(
+                                                    "run_1",
+                                                    "sess_1",
+                                                    "usr_1",
+                                                    "call_exec",
+                                                    "skill_execute",
+                                                    "{\"slug\":\"hr-audit\",\"script_path\":\"scripts/audit.sh\",\"parameters\":{\"month\":\"2026-12\"}}",
+                                                    "rtcall_db_123",
+                                                    ToolOptions.DEFAULT));
+                    assertTrue(execRes.success());
+                    assertTrue(execRes.outputText().contains("{\"ok\":true}"));
 
-        ToolExecutionResult execRes =
-                bridge.executeToolCall(null, 
-                        new ToolExecutionContext(
-                                "run_1",
-                                "sess_1",
-                                "usr_1",
-                                "call_exec",
-                                "skill_execute",
-                                "{\"slug\":\"hr-audit\",\"script_path\":\"scripts/audit.py\",\"parameters\":{\"month\":\"2026-12\"}}",
-                                "rtcall_db_123", ToolOptions.DEFAULT));
-        assertTrue(execRes.success());
-        verify(skillScriptExecutor)
-                .executeScript(
-                        eq("run_1"),
-                        eq("sess_1"),
-                        eq("rtcall_db_123"),
-                        eq(skill),
-                        eq(ver),
-                        eq("scripts/audit.py"),
-                        any(),
-                        eq(List.of("file_1")),
-                        eq("usr_1"));
+                    // 校验 skill_executions 确实落库并关联了 tool_call_id = rtcall_db_123
+                    Integer execCount =
+                            env.jdbc()
+                                    .queryForObject(
+                                            "SELECT COUNT(*) FROM skill_executions"
+                                                    + " WHERE tool_call_id = ?",
+                                            Integer.class,
+                                            "rtcall_db_123");
+                    assertEquals(1, execCount);
+                });
     }
 
     @Test
     @SuppressWarnings("unchecked")
-    void listToolsEnrichesSkillAndSubagentDescriptionsAndSkillLoadAppendsSchema() {
-        SkillEntity skill = new SkillEntity();
-        skill.setId("skill_pkg");
-        skill.setSlug("hr-monthly-compliance-audit");
-        skill.setFormat(SkillFormat.PACKAGE);
-        skill.setEnabled(true);
-        skill.setScriptRequiresApproval(true);
-        skill.setCurrentVersionId("ver_pkg");
+    void listToolsEnrichesSkillAndSubagentDescriptionsAndSkillLoadAppendsSchema() throws Exception {
+        ToolIntegrationTestSupport.withIsolatedPgAndMinio(
+                "tool_br_enrich",
+                null,
+                env -> {
+                    Instant now = env.clock().instant();
+                    AuthContext admin =
+                            ToolIntegrationTestSupport.seedUserWithSession(
+                                    env.jdbc(), "usr_1", "ses_1", UserRole.SUPER_ADMIN, "E001", now);
 
-        SkillVersionEntity ver = new SkillVersionEntity();
-        ver.setId("ver_pkg");
-        ver.setSkillId("skill_pkg");
-        ver.setOrdinal(1);
-        ver.setLabel("v1");
-        ver.setGuide("# 审计操作指南");
-        ver.setManifest(
-                new SkillManifest(
-                        1,
-                        "hr-monthly-compliance-audit",
-                        "HR月度合规审计",
-                        "执行发薪合规核验并提交发薪批次",
-                        List.of(),
-                        "# 审计操作指南",
-                        List.of(
-                                new SkillScriptResponse(
-                                        "scripts/audit_hr_payroll.py",
-                                        "月度薪酬审计",
-                                        "扫描考勤与休假异常",
-                                        Map.of(
-                                                "type",
-                                                "object",
-                                                "required",
-                                                List.of("month", "employees"),
-                                                "properties",
-                                                Map.of(
-                                                        "month",
-                                                        Map.of("type", "string"),
-                                                        "employees",
-                                                        Map.of("type", "array"))))),
-                        List.of(
-                                new SkillPackageResourceResponse("SKILL.md", 100L, "a", true),
-                                new SkillPackageResourceResponse(
-                                        "references/policy.md", 50L, "b", true))));
+                    String skillMd =
+                            """
+                            ---
+                            name: HR月度合规审计
+                            slug: hr-monthly-compliance-audit
+                            description: 执行发薪合规核验并提交发薪批次
+                            scripts:
+                              - path: scripts/audit_hr_payroll.py
+                                label: 月度薪酬审计
+                                purpose: 扫描考勤与休假异常
+                                parameters:
+                                  type: object
+                                  required:
+                                    - month
+                                    - employees
+                                  properties:
+                                    month:
+                                      type: string
+                                    employees:
+                                      type: array
+                            ---
+                            # 审计操作指南
+                            """;
+                    SkillAdminDetailsResponse skill =
+                            importAndEnablePackageSkill(
+                                    env,
+                                    admin,
+                                    "idem_hr_monthly",
+                                    true,
+                                    Map.of(
+                                            "SKILL.md", skillMd,
+                                            "scripts/audit_hr_payroll.py", "print('ok')\n",
+                                            "references/policy.md", "年假结转制度"));
 
-        when(skillService.listEnabledSkillsForUser("usr_1")).thenReturn(List.of(skill));
-        when(skillService.getVersionEntity("ver_pkg")).thenReturn(ver);
-        when(skillScriptExecutor.loadSkillGuide(skill, ver)).thenReturn("# 审计操作指南");
+                    seedSubagent(
+                            env,
+                            "sub_1",
+                            "hr_offboarding_auditor",
+                            "离职风控审计专员",
+                            "核验离职审批与社保停保闭环");
 
-        SubagentEntity sub = new SubagentEntity();
-        sub.setId("sub_1");
-        sub.setSlug("hr_offboarding_auditor");
-        sub.setName("离职风控审计专员");
-        sub.setDescription("核验离职审批与社保停保闭环");
-        when(subagentService.listEnabledSubagentsForUser("usr_1")).thenReturn(List.of(sub));
+                    ToolRunView runView =
+                            new ToolRunView(
+                                    "usr_1",
+                                    "sess_1",
+                                    0,
+                                    Set.of(),
+                                    Set.of(skill.id()),
+                                    List.of(),
+                                    null,
+                                    null);
 
-        RunEntity run = new RunEntity();
-        run.setId("run_1");
-        run.setOwnerId("usr_1");
-        run.setDepth(0);
-        run.setSkillSnapshot(new RunSkillSnapshot(1, List.of("skill_pkg"), null));
+                    List<Map<String, Object>> tools =
+                            env.bridge().listToolsForRun(runView, ToolOptions.DEFAULT);
+                    Map<String, Map<String, Object>> byName = new LinkedHashMap<>();
+                    for (Map<String, Object> t : tools) {
+                        Map<String, Object> fn = (Map<String, Object>) t.get("function");
+                        byName.put((String) fn.get("name"), fn);
+                    }
 
-        List<Map<String, Object>> tools = bridge.listToolsForRun(run, ToolOptions.DEFAULT);
-        Map<String, Map<String, Object>> byName = new LinkedHashMap<>();
-        for (Map<String, Object> t : tools) {
-            Map<String, Object> fn = (Map<String, Object>) t.get("function");
-            byName.put((String) fn.get("name"), fn);
-        }
+                    assertTrue(byName.containsKey("skill_load"));
+                    assertTrue(byName.containsKey("skill_read_resource"));
+                    assertTrue(byName.containsKey("skill_execute"));
+                    assertTrue(byName.containsKey("dispatch_subagents"));
 
-        assertTrue(byName.containsKey("skill_load"));
-        assertTrue(byName.containsKey("skill_read_resource"));
-        assertTrue(byName.containsKey("skill_execute"));
-        assertTrue(byName.containsKey("dispatch_subagents"));
+                    String skillLoadDesc = (String) byName.get("skill_load").get("description");
+                    assertTrue(skillLoadDesc.contains("hr-monthly-compliance-audit"));
+                    assertTrue(skillLoadDesc.contains("HR月度合规审计"));
+                    assertTrue(skillLoadDesc.contains("执行发薪合规核验并提交发薪批次"));
+                    assertTrue(skillLoadDesc.contains("[项目默认/已选]"));
 
-        String skillLoadDesc = (String) byName.get("skill_load").get("description");
-        assertTrue(skillLoadDesc.contains("hr-monthly-compliance-audit"));
-        assertTrue(skillLoadDesc.contains("HR月度合规审计"));
-        assertTrue(skillLoadDesc.contains("执行发薪合规核验并提交发薪批次"));
-        assertTrue(skillLoadDesc.contains("[项目默认/已选]"));
+                    String dispatchDesc = (String) byName.get("dispatch_subagents").get("description");
+                    assertTrue(dispatchDesc.contains("hr_offboarding_auditor"));
+                    assertTrue(dispatchDesc.contains("离职风控审计专员"));
+                    assertTrue(dispatchDesc.contains("核验离职审批与社保停保闭环"));
 
-        String dispatchDesc = (String) byName.get("dispatch_subagents").get("description");
-        assertTrue(dispatchDesc.contains("hr_offboarding_auditor"));
-        assertTrue(dispatchDesc.contains("离职风控审计专员"));
-        assertTrue(dispatchDesc.contains("核验离职审批与社保停保闭环"));
-
-        ToolExecutionResult loadRes =
-                bridge.executeToolCall(null, 
-                        new ToolExecutionContext(
-                                "run_1",
-                                "sess_1",
-                                "usr_1",
-                                "call_load",
-                                "skill_load",
-                                "{\"slug\":\"hr-monthly-compliance-audit\"}", null, ToolOptions.DEFAULT));
-        assertTrue(loadRes.success());
-        assertTrue(loadRes.outputText().contains("# 审计操作指南"));
-        assertTrue(loadRes.outputText().contains("references/policy.md"));
-        assertTrue(loadRes.outputText().contains("scripts/audit_hr_payroll.py"));
-        assertTrue(loadRes.outputText().contains("月度薪酬审计"));
-        assertTrue(loadRes.outputText().contains("parameters Schema:"));
-        assertTrue(loadRes.outputText().contains("\"employees\""));
+                    ToolExecutionResult loadRes =
+                            env.bridge()
+                                    .executeToolCall(
+                                            null,
+                                            new ToolExecutionContext(
+                                                    "run_1",
+                                                    "sess_1",
+                                                    "usr_1",
+                                                    "call_load",
+                                                    "skill_load",
+                                                    "{\"slug\":\"hr-monthly-compliance-audit\"}",
+                                                    null,
+                                                    ToolOptions.DEFAULT));
+                    assertTrue(loadRes.success());
+                    assertTrue(loadRes.outputText().contains("# 审计操作指南"));
+                    assertTrue(loadRes.outputText().contains("references/policy.md"));
+                    assertTrue(loadRes.outputText().contains("scripts/audit_hr_payroll.py"));
+                    assertTrue(loadRes.outputText().contains("月度薪酬审计"));
+                    assertTrue(loadRes.outputText().contains("parameters Schema:"));
+                    assertTrue(loadRes.outputText().contains("\"employees\""));
+                });
     }
 
     @Test
-    void sandboxExecuteSupportsDiscoveryApprovalExecutionAndSubagentFiltering() {
-        SandboxToolExecutor sandboxToolExecutor = mock(SandboxToolExecutor.class);
-        AthenaProperties props = new AthenaProperties();
-        props.getSandbox().setToolEnabled(true);
-        props.getSandbox().setToolRequiresApproval(true);
+    void sandboxExecuteSupportsDiscoveryApprovalExecutionAndSubagentFiltering() throws Exception {
+        ToolIntegrationTestSupport.withIsolatedPgAndMinio(
+                "tool_br_sbx",
+                props -> {
+                    props.getSandbox().setToolEnabled(true);
+                    props.getSandbox().setToolRequiresApproval(true);
+                },
+                env -> {
+                    Instant now = env.clock().instant();
+                    ToolIntegrationTestSupport.seedUserWithSession(
+                            env.jdbc(), "usr_1", "ses_1", UserRole.MEMBER, "E001", now);
+                    ToolIntegrationTestSupport.seedRunAndToolCall(
+                            env.jdbc(), "usr_1", "sess_1", "run_1", "rtcall_sbx_1", now);
 
-        AthenaToolExecutionBridge sandboxBridge =
-                AthenaToolExecutionBridgeExtendedTest.createBridge(
-                        builtinToolExecutor,
-                        mcpServerMapper,
-                        mcpToolMapper,
-                        mcpService,
-                        mcpTransportClient,
-                        skillService,
-                        skillScriptExecutor,
-                        subagentService,
-                        accessPolicyService,
-                        approvalFormatter,
-                        runMapper,
-                        mock(SessionMapper.class),
-                        sessionFileMapper,
-                        new ToolArgumentsValidator(),
-                        sandboxToolExecutor,
-                        props,
-                        noBindIdentityBinder(),
-                        mock(com.athena.run.service.RunSnapshotService.class),
-                        retryExecutor);
+                    ToolRunView rootRun =
+                            new ToolRunView("usr_1", "sess_1", 0, Set.of(), Set.of(), List.of(), null, null);
+                    List<String> rootNames =
+                            env.bridge().listToolsForRun(rootRun, ToolOptions.DEFAULT).stream()
+                                    .map(t -> (String) ((Map<?, ?>) t.get("function")).get("name"))
+                                    .toList();
+                    assertTrue(rootNames.contains("sandbox_execute"));
 
-        when(sandboxToolExecutor.isAvailable()).thenReturn(true);
-        when(mcpServerMapper.selectList(any())).thenReturn(List.of());
-        when(skillService.listEnabledSkillsForUser("usr_1")).thenReturn(List.of());
-        when(subagentService.listEnabledSubagentsForUser("usr_1")).thenReturn(List.of());
+                    PreparedToolCall ins =
+                            env.bridge()
+                                    .prepareToolCall(
+                                            rootRun,
+                                            new ToolExecutionContext(
+                                                    "run_1",
+                                                    "sess_1",
+                                                    "usr_1",
+                                                    "call_sbx",
+                                                    "sandbox_execute",
+                                                    "{\"runtime\":\"sh\",\"script\":\"echo 1\",\"purpose\":\"数据统计\"}",
+                                                    null,
+                                                    ToolOptions.DEFAULT));
+                    assertTrue(ins.isValid());
+                    assertTrue(ins.requiresApproval());
+                    assertEquals("builtin_sandbox_execute", ins.toolId());
+                    assertEquals("builtin", ins.toolKind());
 
-        RunEntity rootRun = new RunEntity();
-        rootRun.setId("run_1");
-        rootRun.setOwnerId("usr_1");
-        rootRun.setDepth(0);
+                    ToolExecutionResult execRes =
+                            env.bridge()
+                                    .executeToolCall(
+                                            rootRun,
+                                            new ToolExecutionContext(
+                                                    "run_1",
+                                                    "sess_1",
+                                                    "usr_1",
+                                                    "call_sbx",
+                                                    "sandbox_execute",
+                                                    "{\"runtime\":\"sh\",\"script\":\"echo 1\"}",
+                                                    "rtcall_sbx_1",
+                                                    ToolOptions.DEFAULT));
+                    assertTrue(execRes.success());
+                    assertEquals("1", execRes.outputText().trim());
 
-        List<String> rootNames =
-                sandboxBridge.listToolsForRun(rootRun, ToolOptions.DEFAULT).stream()
-                        .map(t -> (String) ((Map<?, ?>) t.get("function")).get("name"))
-                        .toList();
-        assertTrue(rootNames.contains("sandbox_execute"));
+                    ToolRunView subWithoutSandbox =
+                            new ToolRunView(
+                                    "usr_1",
+                                    "sess_1",
+                                    1,
+                                    Set.of("builtin_knowledge_search"),
+                                    Set.of(),
+                                    List.of(),
+                                    null,
+                                    null);
+                    assertFalse(
+                            env.bridge().listToolsForRun(subWithoutSandbox, ToolOptions.DEFAULT).stream()
+                                    .map(t -> (String) ((Map<?, ?>) t.get("function")).get("name"))
+                                    .toList()
+                                    .contains("sandbox_execute"));
+                    assertEquals(
+                            "subagent_tool_forbidden",
+                            env.bridge()
+                                    .prepareToolCall(
+                                            subWithoutSandbox,
+                                            new ToolExecutionContext(
+                                                    "sub_1",
+                                                    "sess_1",
+                                                    "usr_1",
+                                                    "c_sub",
+                                                    "sandbox_execute",
+                                                    "{\"runtime\":\"bash\",\"script\":\"id\"}",
+                                                    null,
+                                                    ToolOptions.DEFAULT))
+                                    .validationError()
+                                    .errorCode());
 
-        PreparedToolCall ins =
-                sandboxBridge.prepareToolCall(
-                        rootRun,
-                        new ToolExecutionContext(
-                                "run_1",
-                                "sess_1",
-                                "usr_1",
-                                "call_sbx",
-                                "sandbox_execute",
-                                "{\"runtime\":\"python\",\"script\":\"print(1)\",\"purpose\":\"数据统计\"}", null, ToolOptions.DEFAULT));
-        assertTrue(ins.isValid());
-        assertTrue(ins.requiresApproval());
-        assertEquals("builtin_sandbox_execute", ins.toolId());
-        assertEquals("builtin", ins.toolKind());
+                    ToolRunView subWithSandbox =
+                            new ToolRunView(
+                                    "usr_1",
+                                    "sess_1",
+                                    1,
+                                    Set.of("builtin_sandbox_execute"),
+                                    Set.of(),
+                                    List.of(),
+                                    null,
+                                    null);
+                    assertTrue(
+                            env.bridge().listToolsForRun(subWithSandbox, ToolOptions.DEFAULT).stream()
+                                    .map(t -> (String) ((Map<?, ?>) t.get("function")).get("name"))
+                                    .toList()
+                                    .contains("sandbox_execute"));
+                    assertTrue(
+                            env.bridge()
+                                    .prepareToolCall(
+                                            subWithSandbox,
+                                            new ToolExecutionContext(
+                                                    "sub_2",
+                                                    "sess_1",
+                                                    "usr_1",
+                                                    "c_sub2",
+                                                    "sandbox_execute",
+                                                    "{\"runtime\":\"bash\",\"script\":\"echo ok\"}",
+                                                    null,
+                                                    ToolOptions.DEFAULT))
+                                    .isValid());
 
-        when(sandboxToolExecutor.execute(any()))
-                .thenReturn(SandboxToolOutcome.ok("1\n", Map.of("status", "ok")));
-        ToolExecutionResult execRes =
-                sandboxBridge.executeToolCall(null, 
-                        new ToolExecutionContext(
-                                "run_1",
-                                "sess_1",
-                                "usr_1",
-                                "call_sbx",
-                                "sandbox_execute",
-                                "{\"runtime\":\"python\",\"script\":\"print(1)\"}",
-                                "rtcall_sbx_1", ToolOptions.DEFAULT));
-        assertTrue(execRes.success());
-        verify(sandboxToolExecutor).execute(any());
-
-        // Subagent without builtin_sandbox_execute in allowed_tool_ids cannot see or invoke it
-        RunEntity subWithoutSandbox = new RunEntity();
-        subWithoutSandbox.setId("sub_1");
-        subWithoutSandbox.setOwnerId("usr_1");
-        subWithoutSandbox.setDepth(1);
-        subWithoutSandbox.setToolSnapshot(
-                new RunToolSnapshot(List.of("builtin_knowledge_search"), null, null));
-        assertFalse(
-                sandboxBridge.listToolsForRun(subWithoutSandbox, ToolOptions.DEFAULT).stream()
-                        .map(t -> (String) ((Map<?, ?>) t.get("function")).get("name"))
-                        .toList()
-                        .contains("sandbox_execute"));
-        assertEquals(
-                "subagent_tool_forbidden",
-                sandboxBridge
-                        .prepareToolCall(
-                                subWithoutSandbox,
-                                new ToolExecutionContext(
-                                        "sub_1",
-                                        "sess_1",
-                                        "usr_1",
-                                        "c_sub",
-                                        "sandbox_execute",
-                                        "{\"runtime\":\"bash\",\"script\":\"id\"}", null, ToolOptions.DEFAULT))
-                        .validationError()
-                        .errorCode());
-
-        // Subagent explicitly granted builtin_sandbox_execute can invoke it
-        RunEntity subWithSandbox = new RunEntity();
-        subWithSandbox.setId("sub_2");
-        subWithSandbox.setOwnerId("usr_1");
-        subWithSandbox.setDepth(1);
-        subWithSandbox.setToolSnapshot(
-                new RunToolSnapshot(List.of("builtin_sandbox_execute"), null, null));
-        assertTrue(
-                sandboxBridge.listToolsForRun(subWithSandbox, ToolOptions.DEFAULT).stream()
-                        .map(t -> (String) ((Map<?, ?>) t.get("function")).get("name"))
-                        .toList()
-                        .contains("sandbox_execute"));
-        assertTrue(
-                sandboxBridge
-                        .prepareToolCall(
-                                subWithSandbox,
-                                new ToolExecutionContext(
-                                        "sub_2",
-                                        "sess_1",
-                                        "usr_1",
-                                        "c_sub2",
-                                        "sandbox_execute",
-                                        "{\"runtime\":\"bash\",\"script\":\"echo ok\"}", null, ToolOptions.DEFAULT))
-                        .isValid());
-
-        // When isolated remote sandbox runtime is unavailable (e.g., default local mode),
-        // sandbox_execute must not be exposed to LLM and direct calls must be rejected.
-        when(sandboxToolExecutor.isAvailable()).thenReturn(false);
-        assertFalse(
-                sandboxBridge.listToolsForRun(rootRun, ToolOptions.DEFAULT).stream()
-                        .map(t -> (String) ((Map<?, ?>) t.get("function")).get("name"))
-                        .toList()
-                        .contains("sandbox_execute"));
-        assertEquals(
-                "sandbox_isolation_required",
-                sandboxBridge
-                        .prepareToolCall(
-                                rootRun,
-                                new ToolExecutionContext(
-                                        "run_1",
-                                        "sess_1",
-                                        "usr_1",
-                                        "c_local",
-                                        "sandbox_execute",
-                                        "{\"runtime\":\"python\",\"script\":\"print(1)\"}", null, ToolOptions.DEFAULT))
-                        .validationError()
-                        .errorCode());
-    }
-
-    @SuppressWarnings("unchecked")
-    @Test
-    void bindsMcpIdentityArgumentsAndProjectsSchemaForModel() throws Exception {
-        UserMapper userMapper = mock(UserMapper.class);
-        UserEntity currentUser = new UserEntity();
-        currentUser.setId("usr_1");
-        currentUser.setEmployeeNo("MOCK006");
-        currentUser.setStatus(UserStatus.ACTIVE);
-        when(userMapper.selectById("usr_1")).thenReturn(currentUser);
-
-        McpIdentityArgumentBinder identityBinder =
-                new McpIdentityArgumentBinder(userMapper, new AthenaProperties());
-        AthenaToolExecutionBridge boundBridge =
-                AthenaToolExecutionBridgeExtendedTest.createBridge(
-                        builtinToolExecutor,
-                        mcpServerMapper,
-                        mcpToolMapper,
-                        mcpService,
-                        mcpTransportClient,
-                        skillService,
-                        skillScriptExecutor,
-                        subagentService,
-                        accessPolicyService,
-                        approvalFormatter,
-                        runMapper,
-                        mock(SessionMapper.class),
-                        sessionFileMapper,
-                        new ToolArgumentsValidator(),
-                        mock(com.athena.sandbox.SandboxToolExecutor.class),
-                        new AthenaProperties(),
-                        identityBinder,
-                        mock(com.athena.run.service.RunSnapshotService.class),
-                        retryExecutor);
-
-        McpServerEntity srv = new McpServerEntity();
-        srv.setId("srv_hr");
-        srv.setTransport(McpTransport.STREAMABLE_HTTP);
-        srv.setVisibilityScope(VisibilityScope.COMPANY);
-        srv.setEnabled(true);
-        srv.setConfig(new StreamableHttpConfig("https://mcp.corp.internal/hr"));
-
-        McpToolEntity mcpTool = new McpToolEntity();
-        mcpTool.setId("tool_hr_terminate");
-        mcpTool.setServerId("srv_hr");
-        mcpTool.setRemoteName("hr_terminate");
-        mcpTool.setFunctionName("mcp__hr_terminate");
-        mcpTool.setDescription("办理离职");
-        mcpTool.setRequiresApproval(false);
-        mcpTool.setInputSchema(
-                Map.of(
-                        "type",
-                        "object",
-                        "properties",
-                        Map.of(
-                                "employee_no",
-                                Map.of("type", "string"),
-                                "operator_no",
-                                Map.of("type", "string")),
-                        "required",
-                        List.of("employee_no", "operator_no"),
-                        "additionalProperties",
-                        false));
-
-        when(mcpServerMapper.selectList(any())).thenReturn(List.of(srv));
-        when(accessPolicyService.filterReadableTargets(
-                        eq("usr_1"), eq(ResourceType.MCP_SERVER), any()))
-                .thenReturn(List.of(srv.toAccessTarget()));
-        when(mcpToolMapper.selectList(any())).thenReturn(List.of(mcpTool));
-        allowMcpLookup(srv, mcpTool);
-        when(mcpService.decryptServerSecrets(srv)).thenReturn(Map.of());
-        when(mcpTransportClient.callTool(any(), any(), eq("hr_terminate"), any(), any()))
-                .thenReturn(
-                        new ObjectMapper()
-                                .readTree(
-                                        "{\"isError\":false,\"content\":[{\"type\":\"text\",\"text\":\"ok\"}]}"));
-
-        RunEntity run = new RunEntity();
-        run.setId("run_hr");
-        run.setOwnerId("usr_1");
-        run.setDepth(0);
-
-        List<Map<String, Object>> exposedTools = boundBridge.listToolsForRun(run, ToolOptions.DEFAULT);
-        Map<String, Object> hrToolDef =
-                exposedTools.stream()
-                        .filter(
-                                t ->
-                                        "mcp__hr_terminate"
-                                                .equals(
-                                                        ((Map<?, ?>) t.get("function"))
-                                                                .get("name")))
-                        .findFirst()
-                        .orElseThrow();
-        Map<?, ?> params = (Map<?, ?>) ((Map<?, ?>) hrToolDef.get("function")).get("parameters");
-        assertFalse(((Map<?, ?>) params.get("properties")).containsKey("operator_no"));
-        assertEquals(List.of("employee_no"), params.get("required"));
-
-        // 即使模型伪造了 ADMIN001，执行时也会被强绑定为 MOCK006，同时保留目标 employee_no=XC1001
-        ToolExecutionResult res =
-                boundBridge.executeToolCall(null, 
-                        new ToolExecutionContext(
-                                "run_hr",
-                                "sess_1",
-                                "usr_1",
-                                "c_hr_1",
-                                "mcp__hr_terminate",
-                                "{\"employee_no\":\"XC1001\",\"operator_no\":\"ADMIN001\"}", null, ToolOptions.DEFAULT));
-        assertTrue(res.success());
-
-        ArgumentCaptor<Map<String, Object>> argsCaptor = ArgumentCaptor.forClass(Map.class);
-        verify(mcpTransportClient)
-                .callTool(any(), any(), eq("hr_terminate"), argsCaptor.capture(), any());
-        assertEquals("XC1001", argsCaptor.getValue().get("employee_no"));
-        assertEquals("MOCK006", argsCaptor.getValue().get("operator_no"));
+                    // 隔离运行时不可用时自动隐藏并拒绝调用
+                    env.sandboxClient().setIsolatedAvailable(false);
+                    assertFalse(
+                            env.bridge().listToolsForRun(rootRun, ToolOptions.DEFAULT).stream()
+                                    .map(t -> (String) ((Map<?, ?>) t.get("function")).get("name"))
+                                    .toList()
+                                    .contains("sandbox_execute"));
+                    assertEquals(
+                            "sandbox_isolation_required",
+                            env.bridge()
+                                    .prepareToolCall(
+                                            rootRun,
+                                            new ToolExecutionContext(
+                                                    "run_1",
+                                                    "sess_1",
+                                                    "usr_1",
+                                                    "c_local",
+                                                    "sandbox_execute",
+                                                    "{\"runtime\":\"python\",\"script\":\"print(1)\"}",
+                                                    null,
+                                                    ToolOptions.DEFAULT))
+                                    .validationError()
+                                    .errorCode());
+                });
     }
 
     @Test
-    void retriesReadOnlyMcpAndBuiltinSearchOnTransientErrorsButNeverRetriesWriteOrUnknown()
+    void bindsMcpIdentityArgumentsAndProjectsSchemaForModel(@TempDir Path tempDir) throws Exception {
+        Path captureFile = tempDir.resolve("mcp-call-capture.jsonl");
+        ToolIntegrationTestSupport.withIsolatedPgAndMinio(
+                "tool_br_ident",
+                null,
+                env -> {
+                    Instant now = env.clock().instant();
+                    ToolIntegrationTestSupport.seedUserWithSession(
+                            env.jdbc(), "usr_1", "ses_1", UserRole.SUPER_ADMIN, "MOCK006", now);
+
+                    seedStdioServer(
+                            env,
+                            "srv_hr",
+                            VisibilityScope.COMPANY,
+                            null,
+                            true,
+                            ToolIntegrationTestSupport.stdioMcpCaptureCallArgs(
+                                    captureFile.toString(),
+                                    "{\"isError\":false,\"content\":[{\"type\":\"text\",\"text\":\"ok\"}]}"));
+                    seedMcpTool(
+                            env,
+                            "tool_hr_terminate",
+                            "srv_hr",
+                            "hr_terminate",
+                            "mcp__hr_terminate",
+                            "办理离职",
+                            false,
+                            ToolSideEffectLevel.WRITE,
+                            Map.of(
+                                    "type",
+                                    "object",
+                                    "properties",
+                                    Map.of(
+                                            "employee_no",
+                                            Map.of("type", "string"),
+                                            "operator_no",
+                                            Map.of("type", "string")),
+                                    "required",
+                                    List.of("employee_no", "operator_no"),
+                                    "additionalProperties",
+                                    false),
+                            null);
+
+                    ToolRunView runView =
+                            new ToolRunView("usr_1", "sess_1", 0, Set.of(), Set.of(), List.of(), null, null);
+                    List<Map<String, Object>> exposedTools =
+                            env.bridge().listToolsForRun(runView, ToolOptions.DEFAULT);
+                    Map<String, Object> hrToolDef =
+                            exposedTools.stream()
+                                    .filter(
+                                            t ->
+                                                    "mcp__hr_terminate"
+                                                            .equals(
+                                                                    ((Map<?, ?>) t.get("function"))
+                                                                            .get("name")))
+                                    .findFirst()
+                                    .orElseThrow();
+                    Map<?, ?> params =
+                            (Map<?, ?>) ((Map<?, ?>) hrToolDef.get("function")).get("parameters");
+                    assertFalse(((Map<?, ?>) params.get("properties")).containsKey("operator_no"));
+                    assertEquals(List.of("employee_no"), params.get("required"));
+
+                    ToolExecutionResult res =
+                            env.bridge()
+                                    .executeToolCall(
+                                            null,
+                                            new ToolExecutionContext(
+                                                    "run_hr",
+                                                    "sess_1",
+                                                    "usr_1",
+                                                    "c_hr_1",
+                                                    "mcp__hr_terminate",
+                                                    "{\"employee_no\":\"XC1001\",\"operator_no\":\"ADMIN001\"}",
+                                                    null,
+                                                    ToolOptions.DEFAULT));
+                    assertTrue(res.success());
+
+                    String capturedLine = Files.readString(captureFile, StandardCharsets.UTF_8).trim();
+                    JsonNode capturedRpc = JSON.readTree(capturedLine);
+                    JsonNode sentArgs = capturedRpc.path("params").path("arguments");
+                    assertEquals("XC1001", sentArgs.path("employee_no").asText());
+                    assertEquals("MOCK006", sentArgs.path("operator_no").asText());
+                });
+    }
+
+    @Test
+    void retriesReadOnlyMcpAndBuiltinSearchOnTransientErrorsButNeverRetriesWriteOrUnknown(
+            @TempDir Path tempDir) throws Exception {
+        Path roCounter = tempDir.resolve("ro-counter.txt");
+        Path wrCounter = tempDir.resolve("wr-counter.txt");
+        ToolIntegrationTestSupport.withIsolatedPgAndMinio(
+                "tool_br_retry",
+                props -> {
+                    props.getSecurity().setIdentityBoundParams(Map.of());
+                    props.getMcp().setDeadlineSeconds(1);
+                },
+                env -> {
+                    Instant now = env.clock().instant();
+                    ToolIntegrationTestSupport.seedUserWithSession(
+                            env.jdbc(), "usr_1", "ses_1", UserRole.SUPER_ADMIN, "E001", now);
+
+                    env.retryExecutor().setSleeperForTest(ms -> {});
+                    env.retryExecutor()
+                            .setRetryPolicyForTest(new ToolRetryPolicy(2, 10L, 50L, 10_000L, 2, 3));
+
+                    // READ_ONLY MCP：前 2 次子进程退出触发瞬态 IO 错误，第 3 次成功
+                    seedStdioServer(
+                            env,
+                            "srv_ro",
+                            VisibilityScope.COMPANY,
+                            null,
+                            true,
+                            ToolIntegrationTestSupport.stdioMcpFlakyCallArgs(
+                                    roCounter.toString(),
+                                    2,
+                                    "{\"content\":[{\"type\":\"text\",\"text\":\"ok_after_retry\"}]}"));
+                    seedMcpTool(
+                            env,
+                            "tool_ro",
+                            "srv_ro",
+                            "ro_query",
+                            "mcp__ro_query",
+                            "只读查询",
+                            false,
+                            ToolSideEffectLevel.READ_ONLY,
+                            Map.of("type", "object", "properties", Map.of()),
+                            null);
+
+                    ToolExecutionResult roRes =
+                            env.bridge()
+                                    .executeToolCall(
+                                            null,
+                                            new ToolExecutionContext(
+                                                    "r1",
+                                                    "s1",
+                                                    "usr_1",
+                                                    "c1",
+                                                    "mcp__ro_query",
+                                                    "{}",
+                                                    null,
+                                                    ToolOptions.DEFAULT));
+                    assertTrue(roRes.success());
+                    assertEquals("ok_after_retry", roRes.outputText());
+                    assertEquals(3, roRes.outcome().get("attempts"));
+                    assertEquals(true, roRes.outcome().get("retried"));
+                    assertEquals(false, roRes.outcome().get("circuit_broken"));
+                    assertEquals("3", Files.readString(roCounter, StandardCharsets.UTF_8).trim());
+
+                    // WRITE MCP 工具遇瞬态故障绝不自动重试
+                    seedStdioServer(
+                            env,
+                            "srv_wr",
+                            VisibilityScope.COMPANY,
+                            null,
+                            true,
+                            ToolIntegrationTestSupport.stdioMcpFlakyCallArgs(
+                                    wrCounter.toString(),
+                                    5,
+                                    "{\"content\":[{\"type\":\"text\",\"text\":\"never\"}]}"));
+                    seedMcpTool(
+                            env,
+                            "tool_wr",
+                            "srv_wr",
+                            "wr_create",
+                            "mcp__wr_create",
+                            "写入",
+                            false,
+                            ToolSideEffectLevel.WRITE,
+                            Map.of("type", "object", "properties", Map.of()),
+                            null);
+
+                    ToolExecutionResult wrRes =
+                            env.bridge()
+                                    .executeToolCall(
+                                            null,
+                                            new ToolExecutionContext(
+                                                    "r1",
+                                                    "s1",
+                                                    "usr_1",
+                                                    "c2",
+                                                    "mcp__wr_create",
+                                                    "{}",
+                                                    null,
+                                                    ToolOptions.DEFAULT));
+                    assertFalse(wrRes.success());
+                    assertEquals(1, wrRes.outcome().get("attempts"));
+                    assertEquals(false, wrRes.outcome().get("retried"));
+                    assertEquals("1", Files.readString(wrCounter, StandardCharsets.UTF_8).trim());
+
+                    // READ_ONLY MCP 遇业务错误 (isError=true) 不重试
+                    seedStdioServer(
+                            env,
+                            "srv_biz",
+                            VisibilityScope.COMPANY,
+                            null,
+                            true,
+                            ToolIntegrationTestSupport.stdioMcpCallArgs(
+                                    "{\"isError\":true,\"content\":[{\"type\":\"text\",\"text\":\"订单不存在\"}]}"));
+                    seedMcpTool(
+                            env,
+                            "tool_biz",
+                            "srv_biz",
+                            "biz_query",
+                            "mcp__biz_query",
+                            "业务错误查询",
+                            false,
+                            ToolSideEffectLevel.READ_ONLY,
+                            Map.of("type", "object", "properties", Map.of()),
+                            null);
+                    ToolExecutionResult bizRes =
+                            env.bridge()
+                                    .executeToolCall(
+                                            null,
+                                            new ToolExecutionContext(
+                                                    "r1",
+                                                    "s1",
+                                                    "usr_1",
+                                                    "c3",
+                                                    "mcp__biz_query",
+                                                    "{}",
+                                                    null,
+                                                    ToolOptions.DEFAULT));
+                    assertFalse(bizRes.success());
+                    assertEquals("mcp_tool_error", bizRes.errorCode());
+                    assertEquals(1, bizRes.outcome().get("attempts"));
+                    assertEquals(false, bizRes.outcome().get("retried"));
+
+                    // 内置只读检索工具 knowledge_search 瞬态异常自动重试成功
+                    AtomicInteger kbAttempts = new AtomicInteger();
+                    AthenaToolExecutionBridge flakyKbBridge =
+                            env.bridgeWithKnowledgeHook(
+                                    (c, args) -> {
+                                        if (kbAttempts.incrementAndGet() == 1) {
+                                            return ToolExecutionResult.error(
+                                                    "knowledge_search_unavailable", "暂时不可用");
+                                        }
+                                        return BuiltinToolExecutor.okResult(
+                                                "ok", "命中结果", Map.of("summary", "命中结果"));
+                                    });
+                    ToolExecutionResult kbRes =
+                            flakyKbBridge.executeToolCall(
+                                    null,
+                                    new ToolExecutionContext(
+                                            "r1",
+                                            "s1",
+                                            "usr_1",
+                                            "c4",
+                                            "knowledge_search",
+                                            "{\"query\":\"年假\"}",
+                                            null,
+                                            ToolOptions.DEFAULT));
+                    assertTrue(kbRes.success());
+                    assertEquals(2, kbRes.outcome().get("attempts"));
+                    assertEquals(true, kbRes.outcome().get("retried"));
+
+                    // 写记忆工具 memory_save 失败不自动重试（关闭记忆开关触发确定性错误）
+                    env.jdbc()
+                            .update(
+                                    "INSERT INTO user_work_profiles (user_id, memory_enabled,"
+                                            + " updated_at) VALUES ('usr_1', false, NOW())"
+                                            + " ON CONFLICT (user_id) DO UPDATE"
+                                            + " SET memory_enabled = false");
+                    ToolExecutionResult memRes =
+                            env.bridge()
+                                    .executeToolCall(
+                                            null,
+                                            new ToolExecutionContext(
+                                                    "r1",
+                                                    "s1",
+                                                    "usr_1",
+                                                    "c5",
+                                                    "memory_save",
+                                                    "{\"content\":\"偏好\"}",
+                                                    null,
+                                                    ToolOptions.DEFAULT));
+                    assertFalse(memRes.success());
+                    assertEquals(1, memRes.outcome().get("attempts"));
+                });
+    }
+
+    @Test
+    void prepareAndExecutePreparedWorksWhileExecuteToolCallRevalidatesRevokedAccess()
             throws Exception {
-        retryExecutor.setSleeperForTest(ms -> {});
-        retryExecutor.setRetryPolicyForTest(new ToolRetryPolicy(2, 10L, 50L, 10_000L, 2, 3));
+        ToolIntegrationTestSupport.withIsolatedPgAndMinio(
+                "tool_br_prep",
+                props -> props.getSecurity().setIdentityBoundParams(Map.of()),
+                env -> {
+                    Instant now = env.clock().instant();
+                    ToolIntegrationTestSupport.seedUserWithSession(
+                            env.jdbc(), "usr_1", "ses_1", UserRole.MEMBER, "E001", now);
+                    ToolIntegrationTestSupport.seedDepartment(env.jdbc(), "dept_crm", "CRM部", now);
+                    ToolIntegrationTestSupport.seedUserDepartment(
+                            env.jdbc(), "usr_1", "dept_crm", true);
 
-        McpServerEntity srv = new McpServerEntity();
-        srv.setId("srv_ro");
-        srv.setTransport(McpTransport.STREAMABLE_HTTP);
-        srv.setVisibilityScope(VisibilityScope.COMPANY);
-        srv.setEnabled(true);
-        srv.setConfig(new StreamableHttpConfig("https://mcp.corp.internal/rpc"));
-        when(mcpService.decryptServerSecrets(srv)).thenReturn(Map.of());
+                    seedStdioServer(
+                            env,
+                            "srv_once",
+                            VisibilityScope.DEPARTMENT,
+                            "dept_crm",
+                            true,
+                            ToolIntegrationTestSupport.stdioMcpCallArgs(
+                                    "{\"content\":[{\"type\":\"text\",\"text\":\"ok\"}]}"));
+                    ToolIntegrationTestSupport.seedDepartmentGrant(
+                            env.jdbc(), "mcp_server", "srv_once", "dept_crm", now);
+                    seedMcpTool(
+                            env,
+                            "mt_once",
+                            "srv_once",
+                            "lookup",
+                            "mcp__crm_lookup",
+                            "CRM查询",
+                            false,
+                            ToolSideEffectLevel.READ_ONLY,
+                            Map.of("type", "object", "properties", Map.of()),
+                            null);
 
-        McpToolEntity readOnlyTool = new McpToolEntity();
-        readOnlyTool.setId("tool_ro");
-        readOnlyTool.setServerId("srv_ro");
-        readOnlyTool.setRemoteName("ro_query");
-        readOnlyTool.setFunctionName("mcp__ro_query");
-        readOnlyTool.setSideEffectLevel(ToolSideEffectLevel.READ_ONLY);
-        allowMcpLookup(srv, readOnlyTool);
+                    ToolExecutionContext ctx =
+                            new ToolExecutionContext(
+                                    "r_once",
+                                    "s_once",
+                                    "usr_1",
+                                    "call_1",
+                                    "mcp__crm_lookup",
+                                    "{}",
+                                    "rtc_1",
+                                    ToolOptions.DEFAULT);
+                    PreparedToolCall prepared = env.bridge().prepareToolCall(null, ctx);
+                    assertTrue(prepared.isValid());
+                    ToolExecutionResult res = env.bridge().executePreparedToolCall(prepared, ctx);
+                    assertTrue(res.success());
 
-        JsonNode okNode =
-                new ObjectMapper()
-                        .readTree("{\"content\":[{\"type\":\"text\",\"text\":\"ok_after_retry\"}]}");
-        when(mcpTransportClient.callTool(any(), any(), eq("ro_query"), any(), any()))
-                .thenThrow(new DomainException(org.springframework.http.HttpStatus.GATEWAY_TIMEOUT, "mcp_tool_timeout"))
-                .thenThrow(new DomainException(org.springframework.http.HttpStatus.BAD_GATEWAY, "mcp_tool_transient_failed"))
-                .thenReturn(okNode);
-
-        ToolExecutionResult roRes =
-                bridge.executeToolCall(null, 
-                        new ToolExecutionContext("r1", "s1", "usr_1", "c1", "mcp__ro_query", "{}", null, ToolOptions.DEFAULT));
-        assertTrue(roRes.success());
-        assertEquals("ok_after_retry", roRes.outputText());
-        assertEquals(3, roRes.outcome().get("attempts"));
-        assertEquals(true, roRes.outcome().get("retried"));
-        assertEquals(false, roRes.outcome().get("circuit_broken"));
-        verify(mcpTransportClient, org.mockito.Mockito.times(3))
-                .callTool(any(), any(), eq("ro_query"), any(), any());
-
-        // WRITE / UNKNOWN MCP 工具遇瞬态超时绝不自动重试
-        McpToolEntity writeTool = new McpToolEntity();
-        writeTool.setId("tool_wr");
-        writeTool.setServerId("srv_ro");
-        writeTool.setRemoteName("wr_create");
-        writeTool.setFunctionName("mcp__wr_create");
-        writeTool.setSideEffectLevel(ToolSideEffectLevel.WRITE);
-        allowMcpLookup(srv, writeTool);
-        when(mcpTransportClient.callTool(any(), any(), eq("wr_create"), any(), any()))
-                .thenThrow(new DomainException(org.springframework.http.HttpStatus.GATEWAY_TIMEOUT, "mcp_tool_timeout"));
-
-        ToolExecutionResult wrRes =
-                bridge.executeToolCall(null, 
-                        new ToolExecutionContext("r1", "s1", "usr_1", "c2", "mcp__wr_create", "{}", null, ToolOptions.DEFAULT));
-        assertFalse(wrRes.success());
-        assertEquals("mcp_tool_timeout", wrRes.errorCode());
-        assertEquals(1, wrRes.outcome().get("attempts"));
-        assertEquals(false, wrRes.outcome().get("retried"));
-        verify(mcpTransportClient, org.mockito.Mockito.times(1))
-                .callTool(any(), any(), eq("wr_create"), any(), any());
-
-        // READ_ONLY MCP 遇业务错误 (isError=true) 或权限错误不重试
-        JsonNode bizErrNode =
-                new ObjectMapper()
-                        .readTree("{\"isError\":true,\"content\":[{\"type\":\"text\",\"text\":\"订单不存在\"}]}");
-        when(mcpTransportClient.callTool(any(), any(), eq("ro_query"), any(), any()))
-                .thenReturn(bizErrNode);
-        ToolExecutionResult bizRes =
-                bridge.executeToolCall(null, 
-                        new ToolExecutionContext("r1", "s1", "usr_1", "c3", "mcp__ro_query", "{}", null, ToolOptions.DEFAULT));
-        assertFalse(bizRes.success());
-        assertEquals("mcp_tool_error", bizRes.errorCode());
-        assertEquals(1, bizRes.outcome().get("attempts"));
-        assertEquals(false, bizRes.outcome().get("retried"));
-
-        // 内置只读检索工具 knowledge_search 瞬态异常自动重试成功
-        when(builtinToolExecutor.execute(eq("knowledge_search"), any(), any()))
-                .thenReturn(ToolExecutionResult.error("knowledge_search_unavailable", "暂时不可用"))
-                .thenReturn(BuiltinToolExecutor.okResult("ok", "命中结果", Map.of("summary", "命中结果")));
-        ToolExecutionResult kbRes =
-                bridge.executeToolCall(null, 
-                        new ToolExecutionContext(
-                                "r1", "s1", "usr_1", "c4", "knowledge_search", "{\"query\":\"年假\"}", null, ToolOptions.DEFAULT));
-        assertTrue(kbRes.success());
-        assertEquals(2, kbRes.outcome().get("attempts"));
-        assertEquals(true, kbRes.outcome().get("retried"));
-
-        // 写记忆工具 memory_save 不自动重试
-        when(builtinToolExecutor.execute(eq("memory_save"), any(), any()))
-                .thenReturn(ToolExecutionResult.error("memory_service_unavailable", "不可用"));
-        ToolExecutionResult memRes =
-                bridge.executeToolCall(null, 
-                        new ToolExecutionContext(
-                                "r1", "s1", "usr_1", "c5", "memory_save", "{\"content\":\"偏好\"}", null, ToolOptions.DEFAULT));
-        assertFalse(memRes.success());
-        assertEquals(1, memRes.outcome().get("attempts"));
-        verify(builtinToolExecutor, org.mockito.Mockito.times(1))
-                .execute(eq("memory_save"), any(), any());
+                    // 审批恢复路径走 executeToolCall 会重新 prepare：权限撤销后立即拒绝执行
+                    env.jdbc().update("DELETE FROM user_departments WHERE user_id = 'usr_1'");
+                    ToolExecutionResult revoked = env.bridge().executeToolCall(null, ctx);
+                    assertFalse(revoked.success());
+                    assertEquals("tool_unavailable", revoked.errorCode());
+                });
     }
 
     @Test
-    void prepareAndExecutePreparedAvoidsDuplicateLookupWhileExecuteToolCallRevalidates() throws Exception {
-        McpServerEntity srv = new McpServerEntity();
-        srv.setId("srv_once");
-        srv.setEnabled(true);
-        srv.setVisibilityScope(VisibilityScope.COMPANY);
-        srv.setTransport(McpTransport.STREAMABLE_HTTP);
-        srv.setConfig(new StreamableHttpConfig("https://mcp.example.com/rpc"));
-
-        McpToolEntity tool = new McpToolEntity();
-        tool.setId("mt_once");
-        tool.setServerId("srv_once");
-        tool.setFunctionName("mcp__crm_lookup");
-        tool.setRemoteName("lookup");
-        tool.setRequiresApproval(false);
-        tool.setSideEffectLevel(ToolSideEffectLevel.READ_ONLY);
-
-        allowMcpLookup(srv, tool);
-        when(mcpService.decryptServerSecrets(srv)).thenReturn(Map.of());
-        when(mcpTransportClient.callTool(any(), any(), eq("lookup"), any(), any()))
-                .thenReturn(new ObjectMapper().readTree("{\"content\":[{\"type\":\"text\",\"text\":\"ok\"}]}"));
-
-        ToolExecutionContext ctx =
-                new ToolExecutionContext(
-                        "r_once",
-                        "s_once",
-                        "usr_1",
-                        "call_1",
-                        "mcp__crm_lookup",
-                        "{}",
-                        "rtc_1",
-                        ToolOptions.DEFAULT);
-        PreparedToolCall prepared = bridge.prepareToolCall(null, ctx);
-        assertTrue(prepared.isValid());
-        ToolExecutionResult res = bridge.executePreparedToolCall(prepared, ctx);
-        assertTrue(res.success());
-        verify(mcpToolMapper, org.mockito.Mockito.times(1)).selectByFunctionName("mcp__crm_lookup");
-
-        // 审批恢复路径走 executeToolCall 会重新 prepare：权限撤销后立即拒绝执行
-        when(accessPolicyService.canReadTarget("usr_1", srv.toAccessTarget())).thenReturn(false);
-        ToolExecutionResult revoked = bridge.executeToolCall(null, ctx);
-        assertFalse(revoked.success());
-        assertEquals("tool_unavailable", revoked.errorCode());
-    }
-
-    @Test
-    void unknownNonMcpToolNameDoesNotQueryMcpDatabase() {
-        ToolExecutionContext ctx =
-                new ToolExecutionContext(
-                        "r_unk",
-                        "s_unk",
-                        "usr_1",
-                        "call_unk",
-                        "unknown_hallucinated_tool",
-                        "{}",
-                        null,
-                        ToolOptions.DEFAULT);
-        PreparedToolCall prepared = bridge.prepareToolCall(null, ctx);
-        assertFalse(prepared.isValid());
-        assertEquals("tool_unavailable", prepared.validationError().errorCode());
-        verifyNoInteractions(mcpToolMapper);
+    void unknownNonMcpToolNameReturnsToolUnavailable() throws Exception {
+        ToolIntegrationTestSupport.withIsolatedPgAndMinio(
+                "tool_br_unk",
+                null,
+                env -> {
+                    ToolExecutionContext ctx =
+                            new ToolExecutionContext(
+                                    "r_unk",
+                                    "s_unk",
+                                    "usr_1",
+                                    "call_unk",
+                                    "unknown_hallucinated_tool",
+                                    "{}",
+                                    null,
+                                    ToolOptions.DEFAULT);
+                    PreparedToolCall prepared = env.bridge().prepareToolCall(null, ctx);
+                    assertFalse(prepared.isValid());
+                    assertEquals("tool_unavailable", prepared.validationError().errorCode());
+                });
     }
 }

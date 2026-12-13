@@ -1,7 +1,5 @@
-package com.athena.run.worker;
+package com.athena.tool.runtime;
 
-import com.athena.run.entity.RunEntity;
-import com.athena.run.worker.RunExecutionOptions.ToolOptions;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
@@ -120,12 +118,12 @@ public interface ToolExecutionBridge {
         }
     }
 
-    List<Map<String, Object>> listToolsForRun(RunEntity run, ToolOptions options);
+    List<Map<String, Object>> listToolsForRun(ToolRunView run, ToolOptions options);
 
-    PreparedToolCall prepareToolCall(RunEntity run, ToolExecutionContext context);
+    PreparedToolCall prepareToolCall(ToolRunView run, ToolExecutionContext context);
 
     ToolExecutionResult executePreparedToolCall(
             PreparedToolCall prepared, ToolExecutionContext executionContext);
 
-    ToolExecutionResult executeToolCall(RunEntity run, ToolExecutionContext context);
+    ToolExecutionResult executeToolCall(ToolRunView run, ToolExecutionContext context);
 }

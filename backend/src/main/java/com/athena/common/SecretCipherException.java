@@ -1,8 +1,5 @@
 package com.athena.common;
 
-/**
- * 秘密封装、密钥配置或解封失败异常（异常消息仅包含固定安全错误码，绝不泄露密钥或明文）。
- */
 public class SecretCipherException extends RuntimeException {
 
     private final String code;

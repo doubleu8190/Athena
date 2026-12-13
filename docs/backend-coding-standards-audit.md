@@ -16,7 +16,7 @@
 | 控制流与复杂度 | 最高花括号深度 11 层（`OpenAiStreamingClient.java:427`）；单方法最长 334 行（`RunExecutor.execute`）；Checkstyle 存量豁免 **67 个文件**（原 71 个，已清零 `config` 2 处、`cli` 1 处、`storage` 1 处） | 已在 `backend/config/checkstyle/checkstyle-suppressions.xml` 精确冻结并收紧 |
 | 模块耦合与循环依赖 | 剩余 **11 对双向包级循环依赖**（原 14 对），强连通分量（SCC）降至 **44 条循环依赖边**（原 120 条） | 已通过 `ArchitectureGuardrailTest` + `legacy-cycle-edges-baseline.txt` 冻结并收紧 |
 | 接口与参数默认值 | 外部 Controller 合计 48 处 `@RequestParam(defaultValue=...)`；内部 Service/Client/Model 存在多处 `DEFAULT_*` 隐式默认值与未显式暴露的并发/缓存内存状态 | 待按模块逐步上移至外部边界并显式传参 |
-| 注释与静态约束 | 生产代码原含 **904 块 Javadoc**（已清理 `config` 28 块、`maintenance` 5 块、`cli` 3 块、`storage` 11 块）；已接入 Java Lint 与后端 CI | 已落地 `maven-checkstyle-plugin:3.6.0` + `archunit-junit5:1.3.0` + `.github/workflows/backend-ci.yml` |
+| 注释与静态约束 | 生产代码原含 **904 块 Javadoc**（已清理 `config` 28 块、`maintenance` 5 块、`cli` 3 块、`storage` 11 块、`common` 13 块）；已接入 Java Lint 与后端 CI | 已落地 `maven-checkstyle-plugin:3.6.0` + `archunit-junit5:1.3.0` + `.github/workflows/backend-ci.yml` |
 | 测试策略 | 共 163 个存量测试类，ArchUnit 字节码替身基线收紧至 **113 个类**（已清零 `config` 2 个、`maintenance` 2 个、`cli` 2 个、`storage` 1 个替身测试，含 `java.lang.reflect.Proxy` 检测），无后端文档驱动 E2E 套件 | 已通过 `TestStrategyGuardrailTest` + `legacy-mock-tests-baseline.txt` 冻结并收紧 |
 
 ## 2. 全后端 26 个模块总览表
@@ -47,7 +47,7 @@
 | `maintenance` 🚧 | 3 / 492 | `DatabaseMaintenanceScheduler` (205) | 5 | 无 | 1.0% | 0 / 2 |
 | `cli` ✅ | 1 / 446 | `OpsCliRunner` (446) | 5 | 无 | 0.7% | 0 / 2 |
 | `storage` ✅ | 1 / 309 | `ObjectStorageService` (309) | 5 | 无 | 0.0% | 0 / 1 |
-| `common` | 6 / 295 | `PromptBoundarySanitizer` (134) | 5 | 无 | 13.2% | 0 / 3 |
+| `common` ✅ | 9 / 371 | `PromptBoundarySanitizer` (125) | 5 | 无 | 0.0% | 0 / 4 |
 | `web` | 3 / 151 | `GlobalExceptionHandler` (92) | 4 | 无 | 7.9% | 1 / 2 |
 
 > 注：表中 `Mock` 列统计包含 Mockito 与 MockWebServer 两种替身框架。
@@ -206,11 +206,11 @@
 - **代码与静态约束（已符合）**：清零全部 11 块冗余 What-Javadoc（注释占比由 10.3% 降至 0.0%）。
 - **测试策略（已符合）**：彻底移除 `ObjectStorageServiceTest` 中的 Mockito 替身（替身 0 / 1，全局基线 114 → 113），拆分为离线参数/键校验单测（3 个）与真实 MinIO 集成测试（2 个，覆盖完整上传/流读/区间读/上限校验/stat/list/幂等删除及缺失桶 503；本地无 MinIO 时按 `Assumptions` 跳过，CI `-Dathena.it.require-minio=true` 强制执行）。
 
-#### 3.25 `common`（6 文件 / 295 行）
-- **架构与控制流（符合）**：0 出度、21 入度，最大类 134 行、最长方法 30 行、嵌套 5 层，无循环依赖。
-- **接口与参数（符合）**：纯函数与常量，无隐式默认值或隐藏状态。
-- **代码与静态约束（不符）**：注释密度全后端最高（13.2%，13 块 Javadoc、39 行）。
-- **测试策略（符合）**：3 个测试全部无 Mock。
+#### 3.25 `common`（9 文件 / 371 行）— ✅ 已完成（2026-12-13）
+- **架构与控制流（已符合）**：0 出度、21 入度，最大类 125 行、最长方法 30 行、嵌套 5 层，无循环依赖，Checkstyle 0 豁免（含自 `config` 上提的 3 个配置枚举）。
+- **接口与参数（已符合）**：纯函数、常量与枚举契约，无隐式默认值或隐藏状态。
+- **代码与静态约束（已符合）**：清零全部 13 块冗余 What-Javadoc（注释占比由 13.2% 降至 0.0%）。
+- **测试策略（已符合）**：补充无 Mock 的 `HashesTest`，全部 4 个测试文件 0 Mock、0 Proxy。
 
 #### 3.26 `web`（3 文件 / 151 行）
 - **架构与控制流（符合）**：0 出度、21 入度，最大类 92 行、最长方法 17 行、嵌套 4 层，无循环依赖。

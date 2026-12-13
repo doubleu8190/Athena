@@ -20,20 +20,20 @@ public final class PromptBoundarySanitizer {
     public static final String RUN_EXECUTION_SUMMARY_TAG = "run_execution_summary";
     public static final String TRANSCRIPT_TO_SUMMARIZE_TAG = "transcript_to_summarize";
 
-    private static final Set<String> RESERVED_BOUNDARY_TAGS =
-            Set.of(
-                    REFERENCE_CONTEXT_TAG,
-                    PROJECT_INSTRUCTIONS_TAG,
-                    USER_WORK_PROFILE_TAG,
-                    USER_EXPLICIT_MEMORIES_TAG,
-                    USER_PINNED_MEMORIES_TAG,
-                    USER_RECALLED_MEMORIES_TAG,
-                    CONVERSATION_SUMMARY_TAG,
-                    RUN_EXECUTION_SUMMARY_TAG,
-                    TRANSCRIPT_TO_SUMMARIZE_TAG,
-                    "system");
+    private static final Set<String> RESERVED_BOUNDARY_TAGS = Set.of(
+            REFERENCE_CONTEXT_TAG,
+            PROJECT_INSTRUCTIONS_TAG,
+            USER_WORK_PROFILE_TAG,
+            USER_EXPLICIT_MEMORIES_TAG,
+            USER_PINNED_MEMORIES_TAG,
+            USER_RECALLED_MEMORIES_TAG,
+            CONVERSATION_SUMMARY_TAG,
+            RUN_EXECUTION_SUMMARY_TAG,
+            TRANSCRIPT_TO_SUMMARIZE_TAG,
+            "system");
 
-    private PromptBoundarySanitizer() {}
+    private PromptBoundarySanitizer() {
+    }
 
     /**
      * 使用指定 XML 风格边界标签包裹不可信文本，并转义内容中可能逃逸边界的保留标签及目标标签。
@@ -60,7 +60,7 @@ public final class PromptBoundarySanitizer {
         }
         StringBuilder sb = new StringBuilder(raw.length());
         boolean prevSpace = false;
-        for (int i = 0; i < raw.length(); ) {
+        for (int i = 0; i < raw.length();) {
             int cp = raw.codePointAt(i);
             int charCount = Character.charCount(cp);
             if (cp == '\r' || cp == '\n' || cp == '\t' || Character.isWhitespace(cp)) {
@@ -91,7 +91,7 @@ public final class PromptBoundarySanitizer {
 
     private static String stripDisallowedControlChars(String text) {
         StringBuilder sb = new StringBuilder(text.length());
-        for (int i = 0; i < text.length(); ) {
+        for (int i = 0; i < text.length();) {
             int cp = text.codePointAt(i);
             int charCount = Character.charCount(cp);
             if (cp == '\n' || cp == '\t' || !Character.isISOControl(cp)) {

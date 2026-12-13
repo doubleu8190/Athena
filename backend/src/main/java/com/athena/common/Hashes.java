@@ -14,7 +14,8 @@ public final class Hashes {
 
     private static final int STREAM_BUFFER_SIZE = 128 * 1024;
 
-    private Hashes() {}
+    private Hashes() {
+    }
 
     /**
      * 对字节数组计算 SHA-256 小写十六进制摘要。

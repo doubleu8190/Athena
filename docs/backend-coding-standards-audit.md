@@ -1,0 +1,258 @@
+# Athena Backend 编码规范逐模块审计报告
+
+- **审计对象**：`backend/src/main/java/com/athena/*` 及 `backend/src/test/java/com/athena/*`（共 26 个顶层模块）
+- **审计日期**：2026-12-12
+- **对照编码规范**：
+  1. **架构与控制流**：遵循高内聚、低耦合原则；优先采用线性控制流，避免深层嵌套。
+  2. **接口与参数**：显式暴露内部状态与参数，仅在面向用户的外部接口设置默认值。
+  3. **代码与静态约束**：保持代码自解释，不编写文档与解释性注释，仅保留少量阐明设计动因（Why）的注释；以静态检查（Lint）替代人为约定。
+  4. **测试策略**：单元测试禁用 Mock，统一采用集成测试模式（允许启动辅助服务）；执行完整的文档驱动端到端（E2E）测试。
+
+## 1. 全局量化总览
+
+| 维度 | 现状指标 | 门禁基线状态 |
+| :--- | :--- | :--- |
+| 模块与规模 | 26 个顶层业务/基础包；25 个文件超过 600 行（最高 1,604 行） | 已通过 `checkstyle.xml`（`FileLength ≤ 600`）冻结基线 |
+| 控制流与复杂度 | 最高花括号深度 11 层（`OpenAiStreamingClient.java:427`）；单方法最长 334 行（`RunExecutor.execute`）；Checkstyle 存量违规 **202 处（71 个文件）**（圈复杂度 117、方法长度 26、文件长度 25、无用/冗余导入 32、深层 `if` 嵌套 2） | 已在 `backend/config/checkstyle/checkstyle-suppressions.xml` 精确冻结，禁止新增 |
+| 模块耦合与循环依赖 | 存在 **14 对双向包级循环依赖**，强连通分量（SCC）共 **120 条循环依赖边** | 已通过 `ArchitectureGuardrailTest` + `legacy-cycle-edges-baseline.txt` 冻结，禁止新增 |
+| 接口与参数默认值 | 外部 Controller 合计 48 处 `@RequestParam(defaultValue=...)`；内部 Service/Client/Model 存在多处 `DEFAULT_*` 隐式默认值与未显式暴露的并发/缓存内存状态 | 待按模块逐步上移至外部边界并显式传参 |
+| 注释与静态约束 | 生产代码含 **904 块 Javadoc**，大部分为解释“是什么（What）”的类/方法文档注释；此前无 Java Lint 与后端 CI | 已落地 `maven-checkstyle-plugin:3.6.0` + `archunit-junit5:1.3.0` + `.github/workflows/backend-ci.yml` |
+| 测试策略 | 共 162 个存量测试类，其中 **114 个使用 Mockito、5 个使用 MockWebServer**（ArchUnit 字节码基线共 119 个类），**0 个 `@SpringBootTest` / `@JdbcTest` 集成测试**，无后端文档驱动 E2E 套件 | 已通过 `TestStrategyGuardrailTest` + `legacy-mock-tests-baseline.txt` 冻结，禁止新测试引入 Mock |
+
+## 2. 全后端 26 个模块总览表
+
+| 模块 | 文件/行数 | 最大文件（行） | 最大嵌套（层） | 循环依赖对 | 注释占比 | 测试（Mock/总数） |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `run` | 51 / 13,856 | `RunContextAssembler` (1604) | 9 | `sandbox`, `tool` | 4.1% | 21 / 27 |
+| `eval` | 58 / 8,483 | `EvalRunService` (778) | 8 | `config` | 2.8% | 11 / 18 |
+| `knowledge` | 42 / 7,967 | `DocumentParserService` (799) | 7 | 无 | 6.4% | 20 / 24 |
+| `tool` | 17 / 5,073 | `SkillToolProvider` (686) | 6 | `mcp`, `run`, `skill`, `subagent` | 2.6% | 9 / 14 |
+| `llm` | 16 / 2,947 | `LlmModels` (787) | 11 | 无 | 4.9% | 5 / 6 |
+| `skill` | 20 / 4,056 | `SkillService` (925) | 7 | `sandbox`, `tool` | 4.2% | 7 / 9 |
+| `mcp` | 10 / 2,840 | `McpModels` (948) | 7 | `tool` | 3.8% | 3 / 3 |
+| `org` | 16 / 2,354 | `OrgService` (922) | 5 | `auth`, `security` | 3.9% | 3 / 4 |
+| `memory` | 7 / 2,020 | `MemoryService` (997) | 7 | `preference`, `project` | 4.2% | 3 / 3 |
+| `file` | 7 / 1,422 | `SessionFileService` (846) | 7 | 无 | 3.1% | 4 / 4 |
+| `subagent` | 6 / 1,205 | `SubagentService` (728) | 5 | `tool` | 3.2% | 3 / 3 |
+| `sandbox` | 8 / 1,579 | `LocalProcessSandboxClient` (415) | 7 | `config`, `run`, `skill` | 4.4% | 3 / 7 |
+| `access` | 9 / 1,099 | `AccessPolicyService` (548) | 8 | 无 | 7.0% | 2 / 2 |
+| `auth` | 7 / 1,454 | `AuthService` (716) | 5 | `org` | 6.5% | 4 / 4 |
+| `security` | 10 / 969 | `UploadAdmissionFilter` (306) | 6 | `config`, `org` | 9.5% | 1 / 7 |
+| `project` | 5 / 660 | `ProjectService` (309) | 5 | `memory`, `session` | 6.8% | 3 / 3 |
+| `session` | 6 / 722 | `SessionService` (317) | 5 | `project` | 8.0% | 2 / 2 |
+| `message` | 14 / 1,168 | `MessageModels` (202) | 6 | 无 | 7.0% | 3 / 3 |
+| `preference` | 8 / 754 | `PreferenceService` (257) | 5 | `memory` | 6.9% | 2 / 2 |
+| `systemprompt` | 8 / 601 | `SystemPromptService` (265) | 4 | 无 | 6.7% | 2 / 2 |
+| `config` | 15 / 1,997 | `AthenaProperties` (1363) | 6 | `eval`, `sandbox`, `security` | 4.8% | 2 / 5 |
+| `maintenance` | 3 / 546 | `DatabaseMaintenanceScheduler` (227) | 5 | 无 | 3.7% | 2 / 2 |
+| `cli` | 1 / 421 | `OpsCliRunner` (421) | 6 | 无 | 4.8% | 2 / 2 |
+| `storage` | 1 / 340 | `ObjectStorageService` (340) | 5 | 无 | 10.3% | 1 / 1 |
+| `common` | 6 / 295 | `PromptBoundarySanitizer` (134) | 5 | 无 | 13.2% | 0 / 3 |
+| `web` | 3 / 151 | `GlobalExceptionHandler` (92) | 4 | 无 | 7.9% | 1 / 2 |
+
+> 注：表中 `Mock` 列统计包含 Mockito 与 MockWebServer 两种替身框架。
+
+## 3. 逐模块详细分析
+
+### 第一梯队：核心编排与重计算模块（5 个）
+
+#### 3.1 `run`（51 文件 / 13,856 行）
+- **架构与控制流（严重不符）**：集中了全后端最重的代码债务——5 个千行上帝类：`RunContextAssembler`（1,604 行）、`SubagentRunCoordinator`（1,456 行）、`ToolRoundCoordinator`（1,149 行）、`RunService`（1,122 行）、`RunStreamService`（1,008 行）；`RunExecutor.execute`（行 146）长达 334 行（Checkstyle 圈复杂度 60）；`RunStreamService`（行 237）嵌套达 9 层，`ToolRoundCoordinator`（行 726）与 `RunContextAssembler`（行 1309）达 8 层。对外扇出 19 个包，并与 `sandbox`、`tool` 存在双向循环依赖。
+- **接口与参数（不符）**：外部 `RunController` 使用 7 处 `defaultValue` 属合理边界；但内部类散落多处隐式默认兜底：`SubagentRunCoordinator`（`DEFAULT_MAX_LLM_REQUESTS`、`DEFAULT_TIMEOUT_SECONDS`）、`RunContextSnapshotStore`（`DEFAULT_TTL`、`DEFAULT_MAX_BYTES`）、`RunStreamEpochRegistry`（`DEFAULT_MAX_PAYLOAD_BYTES`）、`SessionHistoryRecallService`（`DEFAULT_SEARCH_LIMIT`、`DEFAULT_RESULT_LENGTH`）。`RunWorkerScheduler`（`accepting`、`heartbeatRunning`、`activeExecThreads`、`activeHeartbeatThreads`）与 `ToolFailureCircuitBreaker` 持有未显式暴露的内部可变状态。
+- **代码与静态约束（不符）**：164 块 Javadoc、570 行注释（4.1%），多为解释性流程与字段说明；存在无用导入（如 `SubagentRunCoordinator`）。
+- **测试策略（严重不符）**：27 个测试中 21 个使用 Mockito，仅 6 个无 Mock（均为纯模型/工具单测，无真实 PostgreSQL/Redis 集成测试）。
+
+#### 3.2 `eval`（58 文件 / 8,483 行）
+- **架构与控制流（不符）**：`EvalRunService`（778 行）、`EvalTrialRunner`（762 行）、`EvalReportService`（641 行）体量偏重；`EvalTrialRunner.executeTrialPhase`（行 154）达 176 行，`gradeTrialPhase`（行 510）嵌套达 8 层。对外依赖 14 个包，并与 `config` 形成循环依赖。
+- **接口与参数（基本符合）**：7 处 `defaultValue` 均集中在 `EvalAdminController`；无内部 `DEFAULT_*` 常量，`EvalWorkerScheduler` 隐藏 `running` 状态位。
+- **代码与静态约束（不符）**：75 块 Javadoc、234 行注释（2.8%）。
+- **测试策略（不符）**：18 个测试中 11 个使用 Mockito，7 个无 Mock。
+
+#### 3.3 `knowledge`（42 文件 / 7,967 行）
+- **架构与控制流（不符）**：`DocumentParserService`（799 行）、`KnowledgeWorkerScheduler`（764 行，`claimNextJob` 行 198 长 112 行）、`KnowledgeDocumentService`（737 行）偏臃肿；`QdrantClient.upsert`（行 118）嵌套达 7 层。对外依赖 10 个包，但无循环依赖。
+- **接口与参数（部分符合）**：外部 `KnowledgeController` 有 4 处 `defaultValue`，但内部 `KnowledgeModels`（`DEFAULT_CONTEXT_BUDGET`、`DEFAULT_SEMANTIC_MIN_SCORE`）与 `RemoteRerankClient`（`DEFAULT_CANDIDATE_LIMIT`）存在内部默认常量；`KnowledgeWorkerScheduler` 隐藏 `running` 状态位。
+- **代码与静态约束（不符）**：注释量全后端第二高——162 块 Javadoc、511 行注释（6.4%）。
+- **测试策略（不符）**：24 个测试中 17 个 Mockito、3 个 MockWebServer，仅 4 个无 Mock（含条件启用的 `QdrantFrequencyIntegrationTest`）。
+
+#### 3.4 `tool`（17 文件 / 5,073 行）
+- **架构与控制流（严重不符）**：单文件体量尚可（最大 `SkillToolProvider` 686 行，`ToolArgumentsValidator.normalizeWalk` 87 行但圈复杂度达 48，最大深度 6），但耦合度极高——扇出 16 个包，且与 `mcp`、`run`、`skill`、`subagent` 存在 **4 对双向循环依赖**。
+- **接口与参数（部分符合）**：Controller 有 4 处 `defaultValue`；内部 `McpToolProvider` 定义 `DEFAULT_MCP_TIMEOUT`，`ToolArgumentsValidator` 内部维护 `schemaCache` 未显式暴露。
+- **代码与静态约束（一般）**：42 块 Javadoc、130 行注释（2.6%）。
+- **测试策略（不符）**：14 个测试中 9 个 Mockito，5 个无 Mock。
+
+#### 3.5 `llm`（16 文件 / 2,947 行）
+- **架构与控制流（严重不符）**：`OpenAiStreamingClient.complete`（行 427）流式工具参数解析处达到全后端最深的 **11 层花括号嵌套**；`LlmModels`（787 行）、`OpenAiStreamingClient`（696 行）、`ModelProfileService`（630 行）偏长。无循环依赖（出度 6）。
+- **接口与参数（不符）**：外部无默认值，但内部 `LlmModels` 硬编码 6 个上下文压缩默认常量（`DEFAULT_TRIGGER_TOKENS`、`DEFAULT_TRIGGER_RATIO`、`DEFAULT_RECENT_RATIO`、`DEFAULT_RECENT_TOKEN_CAP`、`DEFAULT_SUMMARY_RATIO`、`DEFAULT_SUMMARY_TOKEN_CAP`），`OpenAiStreamingClient` 另有 `DEFAULT_CANCEL_POLL_INTERVAL`。
+- **代码与静态约束（不符）**：46 块 Javadoc、143 行注释（4.9%）。
+- **测试策略（不符）**：6 个测试中 4 个 Mockito、1 个 MockWebServer，仅 1 个无 Mock。
+
+### 第二梯队：核心业务域模块（8 个）
+
+#### 3.6 `skill`（20 文件 / 4,056 行）
+- **架构与控制流（不符）**：`SkillService`（925 行）偏臃肿；`MarkdownSkillParser.parseUploadedMarkdown`（行 80）与 `SkillScriptExecutor`（行 190）嵌套达 7 层，`SkillPackageService.validateZipBytes` 长 87 行；与 `sandbox`、`tool` 存在 2 对循环依赖。
+- **接口与参数（部分符合）**：Controller 有 4 处 `defaultValue`；内部 `SkillPackageService`（`DEFAULT_MAXIMUM_RATIO`）与 `SkillScriptExecutor`（`DEFAULT_TIMEOUT`）存在隐式默认值。
+- **代码与静态约束（不符）**：45 块 Javadoc、170 行注释（4.2%）。
+- **测试策略（不符）**：9 个测试中 7 个 Mockito，2 个无 Mock。
+
+#### 3.7 `mcp`（10 文件 / 2,840 行）
+- **架构与控制流（不符）**：`McpModels`（948 行，行 192 嵌套达 7 层）与 `McpService`（856 行）过长；`McpTransportClient.mapTransportException` 长 75 行；与 `tool` 循环依赖。
+- **接口与参数（部分符合）**：Controller 有 4 处 `defaultValue`；内部 `McpTransportClient` 硬编码 `DEFAULT_DEADLINE`、`DEFAULT_MAX_RESPONSE_BYTES`。
+- **代码与静态约束（不符）**：32 块 Javadoc、107 行注释（3.8%）。
+- **测试策略（严重不符）**：3 个测试全部使用替身（2 Mockito + 1 MockWebServer）。
+
+#### 3.8 `org`（16 文件 / 2,354 行）
+- **架构与控制流（不符）**：`OrgService`（922 行）职责过重，`MockOrgSeeder.seed` 长 83 行；最大深度 5 可控，但被 11 个包依赖且与 `auth`、`security` 形成 2 对循环依赖。
+- **接口与参数（部分符合）**：Controller 有 4 处 `defaultValue`；内部 `FeishuClient` 硬编码 `DEFAULT_BASE_URL`、`DEFAULT_PAGE_SIZE`。
+- **代码与静态约束（不符）**：29 块 Javadoc、92 行注释（3.9%）。
+- **测试策略（不符）**：4 个测试中 3 个 Mockito，1 个无 Mock。
+
+#### 3.9 `memory`（7 文件 / 2,020 行）
+- **架构与控制流（不符）**：`MemoryService`（997 行，行 530 达 7 层）与 `MemoryIndexService.deleteProjectMemoriesAsync`（行 156 达 7 层）嵌套偏深；`MemoryQdrantClient.initialize` 长 83 行；与 `preference`、`project` 形成 2 对循环依赖。
+- **接口与参数（不符）**：内部 `MemoryModels` 定义 `DEFAULT_TOOL_SEARCH_LIMIT`、`DEFAULT_PAGE_SIZE`；`MemoryIndexService` 隐藏 `memoryEpochs`、`projectEpoch` 内存状态。
+- **代码与静态约束（不符）**：25 块 Javadoc、84 行注释（4.2%）。
+- **测试策略（严重不符）**：3 个测试全部使用 Mockito。
+
+#### 3.10 `file`（7 文件 / 1,422 行）
+- **架构与控制流（部分符合）**：`SessionFileService`（846 行）偏大且 `validateArtifactMimeType`（行 682）嵌套达 7 层；最长方法 38 行且无循环依赖。
+- **接口与参数（符合）**：3 处 `defaultValue` 仅在 `SessionFileController`，无内部默认常量。
+- **代码与静态约束（一般）**：14 块 Javadoc、44 行注释（3.1%）。
+- **测试策略（严重不符）**：4 个测试全部使用 Mockito。
+
+#### 3.11 `subagent`（6 文件 / 1,205 行）
+- **架构与控制流（部分符合）**：`SubagentService`（728 行，`createSubagent` 73 行）偏长，最大深度 5 层；对外扇出 10 个包且与 `tool` 循环依赖。
+- **接口与参数（符合）**：2 处 `defaultValue` 仅在 `SubagentController`，无内部默认常量。
+- **代码与静态约束（一般）**：11 块 Javadoc、38 行注释（3.2%）；存在无用导入。
+- **测试策略（严重不符）**：3 个测试全部使用 Mockito。
+
+#### 3.12 `sandbox`（8 文件 / 1,579 行）
+- **架构与控制流（不符）**：单文件均 ≤ 415 行，但 `LocalProcessSandboxClient.execute` 长 104 行、行 269 嵌套达 7 层；与 `config`、`run`、`skill` 存在 **3 对循环依赖**。
+- **接口与参数（不符）**：无外部接口，但 `LocalProcessSandboxClient`（`DEFAULT_TIMEOUT`）与 `RemoteHttpSandboxClient`（`DEFAULT_MAX_RESPONSE_BYTES`）存在内部默认值。
+- **代码与静态约束（不符）**：23 块 Javadoc、70 行注释（4.4%）。
+- **测试策略（部分符合）**：7 个测试中 3 个 Mockito、4 个无 Mock。
+
+#### 3.13 `access`（9 文件 / 1,099 行）
+- **架构与控制流（部分符合）**：`AccessPolicyEvaluator` 做到纯领域规则无 I/O；但 `AccessPolicyService.getUserSnapshot`（行 70，111 行）在行 161 处嵌套达 **8 层**。无循环依赖。
+- **接口与参数（符合）**：无内部默认兜底或隐藏可变状态。
+- **代码与静态约束（不符）**：23 块 Javadoc、77 行注释（7.0%），几乎每个实体/枚举/服务都带说明性类头 Javadoc。
+- **测试策略（严重不符）**：2 个测试全部使用 Mockito。
+
+### 第三梯队：身份、会话与用户资产模块（7 个）
+
+#### 3.14 `auth`（7 文件 / 1,454 行）
+- **架构与控制流（部分符合）**：`AuthService`（716 行，`handleFeishuCallback` 92 行）略长，嵌套 5 层；与 `org` 循环依赖。
+- **接口与参数（不符）**：`AuthService`（`DEFAULT_SESSION_SECONDS`）与 `OAuthStateStore`（`DEFAULT_TTL`）硬编码内部默认值；`LoginRateLimiter.memoryWindows` 与 `OAuthStateStore.memoryEntries` 为隐藏内存状态。
+- **代码与静态约束（不符）**：29 块 Javadoc、95 行注释（6.5%）。
+- **测试策略（严重不符）**：4 个测试全部使用 Mockito。
+
+#### 3.15 `security`（10 文件 / 969 行）
+- **架构与控制流（部分符合）**：单文件均 ≤ 306 行，最长方法 42 行，最大深度 6；但作为被 19 个包依赖的底层模块，与 `config`、`org` 形成 2 对循环依赖。
+- **接口与参数（部分符合）**：`AuthPrecheckFilter` 内置 `DEFAULT_COOKIE_NAME`。
+- **代码与静态约束（不符）**：注释密度达 9.5%（24 块 Javadoc、92 行）。
+- **测试策略（较符合）**：7 个测试中仅 1 个 Mockito，6 个无 Mock。
+
+#### 3.16 `project`（5 文件 / 660 行）
+- **架构与控制流（部分符合）**：最大类 309 行、最长方法 42 行、嵌套 5 层，但与 `memory`、`session` 形成 2 对循环依赖。
+- **接口与参数（符合）**：3 处 `defaultValue` 均在 `ProjectController`，无内部默认常量。
+- **代码与静态约束（不符）**：14 块 Javadoc、45 行注释（6.8%）。
+- **测试策略（严重不符）**：3 个测试全部使用 Mockito。
+
+#### 3.17 `session`（6 文件 / 722 行）
+- **架构与控制流（部分符合）**：最大类 317 行、最长方法 29 行、嵌套 5 层，但与 `project` 循环依赖。
+- **接口与参数（符合）**：3 处 `defaultValue` 均在 `SessionController`，无内部默认常量。
+- **代码与静态约束（不符）**：注释密度 8.0%（19 块 Javadoc、58 行）。
+- **测试策略（严重不符）**：2 个测试全部使用 Mockito。
+
+#### 3.18 `message`（14 文件 / 1,168 行）
+- **架构与控制流（较符合）**：最大类 202 行、最长方法 46 行、最大深度 6，无循环依赖。
+- **接口与参数（符合）**：1 处 `defaultValue` 在 `MessageController`，无内部默认值。
+- **代码与静态约束（不符）**：31 块 Javadoc、82 行注释（7.0%）。
+- **测试策略（严重不符）**：3 个测试全部使用 Mockito。
+
+#### 3.19 `preference`（8 文件 / 754 行）
+- **架构与控制流（部分符合）**：最大类 257 行、最长方法 47 行、嵌套 5 层，但与 `memory` 循环依赖。
+- **接口与参数（不符）**：内部 `PreferenceService` 定义 `DEFAULT_MEMORY_TOKEN_BUDGET`。
+- **代码与静态约束（不符）**：17 块 Javadoc、52 行注释（6.9%）。
+- **测试策略（严重不符）**：2 个测试全部使用 Mockito。
+
+#### 3.20 `systemprompt`（8 文件 / 601 行）
+- **架构与控制流（符合）**：最大类 265 行、最长方法 23 行、嵌套 4 层，无循环依赖。
+- **接口与参数（符合）**：2 处 `defaultValue` 仅在 `SystemPromptController`，无内部默认值。
+- **代码与静态约束（不符）**：13 块 Javadoc、40 行注释（6.7%）。
+- **测试策略（严重不符）**：2 个测试全部使用 Mockito。
+
+### 第四梯队：配置、运维与基础设施模块（6 个）
+
+#### 3.21 `config`（15 文件 / 1,997 行）
+- **架构与控制流（不符）**：`AthenaProperties`（1,363 行）将全平台子域配置揉入单类，导致 `config` 与 `eval`、`sandbox`、`security` 形成 **3 对循环依赖**。
+- **接口与参数（部分符合）**：集中承载外部配置默认值本身合理，但粒度过大导致各模块无法仅依赖最小配置切片。
+- **代码与静态约束（不符）**：28 块 Javadoc、96 行注释（4.8%）。
+- **测试策略（部分符合）**：5 个测试中 2 个 Mockito、3 个无 Mock。
+
+#### 3.22 `maintenance`（3 文件 / 546 行）
+- **架构与控制流（符合）**：最大类 227 行、最长方法 41 行、嵌套 5 层，无循环依赖。
+- **接口与参数（基本符合）**：无内部默认常量，`DatabaseMaintenanceScheduler` 存在未显式暴露的 `running` 状态位。
+- **代码与静态约束（一般）**：5 块 Javadoc、20 行注释（3.7%）。
+- **测试策略（严重不符）**：2 个测试全部使用 Mockito。
+
+#### 3.23 `cli`（1 文件 / 421 行）
+- **架构与控制流（较符合）**：`OpsCliRunner` 421 行、`runFileMaintenance` 82 行、嵌套 6 层，无入度且无循环依赖。
+- **接口与参数（符合）**：无内部默认兜底。
+- **代码与静态约束（一般）**：3 块 Javadoc、20 行注释（4.8%）。
+- **测试策略（严重不符）**：2 个测试全部使用 Mockito。
+
+#### 3.24 `storage`（1 文件 / 340 行）
+- **架构与控制流（符合）**：`ObjectStorageService` 340 行、最长方法 47 行、嵌套 5 层，仅依赖 `config`/`web`，无循环依赖。
+- **接口与参数（符合）**：无内部默认兜底。
+- **代码与静态约束（不符）**：注释密度达 10.3%（11 块 Javadoc、35 行）。
+- **测试策略（严重不符）**：仅 1 个测试且使用 Mockito，未对接真实 MinIO 集成测试。
+
+#### 3.25 `common`（6 文件 / 295 行）
+- **架构与控制流（符合）**：0 出度、21 入度，最大类 134 行、最长方法 30 行、嵌套 5 层，无循环依赖。
+- **接口与参数（符合）**：纯函数与常量，无隐式默认值或隐藏状态。
+- **代码与静态约束（不符）**：注释密度全后端最高（13.2%，13 块 Javadoc、39 行）。
+- **测试策略（符合）**：3 个测试全部无 Mock。
+
+#### 3.26 `web`（3 文件 / 151 行）
+- **架构与控制流（符合）**：0 出度、21 入度，最大类 92 行、最长方法 17 行、嵌套 4 层，无循环依赖。
+- **接口与参数（符合）**：无隐式默认值。
+- **代码与静态约束（不符）**：注释密度 7.9%（4 块 Javadoc、12 行）。
+- **测试策略（部分符合）**：2 个测试中 1 个 Mockito、1 个无 Mock。
+
+## 4. 14 对包级循环依赖解耦清单
+
+| 环路类别 | 涉及包对 | 建议解耦方案 |
+| :--- | :--- | :--- |
+| 配置反向依赖（3 对） | `config <-> eval`、`config <-> sandbox`、`config <-> security` | 按子域拆分 `AthenaProperties` 下沉至各业务包，或将共享枚举/常量上提至 `common` |
+| 工具枢纽环（4 对） | `tool <-> mcp`、`tool <-> run`、`tool <-> skill`、`tool <-> subagent` | 抽出纯 SPI/契约接口包（如 `tool.spi`），让具体实现单向依赖 SPI |
+| 执行与沙箱环（2 对） | `run <-> sandbox`、`sandbox <-> skill` | 将沙箱执行请求/响应契约与 `run`/`skill` 领域实体解耦 |
+| 身份与组织环（2 对） | `auth <-> org`、`org <-> security` | 提取用户身份主体接口/只读查询端口，消除 `security`/`auth` 对 `org` 实现的回指 |
+| 记忆与会话环（3 对） | `memory <-> preference`、`memory <-> project`、`project <-> session` | 通过领域事件或只读查询端口切断双向引用 |
+
+## 5. 分阶段整改路线与基线收紧指引
+
+### P0（已完成）：静态检查与架构门禁基线冻结
+- `backend/pom.xml` 已接入 `maven-checkstyle-plugin:3.6.0`（`validate` 阶段自动执行）与 `archunit-junit5:1.3.0`。
+- `backend/config/checkstyle/checkstyle.xml` 与 `checkstyle-suppressions.xml` 已冻结存量 202 处 Checkstyle 违规。
+- `ArchitectureGuardrailTest` 与 `TestStrategyGuardrailTest` 已配合 `src/test/resources/architecture/legacy-cycle-edges-baseline.txt`（120 条边）与 `legacy-mock-tests-baseline.txt`（119 个测试类）冻结存量。
+- `.github/workflows/backend-ci.yml` 已接入 Checkstyle、ArchUnit 与全量测试。
+
+### P1（建议下一阶段）：高风险控制流、循环依赖与内部默认值清债
+1. 清理 32 处 `UnusedImports`/`RedundantImport` 并从 `checkstyle-suppressions.xml` 移除对应条目。
+2. 拆平最高嵌套热点：`OpenAiStreamingClient`（11 层）、`RunStreamService`（9 层）、`AccessPolicyService`（8 层）、`EvalTrialRunner`（8 层）、`ToolRoundCoordinator`（8 层）。
+3. 拆分 `AthenaProperties` 与 `tool` SPI，优先斩断 `config`（3 对）和 `tool`（4 对）循环依赖。
+4. 将内部服务/模型中的 `DEFAULT_*` 兜底统一上移到外部入口或配置边界，内部调用改为显式传参。
+
+### P2：测试体系向无 Mock 集成 + 文档驱动 E2E 转型，清理冗余文档注释
+1. 基于本地 Compose 辅助服务（PostgreSQL、Redis、MinIO、Qdrant）按模块逐步替换 119 个存量 Mock 测试。
+2. 建立基于 OpenAPI 文档驱动的后端 E2E 回归套件。
+3. 清理仅描述“What”的 904 块 Javadoc，仅保留阐明设计动因（Why）的注释。
+
+### 收紧基线命令
+每完成一批重构后，先删去 `checkstyle-suppressions.xml` 对应条目，再执行以下命令刷新 ArchUnit 基线并验证：
+
+```bash
+cd backend
+mvn test -Dtest=ArchitectureGuardrailTest,TestStrategyGuardrailTest -Darchitecture.updateBaseline=true
+mvn checkstyle:check
+mvn test -Dtest=ArchitectureGuardrailTest,TestStrategyGuardrailTest
+```

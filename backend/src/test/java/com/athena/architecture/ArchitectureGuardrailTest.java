@@ -1,0 +1,169 @@
+package com.athena.architecture;
+
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.tngtech.archunit.core.domain.Dependency;
+import com.tngtech.archunit.core.domain.JavaClass;
+import com.tngtech.archunit.core.domain.JavaClasses;
+import com.tngtech.archunit.core.importer.ClassFileImporter;
+import com.tngtech.archunit.core.importer.ImportOption;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.stream.Collectors;
+import org.junit.jupiter.api.Test;
+
+class ArchitectureGuardrailTest {
+
+    private static final Path BASELINE_PATH =
+            Path.of("src/test/resources/architecture/legacy-cycle-edges-baseline.txt");
+
+    @Test
+    void no_new_top_level_package_cycles() throws IOException {
+        JavaClasses classes =
+                new ClassFileImporter()
+                        .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
+                        .importPackages("com.athena");
+
+        Map<String, Set<String>> graph = buildTopLevelPackageGraph(classes);
+        Set<String> actualCycleEdges = findCycleEdges(graph);
+
+        if (Boolean.getBoolean("architecture.updateBaseline")) {
+            Files.createDirectories(BASELINE_PATH.getParent());
+            Files.write(BASELINE_PATH, actualCycleEdges, StandardCharsets.UTF_8);
+            return;
+        }
+
+        Set<String> baseline = loadBaseline(BASELINE_PATH);
+        Set<String> newCycleEdges = new TreeSet<>(actualCycleEdges);
+        newCycleEdges.removeAll(baseline);
+
+        assertTrue(
+                newCycleEdges.isEmpty(),
+                () ->
+                        "发现新增的顶层包循环依赖边（共 "
+                                + newCycleEdges.size()
+                                + " 条），禁止引入新环路：\n"
+                                + String.join("\n", newCycleEdges));
+    }
+
+    private static Map<String, Set<String>> buildTopLevelPackageGraph(JavaClasses classes) {
+        Map<String, Set<String>> graph = new HashMap<>();
+        for (JavaClass origin : classes) {
+            String fromPkg = topLevelPackage(origin.getPackageName());
+            if (fromPkg == null) {
+                continue;
+            }
+            graph.computeIfAbsent(fromPkg, k -> new TreeSet<>());
+            for (Dependency dep : origin.getDirectDependenciesFromSelf()) {
+                String toPkg = topLevelPackage(dep.getTargetClass().getPackageName());
+                if (toPkg != null && !toPkg.equals(fromPkg)) {
+                    graph.get(fromPkg).add(toPkg);
+                    graph.computeIfAbsent(toPkg, k -> new TreeSet<>());
+                }
+            }
+        }
+        return graph;
+    }
+
+    private static String topLevelPackage(String pkgName) {
+        if (!pkgName.startsWith("com.athena.")) {
+            return null;
+        }
+        String rest = pkgName.substring("com.athena.".length());
+        int dot = rest.indexOf('.');
+        return dot >= 0 ? rest.substring(0, dot) : rest;
+    }
+
+    private static Set<String> findCycleEdges(Map<String, Set<String>> graph) {
+        List<Set<String>> sccs = computeSccs(graph);
+        Set<String> cycleEdges = new TreeSet<>();
+        for (Set<String> scc : sccs) {
+            if (scc.size() <= 1) {
+                continue;
+            }
+            for (String u : scc) {
+                for (String v : graph.getOrDefault(u, Set.of())) {
+                    if (scc.contains(v)) {
+                        cycleEdges.add(u + " -> " + v);
+                    }
+                }
+            }
+        }
+        return cycleEdges;
+    }
+
+    private static List<Set<String>> computeSccs(Map<String, Set<String>> graph) {
+        Map<String, Integer> index = new HashMap<>();
+        Map<String, Integer> lowlink = new HashMap<>();
+        Deque<String> stack = new ArrayDeque<>();
+        Set<String> onStack = new HashSet<>();
+        List<Set<String>> result = new ArrayList<>();
+        int[] currentIndex = {0};
+
+        for (String node : new TreeSet<>(graph.keySet())) {
+            if (!index.containsKey(node)) {
+                strongConnect(node, graph, index, lowlink, stack, onStack, result, currentIndex);
+            }
+        }
+        return result;
+    }
+
+    private static void strongConnect(
+            String v,
+            Map<String, Set<String>> graph,
+            Map<String, Integer> index,
+            Map<String, Integer> lowlink,
+            Deque<String> stack,
+            Set<String> onStack,
+            List<Set<String>> result,
+            int[] currentIndex) {
+        index.put(v, currentIndex[0]);
+        lowlink.put(v, currentIndex[0]);
+        currentIndex[0]++;
+        stack.push(v);
+        onStack.add(v);
+
+        for (String w : graph.getOrDefault(v, Set.of())) {
+            if (!index.containsKey(w)) {
+                strongConnect(w, graph, index, lowlink, stack, onStack, result, currentIndex);
+                lowlink.put(v, Math.min(lowlink.get(v), lowlink.get(w)));
+            } else if (onStack.contains(w)) {
+                lowlink.put(v, Math.min(lowlink.get(v), index.get(w)));
+            }
+        }
+
+        if (lowlink.get(v).equals(index.get(v))) {
+            Set<String> component = new TreeSet<>();
+            while (true) {
+                String w = stack.pop();
+                onStack.remove(w);
+                component.add(w);
+                if (w.equals(v)) {
+                    break;
+                }
+            }
+            result.add(component);
+        }
+    }
+
+    private static Set<String> loadBaseline(Path path) throws IOException {
+        if (!Files.exists(path)) {
+            return Set.of();
+        }
+        return Files.readAllLines(path, StandardCharsets.UTF_8).stream()
+                .map(String::trim)
+                .filter(line -> !line.isEmpty() && !line.startsWith("#"))
+                .collect(Collectors.toCollection(TreeSet::new));
+    }
+}

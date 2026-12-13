@@ -17,7 +17,8 @@ import com.athena.access.enums.VisibilityScope;
  */
 public final class AccessPolicyEvaluator {
 
-    private AccessPolicyEvaluator() {}
+    private AccessPolicyEvaluator() {
+    }
 
     /**
      * 从规范物化路径 /&lt;root_id&gt;/.../&lt;self_id&gt;/ 解析去重后的全部部门 ID。
@@ -38,7 +39,8 @@ public final class AccessPolicyEvaluator {
     /**
      * 判定指定用户实时快照是否对目标资源拥有读权限。
      *
-     * <p>权限边界：
+     * <p>
+     * 权限边界：
      * 1. 停用或不存在用户一律拒绝；
      * 2. personal 仅 owner 本人可读，超级管理员亦不可越权查看他人私有资产；
      * 3. company 对全体活跃登录用户开放；
@@ -66,32 +68,49 @@ public final class AccessPolicyEvaluator {
                 && snapshot.managedDepartmentIds().contains(target.ownerDepartmentId())) {
             return true;
         }
+        return matchesAnyGrant(snapshot, grants, activeGrantDepartmentIds);
+    }
+
+    private static boolean matchesAnyGrant(
+            UserAccessSnapshot snapshot,
+            List<VisibilityGrant> grants,
+            Set<String> activeGrantDepartmentIds) {
         if (grants == null || grants.isEmpty()) {
             return false;
         }
         for (VisibilityGrant grant : grants) {
-            if (grant.targetType() == GrantTargetType.DEPARTMENT) {
-                // 被授权的目标部门已归档（非 active）时，该条授权自动失效
-                if (activeGrantDepartmentIds == null
-                        || !activeGrantDepartmentIds.contains(grant.targetId())) {
-                    continue;
-                }
-                if (grant.includeSubdepartments()) {
-                    if (snapshot.ancestorDepartmentIds().contains(grant.targetId())) {
-                        return true;
-                    }
-                } else {
-                    if (snapshot.directDepartmentIds().contains(grant.targetId())) {
-                        return true;
-                    }
-                }
-            } else if (grant.targetType() == GrantTargetType.ROLE) {
-                if (grant.targetId().equals(snapshot.role().value())) {
-                    return true;
-                }
+            if (matchesGrant(snapshot, grant, activeGrantDepartmentIds)) {
+                return true;
             }
         }
         return false;
+    }
+
+    private static boolean matchesGrant(
+            UserAccessSnapshot snapshot,
+            VisibilityGrant grant,
+            Set<String> activeGrantDepartmentIds) {
+        if (grant.targetType() == GrantTargetType.DEPARTMENT) {
+            return matchesDepartmentGrant(snapshot, grant, activeGrantDepartmentIds);
+        }
+        if (grant.targetType() == GrantTargetType.ROLE) {
+            return grant.targetId().equals(snapshot.role().value());
+        }
+        return false;
+    }
+
+    private static boolean matchesDepartmentGrant(
+            UserAccessSnapshot snapshot,
+            VisibilityGrant grant,
+            Set<String> activeGrantDepartmentIds) {
+        // 被授权的目标部门已归档（非 active）时，该条授权自动失效
+        if (activeGrantDepartmentIds == null
+                || !activeGrantDepartmentIds.contains(grant.targetId())) {
+            return false;
+        }
+        return grant.includeSubdepartments()
+                ? snapshot.ancestorDepartmentIds().contains(grant.targetId())
+                : snapshot.directDepartmentIds().contains(grant.targetId());
     }
 
     /**

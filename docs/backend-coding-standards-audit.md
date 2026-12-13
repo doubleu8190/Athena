@@ -13,11 +13,11 @@
 | 维度 | 现状指标 | 门禁基线状态 |
 | :--- | :--- | :--- |
 | 模块与规模 | 26 个顶层业务/基础包；23 个文件超过 600 行（原 25 个，最高 1,604 行） | 已通过 `checkstyle.xml`（`FileLength ≤ 600`）冻结基线 |
-| 控制流与复杂度 | 最高花括号深度 11 层（`OpenAiStreamingClient.java:427`）；单方法最长 334 行（`RunExecutor.execute`）；Checkstyle 存量豁免 **61 个文件**（原 71 个，已清零 `config` 2 处、`cli` 1 处、`storage` 1 处、`systemprompt` 1 处、`session` 1 处、`security` 3 处、`auth` 1 处） | 已在 `backend/config/checkstyle/checkstyle-suppressions.xml` 精确冻结并收紧 |
+| 控制流与复杂度 | 最高花括号深度 11 层（`OpenAiStreamingClient.java:427`）；单方法最长 334 行（`RunExecutor.execute`）；Checkstyle 存量豁免 **59 个文件**（原 71 个，已清零 `config` 2 处、`cli` 1 处、`storage` 1 处、`systemprompt` 1 处、`session` 1 处、`security` 3 处、`auth` 1 处、`access` 2 处） | 已在 `backend/config/checkstyle/checkstyle-suppressions.xml` 精确冻结并收紧 |
 | 模块耦合与循环依赖 | 剩余 **6 对双向包级循环依赖**（原 14 对），强连通分量（SCC）降至 **22 条循环依赖边**（原 120 条） | 已通过 `ArchitectureGuardrailTest` + `legacy-cycle-edges-baseline.txt` 冻结并收紧 |
 | 接口与参数默认值 | 外部 Controller 合计 48 处 `@RequestParam(defaultValue=...)`；内部 Service/Client/Model 存在多处 `DEFAULT_*` 隐式默认值与未显式暴露的并发/缓存内存状态 | 待按模块逐步上移至外部边界并显式传参 |
 | 注释与静态约束 | 生产代码原含 **904 块 Javadoc**（已清理 `config` 28 块、`maintenance` 5 块、`cli` 3 块、`storage` 11 块、`common` 13 块）；已接入 Java Lint 与后端 CI | 已落地 `maven-checkstyle-plugin:3.6.0` + `archunit-junit5:1.3.0` + `.github/workflows/backend-ci.yml` |
-| 测试策略 | 共 164 个存量测试类，ArchUnit 字节码替身基线收紧至 **95 个类**（已清零 `config` 2 个、`maintenance` 2 个、`cli` 2 个、`storage` 1 个、`web` 1 个、`systemprompt` 2 个、`preference` 2 个、`message` 3 个、`session` 2 个、`project` 3 个、`security` 1 个、`auth` 4 个替身测试，含 `java.lang.reflect.Proxy` 检测），无后端文档驱动 E2E 套件 | 已通过 `TestStrategyGuardrailTest` + `legacy-mock-tests-baseline.txt` 冻结并收紧 |
+| 测试策略 | 共 164 个存量测试类，ArchUnit 字节码替身基线收紧至 **93 个类**（已清零 `config` 2 个、`maintenance` 2 个、`cli` 2 个、`storage` 1 个、`web` 1 个、`systemprompt` 2 个、`preference` 2 个、`message` 3 个、`session` 2 个、`project` 3 个、`security` 1 个、`auth` 4 个、`access` 2 个替身测试，含 `java.lang.reflect.Proxy` 检测），无后端文档驱动 E2E 套件 | 已通过 `TestStrategyGuardrailTest` + `legacy-mock-tests-baseline.txt` 冻结并收紧 |
 
 ## 2. 全后端 26 个模块总览表
 
@@ -35,7 +35,7 @@
 | `file` | 7 / 1,422 | `SessionFileService` (846) | 7 | 无 | 3.1% | 4 / 4 |
 | `subagent` | 6 / 1,205 | `SubagentService` (728) | 5 | `tool` | 3.2% | 3 / 3 |
 | `sandbox` | 8 / 1,579 | `LocalProcessSandboxClient` (415) | 7 | `run`, `skill` | 4.4% | 3 / 7 |
-| `access` | 9 / 1,099 | `AccessPolicyService` (548) | 8 | 无 | 7.0% | 2 / 2 |
+| `access` ✅ | 10 / 1,219 | `AccessPolicyService` (489) | 4 | 无 | 7.0% | 0 / 2 |
 | `auth` ✅ | 9 / 1,600 | `AuthService` (582) | 5 | 无 | 6.5% | 0 / 4 |
 | `security` ✅ | 11 / 1,086 | `UploadAdmissionFilter` (327) | 6 | 无 | 9.0% | 0 / 8 |
 | `project` ✅ | 6 / 654 | `ProjectService` (310) | 5 | 无 | 6.8% | 0 / 3 |
@@ -130,11 +130,11 @@
 - **代码与静态约束（不符）**：23 块 Javadoc、70 行注释（4.4%）。
 - **测试策略（部分符合）**：7 个测试中 3 个 Mockito、4 个无 Mock。
 
-#### 3.13 `access`（9 文件 / 1,099 行）
-- **架构与控制流（部分符合）**：`AccessPolicyEvaluator` 做到纯领域规则无 I/O；但 `AccessPolicyService.getUserSnapshot`（行 70，111 行）在行 161 处嵌套达 **8 层**。无循环依赖。
-- **接口与参数（符合）**：无内部默认兜底或隐藏可变状态。
-- **代码与静态约束（不符）**：23 块 Javadoc、77 行注释（7.0%），几乎每个实体/枚举/服务都带说明性类头 Javadoc。
-- **测试策略（严重不符）**：2 个测试全部使用 Mockito。
+#### 3.13 `access`（10 文件 / 1,219 行）— ✅ 已完成（2026-12-13）
+- **架构与控制流（已符合）**：拆分 `AccessPolicyEvaluator.evaluateCanRead` 授权匹配辅助方法，将 `AccessPolicyService.getUserSnapshot`（原 111 行 / 8 层嵌套）拆分为 `loadDepartmentMembership`、`loadManagedDepartmentScopes` 与 `expandSubtreeManagedDepartments`（最大嵌套降至 4 层），并将可见性范围与显式授权清单纯规则校验抽离至包级 `VisibilityConfigValidator`（`AccessPolicyService` 瘦身至 489 行）；移除 `checkstyle-suppressions.xml` 中全部 2 条 `access` 豁免（全局豁免 61 → 59），无循环依赖。
+- **接口与参数（已符合）**：为 `AccessPolicyService` 注入 `Clock` 替代 `Instant.now()` 硬编码，便于确定性测试授权写入时间戳；无内部默认兜底或隐藏可变状态。
+- **代码与静态约束（按确认保留）**：按用户要求保留现有生产代码 Javadoc/注释，Checkstyle 0 违规。
+- **测试策略（已符合）**：彻底移除 `AccessPolicyServiceTest` 与 `AccessPolicyServiceExtendedTest` 中的 Mockito 替身（替身 0 / 2，全局基线 95 → 93）；保留 `AccessPolicyEvaluator` 与 `ScopedResourceSupport` 纯离线单测，新增 `AccessPostgresTestSupport` 基于真实 PostgreSQL 隔离 Schema + Spring `@EnableTransactionManagement` 完整验证超管/部门管理员子树展开、归档祖先部门过滤、404/403 安全边界、可见性规则校验与授权表 CRUD（本地无 PostgreSQL 时按 `Assumptions` 跳过，CI `-Dathena.it.require-postgres=true` 强制执行）。
 
 ### 第三梯队：身份、会话与用户资产模块（7 个）
 

@@ -1,5 +1,3 @@
-com.athena.access.service.AccessPolicyServiceExtendedTest
-com.athena.access.service.AccessPolicyServiceTest
 com.athena.eval.grader.EvalGraderEngineTest
 com.athena.eval.service.EvalDatasetExchangeServiceTest
 com.athena.eval.service.EvalHumanReviewTest

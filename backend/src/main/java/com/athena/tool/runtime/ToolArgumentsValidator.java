@@ -1,5 +1,6 @@
 package com.athena.tool.runtime;
 
+import com.athena.common.JsonSchemaArgumentsValidator;
 import com.athena.config.JacksonConfig;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -35,7 +36,7 @@ import org.springframework.stereotype.Component;
  * ResourceLoader 禁外链 $ref）。
  */
 @Component
-public class ToolArgumentsValidator {
+public class ToolArgumentsValidator implements JsonSchemaArgumentsValidator {
 
     private static final int MAX_DEPTH = 32;
     private static final int MAX_ERRORS = 10;
@@ -130,6 +131,14 @@ public class ToolArgumentsValidator {
             return arr;
         }
         return node;
+    }
+
+    @Override
+    public ValidationOutcome validateMapArguments(
+            Map<String, Object> arguments, Map<String, Object> schemaMap, String rootPathPrefix) {
+        ValidationResult result = validateMap(arguments, schemaMap, rootPathPrefix);
+        return new ValidationOutcome(
+                result.valid(), result.arguments(), result.errors(), result.errorMessage());
     }
 
     public ValidationResult validateMap(

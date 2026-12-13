@@ -1,5 +1,2 @@
-run -> skill
 run -> tool
-skill -> tool
 tool -> run
-tool -> skill

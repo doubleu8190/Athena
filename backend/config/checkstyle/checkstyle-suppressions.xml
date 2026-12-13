@@ -39,12 +39,7 @@
     <suppress checks="CyclomaticComplexity|FileLength|MethodLength" files=".*src/main/java/com/athena/run/worker/RunExecutor\.java$"/>
     <suppress checks="CyclomaticComplexity|FileLength|MethodLength|UnusedImports" files=".*src/main/java/com/athena/run/worker/SubagentRunCoordinator\.java$"/>
     <suppress checks="CyclomaticComplexity|FileLength|MethodLength" files=".*src/main/java/com/athena/run/worker/ToolRoundCoordinator\.java$"/>
-    <suppress checks="RedundantImport|UnusedImports" files=".*src/main/java/com/athena/skill/entity/SkillExecutionEntity\.java$"/>
-    <suppress checks="NestedIfDepth" files=".*src/main/java/com/athena/skill/runtime/MarkdownSkillParser\.java$"/>
-    <suppress checks="CyclomaticComplexity" files=".*src/main/java/com/athena/skill/runtime/SkillPackageService\.java$"/>
-    <suppress checks="CyclomaticComplexity|MethodLength|UnusedImports" files=".*src/main/java/com/athena/skill/runtime/SkillScriptExecutor\.java$"/>
-    <suppress checks="UnusedImports" files=".*src/main/java/com/athena/skill/service/PersonalSkillService\.java$"/>
-    <suppress checks="FileLength|UnusedImports" files=".*src/main/java/com/athena/skill/service/SkillService\.java$"/>
+    <!-- skill 模块已清零 -->
     <suppress checks="CyclomaticComplexity" files=".*src/main/java/com/athena/tool/model/ToolModels\.java$"/>
     <suppress checks="CyclomaticComplexity" files=".*src/main/java/com/athena/tool/runtime/McpIdentityArgumentBinder\.java$"/>
     <suppress checks="CyclomaticComplexity" files=".*src/main/java/com/athena/tool/runtime/McpToolProvider\.java$"/>

@@ -2,7 +2,9 @@ package com.athena.skill.runtime;
 
 import com.athena.common.ArchivePaths;
 import com.athena.common.Hashes;
+import com.athena.config.properties.SkillProperties;
 import com.athena.sandbox.SandboxModels;
+import com.athena.skill.model.SkillModels;
 import com.athena.skill.model.SkillModels.PackageResource;
 import com.athena.skill.model.SkillModels.SkillManifest;
 import com.athena.skill.model.SkillModels.SkillPackageResourceResponse;
@@ -30,12 +32,12 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.yaml.snakeyaml.LoaderOptions;
 import org.yaml.snakeyaml.Yaml;
 import org.yaml.snakeyaml.constructor.SafeConstructor;
-import com.athena.skill.model.SkillModels;
 
 /**
  * 企业 Skill ZIP 归档校验与对象存储服务（Zip Slip 防护、防压缩炸弹、SKILL.md 契约解析）。
@@ -45,7 +47,6 @@ public class SkillPackageService {
 
     private static final Logger log = LoggerFactory.getLogger(SkillPackageService.class);
 
-    private static final double DEFAULT_MAXIMUM_RATIO = 200.0;
     private static final double PER_ENTRY_MAX_RATIO = 1000.0;
     private static final Set<String> ALLOWED_ROOTS = Set.of("scripts", "templates", "references");
     private static final Set<String> ROOT_IGNORED_METADATA = Set.of("readme.md", "requirements.txt");
@@ -72,9 +73,24 @@ public class SkillPackageService {
     private static final Pattern SLUG_PATTERN = Pattern.compile("^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$");
 
     private final ObjectStorageService objectStorageService;
+    private final double maxCompressionRatio;
+
+    @Autowired
+    public SkillPackageService(
+            ObjectStorageService objectStorageService, SkillProperties skillProperties) {
+        this.objectStorageService = objectStorageService;
+        double configured = skillProperties != null
+                ? skillProperties.getMaxZipCompressionRatio()
+                : new SkillProperties().getMaxZipCompressionRatio();
+        this.maxCompressionRatio = configured > 0 ? configured : new SkillProperties().getMaxZipCompressionRatio();
+    }
 
     public SkillPackageService(ObjectStorageService objectStorageService) {
-        this.objectStorageService = objectStorageService;
+        this(objectStorageService, new SkillProperties());
+    }
+
+    public double getMaxCompressionRatio() {
+        return maxCompressionRatio;
     }
 
     /**
@@ -85,11 +101,28 @@ public class SkillPackageService {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "skill_zip_too_large");
         }
         String packageSha256 = Hashes.sha256Hex(zipBytes);
+        ZipScanResult scan = scanZipArchive(zipBytes);
 
+        if (scan.resources().isEmpty() || scan.skillMdBytes() == null) {
+            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "skill_entry_missing");
+        }
+        if ((double) scan.totalUncompressed() / zipBytes.length > maxCompressionRatio) {
+            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "skill_zip_ratio_exceeded");
+        }
+
+        return parseAndAssemblePackage(
+                scan.skillMdBytes(),
+                scan.resources(),
+                packageSha256,
+                zipBytes.length,
+                scan.totalUncompressed());
+    }
+
+    private ZipScanResult scanZipArchive(byte[] zipBytes) {
         List<PackageResource> resources = new ArrayList<>();
         Set<String> normalizedPaths = new HashSet<>();
         byte[] skillMdBytes = null;
-        int entityCount = 0;
+        int entryCount = 0;
         long totalUncompressed = 0;
 
         try (ZipInputStream zis = new ZipInputStream(new ByteArrayInputStream(zipBytes), StandardCharsets.UTF_8)) {
@@ -100,71 +133,82 @@ public class SkillPackageService {
                     zis.closeEntry();
                     continue;
                 }
-
-                entityCount++;
-                if (entityCount > SkillModels.MAX_PACKAGE_FILES) {
+                entryCount++;
+                if (entryCount > SkillModels.MAX_PACKAGE_FILES) {
                     throw memberError("skill_package_file_count_exceeded", path);
                 }
-
-                // 实际流式读取并计数，防止伪造 ZipEntry.getSize() 绕过限制
-                ByteArrayOutputStream entryOut = new ByteArrayOutputStream();
-                byte[] buffer = new byte[16 * 1024];
-                int read;
-                long entrySize = 0;
-                while ((read = zis.read(buffer)) != -1) {
-                    entrySize += read;
-                    totalUncompressed += read;
-                    if (entrySize > SkillModels.MAX_PACKAGE_FILE_BYTES) {
-                        throw memberError("skill_file_too_large", path);
-                    }
-                    if (totalUncompressed > SkillModels.MAX_PACKAGE_UNCOMPRESSED_BYTES) {
-                        throw memberError("skill_package_too_large", path);
-                    }
-                    entryOut.write(buffer, 0, read);
-                }
+                byte[] fileBytes = readEntryBytes(zis, path, totalUncompressed);
                 zis.closeEntry();
-
-                long compressedSize = entry.getCompressedSize();
-                if (entrySize > 0 && compressedSize > 0 && (double) entrySize / compressedSize > PER_ENTRY_MAX_RATIO) {
-                    throw memberError("skill_zip_ratio_exceeded", path);
-                }
+                totalUncompressed += fileBytes.length;
+                verifyEntryCompressionRatio(entry, fileBytes.length, path);
 
                 String[] segments = path.split("/");
                 if (isIgnoredMetadata(segments)) {
                     continue;
                 }
-
-                String normalized = Normalizer.normalize(path, Normalizer.Form.NFC).toLowerCase(Locale.ROOT);
-                if (!normalizedPaths.add(normalized)) {
-                    throw memberError("skill_zip_path_duplicate", path);
-                }
-                validateManifestPath(path, segments);
-
-                byte[] fileBytes = entryOut.toByteArray();
+                recordResource(path, segments, fileBytes, normalizedPaths, resources);
                 if ("SKILL.md".equals(path)) {
                     skillMdBytes = fileBytes;
                 }
-                resources.add(
-                        new PackageResource(
-                                path,
-                                entrySize,
-                                Hashes.sha256Hex(fileBytes),
-                                isTextResource(path)));
             }
         } catch (DomainException e) {
             throw e;
         } catch (IOException | IllegalArgumentException e) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "skill_zip_invalid");
         }
+        return new ZipScanResult(resources, skillMdBytes, totalUncompressed);
+    }
 
-        if (resources.isEmpty() || skillMdBytes == null) {
-            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "skill_entry_missing");
+    private static byte[] readEntryBytes(
+            ZipInputStream zis, String path, long existingUncompressed) throws IOException {
+        // 实际流式读取并计数，防止伪造 ZipEntry.getSize() 绕过限制
+        ByteArrayOutputStream entryOut = new ByteArrayOutputStream();
+        byte[] buffer = new byte[16 * 1024];
+        int read;
+        long entrySize = 0;
+        while ((read = zis.read(buffer)) != -1) {
+            entrySize += read;
+            if (entrySize > SkillModels.MAX_PACKAGE_FILE_BYTES) {
+                throw memberError("skill_file_too_large", path);
+            }
+            if (existingUncompressed + entrySize > SkillModels.MAX_PACKAGE_UNCOMPRESSED_BYTES) {
+                throw memberError("skill_package_too_large", path);
+            }
+            entryOut.write(buffer, 0, read);
         }
-        if ((double) totalUncompressed / zipBytes.length > DEFAULT_MAXIMUM_RATIO) {
-            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "skill_zip_ratio_exceeded");
-        }
+        return entryOut.toByteArray();
+    }
 
-        return parseAndAssemblePackage(skillMdBytes, resources, packageSha256, zipBytes.length, totalUncompressed);
+    private static void verifyEntryCompressionRatio(ZipEntry entry, long entrySize, String path) {
+        long compressedSize = entry.getCompressedSize();
+        if (entrySize > 0
+                && compressedSize > 0
+                && (double) entrySize / compressedSize > PER_ENTRY_MAX_RATIO) {
+            throw memberError("skill_zip_ratio_exceeded", path);
+        }
+    }
+
+    private static void recordResource(
+            String path,
+            String[] segments,
+            byte[] fileBytes,
+            Set<String> normalizedPaths,
+            List<PackageResource> resources) {
+        String normalized = Normalizer.normalize(path, Normalizer.Form.NFC).toLowerCase(Locale.ROOT);
+        if (!normalizedPaths.add(normalized)) {
+            throw memberError("skill_zip_path_duplicate", path);
+        }
+        validateManifestPath(path, segments);
+        resources.add(
+                new PackageResource(
+                        path,
+                        fileBytes.length,
+                        Hashes.sha256Hex(fileBytes),
+                        isTextResource(path)));
+    }
+
+    private record ZipScanResult(
+            List<PackageResource> resources, byte[] skillMdBytes, long totalUncompressed) {
     }
 
     /**

@@ -2,7 +2,6 @@ package com.athena.skill.entity;
 
 import com.athena.config.typehandler.StringListJsonbTypeHandler;
 import com.athena.sandbox.SandboxModels.SavedArtifactInfo;
-import com.athena.skill.entity.SkillExecutionEntity;
 import com.athena.skill.enums.SkillExecutionStatus;
 import com.athena.skill.model.SkillModels.SkillDependencyCheckResponse;
 import com.athena.skill.typehandler.SavedArtifactListTypeHandler;

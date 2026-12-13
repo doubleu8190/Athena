@@ -30,12 +30,10 @@ import com.athena.skill.model.SkillModels;
 public class MarkdownSkillParser {
 
     private static final Set<String> ALLOWED_METADATA_FIELDS = Set.of("name", "description", "slug");
-    private static final Pattern FRONTMATTER_PATTERN =
-            Pattern.compile(
-                    "\\A---[ \\t]*\\r?\\n(?<metadata>.*?)(?:\\r?\\n)---[ \\t]*(?:\\r?\\n|\\Z)",
-                    Pattern.DOTALL);
-    private static final Pattern SKILL_SLUG_PATTERN =
-            Pattern.compile("^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$");
+    private static final Pattern FRONTMATTER_PATTERN = Pattern.compile(
+            "\\A---[ \\t]*\\r?\\n(?<metadata>.*?)(?:\\r?\\n)---[ \\t]*(?:\\r?\\n|\\Z)",
+            Pattern.DOTALL);
+    private static final Pattern SKILL_SLUG_PATTERN = Pattern.compile("^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$");
 
     /**
      * 解析上传的 Markdown 文件（允许 frontmatter 缺省 name/description）。
@@ -59,39 +57,40 @@ public class MarkdownSkillParser {
         String text = decodeUtf8WithOptionalBom(rawBytes);
         validateMarkdownText(text);
 
-        String name = "";
-        String description = "";
-        String slug = null;
-        String guide = text;
+        SkillDraft parsed = parseFrontmatterIfPresent(text);
+        validateGuide(parsed.guide());
+        return parsed;
+    }
 
-        if (text.startsWith("---")) {
-            Matcher matcher = FRONTMATTER_PATTERN.matcher(text);
-            if (matcher.find()) {
-                Map<String, Object> metadata = loadYamlMapping(matcher.group("metadata"));
-                if (metadata != null) {
-                    name = extractOptionalText(metadata, "name", SkillModels.MAX_SKILL_NAME_CHARACTERS);
-                    description =
-                            extractOptionalText(
-                                    metadata,
-                                    "description",
-                                    SkillModels.MAX_SKILL_DESCRIPTION_CHARACTERS);
-                    Object rawSlug = metadata.get("slug");
-                    if (rawSlug != null) {
-                        if (!(rawSlug instanceof String s) || !SKILL_SLUG_PATTERN.matcher(s.trim()).matches()) {
-                            throw new DomainException(
-                                    HttpStatus.UNPROCESSABLE_ENTITY,
-                                    "skill_slug_invalid",
-                                    "slug",
-                                    null);
-                        }
-                        slug = s.trim();
-                    }
-                    guide = text.substring(matcher.end());
-                }
-            }
+    private static SkillDraft parseFrontmatterIfPresent(String text) {
+        if (!text.startsWith("---")) {
+            return new SkillDraft("", "", text, null);
         }
-        validateGuide(guide);
+        Matcher matcher = FRONTMATTER_PATTERN.matcher(text);
+        if (!matcher.find()) {
+            return new SkillDraft("", "", text, null);
+        }
+        Map<String, Object> metadata = loadYamlMapping(matcher.group("metadata"));
+        if (metadata == null) {
+            return new SkillDraft("", "", text, null);
+        }
+        String name = extractOptionalText(metadata, "name", SkillModels.MAX_SKILL_NAME_CHARACTERS);
+        String description = extractOptionalText(
+                metadata, "description", SkillModels.MAX_SKILL_DESCRIPTION_CHARACTERS);
+        String slug = extractOptionalFrontmatterSlug(metadata.get("slug"));
+        String guide = text.substring(matcher.end());
         return new SkillDraft(name, description, guide, slug);
+    }
+
+    private static String extractOptionalFrontmatterSlug(Object rawSlug) {
+        if (rawSlug == null) {
+            return null;
+        }
+        if (!(rawSlug instanceof String s) || !SKILL_SLUG_PATTERN.matcher(s.trim()).matches()) {
+            throw new DomainException(
+                    HttpStatus.UNPROCESSABLE_ENTITY, "skill_slug_invalid", "slug", null);
+        }
+        return s.trim();
     }
 
     /**
@@ -210,8 +209,8 @@ public class MarkdownSkillParser {
      */
     public SkillManifest buildMarkdownManifest(String slug, SkillDraft draft, String sha256) {
         byte[] guideBytes = draft.guide().getBytes(StandardCharsets.UTF_8);
-        SkillPackageResourceResponse skillMdFile =
-                new SkillPackageResourceResponse("SKILL.md", guideBytes.length, sha256, true);
+        SkillPackageResourceResponse skillMdFile = new SkillPackageResourceResponse("SKILL.md", guideBytes.length,
+                sha256, true);
         return new SkillManifest(
                 1,
                 slug,

@@ -13,12 +13,21 @@ import com.athena.skill.enums.SkillDependencyCheckStatus;
 import com.athena.skill.enums.SkillExecutionStatus;
 import com.athena.skill.enums.SkillFormat;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.core.JsonParser;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.DeserializationContext;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 import com.fasterxml.jackson.databind.annotation.JsonNaming;
+import com.fasterxml.jackson.databind.deser.std.StdDeserializer;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
+import java.io.IOException;
 import java.time.Instant;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -359,6 +368,7 @@ public final class SkillModels {
         public record SkillMarkdownParseResponse(String name, String description, String guide) {
         }
 
+        @JsonDeserialize(using = SkillConfigurationRequestDeserializer.class)
         public record SkillConfigurationRequest(
                         @NotNull @Min(1) Integer expectedVersion,
                         @NotBlank @Size(max = 128) String currentVersionId,
@@ -366,7 +376,81 @@ public final class SkillModels {
                         @NotNull Boolean scriptRequiresApproval,
                         List<VisibilityGrantRequestDto> visibilityGrants,
                         Boolean featured,
-                        String starterPrompt) {
+                        String starterPrompt,
+                        boolean starterPromptPresent) {
+
+                public SkillConfigurationRequest(
+                                Integer expectedVersion,
+                                String currentVersionId,
+                                Boolean enabled,
+                                Boolean scriptRequiresApproval,
+                                List<VisibilityGrantRequestDto> visibilityGrants,
+                                Boolean featured,
+                                String starterPrompt) {
+                        this(
+                                        expectedVersion,
+                                        currentVersionId,
+                                        enabled,
+                                        scriptRequiresApproval,
+                                        visibilityGrants,
+                                        featured,
+                                        starterPrompt,
+                                        starterPrompt != null);
+                }
+        }
+
+        static final class SkillConfigurationRequestDeserializer
+                        extends StdDeserializer<SkillConfigurationRequest> {
+
+                SkillConfigurationRequestDeserializer() {
+                        super(SkillConfigurationRequest.class);
+                }
+
+                @Override
+                public SkillConfigurationRequest deserialize(
+                                JsonParser p, DeserializationContext ctxt) throws IOException {
+                        JsonNode node = p.getCodec().readTree(p);
+                        if (node == null || !node.isObject()) {
+                                return (SkillConfigurationRequest) ctxt.handleUnexpectedToken(
+                                                SkillConfigurationRequest.class, p);
+                        }
+                        ObjectMapper mapper = (ObjectMapper) p.getCodec();
+                        Integer expectedVersion = readNullable(node, "expected_version", mapper, Integer.class);
+                        String currentVersionId = readNullable(node, "current_version_id", mapper, String.class);
+                        Boolean enabled = readNullable(node, "enabled", mapper, Boolean.class);
+                        Boolean scriptRequiresApproval = readNullable(node, "script_requires_approval", mapper,
+                                        Boolean.class);
+                        List<VisibilityGrantRequestDto> visibilityGrants = null;
+                        if (node.has("visibility_grants") && !node.get("visibility_grants").isNull()) {
+                                visibilityGrants = mapper
+                                                .readerFor(new TypeReference<List<VisibilityGrantRequestDto>>() {
+                                                })
+                                                .readValue(node.get("visibility_grants"));
+                        }
+                        Boolean featured = readNullable(node, "featured", mapper, Boolean.class);
+                        boolean starterPromptPresent = node.has("starter_prompt");
+                        String starterPrompt = starterPromptPresent
+                                        ? readNullable(node, "starter_prompt", mapper, String.class)
+                                        : null;
+                        return new SkillConfigurationRequest(
+                                        expectedVersion,
+                                        currentVersionId,
+                                        enabled,
+                                        scriptRequiresApproval,
+                                        visibilityGrants,
+                                        featured,
+                                        starterPrompt,
+                                        starterPromptPresent);
+                }
+
+                private static <T> T readNullable(
+                                JsonNode root, String field, ObjectMapper mapper, Class<T> type)
+                                throws JsonProcessingException {
+                        if (!root.has(field) || root.get(field).isNull()) {
+                                return null;
+                        }
+                        return mapper.treeToValue(root.get(field), type);
+                }
         }
 
         public record AdminSkillMarkdownCreateRequest(

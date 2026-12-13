@@ -9,7 +9,6 @@ import com.athena.skill.enums.SkillFormat;
 import com.athena.skill.enums.SkillRequestOperation;
 import com.athena.skill.mapper.SkillMapper;
 import com.athena.skill.mapper.SkillVersionMapper;
-import com.athena.skill.model.SkillModels;
 import com.athena.skill.model.SkillModels.SkillAdminDetailsResponse;
 import com.athena.skill.model.SkillModels.SkillDraft;
 import com.athena.skill.model.SkillModels.SkillListResponse;
@@ -55,15 +54,15 @@ public class PersonalSkillService {
     /**
      * 列出当前用户的全部个人 Markdown 技能。
      */
+    @SuppressWarnings("null")
     public SkillListResponse listPersonal(AuthContext actor) {
-        List<SkillEntity> rows =
-                skillMapper.selectList(
-                        new LambdaQueryWrapper<SkillEntity>()
-                                .eq(SkillEntity::getVisibilityScope, VisibilityScope.PERSONAL)
-                                .eq(SkillEntity::getOwnerId, actor.user().id())
-                                .isNull(SkillEntity::getDeletedAt)
-                                .orderByDesc(SkillEntity::getUpdatedAt)
-                                .orderByAsc(SkillEntity::getId));
+        List<SkillEntity> rows = skillMapper.selectList(
+                new LambdaQueryWrapper<SkillEntity>()
+                        .eq(SkillEntity::getVisibilityScope, VisibilityScope.PERSONAL)
+                        .eq(SkillEntity::getOwnerId, actor.user().id())
+                        .isNull(SkillEntity::getDeletedAt)
+                        .orderByDesc(SkillEntity::getUpdatedAt)
+                        .orderByAsc(SkillEntity::getId));
         return new SkillListResponse(skillService.buildSummaries(rows));
     }
 
@@ -83,21 +82,20 @@ public class PersonalSkillService {
         String userId = actor.user().id();
         String normKey = SkillService.requireIdempotencyKey(idempotencyKey);
         SkillDraft draft = markdownParser.validateContent(req.name(), req.description(), req.guide());
-        String fingerprint =
-                SkillService.computeFingerprint(
-                        Map.of(
-                                "op",
-                                SkillRequestOperation.PERSONAL_CREATE.value(),
-                                "name",
-                                draft.name(),
-                                "description",
-                                draft.description(),
-                                "guide",
-                                draft.guide()));
+        String fingerprint = SkillService.computeFingerprint(
+                Map.of(
+                        "op",
+                        SkillRequestOperation.PERSONAL_CREATE.value(),
+                        "name",
+                        draft.name(),
+                        "description",
+                        draft.description(),
+                        "guide",
+                        draft.guide()));
 
         // 幂等重放检查
-        SkillVersionEntity existingOp =
-                skillService.findIdempotentVersion(userId, SkillRequestOperation.PERSONAL_CREATE, normKey, fingerprint);
+        SkillVersionEntity existingOp = skillService.findIdempotentVersion(userId,
+                SkillRequestOperation.PERSONAL_CREATE, normKey, fingerprint);
         if (existingOp != null) {
             return skillService.buildAdminDetails(
                     skillService.requirePersonalSkill(userId, existingOp.getSkillId()));
@@ -107,10 +105,8 @@ public class PersonalSkillService {
         String skillId = Ids.newId("skill");
         String slug = SkillService.buildGeneratedSlug(draft.name(), skillId);
         String versionId = Ids.newId("skillver");
-        String guideSha256 =
-                MarkdownSkillParser.sha256Hex(draft.guide().getBytes(StandardCharsets.UTF_8));
-        SkillManifest manifest =
-                markdownParser.buildMarkdownManifest(slug, draft, guideSha256);
+        String guideSha256 = MarkdownSkillParser.sha256Hex(draft.guide().getBytes(StandardCharsets.UTF_8));
+        SkillManifest manifest = markdownParser.buildMarkdownManifest(slug, draft, guideSha256);
 
         SkillEntity skill = new SkillEntity();
         skill.setId(skillId);
@@ -131,21 +127,20 @@ public class PersonalSkillService {
         skill.setUpdatedAt(now);
         skillMapper.insert(skill);
 
-        SkillVersionEntity version =
-                skillService.insertMarkdownVersion(
-                        versionId,
-                        skillId,
-                        1,
-                        "v1",
-                        draft,
-                        manifest,
-                        guideSha256,
-                        userId,
-                        SkillRequestOperation.PERSONAL_CREATE,
-                        normKey,
-                        fingerprint,
-                        null,
-                        now);
+        SkillVersionEntity version = skillService.insertMarkdownVersion(
+                versionId,
+                skillId,
+                1,
+                "v1",
+                draft,
+                manifest,
+                guideSha256,
+                userId,
+                SkillRequestOperation.PERSONAL_CREATE,
+                normKey,
+                fingerprint,
+                null,
+                now);
 
         skill.setCurrentVersionId(version.getId());
         skillMapper.updateById(skill);
@@ -172,22 +167,21 @@ public class PersonalSkillService {
         String userId = actor.user().id();
         String normKey = SkillService.requireIdempotencyKey(idempotencyKey);
         SkillDraft draft = markdownParser.validateContent(req.name(), req.description(), req.guide());
-        String fingerprint =
-                SkillService.computeFingerprint(
-                        Map.of(
-                                "op",
-                                SkillRequestOperation.PERSONAL_PUBLISH.value(),
-                                "skill_id",
-                                skillId,
-                                "name",
-                                draft.name(),
-                                "description",
-                                draft.description(),
-                                "guide",
-                                draft.guide()));
+        String fingerprint = SkillService.computeFingerprint(
+                Map.of(
+                        "op",
+                        SkillRequestOperation.PERSONAL_PUBLISH.value(),
+                        "skill_id",
+                        skillId,
+                        "name",
+                        draft.name(),
+                        "description",
+                        draft.description(),
+                        "guide",
+                        draft.guide()));
 
-        SkillVersionEntity existingOp =
-                skillService.findIdempotentVersion(userId, SkillRequestOperation.PERSONAL_PUBLISH, normKey, fingerprint);
+        SkillVersionEntity existingOp = skillService.findIdempotentVersion(userId,
+                SkillRequestOperation.PERSONAL_PUBLISH, normKey, fingerprint);
         if (existingOp != null) {
             return skillService.buildAdminDetails(
                     skillService.requirePersonalSkill(userId, existingOp.getSkillId()));
@@ -208,10 +202,8 @@ public class PersonalSkillService {
         int nextOrdinal = versionMapper.selectMaxOrdinal(skillId) + 1;
         Instant now = Instant.now();
         String versionId = Ids.newId("skillver");
-        String guideSha256 =
-                MarkdownSkillParser.sha256Hex(draft.guide().getBytes(StandardCharsets.UTF_8));
-        SkillManifest manifest =
-                markdownParser.buildMarkdownManifest(skill.getSlug(), draft, guideSha256);
+        String guideSha256 = MarkdownSkillParser.sha256Hex(draft.guide().getBytes(StandardCharsets.UTF_8));
+        SkillManifest manifest = markdownParser.buildMarkdownManifest(skill.getSlug(), draft, guideSha256);
 
         skillService.insertMarkdownVersion(
                 versionId,

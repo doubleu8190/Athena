@@ -119,6 +119,15 @@ public class MockOrgSeeder implements ApplicationRunner {
     @Transactional(rollbackFor = Exception.class)
     public void seed() {
         Instant now = Instant.now();
+        seedDepartments(now);
+        Set<String> newlyCreatedUserIds = seedUsers(now);
+        seedUserDepartments(newlyCreatedUserIds);
+        seedDeptAdminScopes(newlyCreatedUserIds, now);
+        log.info("mock_org_seed_completed newly_created_users={}", newlyCreatedUserIds.size());
+    }
+
+    @SuppressWarnings("null")
+    private void seedDepartments(Instant now) {
         for (DeptSeed seed : MOCK_DEPARTMENTS) {
             if (departmentMapper.selectById(seed.id()) != null) {
                 continue;
@@ -142,7 +151,9 @@ public class MockOrgSeeder implements ApplicationRunner {
             dept.setUpdatedAt(now);
             departmentMapper.insert(dept);
         }
+    }
 
+    private Set<String> seedUsers(Instant now) {
         Set<String> newlyCreatedUserIds = new HashSet<>();
         for (UserSeed seed : MOCK_USERS) {
             if (userMapper.selectById(seed.id()) != null) {
@@ -163,7 +174,11 @@ public class MockOrgSeeder implements ApplicationRunner {
             userMapper.insert(user);
             newlyCreatedUserIds.add(seed.id());
         }
+        return newlyCreatedUserIds;
+    }
 
+    @SuppressWarnings("null")
+    private void seedUserDepartments(Set<String> newlyCreatedUserIds) {
         for (UserSeed seed : MOCK_USERS) {
             if (!newlyCreatedUserIds.contains(seed.id())) {
                 continue;
@@ -180,7 +195,10 @@ public class MockOrgSeeder implements ApplicationRunner {
                 userDepartmentMapper.insert(ud);
             }
         }
+    }
 
+    @SuppressWarnings("null")
+    private void seedDeptAdminScopes(Set<String> newlyCreatedUserIds, Instant now) {
         for (ScopeSeed scope : MOCK_SCOPES) {
             if (!newlyCreatedUserIds.contains(scope.userId())) {
                 continue;
@@ -198,6 +216,5 @@ public class MockOrgSeeder implements ApplicationRunner {
                 deptAdminScopeMapper.insert(entity);
             }
         }
-        log.info("mock_org_seed_completed newly_created_users={}", newlyCreatedUserIds.size());
     }
 }

@@ -35,8 +35,6 @@ public class FeishuClient {
 
     private static final Logger log = LoggerFactory.getLogger(FeishuClient.class);
 
-    public static final String DEFAULT_BASE_URL = "https://open.feishu.cn";
-    private static final int DEFAULT_PAGE_SIZE = 50;
     private static final int MAX_PAGES = 1000;
     private static final long TOKEN_REFRESH_LEAD_MILLIS = 300_000L;
     private static final Set<Integer> TOKEN_EXPIRED_CODES = Set.of(99991663, 99991664, 99991668);
@@ -46,16 +44,21 @@ public class FeishuClient {
     private record CachedToken(String value, long expiresAtMillis) {
     }
 
-    private final AthenaProperties properties;
+    private final FeishuProperties config;
     private final RestClient restClient;
     private final String baseUrl;
+    private final int pageSize;
     private final Clock clock;
     private final Object tokenLock = new Object();
     private volatile CachedToken cachedToken;
 
     @Autowired
+    public FeishuClient(FeishuProperties config, Clock clock) {
+        this(config, createDefaultRestClient(resolveBaseUrl(config)), resolveBaseUrl(config), clock);
+    }
+
     public FeishuClient(AthenaProperties properties, Clock clock) {
-        this(properties, createDefaultRestClient(DEFAULT_BASE_URL), DEFAULT_BASE_URL, clock);
+        this(properties.getFeishu(), clock);
     }
 
     /**
@@ -63,7 +66,8 @@ public class FeishuClient {
      */
     public static FeishuClient forBaseUrl(
             AthenaProperties properties, String baseUrl, Clock clock) {
-        return new FeishuClient(properties, createDefaultRestClient(baseUrl), baseUrl, clock);
+        return new FeishuClient(
+                properties.getFeishu(), createDefaultRestClient(baseUrl), baseUrl, clock);
     }
 
     FeishuClient(
@@ -71,10 +75,36 @@ public class FeishuClient {
             RestClient restClient,
             String baseUrl,
             Clock clock) {
-        this.properties = properties;
+        this(properties.getFeishu(), restClient, baseUrl, clock);
+    }
+
+    FeishuClient(
+            FeishuProperties config,
+            RestClient restClient,
+            String baseUrl,
+            Clock clock) {
+        this.config = config;
         this.restClient = restClient;
-        this.baseUrl = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
+        String normalizedBase = baseUrl != null ? baseUrl.trim() : "";
+        this.baseUrl = normalizedBase.endsWith("/")
+                ? normalizedBase.substring(0, normalizedBase.length() - 1)
+                : normalizedBase;
+        this.pageSize = resolvePageSize(config);
         this.clock = clock;
+    }
+
+    private static String resolveBaseUrl(FeishuProperties config) {
+        if (config == null || config.getBaseUrl() == null || config.getBaseUrl().isBlank()) {
+            throw new IllegalArgumentException("feishu_base_url_invalid");
+        }
+        return config.getBaseUrl().trim();
+    }
+
+    private static int resolvePageSize(FeishuProperties config) {
+        if (config == null || config.getPageSize() < 1 || config.getPageSize() > 50) {
+            throw new IllegalArgumentException("feishu_page_size_invalid");
+        }
+        return config.getPageSize();
     }
 
     private static RestClient createDefaultRestClient(String baseUrl) {
@@ -89,7 +119,20 @@ public class FeishuClient {
     }
 
     public boolean isEnabled() {
-        return properties.getFeishu().isEnabled();
+        return config.isEnabled();
+    }
+
+    public String getBaseUrl() {
+        return baseUrl;
+    }
+
+    public int getPageSize() {
+        return pageSize;
+    }
+
+    public boolean hasValidCachedToken() {
+        CachedToken current = cachedToken;
+        return current != null && clock.millis() < current.expiresAtMillis();
     }
 
     /**
@@ -97,15 +140,14 @@ public class FeishuClient {
      */
     public String buildAuthorizeUrl(String state) {
         ensureEnabled();
-        FeishuProperties cfg = properties.getFeishu();
         if (state == null || state.isBlank()) {
             throw new DomainException(HttpStatus.BAD_REQUEST, "invalid_oauth_state");
         }
         return baseUrl
                 + "/open-apis/authen/v1/authorize?app_id="
-                + urlEncode(cfg.getAppId())
+                + urlEncode(config.getAppId())
                 + "&redirect_uri="
-                + urlEncode(cfg.getRedirectUri())
+                + urlEncode(config.getRedirectUri())
                 + "&state="
                 + urlEncode(state);
     }
@@ -126,11 +168,14 @@ public class FeishuClient {
             if (!forceRefresh && current != null && now < current.expiresAtMillis()) {
                 return current.value();
             }
-            FeishuProperties cfg = properties.getFeishu();
             Map<String, Object> payload = executePost(
                     "/open-apis/auth/v3/tenant_access_token/internal",
                     null,
-                    Map.of("app_id", cfg.getAppId(), "app_secret", cfg.getAppSecret()));
+                    Map.of(
+                            "app_id",
+                            config.getAppId(),
+                            "app_secret",
+                            config.getAppSecret()));
 
             Map<String, Object> dataFallback = asMap(payload.get("data"));
             String token = asText(payload.get("tenant_access_token"));
@@ -204,7 +249,7 @@ public class FeishuClient {
                     "/open-apis/contact/v3/departments/0/children")
                     .queryParam("department_id_type", "open_department_id")
                     .queryParam("fetch_child", "true")
-                    .queryParam("page_size", DEFAULT_PAGE_SIZE);
+                    .queryParam("page_size", pageSize);
             if (pageToken != null) {
                 builder.queryParam("page_token", pageToken);
             }
@@ -248,7 +293,7 @@ public class FeishuClient {
                     .queryParam("department_id", departmentExternalId)
                     .queryParam("department_id_type", "open_department_id")
                     .queryParam("user_id_type", "open_id")
-                    .queryParam("page_size", DEFAULT_PAGE_SIZE);
+                    .queryParam("page_size", pageSize);
             if (pageToken != null) {
                 builder.queryParam("page_token", pageToken);
             }

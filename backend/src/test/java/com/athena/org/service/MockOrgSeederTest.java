@@ -1,88 +1,97 @@
 package com.athena.org.service;
 
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.times;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
+import static org.assertj.core.api.Assertions.assertThat;
 
 import com.athena.config.AthenaProperties;
-import com.athena.org.entity.DepartmentEntity;
-import com.athena.org.entity.DeptAdminScopeEntity;
-import com.athena.org.entity.UserDepartmentEntity;
-import com.athena.org.entity.UserEntity;
-import com.athena.org.mapper.DepartmentMapper;
-import com.athena.org.mapper.DeptAdminScopeMapper;
-import com.athena.org.mapper.UserDepartmentMapper;
-import com.athena.org.mapper.UserMapper;
-import org.junit.jupiter.api.BeforeEach;
+import com.athena.org.OrgPostgresTestSupport;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.DefaultApplicationArguments;
 
 class MockOrgSeederTest {
 
-    private AthenaProperties properties;
-    private DepartmentMapper departmentMapper;
-    private UserMapper userMapper;
-    private UserDepartmentMapper userDepartmentMapper;
-    private DeptAdminScopeMapper deptAdminScopeMapper;
-    private MockOrgSeeder seeder;
+    @Test
+    void run_skipsInProductionOrWhenAuthMockDisabled() throws Exception {
+        OrgPostgresTestSupport.withIsolatedSchema(
+                "org_seed_skip",
+                ctx -> {
+                    AthenaProperties properties = new AthenaProperties();
+                    MockOrgSeeder seeder =
+                            new MockOrgSeeder(
+                                    properties,
+                                    ctx.departmentMapper(),
+                                    ctx.userMapper(),
+                                    ctx.userDepartmentMapper(),
+                                    ctx.deptAdminScopeMapper());
 
-    @BeforeEach
-    void setUp() {
-        properties = new AthenaProperties();
-        departmentMapper = mock(DepartmentMapper.class);
-        userMapper = mock(UserMapper.class);
-        userDepartmentMapper = mock(UserDepartmentMapper.class);
-        deptAdminScopeMapper = mock(DeptAdminScopeMapper.class);
-        seeder = new MockOrgSeeder(
-                properties, departmentMapper, userMapper, userDepartmentMapper, deptAdminScopeMapper);
+                    properties.setEnv("production");
+                    properties.setAuthMockEnabled(true);
+                    seeder.run(new DefaultApplicationArguments());
+                    assertThat(ctx.departmentMapper().selectCount(null)).isZero();
+                    assertThat(ctx.userMapper().selectCount(null)).isZero();
+
+                    properties.setEnv("development");
+                    properties.setAuthMockEnabled(false);
+                    seeder.run(new DefaultApplicationArguments());
+                    assertThat(ctx.departmentMapper().selectCount(null)).isZero();
+                    assertThat(ctx.userMapper().selectCount(null)).isZero();
+                });
     }
 
     @Test
-    void run_skipsInProductionOrWhenAuthMockDisabled() {
-        properties.setEnv("production");
-        properties.setAuthMockEnabled(true);
-        seeder.run(new DefaultApplicationArguments());
-        verify(departmentMapper, never()).insert(any(DepartmentEntity.class));
+    void run_seedsFiveDepartmentsSixUsersMembershipsAndTwoScopesWhenFresh() throws Exception {
+        OrgPostgresTestSupport.withIsolatedSchema(
+                "org_seed_fresh",
+                ctx -> {
+                    AthenaProperties properties = new AthenaProperties();
+                    properties.setEnv("development");
+                    properties.setAuthMockEnabled(true);
+                    MockOrgSeeder seeder =
+                            new MockOrgSeeder(
+                                    properties,
+                                    ctx.departmentMapper(),
+                                    ctx.userMapper(),
+                                    ctx.userDepartmentMapper(),
+                                    ctx.deptAdminScopeMapper());
 
-        properties.setEnv("development");
-        properties.setAuthMockEnabled(false);
-        seeder.run(new DefaultApplicationArguments());
-        verify(departmentMapper, never()).insert(any(DepartmentEntity.class));
+                    seeder.run(new DefaultApplicationArguments());
+
+                    assertThat(ctx.departmentMapper().selectCount(null)).isEqualTo(5L);
+                    assertThat(ctx.userMapper().selectCount(null)).isEqualTo(6L);
+                    assertThat(ctx.userDepartmentMapper().selectCount(null)).isEqualTo(6L);
+                    assertThat(ctx.deptAdminScopeMapper().selectCount(null)).isEqualTo(2L);
+                });
     }
 
     @Test
-    void run_seedsFiveDepartmentsSixUsersMembershipsAndTwoScopesWhenFresh() {
-        properties.setEnv("development");
-        properties.setAuthMockEnabled(true);
-        when(departmentMapper.selectById(any())).thenReturn(null);
-        when(departmentMapper.selectOne(any())).thenReturn(null);
-        when(userMapper.selectById(any())).thenReturn(null);
-        when(userDepartmentMapper.selectCount(any())).thenReturn(0L);
-        when(deptAdminScopeMapper.selectCount(any())).thenReturn(0L);
+    void seed_isIdempotentWhenEntitiesAlreadyExist() throws Exception {
+        OrgPostgresTestSupport.withIsolatedSchema(
+                "org_seed_idem",
+                ctx -> {
+                    AthenaProperties properties = new AthenaProperties();
+                    properties.setEnv("development");
+                    properties.setAuthMockEnabled(true);
+                    MockOrgSeeder seeder =
+                            new MockOrgSeeder(
+                                    properties,
+                                    ctx.departmentMapper(),
+                                    ctx.userMapper(),
+                                    ctx.userDepartmentMapper(),
+                                    ctx.deptAdminScopeMapper());
 
-        seeder.run(new DefaultApplicationArguments());
+                    seeder.seed();
+                    // 修改已有用户名称后再次执行 seed，不应覆盖自定义变更或新增重复记录
+                    ctx.jdbc()
+                            .update(
+                                    "UPDATE users SET display_name = '自定义超管' WHERE id ="
+                                            + " 'mock_super_admin'");
+                    seeder.seed();
 
-        verify(departmentMapper, times(5)).insert(any(DepartmentEntity.class));
-        verify(userMapper, times(6)).insert(any(UserEntity.class));
-        verify(userDepartmentMapper, times(6)).insert(any(UserDepartmentEntity.class));
-        verify(deptAdminScopeMapper, times(2)).insert(any(DeptAdminScopeEntity.class));
-    }
-
-    @Test
-    void seed_isIdempotentWhenEntitiesAlreadyExist() {
-        when(departmentMapper.selectById(MockOrgSeeder.MOCK_DEPT_ROOT_ID)).thenReturn(new DepartmentEntity());
-        when(departmentMapper.selectById(MockOrgSeeder.MOCK_DEPT_RD_ID)).thenReturn(null);
-        when(departmentMapper.selectOne(any())).thenReturn(new DepartmentEntity());
-        when(userMapper.selectById(any())).thenReturn(new UserEntity());
-
-        seeder.seed();
-
-        verify(departmentMapper, never()).insert(any(DepartmentEntity.class));
-        verify(userMapper, never()).insert(any(UserEntity.class));
-        verify(userDepartmentMapper, never()).insert(any(UserDepartmentEntity.class));
-        verify(deptAdminScopeMapper, never()).insert(any(DeptAdminScopeEntity.class));
+                    assertThat(ctx.departmentMapper().selectCount(null)).isEqualTo(5L);
+                    assertThat(ctx.userMapper().selectCount(null)).isEqualTo(6L);
+                    assertThat(ctx.userDepartmentMapper().selectCount(null)).isEqualTo(6L);
+                    assertThat(ctx.deptAdminScopeMapper().selectCount(null)).isEqualTo(2L);
+                    assertThat(ctx.userMapper().selectById("mock_super_admin").getDisplayName())
+                            .isEqualTo("自定义超管");
+                });
     }
 }

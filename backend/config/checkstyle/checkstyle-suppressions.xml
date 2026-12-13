@@ -31,7 +31,7 @@
     <suppress checks="CyclomaticComplexity|UnusedImports" files=".*src/main/java/com/athena/mcp/client/McpTransportClient\.java$"/>
     <suppress checks="CyclomaticComplexity|FileLength|UnusedImports" files=".*src/main/java/com/athena/mcp/model/McpModels\.java$"/>
     <suppress checks="CyclomaticComplexity|FileLength|MethodLength" files=".*src/main/java/com/athena/mcp/service/McpService\.java$"/>
-    <suppress checks="CyclomaticComplexity|FileLength" files=".*src/main/java/com/athena/org/service/OrgService\.java$"/>
+    <!-- org 模块已清零 -->
     <suppress checks="CyclomaticComplexity|FileLength|MethodLength|UnusedImports" files=".*src/main/java/com/athena/run/service/RunService\.java$"/>
     <suppress checks="CyclomaticComplexity|FileLength|MethodLength" files=".*src/main/java/com/athena/run/service/RunStreamService\.java$"/>
     <suppress checks="CyclomaticComplexity" files=".*src/main/java/com/athena/run/service/SessionHistoryRecallService\.java$"/>

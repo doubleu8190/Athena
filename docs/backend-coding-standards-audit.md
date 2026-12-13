@@ -12,12 +12,12 @@
 
 | 维度 | 现状指标 | 门禁基线状态 |
 | :--- | :--- | :--- |
-| 模块与规模 | 26 个顶层业务/基础包；20 个文件超过 600 行（原 25 个，最高 1,604 行） | 已通过 `checkstyle.xml`（`FileLength ≤ 600`）冻结基线 |
-| 控制流与复杂度 | 最高花括号深度 11 层（`OpenAiStreamingClient.java:427`）；单方法最长 334 行（`RunExecutor.execute`）；Checkstyle 存量豁免 **51 个文件**（原 71 个，已清零 `config` 2 处、`cli` 1 处、`storage` 1 处、`systemprompt` 1 处、`session` 1 处、`security` 3 处、`auth` 1 处、`access` 2 处、`sandbox` 4 处、`subagent` 1 处、`file` 1 处、`memory` 2 处） | 已在 `backend/config/checkstyle/checkstyle-suppressions.xml` 精确冻结并收紧 |
+| 模块与规模 | 26 个顶层业务/基础包；19 个文件超过 600 行（原 25 个，最高 1,604 行） | 已通过 `checkstyle.xml`（`FileLength ≤ 600`）冻结基线 |
+| 控制流与复杂度 | 最高花括号深度 11 层（`OpenAiStreamingClient.java:427`）；单方法最长 334 行（`RunExecutor.execute`）；Checkstyle 存量豁免 **50 个文件**（原 71 个，已清零 `config` 2 处、`cli` 1 处、`storage` 1 处、`systemprompt` 1 处、`session` 1 处、`security` 3 处、`auth` 1 处、`access` 2 处、`sandbox` 4 处、`subagent` 1 处、`file` 1 处、`memory` 2 处、`org` 1 处） | 已在 `backend/config/checkstyle/checkstyle-suppressions.xml` 精确冻结并收紧 |
 | 模块耦合与循环依赖 | 剩余 **3 对双向包级循环依赖**（原 14 对），强连通分量（SCC）降至 **8 条循环依赖边**（原 120 条） | 已通过 `ArchitectureGuardrailTest` + `legacy-cycle-edges-baseline.txt` 冻结并收紧 |
 | 接口与参数默认值 | 外部 Controller 合计 48 处 `@RequestParam(defaultValue=...)`；内部 Service/Client/Model 存在多处 `DEFAULT_*` 隐式默认值与未显式暴露的并发/缓存内存状态 | 待按模块逐步上移至外部边界并显式传参 |
 | 注释与静态约束 | 生产代码原含 **904 块 Javadoc**（已清理 `config` 28 块、`maintenance` 5 块、`cli` 3 块、`storage` 11 块、`common` 13 块）；已接入 Java Lint 与后端 CI | 已落地 `maven-checkstyle-plugin:3.6.0` + `archunit-junit5:1.3.0` + `.github/workflows/backend-ci.yml` |
-| 测试策略 | 共 164 个存量测试类，ArchUnit 字节码替身基线收紧至 **80 个类**（已清零 `config` 2 个、`maintenance` 2 个、`cli` 2 个、`storage` 1 个、`web` 1 个、`systemprompt` 2 个、`preference` 2 个、`message` 3 个、`session` 2 个、`project` 3 个、`security` 1 个、`auth` 4 个、`access` 2 个、`sandbox` 3 个、`subagent` 3 个、`file` 4 个、`memory` 3 个替身测试，含 `java.lang.reflect.Proxy` 检测），无后端文档驱动 E2E 套件 | 已通过 `TestStrategyGuardrailTest` + `legacy-mock-tests-baseline.txt` 冻结并收紧 |
+| 测试策略 | 共 164 个存量测试类，ArchUnit 字节码替身基线收紧至 **77 个类**（已清零 `config` 2 个、`maintenance` 2 个、`cli` 2 个、`storage` 1 个、`web` 1 个、`systemprompt` 2 个、`preference` 2 个、`message` 3 个、`session` 2 个、`project` 3 个、`security` 1 个、`auth` 4 个、`access` 2 个、`sandbox` 3 个、`subagent` 3 个、`file` 4 个、`memory` 3 个、`org` 3 个替身测试，含 `java.lang.reflect.Proxy` 检测），无后端文档驱动 E2E 套件 | 已通过 `TestStrategyGuardrailTest` + `legacy-mock-tests-baseline.txt` 冻结并收紧 |
 
 ## 2. 全后端 26 个模块总览表
 
@@ -30,7 +30,7 @@
 | `llm` | 16 / 2,947 | `LlmModels` (787) | 11 | 无 | 4.9% | 5 / 6 |
 | `skill` | 20 / 4,056 | `SkillService` (925) | 7 | `tool` | 4.2% | 7 / 9 |
 | `mcp` | 10 / 2,840 | `McpModels` (948) | 7 | `tool` | 3.8% | 3 / 3 |
-| `org` | 14 / 2,282 | `OrgService` (922) | 5 | 无 | 3.9% | 3 / 4 |
+| `org` ✅ | 16 / 2,621 | `FeishuClient` (541) | 5 | 无 | 3.9% | 0 / 4 |
 | `memory` ✅ | 9 / 2,416 | `MemoryService` (556) | 5 | 无 | 4.2% | 0 / 4 |
 | `file` ✅ | 8 / 1,521 | `SessionFileService` (568) | 5 | 无 | 3.1% | 0 / 4 |
 | `subagent` ✅ | 7 / 1,395 | `SubagentService` (507) | 5 | 无 | 3.2% | 0 / 3 |
@@ -100,11 +100,11 @@
 - **代码与静态约束（不符）**：32 块 Javadoc、107 行注释（3.8%）。
 - **测试策略（严重不符）**：3 个测试全部使用替身（2 Mockito + 1 MockWebServer）。
 
-#### 3.8 `org`（16 文件 / 2,354 行）
-- **架构与控制流（不符）**：`OrgService`（922 行）职责过重，`MockOrgSeeder.seed` 长 83 行；最大深度 5 可控，但被 11 个包依赖且与 `auth`、`security` 形成 2 对循环依赖。
-- **接口与参数（部分符合）**：Controller 有 4 处 `defaultValue`；内部 `FeishuClient` 硬编码 `DEFAULT_BASE_URL`、`DEFAULT_PAGE_SIZE`。
-- **代码与静态约束（不符）**：29 块 Javadoc、92 行注释（3.9%）。
-- **测试策略（不符）**：4 个测试中 3 个 Mockito，1 个无 Mock。
+#### 3.8 `org`（16 文件 / 2,621 行）— ✅ 已完成（2026-12-13）
+- **架构与控制流（已符合）**：抽离包级协作者 `FeishuDirectorySyncSupport`（518 行）承载飞书部门拓扑排序、归档与员工合并/离职禁用，抽离 `OrgQuerySupport`（339 行）承载部门树统计、多维用户分页查询与归属映射，将 `OrgService` 从 926 行瘦身至 303 行（圈复杂度 ≤ 15，保留公开构造器与 `validateAndOrderDepartments` 静态方法兼容）；将 `MockOrgSeeder.seed()`（原 83 行）拆分为 `seedDepartments`、`seedUsers`、`seedUserDepartments` 与 `seedDeptAdminScopes`；移除 `checkstyle-suppressions.xml` 中 `OrgService.java` 豁免（全局豁免 51 → 50，超 600 行文件 20 → 19）；循环依赖已在 `3.14 auth` / `3.15 security` 彻底清零；同步修复飞书子部门升为根部门后 `DepartmentEntity.parentId` 未落库 `NULL` 的缺陷（补充 `@TableField(updateStrategy = FieldStrategy.ALWAYS)`）。
+- **接口与参数（已符合）**：在 `FeishuProperties` 外部配置边界新增 `baseUrl`（默认 `https://open.feishu.cn`）与 `pageSize`（默认 `50`），移除 `FeishuClient` 内部 `DEFAULT_BASE_URL` / `DEFAULT_PAGE_SIZE` 硬编码；`FeishuClient` 改用 `@Autowired` 注入最小配置切片 `FeishuProperties` + `Clock`（保留 `AthenaProperties` 与 `forBaseUrl(...)` 兼容构造），并显式暴露 `getBaseUrl()`、`getPageSize()` 与 `hasValidCachedToken()`。
+- **代码与静态约束（按确认保留）**：按用户要求保留现有生产代码 Javadoc/注释，Checkstyle 0 违规。
+- **测试策略（已符合）**：彻底移除 `MockOrgSeederTest`、`OrgControllerTest` 与 `OrgServiceTest` 全部 3 个测试类的 Mockito 替身（叠加已无替身的 `FeishuClientTest`，替身 0 / 4，全局基线 80 → 77）；新增 `OrgPostgresTestSupport` 与 `FeishuClientTestFactory`，基于真实 PostgreSQL 隔离 Schema + Spring `@EnableTransactionManagement` + 真实 `AuthSessionPortAdapter` + Spring `MockRestServiceServer` 完整验证 Mock 组织幂等初始化、超管实时复核、部门树人数统计、多维用户分页与过滤、角色/状态更新及禁用撤销会话、飞书目录全量同步与离职禁用以及 `OrgController` 真实 HTTP 链路（本地无 PostgreSQL 时按 `Assumptions` 跳过，CI `-Dathena.it.require-postgres=true` 强制执行）。
 
 #### 3.9 `memory`（9 文件 / 2,416 行）— ✅ 已完成（2026-12-13）
 - **架构与控制流（已符合）**：新增 `com.athena.common.TextEmbeddingPort` 与 `com.athena.common.SearchTextTokenizer` 共享端口（`RemoteEmbeddingClient` 与 `ChineseTokenizer` 实现），彻底切断 `memory -> knowledge` 依赖（全局 SCC 边 13 → 8，`memory` 与 `knowledge` 同步退出强连通分量）；抽离 `MemoryPromptBuilder`（157 行）、`MemoryQuerySupport`（306 行）与 `MemorySearchSupport`（323 行），将 `MemoryService` 从 1,007 行瘦身至 556 行、拉平 `MemoryIndexService`（388 行）中 `reconcileOrphanVectors`/`searchCandidates` 与 `MemoryQdrantClient.initialize`（拆分为 `acquireInitLock`/`ensureCollectionExists`/`ensurePayloadIndexes`），移除 `checkstyle-suppressions.xml` 中 `MemoryService.java` 与 `MemoryIndexService.java` 全部 2 条豁免（全局豁免 53 → 51，超 600 行文件 21 → 20）；同步修复 Qdrant 索引异步刷新滞后时 PostgreSQL 候选回查未应用 `category` / `pinned` 筛选条件的问题。

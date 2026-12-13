@@ -27,7 +27,7 @@ import com.athena.mcp.enums.McpTransport;
 import com.athena.mcp.model.McpModels.StdioConfig;
 import com.athena.mcp.model.McpModels.StreamableHttpConfig;
 import com.athena.org.entity.UserEntity;
-import com.athena.org.enums.UserStatus;
+import com.athena.security.enums.UserStatus;
 import com.athena.org.mapper.UserMapper;
 import com.athena.security.model.AuthContext;
 import com.athena.security.crypto.SecretCipher;
@@ -204,6 +204,7 @@ public class McpService {
     /**
      * 管理员：分页列出未软删除 MCP Server 安全投影（不含明文秘密）。
      */
+    @SuppressWarnings("null")
     public McpServerListResponse listMcpServers(AuthContext actor, int page, int pageSize) {
         requireSuperAdmin(actor);
         validatePage(page, pageSize);
@@ -535,6 +536,7 @@ public class McpService {
     /**
      * 管理员：软删除 MCP Server、清空密文三元组、删除名下全部工具并清理可见性授权（支持后续同名复用）。
      */
+    @SuppressWarnings("null")
     public void unregisterMcp(AuthContext actor, String serverId) {
         requireSuperAdmin(actor);
         transactionTemplate.executeWithoutResult(
@@ -564,6 +566,7 @@ public class McpService {
     /**
      * 管理员：分页读取指定未软删 Server 名下的工具来源投影。
      */
+    @SuppressWarnings("null")
     public AdminToolListResponse listServerTools(
             AuthContext actor, String serverId, int page, int pageSize) {
         requireSuperAdmin(actor);
@@ -595,6 +598,7 @@ public class McpService {
     /**
      * 按 remote_name 增量对齐工具快照：无损保留既有工具 ID、function_name、审批开关及业务展示元信息。
      */
+    @SuppressWarnings("null")
     private void alignServerToolsInTx(
             String serverId, List<PreparedTool> desiredTools, Instant now) {
         List<McpToolEntity> existingRows =
@@ -683,6 +687,7 @@ public class McpService {
         return entity;
     }
 
+    @SuppressWarnings("null")
     private McpServerEntity loadActiveServer(String serverId) {
         if (serverId == null || serverId.isBlank()) {
             throw new DomainException(HttpStatus.NOT_FOUND, "mcp_server_not_found");
@@ -787,6 +792,7 @@ public class McpService {
                 row.getToolsDiscoveredAt());
     }
 
+    @SuppressWarnings("null")
     private static List<VisibilityGrantInput> toDomainGrants(
             List<McpModels.VisibilityGrantRequest> requests) {
         if (requests == null) {
@@ -806,6 +812,7 @@ public class McpService {
         verifySessionAndSuperAdmin(actor, HttpStatus.FORBIDDEN, "mcp_authorization_changed");
     }
 
+    @SuppressWarnings("null")
     private void verifySessionAndSuperAdmin(
             AuthContext actor, HttpStatus forbiddenStatus, String forbiddenCode) {
         if (actor == null || actor.user() == null || actor.sessionId() == null) {

@@ -3,8 +3,8 @@ package com.athena.systemprompt;
 import static org.junit.jupiter.api.Assertions.fail;
 
 import com.athena.auth.mapper.AuthSessionMapper;
-import com.athena.org.enums.AuthProvider;
-import com.athena.org.enums.UserStatus;
+import com.athena.security.enums.AuthProvider;
+import com.athena.security.enums.UserStatus;
 import com.athena.org.mapper.UserMapper;
 import com.athena.security.enums.UserRole;
 import com.athena.security.model.AuthContext;

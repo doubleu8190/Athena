@@ -35,7 +35,8 @@ public class UploadAdmissionFilter extends OncePerRequestFilter {
     private static final long PERSONAL_MARKDOWN_MULTIPART_OVERHEAD = 64L * 1024L;
     private static final long PERSONAL_JSON_MAXIMUM = 2L * 1024L * 1024L;
 
-    public record UploadPolicy(String kind, long maximumBytes, String overflowCode) {}
+    public record UploadPolicy(String kind, long maximumBytes, String overflowCode) {
+    }
 
     private static final Map<String, UploadPolicy> UPLOAD_POLICIES = Map.of(
             "knowledge",
@@ -102,29 +103,49 @@ public class UploadAdmissionFilter extends OncePerRequestFilter {
         if (method == null || !"POST".equalsIgnoreCase(method) || path == null) {
             return null;
         }
-        if (path.startsWith("/api/v1/knowledge-bases/")
-                && (path.endsWith("/documents/upload") || path.endsWith("/versions/upload"))) {
+        if (isKnowledgeUploadPath(path)) {
             return UPLOAD_POLICIES.get("knowledge");
         }
-        if ("/api/v1/admin/skills/import".equals(path)
-                || (path.startsWith("/api/v1/admin/skills/") && path.endsWith("/versions"))) {
+        if (isSkillPackageUploadPath(path)) {
             return UPLOAD_POLICIES.get("skill");
         }
-        if (path.startsWith("/api/v1/sessions/") && path.endsWith("/files")) {
+        if (isSessionFileUploadPath(path)) {
             return UPLOAD_POLICIES.get("session_file");
         }
-        if ("/api/v1/me/skills/parse".equals(path)
-                || "/api/v1/admin/skills/parse-markdown".equals(path)) {
+        if (isPersonalMarkdownPath(path)) {
             return UPLOAD_POLICIES.get("personal_markdown");
         }
-        if ("/api/v1/me/skills".equals(path)
-                || "/api/v1/admin/skills/markdown".equals(path)
-                || (path.startsWith("/api/v1/me/skills/") && path.endsWith("/versions"))
-                || (path.startsWith("/api/v1/admin/skills/")
-                        && path.endsWith("/versions/markdown"))) {
+        if (isPersonalJsonPath(path)) {
             return UPLOAD_POLICIES.get("personal_json");
         }
         return null;
+    }
+
+    private static boolean isKnowledgeUploadPath(String path) {
+        return path.startsWith("/api/v1/knowledge-bases/")
+                && (path.endsWith("/documents/upload") || path.endsWith("/versions/upload"));
+    }
+
+    private static boolean isSkillPackageUploadPath(String path) {
+        return "/api/v1/admin/skills/import".equals(path)
+                || (path.startsWith("/api/v1/admin/skills/") && path.endsWith("/versions"));
+    }
+
+    private static boolean isSessionFileUploadPath(String path) {
+        return path.startsWith("/api/v1/sessions/") && path.endsWith("/files");
+    }
+
+    private static boolean isPersonalMarkdownPath(String path) {
+        return "/api/v1/me/skills/parse".equals(path)
+                || "/api/v1/admin/skills/parse-markdown".equals(path);
+    }
+
+    private static boolean isPersonalJsonPath(String path) {
+        return "/api/v1/me/skills".equals(path)
+                || "/api/v1/admin/skills/markdown".equals(path)
+                || (path.startsWith("/api/v1/me/skills/") && path.endsWith("/versions"))
+                || (path.startsWith("/api/v1/admin/skills/")
+                        && path.endsWith("/versions/markdown"));
     }
 
     private static Long parseContentLength(HttpServletRequest request) {

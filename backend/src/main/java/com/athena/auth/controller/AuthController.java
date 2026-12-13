@@ -161,7 +161,7 @@ public class AuthController {
     }
 
     private String buildSessionCookie(String token, int maxAgeSeconds) {
-        return ResponseCookie.from(AuthPrecheckFilter.DEFAULT_COOKIE_NAME, token)
+        return ResponseCookie.from(properties.getSessionCookieName(), token)
                 .httpOnly(true)
                 .secure(properties.isCookieSecure())
                 .path("/")
@@ -172,7 +172,7 @@ public class AuthController {
     }
 
     private String clearSessionCookie() {
-        return ResponseCookie.from(AuthPrecheckFilter.DEFAULT_COOKIE_NAME, "")
+        return ResponseCookie.from(properties.getSessionCookieName(), "")
                 .httpOnly(true)
                 .secure(properties.isCookieSecure())
                 .path("/")
@@ -182,14 +182,15 @@ public class AuthController {
                 .toString();
     }
 
-    private static String extractSessionCookie(HttpServletRequest request) {
+    private String extractSessionCookie(HttpServletRequest request) {
         Cookie[] cookies = request.getCookies();
         if (cookies == null) {
             return null;
         }
+        String cookieName = properties.getSessionCookieName();
         String matched = null;
         for (Cookie cookie : cookies) {
-            if (AuthPrecheckFilter.DEFAULT_COOKIE_NAME.equals(cookie.getName())) {
+            if (cookieName.equals(cookie.getName())) {
                 matched = cookie.getValue();
             }
         }

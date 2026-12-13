@@ -24,7 +24,7 @@ import com.athena.message.mapper.ConversationMessageMapper;
 import com.athena.message.mapper.ExecutionMessageMapper;
 import com.athena.message.model.MessageModels;
 import com.athena.org.entity.UserEntity;
-import com.athena.org.enums.UserStatus;
+import com.athena.security.enums.UserStatus;
 import com.athena.org.mapper.UserMapper;
 import com.athena.org.service.OrgService;
 import com.athena.preference.service.PreferenceService;
@@ -1034,6 +1034,7 @@ public class RunContextAssembler {
         return minKeepIdx;
     }
 
+    @SuppressWarnings("null")
     private Map<String, List<RunToolCallEntity>> loadToolCallsByRunId(
             List<ConversationMessageEntity> history) {
         if (history == null || history.isEmpty()) {
@@ -1405,6 +1406,7 @@ public class RunContextAssembler {
                 compCompletionTokens);
     }
 
+    @SuppressWarnings("null")
     private Map<String, ExecutionMessageEntity> loadExecutionMessagesForCompression(
             List<ConversationMessageEntity> toCompress,
             Map<String, List<RunToolCallEntity>> callsByRunId) {
@@ -1515,6 +1517,7 @@ public class RunContextAssembler {
                 runId, messages, includeUserMessages, 0L, Set.of(), true);
     }
 
+    @SuppressWarnings("null")
     void appendPersistedExecutionMessagesAfter(
             String runId,
             List<ChatMessage> messages,

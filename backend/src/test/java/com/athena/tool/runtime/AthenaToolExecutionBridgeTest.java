@@ -24,7 +24,7 @@ import com.athena.access.service.AccessPolicyService;
 import com.athena.access.enums.ResourceType;
 import com.athena.access.enums.VisibilityScope;
 import com.athena.config.AthenaProperties;
-import com.athena.org.enums.UserStatus;
+import com.athena.security.enums.UserStatus;
 import com.athena.org.entity.UserEntity;
 import com.athena.org.mapper.UserMapper;
 import com.athena.file.entity.SessionFileEntity;

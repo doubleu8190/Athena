@@ -1,7 +1,7 @@
 package com.athena.eval.service;
 
 
-import com.athena.org.enums.UserStatus;
+import com.athena.security.enums.UserStatus;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;

@@ -1,6 +1,10 @@
 package com.athena.security.filter;
 
 import com.athena.config.AthenaProperties;
+import com.athena.security.enums.UserRole;
+import com.athena.security.model.AuthContext;
+import com.athena.security.model.Authenticator;
+import com.athena.web.DomainException;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.Cookie;
@@ -18,17 +22,16 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
 import org.springframework.dao.DataAccessException;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
-import com.athena.security.model.AuthContext;
-import com.athena.security.model.Authenticator;
-import com.athena.security.enums.UserRole;
 
 /**
  * 全局前置同源校验与登录态鉴权过滤器。
  *
- * <p>在上传准入、请求体解析和 Controller 分发前执行：
+ * <p>
+ * 在上传准入、请求体解析和 Controller 分发前执行：
  * 1. 写请求同源 Origin 校验；
  * 2. 公开认证路由放行；
  * 3. Cookie 会话鉴权并缓存 AuthContext 到 request attribute；
@@ -40,7 +43,6 @@ public class AuthPrecheckFilter extends OncePerRequestFilter {
 
     private static final Logger log = LoggerFactory.getLogger(AuthPrecheckFilter.class);
 
-    public static final String DEFAULT_COOKIE_NAME = "athena_session";
     public static final String PRE_AUTH_CONTEXT_ATTR = "_pre_auth_context";
     public static final String NOT_AUTHENTICATED = "not_authenticated";
     public static final String ORIGIN_NOT_ALLOWED = "origin_not_allowed";
@@ -86,18 +88,9 @@ public class AuthPrecheckFilter extends OncePerRequestFilter {
         request.removeAttribute(PRE_AUTH_CONTEXT_ATTR);
 
         // 第一道防线：写请求先做同源校验，阻断跨站请求触达数据库或路由
-        if (!SAFE_METHODS.contains(method)) {
-            Enumeration<String> originHeaders = request.getHeaders("Origin");
-            if (originHeaders != null && originHeaders.hasMoreElements()) {
-                String requestOrigin = resolveRequestOrigin(request);
-                String publicOrigin = properties.getPublicOrigin();
-                for (String supplied : Collections.list(originHeaders)) {
-                    if (!OriginValidator.isOriginAllowed(method, supplied, requestOrigin, publicOrigin)) {
-                        writeJsonError(response, HttpServletResponse.SC_FORBIDDEN, ORIGIN_NOT_ALLOWED);
-                        return;
-                    }
-                }
-            }
+        if (!isWriteOriginAllowed(request, method)) {
+            writeJsonError(response, HttpServletResponse.SC_FORBIDDEN, ORIGIN_NOT_ALLOWED);
+            return;
         }
 
         // 公开认证路由白名单通过 Origin 校验后直接放行
@@ -113,42 +106,12 @@ public class AuthPrecheckFilter extends OncePerRequestFilter {
             return;
         }
 
-        String token = extractCookieToken(request, DEFAULT_COOKIE_NAME);
-        if (token == null || token.isEmpty()) {
-            writeJsonError(response, HttpServletResponse.SC_UNAUTHORIZED, NOT_AUTHENTICATED);
-            return;
-        }
-
-        AuthContext context;
-        try {
-            context = authenticator.authenticate(token);
-        } catch (DataAccessException e) {
-            log.error("database_unavailable path={}", path, e);
-            writeJsonError(response, HttpServletResponse.SC_SERVICE_UNAVAILABLE, "database_unavailable");
-            return;
-        } catch (RuntimeException e) {
-            if (e.getCause() instanceof SQLException) {
-                log.error("database_unavailable path={}", path, e);
-                writeJsonError(response, HttpServletResponse.SC_SERVICE_UNAVAILABLE, "database_unavailable");
-                return;
-            }
-            throw e;
-        }
-
+        AuthContext context = authenticateRequest(request, response, authenticator, path);
         if (context == null) {
-            writeJsonError(response, HttpServletResponse.SC_UNAUTHORIZED, NOT_AUTHENTICATED);
             return;
         }
 
-        boolean isAdminPath = isPathUnderPrefix(path, ADMIN_PREFIX);
-        boolean isSkillManagerPath = isPathUnderPrefix(path, SKILL_MANAGER_PREFIX);
-        if (isSkillManagerPath) {
-            if (context.user().role() != UserRole.SUPER_ADMIN
-                    && context.user().role() != UserRole.DEPT_ADMIN) {
-                writeJsonError(response, HttpServletResponse.SC_FORBIDDEN, ADMIN_REQUIRED);
-                return;
-            }
-        } else if (isAdminPath && context.user().role() != UserRole.SUPER_ADMIN) {
+        if (!isRoleAllowedForPath(path, context.user().role())) {
             writeJsonError(response, HttpServletResponse.SC_FORBIDDEN, ADMIN_REQUIRED);
             return;
         }
@@ -166,10 +129,74 @@ public class AuthPrecheckFilter extends OncePerRequestFilter {
     public static AuthContext requireAuth(HttpServletRequest request) {
         AuthContext ctx = currentAuth(request);
         if (ctx == null) {
-            throw new com.athena.web.DomainException(
-                    org.springframework.http.HttpStatus.UNAUTHORIZED, NOT_AUTHENTICATED);
+            throw new DomainException(HttpStatus.UNAUTHORIZED, NOT_AUTHENTICATED);
         }
         return ctx;
+    }
+
+    private boolean isWriteOriginAllowed(HttpServletRequest request, String method) {
+        if (SAFE_METHODS.contains(method)) {
+            return true;
+        }
+        Enumeration<String> originHeaders = request.getHeaders("Origin");
+        if (originHeaders == null || !originHeaders.hasMoreElements()) {
+            return true;
+        }
+        String requestOrigin = resolveRequestOrigin(request);
+        String publicOrigin = properties.getPublicOrigin();
+        for (String supplied : Collections.list(originHeaders)) {
+            if (!OriginValidator.isOriginAllowed(method, supplied, requestOrigin, publicOrigin)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private AuthContext authenticateRequest(
+            HttpServletRequest request,
+            HttpServletResponse response,
+            Authenticator authenticator,
+            String path)
+            throws IOException {
+        String token = extractCookieToken(request, properties.getSessionCookieName());
+        if (token == null || token.isEmpty()) {
+            writeJsonError(response, HttpServletResponse.SC_UNAUTHORIZED, NOT_AUTHENTICATED);
+            return null;
+        }
+        AuthContext context;
+        try {
+            context = authenticator.authenticate(token);
+        } catch (DataAccessException e) {
+            log.error("database_unavailable path={}", path, e);
+            writeJsonError(
+                    response, HttpServletResponse.SC_SERVICE_UNAVAILABLE, "database_unavailable");
+            return null;
+        } catch (RuntimeException e) {
+            if (e.getCause() instanceof SQLException) {
+                log.error("database_unavailable path={}", path, e);
+                writeJsonError(
+                        response,
+                        HttpServletResponse.SC_SERVICE_UNAVAILABLE,
+                        "database_unavailable");
+                return null;
+            }
+            throw e;
+        }
+        if (context == null) {
+            writeJsonError(response, HttpServletResponse.SC_UNAUTHORIZED, NOT_AUTHENTICATED);
+            return null;
+        }
+        return context;
+    }
+
+    private static boolean isRoleAllowedForPath(String path, UserRole role) {
+        if (isPathUnderPrefix(path, SKILL_MANAGER_PREFIX)) {
+            return role == UserRole.SUPER_ADMIN || role == UserRole.DEPT_ADMIN;
+        }
+        if (isPathUnderPrefix(path, ADMIN_PREFIX)) {
+            return role == UserRole.SUPER_ADMIN;
+        }
+        return true;
     }
 
     private static boolean isPathUnderPrefix(String path, String prefix) {
@@ -203,10 +230,9 @@ public class AuthPrecheckFilter extends OncePerRequestFilter {
         if (serverName == null || serverName.isBlank()) {
             return null;
         }
-        String formattedHost =
-                serverName.contains(":") && !serverName.startsWith("[")
-                        ? "[" + serverName + "]"
-                        : serverName;
+        String formattedHost = serverName.contains(":") && !serverName.startsWith("[")
+                ? "[" + serverName + "]"
+                : serverName;
         int port = request.getServerPort();
         String netloc = port > 0 ? formattedHost + ":" + port : formattedHost;
         return OriginValidator.normalizeOrigin(scheme + "://" + netloc);

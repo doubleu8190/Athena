@@ -13,11 +13,11 @@
 | 维度 | 现状指标 | 门禁基线状态 |
 | :--- | :--- | :--- |
 | 模块与规模 | 26 个顶层业务/基础包；24 个文件超过 600 行（原 25 个，最高 1,604 行） | 已通过 `checkstyle.xml`（`FileLength ≤ 600`）冻结基线 |
-| 控制流与复杂度 | 最高花括号深度 11 层（`OpenAiStreamingClient.java:427`）；单方法最长 334 行（`RunExecutor.execute`）；Checkstyle 存量豁免 **65 个文件**（原 71 个，已清零 `config` 2 处、`cli` 1 处、`storage` 1 处、`systemprompt` 1 处、`session` 1 处） | 已在 `backend/config/checkstyle/checkstyle-suppressions.xml` 精确冻结并收紧 |
-| 模块耦合与循环依赖 | 剩余 **8 对双向包级循环依赖**（原 14 对），强连通分量（SCC）降至 **27 条循环依赖边**（原 120 条） | 已通过 `ArchitectureGuardrailTest` + `legacy-cycle-edges-baseline.txt` 冻结并收紧 |
+| 控制流与复杂度 | 最高花括号深度 11 层（`OpenAiStreamingClient.java:427`）；单方法最长 334 行（`RunExecutor.execute`）；Checkstyle 存量豁免 **62 个文件**（原 71 个，已清零 `config` 2 处、`cli` 1 处、`storage` 1 处、`systemprompt` 1 处、`session` 1 处、`security` 3 处） | 已在 `backend/config/checkstyle/checkstyle-suppressions.xml` 精确冻结并收紧 |
+| 模块耦合与循环依赖 | 剩余 **7 对双向包级循环依赖**（原 14 对），强连通分量（SCC）降至 **24 条循环依赖边**（原 120 条） | 已通过 `ArchitectureGuardrailTest` + `legacy-cycle-edges-baseline.txt` 冻结并收紧 |
 | 接口与参数默认值 | 外部 Controller 合计 48 处 `@RequestParam(defaultValue=...)`；内部 Service/Client/Model 存在多处 `DEFAULT_*` 隐式默认值与未显式暴露的并发/缓存内存状态 | 待按模块逐步上移至外部边界并显式传参 |
 | 注释与静态约束 | 生产代码原含 **904 块 Javadoc**（已清理 `config` 28 块、`maintenance` 5 块、`cli` 3 块、`storage` 11 块、`common` 13 块）；已接入 Java Lint 与后端 CI | 已落地 `maven-checkstyle-plugin:3.6.0` + `archunit-junit5:1.3.0` + `.github/workflows/backend-ci.yml` |
-| 测试策略 | 共 164 个存量测试类，ArchUnit 字节码替身基线收紧至 **100 个类**（已清零 `config` 2 个、`maintenance` 2 个、`cli` 2 个、`storage` 1 个、`web` 1 个、`systemprompt` 2 个、`preference` 2 个、`message` 3 个、`session` 2 个、`project` 3 个替身测试，含 `java.lang.reflect.Proxy` 检测），无后端文档驱动 E2E 套件 | 已通过 `TestStrategyGuardrailTest` + `legacy-mock-tests-baseline.txt` 冻结并收紧 |
+| 测试策略 | 共 164 个存量测试类，ArchUnit 字节码替身基线收紧至 **99 个类**（已清零 `config` 2 个、`maintenance` 2 个、`cli` 2 个、`storage` 1 个、`web` 1 个、`systemprompt` 2 个、`preference` 2 个、`message` 3 个、`session` 2 个、`project` 3 个、`security` 1 个替身测试，含 `java.lang.reflect.Proxy` 检测），无后端文档驱动 E2E 套件 | 已通过 `TestStrategyGuardrailTest` + `legacy-mock-tests-baseline.txt` 冻结并收紧 |
 
 ## 2. 全后端 26 个模块总览表
 
@@ -30,14 +30,14 @@
 | `llm` | 16 / 2,947 | `LlmModels` (787) | 11 | 无 | 4.9% | 5 / 6 |
 | `skill` | 20 / 4,056 | `SkillService` (925) | 7 | `sandbox`, `tool` | 4.2% | 7 / 9 |
 | `mcp` | 10 / 2,840 | `McpModels` (948) | 7 | `tool` | 3.8% | 3 / 3 |
-| `org` | 16 / 2,354 | `OrgService` (922) | 5 | `auth`, `security` | 3.9% | 3 / 4 |
+| `org` | 14 / 2,282 | `OrgService` (922) | 5 | `auth` | 3.9% | 3 / 4 |
 | `memory` | 7 / 2,030 | `MemoryService` (1007) | 7 | 无 | 4.2% | 3 / 4 |
 | `file` | 7 / 1,422 | `SessionFileService` (846) | 7 | 无 | 3.1% | 4 / 4 |
 | `subagent` | 6 / 1,205 | `SubagentService` (728) | 5 | `tool` | 3.2% | 3 / 3 |
 | `sandbox` | 8 / 1,579 | `LocalProcessSandboxClient` (415) | 7 | `run`, `skill` | 4.4% | 3 / 7 |
 | `access` | 9 / 1,099 | `AccessPolicyService` (548) | 8 | 无 | 7.0% | 2 / 2 |
 | `auth` | 7 / 1,454 | `AuthService` (716) | 5 | `org` | 6.5% | 4 / 4 |
-| `security` | 10 / 969 | `UploadAdmissionFilter` (306) | 6 | `org` | 9.5% | 1 / 7 |
+| `security` ✅ | 11 / 1,086 | `UploadAdmissionFilter` (327) | 6 | 无 | 9.0% | 0 / 8 |
 | `project` ✅ | 6 / 654 | `ProjectService` (310) | 5 | 无 | 6.8% | 0 / 3 |
 | `session` ✅ | 6 / 732 | `SessionService` (325) | 5 | 无 | 8.0% | 0 / 2 |
 | `message` ✅ | 14 / 1,168 | `MessageModels` (202) | 6 | 无 | 7.0% | 0 / 3 |
@@ -144,11 +144,11 @@
 - **代码与静态约束（不符）**：29 块 Javadoc、95 行注释（6.5%）。
 - **测试策略（严重不符）**：4 个测试全部使用 Mockito。
 
-#### 3.15 `security`（10 文件 / 969 行）
-- **架构与控制流（部分符合）**：单文件均 ≤ 306 行，最长方法 42 行，最大深度 6；但作为被 19 个包依赖的底层模块，与 `config`、`org` 形成 2 对循环依赖。
-- **接口与参数（部分符合）**：`AuthPrecheckFilter` 内置 `DEFAULT_COOKIE_NAME`。
-- **代码与静态约束（不符）**：注释密度达 9.5%（24 块 Javadoc、92 行）。
-- **测试策略（较符合）**：7 个测试中仅 1 个 Mockito，6 个无 Mock。
+#### 3.15 `security`（11 文件 / 1,065 行）— ✅ 已完成（2026-12-13）
+- **架构与控制流（已符合）**：将 `AuthProvider`、`UserStatus` 从 `com.athena.org.enums` 迁入 `com.athena.security.enums` 并更新全仓 59 个文件引用，彻底斩断 `security <-> org` 双向循环依赖（全局环路对 8 → 7，SCC 边 27 → 24，`security` 完全退出强连通分量）；拆分 `AuthPrecheckFilter`、`OriginValidator`、`UploadAdmissionFilter` 辅助方法并移除全部 3 条 Checkstyle `CyclomaticComplexity` 豁免（全局豁免 65 → 62）。
+- **接口与参数（已符合）**：在 `AthenaProperties` 外部配置边界新增 `sessionCookieName`（默认 `athena_session`）并在配置绑定阶段通过 `ResponseCookie` 规则校验合法性（提前拒绝非法 Cookie 名），`AuthPrecheckFilter` 与 `AuthController` 统一从配置读取，消除内部隐式默认常量 `DEFAULT_COOKIE_NAME`。
+- **代码与静态约束（按确认保留）**：按用户要求保留现有生产代码 Javadoc/注释，Checkstyle 0 违规。
+- **测试策略（已符合）**：彻底移除 `AuthPrecheckFilterExtendedTest` 中的 Mockito 替身并保留过滤器分支断言，新增 `AuthPrecheckFilterPostgresIntegrationTest` 基于真实 PostgreSQL 隔离 Schema、`AuthService`、`OrgService`、`AuthController` 与 `AuthPrecheckFilter` 完整验证自定义 Cookie 名下的登录签发、受保护请求鉴权与角色预检、登出清除 Cookie 及会话撤销（本地无 PostgreSQL 时按 `Assumptions` 跳过，CI `-Dathena.it.require-postgres=true` 强制执行）；`security` 全部 8 个测试类 0 Mock、0 Proxy（全局基线 100 → 99）。
 
 #### 3.16 `project`（6 文件 / 654 行）— ✅ 已完成（2026-12-13）
 - **架构与控制流（已符合）**：新增 `com.athena.project.event.ProjectDeletedEvent` 领域事件，`ProjectService` 改用 Spring `ApplicationEventPublisher` 在删除事务内发布事件，`MemoryService` 通过 `@EventListener` 同步监听并执行同事务项目记忆清理与提交后异步向量回收，彻底斩断 `project <-> memory` 双向循环依赖（全局环路对 9 → 8，SCC 边 31 → 27，`project` 及其 4 条边同步退出强连通分量）；同步移除 `ProjectMapper` 中无调用方的 `selectActiveByIdAndOwnerForShare`，Checkstyle 0 豁免。
@@ -225,7 +225,7 @@
 | 配置反向依赖（3 对）✅ | ~~`config <-> eval`、`config <-> sandbox`、`config <-> security`~~ | **已解除**：3 个配置枚举已上提至 `com.athena.common.enums` |
 | 工具枢纽环（4 对） | `tool <-> mcp`、`tool <-> run`、`tool <-> skill`、`tool <-> subagent` | 抽出纯 SPI/契约接口包（如 `tool.spi`），让具体实现单向依赖 SPI |
 | 执行与沙箱环（2 对） | `run <-> sandbox`、`sandbox <-> skill` | 将沙箱执行请求/响应契约与 `run`/`skill` 领域实体解耦 |
-| 身份与组织环（2 对） | `auth <-> org`、`org <-> security` | 提取用户身份主体接口/只读查询端口，消除 `security`/`auth` 对 `org` 实现的回指 |
+| 身份与组织环（1 对，原 2 对） | ~~`org <-> security`~~（已解除）、`auth <-> org` | 已将 `AuthProvider`/`UserStatus` 迁入 `security.enums`；待解耦 `auth <-> org` |
 | 记忆与会话环（0 对，原 3 对）✅ | ~~`memory <-> preference`~~、~~`project <-> session`~~、~~`memory <-> project`~~ | **已全部解除**：拆分 `UserMemoryController`、下沉共享锁查询至 `SessionMapper`、通过 `ProjectDeletedEvent` 领域事件解耦 |
 
 ## 5. 分阶段整改路线与基线收紧指引

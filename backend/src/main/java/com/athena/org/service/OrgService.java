@@ -5,9 +5,9 @@ import com.athena.auth.model.AuthModels.UserOrgMembership;
 import com.athena.auth.entity.AuthSessionEntity;
 import com.athena.auth.mapper.AuthSessionMapper;
 import com.athena.common.Ids;
-import com.athena.org.enums.AuthProvider;
+import com.athena.security.enums.AuthProvider;
 import com.athena.org.enums.DepartmentStatus;
-import com.athena.org.enums.UserStatus;
+import com.athena.security.enums.UserStatus;
 import com.athena.org.model.OrgModels.DepartmentListResponse;
 import com.athena.org.model.OrgModels.DepartmentResponse;
 import com.athena.org.model.OrgModels.DeptAdminScopeResponse;
@@ -91,6 +91,7 @@ public class OrgService {
     /**
      * 按物化路径与排序索引返回组织部门树列表（含各部门活跃人数）。
      */
+    @SuppressWarnings("null")
     public DepartmentListResponse listDepartments(AuthContext actor, boolean includeArchived) {
         requireActiveSuperAdmin(actor);
         LambdaQueryWrapper<DepartmentEntity> query = new LambdaQueryWrapper<DepartmentEntity>()
@@ -123,6 +124,7 @@ public class OrgService {
     /**
      * 分页检索企业用户，支持按部门子树、角色、状态与关键词筛选。
      */
+    @SuppressWarnings("null")
     public OrgUserListResponse listUsers(
             AuthContext actor,
             String departmentId,
@@ -214,6 +216,7 @@ public class OrgService {
     /**
      * 设置用户角色及部门管理范围，在写事务内锁定复核超管与最后一位超管保护。
      */
+    @SuppressWarnings("null")
     @Transactional(rollbackFor = Exception.class)
     public OrgUserResponse updateUserRole(
             AuthContext actor,
@@ -225,12 +228,10 @@ public class OrgService {
         if (targetRole == null) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "user_role_invalid");
         }
-        List<ManagedDepartmentInput> effectiveScopes =
-                validateScopeInputs(targetRole, managedDepartments);
+        List<ManagedDepartmentInput> effectiveScopes = validateScopeInputs(targetRole, managedDepartments);
 
         if (!effectiveScopes.isEmpty()) {
-            List<String> requestedDeptIds =
-                    effectiveScopes.stream().map(ManagedDepartmentInput::departmentId).toList();
+            List<String> requestedDeptIds = effectiveScopes.stream().map(ManagedDepartmentInput::departmentId).toList();
             List<DepartmentEntity> activeDepts = departmentMapper.selectList(
                     new LambdaQueryWrapper<DepartmentEntity>()
                             .in(DepartmentEntity::getId, requestedDeptIds)
@@ -344,6 +345,7 @@ public class OrgService {
         return transactionTemplate.execute(status -> applyFeishuDirectory(actor, departments, merged));
     }
 
+    @SuppressWarnings("null")
     private FeishuSyncResponse applyFeishuDirectory(
             AuthContext actor, List<RemoteDepartment> orderedDepartments, MergedEmployees merged) {
         if (actor != null) {
@@ -369,8 +371,8 @@ public class OrgService {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "empty_remote_employees");
         }
 
-        Map<String, DepartmentEntity> syncedDepartments =
-                upsertFeishuDepartments(orderedDepartments, existingDepartments, now);
+        Map<String, DepartmentEntity> syncedDepartments = upsertFeishuDepartments(orderedDepartments,
+                existingDepartments, now);
         int archived = archiveMissingDepartments(existingDepartments, syncedDepartments.keySet(), now);
         EmployeeSyncResult users = syncFeishuEmployees(merged, nonDeletedUsers, syncedDepartments, now);
         return new FeishuSyncResponse(
@@ -433,7 +435,8 @@ public class OrgService {
         return archived;
     }
 
-    private record EmployeeSyncResult(int upserted, int disabled, int sessionsRevoked) {}
+    private record EmployeeSyncResult(int upserted, int disabled, int sessionsRevoked) {
+    }
 
     private EmployeeSyncResult syncFeishuEmployees(
             MergedEmployees employees, List<UserEntity> existingUsers,
@@ -540,6 +543,7 @@ public class OrgService {
         return user;
     }
 
+    @SuppressWarnings("null")
     private void replaceEmployeeDepartments(
             String userId, List<String> externalIds, Map<String, DepartmentEntity> departments) {
         userDepartmentMapper.delete(new LambdaQueryWrapper<UserDepartmentEntity>()
@@ -563,6 +567,7 @@ public class OrgService {
     /**
      * 读取指定用户的活跃部门列表及已授权管辖部门 ID 列表（供 AuthService 拼装 /me 响应）。
      */
+    @SuppressWarnings("null")
     public UserOrgMembership getUserOrgMembership(String userId) {
         OrgRelations relations = loadOrgRelations(List.of(userId));
         List<UserDepartmentItem> depts = relations.departments().getOrDefault(userId, List.of());
@@ -575,6 +580,7 @@ public class OrgService {
     /**
      * 读取全部活跃的非生产 Mock 账号及其部门、管辖范围。
      */
+    @SuppressWarnings("null")
     public List<OrgUserResponse> listActiveMockUsers() {
         List<UserEntity> rows = userMapper.selectList(
                 new LambdaQueryWrapper<UserEntity>()
@@ -607,10 +613,9 @@ public class OrgService {
                 throw new DomainException(
                         HttpStatus.UNPROCESSABLE_ENTITY, "duplicate_department_external_id");
             }
-            String parentExt =
-                    dept.parentExternalId() != null && !dept.parentExternalId().isBlank()
-                            ? dept.parentExternalId().trim()
-                            : null;
+            String parentExt = dept.parentExternalId() != null && !dept.parentExternalId().isBlank()
+                    ? dept.parentExternalId().trim()
+                    : null;
             if ("0".equals(parentExt)) {
                 parentExt = null;
             }
@@ -661,6 +666,7 @@ public class OrgService {
         return orderedIds.stream().map(activeByExt::get).toList();
     }
 
+    @SuppressWarnings("null")
     private void requireActiveSuperAdmin(AuthContext actor) {
         if (actor == null || actor.user() == null || actor.sessionId() == null) {
             throw new DomainException(HttpStatus.FORBIDDEN, "admin_required");
@@ -692,6 +698,7 @@ public class OrgService {
         }
     }
 
+    @SuppressWarnings("null")
     private Map<String, Long> loadDepartmentActiveUserCounts() {
         List<UserEntity> activeUsers = userMapper.selectList(
                 new LambdaQueryWrapper<UserEntity>()
@@ -716,8 +723,10 @@ public class OrgService {
 
     private record OrgRelations(
             Map<String, List<UserDepartmentItem>> departments,
-            Map<String, List<DeptAdminScopeResponse>> scopes) {}
+            Map<String, List<DeptAdminScopeResponse>> scopes) {
+    }
 
+    @SuppressWarnings("null")
     private OrgRelations loadOrgRelations(Collection<String> userIds) {
         if (userIds == null || userIds.isEmpty()) {
             return new OrgRelations(Map.of(), Map.of());
@@ -768,6 +777,7 @@ public class OrgService {
         return new OrgRelations(deptGrouped, scopeGrouped);
     }
 
+    @SuppressWarnings("null")
     private static OrgUserResponse buildOrgUserResponse(UserEntity row, OrgRelations relations) {
         List<UserDepartmentItem> depts = relations.departments().getOrDefault(row.getId(), List.of());
         List<DeptAdminScopeResponse> scopes = relations.scopes().getOrDefault(row.getId(), List.of());
@@ -832,7 +842,8 @@ public class OrgService {
         return cleaned;
     }
 
-    private record MergedEmployees(List<RemoteEmployee> active, List<RemoteEmployee> inactive) {}
+    private record MergedEmployees(List<RemoteEmployee> active, List<RemoteEmployee> inactive) {
+    }
 
     private static MergedEmployees mergeRemoteEmployees(List<RemoteEmployee> employees) {
         Map<String, RemoteEmployee> merged = new LinkedHashMap<>();

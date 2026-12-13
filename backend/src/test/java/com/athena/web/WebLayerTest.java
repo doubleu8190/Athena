@@ -1,7 +1,7 @@
 package com.athena.web;
 
-import com.athena.org.enums.UserStatus;
-import com.athena.org.enums.AuthProvider;
+import com.athena.security.enums.UserStatus;
+import com.athena.security.enums.AuthProvider;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -111,7 +111,7 @@ class WebLayerTest {
                 // 3. 普通成员访问超管接口返回 403
                 mvc.perform(
                                 get("/api/v1/admin/users")
-                                                .cookie(new Cookie(AuthPrecheckFilter.DEFAULT_COOKIE_NAME,
+                                                .cookie(new Cookie("athena_session",
                                                                 "member-token")))
                                 .andExpect(status().isForbidden())
                                 .andExpect(jsonPath("$.detail").value("admin_required"));
@@ -119,7 +119,7 @@ class WebLayerTest {
                 // 4. 超大上传请求被 UploadAdmissionFilter 拦截返回 413
                 mvc.perform(
                                 post("/api/v1/knowledge-bases/kb_1/documents/upload")
-                                                .cookie(new Cookie(AuthPrecheckFilter.DEFAULT_COOKIE_NAME,
+                                                .cookie(new Cookie("athena_session",
                                                                 "member-token"))
                                                 .contentType(MediaType.MULTIPART_FORM_DATA)
                                                 .header("Content-Length", String.valueOf(30L * 1024L * 1024L)))

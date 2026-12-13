@@ -3,7 +3,7 @@ package com.athena.llm.service;
 
 
 import com.athena.llm.enums.TokenizerEncoding;
-import com.athena.org.enums.UserStatus;
+import com.athena.security.enums.UserStatus;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;

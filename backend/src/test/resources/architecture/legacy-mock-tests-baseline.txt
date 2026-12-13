@@ -78,7 +78,6 @@ com.athena.run.worker.SubagentRunCoordinatorTest
 com.athena.sandbox.SandboxToolExecutorExtendedTest
 com.athena.sandbox.SandboxToolExecutorTest
 com.athena.sandbox.SandboxWorkspaceServiceTest
-com.athena.security.filter.AuthPrecheckFilterExtendedTest
 com.athena.skill.controller.SkillControllerExtendedTest
 com.athena.skill.controller.SkillControllerTest
 com.athena.skill.runtime.SkillPackageServiceTest

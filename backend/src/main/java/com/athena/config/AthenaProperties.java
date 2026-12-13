@@ -18,12 +18,14 @@ import com.athena.config.properties.StorageProperties;
 import com.athena.config.properties.ToolProperties;
 import com.athena.config.properties.WorkersProperties;
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.http.ResponseCookie;
 
 @ConfigurationProperties(prefix = "athena")
 public class AthenaProperties {
 
     private String env = "development";
     private boolean cookieSecure = false;
+    private String sessionCookieName = "athena_session";
     private String publicOrigin;
     private boolean authMockEnabled = false;
     private RedisProperties redis = new RedisProperties();
@@ -62,6 +64,18 @@ public class AthenaProperties {
 
     public void setCookieSecure(boolean cookieSecure) {
         this.cookieSecure = cookieSecure;
+    }
+
+    public String getSessionCookieName() {
+        return sessionCookieName;
+    }
+
+    public void setSessionCookieName(String sessionCookieName) {
+        if (sessionCookieName != null && !sessionCookieName.isBlank()) {
+            String normalized = sessionCookieName.trim();
+            ResponseCookie.from(normalized, "").build();
+            this.sessionCookieName = normalized;
+        }
     }
 
     public String getPublicOrigin() {

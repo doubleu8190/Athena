@@ -9,8 +9,8 @@ import com.athena.auth.model.AuthModels.UserResponse;
 import com.athena.common.Ids;
 import com.athena.config.AthenaProperties;
 import com.athena.org.client.FeishuClient;
-import com.athena.org.enums.AuthProvider;
-import com.athena.org.enums.UserStatus;
+import com.athena.security.enums.AuthProvider;
+import com.athena.security.enums.UserStatus;
 import com.athena.org.model.OrgModels.FeishuUserIdentity;
 import com.athena.org.model.OrgModels.OrgUserResponse;
 import com.athena.org.service.OrgService;
@@ -56,9 +56,11 @@ public class AuthService implements Authenticator {
     public static final int REMEMBER_SESSION_SECONDS = 30 * 24 * 60 * 60;
     private static final Duration RATE_LIMIT_WINDOW = Duration.ofMinutes(15);
 
-    public record FeishuCallbackResult(IssuedAuthResult issued, String returnTo) {}
+    public record FeishuCallbackResult(IssuedAuthResult issued, String returnTo) {
+    }
 
-    public record BootstrapSuperAdminResult(AuthUser user, boolean created) {}
+    public record BootstrapSuperAdminResult(AuthUser user, boolean created) {
+    }
 
     private final UserMapper userMapper;
     private final AuthSessionMapper authSessionMapper;
@@ -111,6 +113,7 @@ public class AuthService implements Authenticator {
     /**
      * 验证原始 Cookie Token 并返回登录上下文（含滑动续期）；无效或过期返回 null。
      */
+    @SuppressWarnings("null")
     @Override
     public AuthContext authenticate(String token) {
         if (token == null || token.isEmpty() || token.length() > MAX_TOKEN_LENGTH) {
@@ -148,6 +151,7 @@ public class AuthService implements Authenticator {
     /**
      * 在服务边界实时复核指定用户与会话是否依然有效。
      */
+    @SuppressWarnings("null")
     public AuthUser verifyActiveSessionUser(String userId, String sessionId) {
         if (userId == null || sessionId == null) {
             return null;
@@ -173,6 +177,7 @@ public class AuthService implements Authenticator {
     /**
      * 本地应急账号邮箱密码登录；未知账号或非本地账号均执行 dummyHash 防时序枚举。
      */
+    @SuppressWarnings("null")
     public IssuedAuthResult login(
             String email, String password, boolean rememberMe, String clientKey) {
         String normalizedClient = normalizeClientKey(clientKey);
@@ -451,6 +456,7 @@ public class AuthService implements Authenticator {
     /**
      * 离线运维 CLI 专用：幂等创建或重置本地应急 super_admin 账号（重置密码时自动撤销其全部历史会话）。
      */
+    @SuppressWarnings("null")
     @Transactional(rollbackFor = Exception.class)
     public BootstrapSuperAdminResult bootstrapSuperAdmin(
             String email, String password, String displayName) {
@@ -502,6 +508,7 @@ public class AuthService implements Authenticator {
     /**
      * 离线运维 CLI 专用：按邮箱或用户 ID 将已有活跃未删除账号提权为 super_admin。
      */
+    @SuppressWarnings("null")
     @Transactional(rollbackFor = Exception.class)
     public AuthUser promoteAdmin(String email, String userId) {
         String trimmedUserId = userId != null ? userId.strip() : "";
@@ -571,6 +578,7 @@ public class AuthService implements Authenticator {
         authSessionMapper.insert(session);
     }
 
+    @SuppressWarnings("null")
     private UserEntity findFeishuUserForUpdate(String unionId, String openId) {
         UserEntity row = null;
         if (unionId != null) {
@@ -590,6 +598,7 @@ public class AuthService implements Authenticator {
         return row;
     }
 
+    @SuppressWarnings("null")
     private boolean isEmailUsedByOther(String email, String excludeUserId) {
         LambdaQueryWrapper<UserEntity> query = new LambdaQueryWrapper<UserEntity>()
                 .eq(UserEntity::getEmail, email)
@@ -675,7 +684,7 @@ public class AuthService implements Authenticator {
         if (normalized.length() > MAX_DISPLAY_NAME_LENGTH) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "display_name_invalid");
         }
-        for (int i = 0; i < normalized.length(); ) {
+        for (int i = 0; i < normalized.length();) {
             int cp = normalized.codePointAt(i);
             if (Character.getType(cp) == Character.CONTROL) {
                 throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "display_name_invalid");
@@ -690,7 +699,7 @@ public class AuthService implements Authenticator {
             return null;
         }
         StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < displayName.length(); ) {
+        for (int i = 0; i < displayName.length();) {
             int cp = displayName.codePointAt(i);
             if (Character.getType(cp) != Character.CONTROL) {
                 sb.appendCodePoint(cp);

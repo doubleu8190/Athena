@@ -6,9 +6,9 @@ package com.athena.llm.service;
 
 import com.athena.llm.enums.TokenizerEncoding;
 import com.athena.llm.enums.LlmProtocol;
-import com.athena.org.enums.UserStatus;
-import com.athena.org.enums.AuthProvider;
-import com.athena.org.enums.UserStatus;
+import com.athena.security.enums.UserStatus;
+import com.athena.security.enums.AuthProvider;
+import com.athena.security.enums.UserStatus;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;

@@ -1,4 +1,4 @@
-package com.athena.org.enums;
+package com.athena.security.enums;
 
 import com.athena.common.enums.CodedEnum;
 import com.baomidou.mybatisplus.annotation.EnumValue;

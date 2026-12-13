@@ -1,11 +1,9 @@
 auth -> org
-auth -> security
 knowledge -> run
 knowledge -> tool
 mcp -> tool
 memory -> knowledge
 org -> auth
-org -> security
 run -> mcp
 run -> memory
 run -> sandbox
@@ -14,7 +12,6 @@ run -> subagent
 run -> tool
 sandbox -> run
 sandbox -> skill
-security -> org
 skill -> sandbox
 skill -> tool
 subagent -> mcp

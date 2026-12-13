@@ -4,7 +4,7 @@ import com.athena.config.AthenaProperties;
 import com.athena.config.properties.SecurityProperties;
 import com.athena.config.JacksonConfig;
 import com.athena.org.entity.UserEntity;
-import com.athena.org.enums.UserStatus;
+import com.athena.security.enums.UserStatus;
 import com.athena.org.mapper.UserMapper;
 import com.athena.common.enums.IdentitySpoofingPolicy;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -211,8 +211,7 @@ public class McpIdentityArgumentBinder {
         if (user == null || user.getStatus() != UserStatus.ACTIVE || user.getDeletedAt() != null) {
             return arguments;
         }
-        Map<String, Object> updated =
-                arguments != null ? new LinkedHashMap<>(arguments) : new LinkedHashMap<>();
+        Map<String, Object> updated = arguments != null ? new LinkedHashMap<>(arguments) : new LinkedHashMap<>();
         for (Map.Entry<String, String> entry : matchedParams.entrySet()) {
             String enforced = resolveUserAttribute(user, entry.getValue());
             if (enforced != null && !enforced.isBlank()) {
@@ -275,9 +274,9 @@ public class McpIdentityArgumentBinder {
             return new LinkedHashMap<>();
         }
         try {
-            Map<String, Object> parsed =
-                    JSON_MAPPER.readValue(
-                            rawArgumentsJson, new TypeReference<LinkedHashMap<String, Object>>() {});
+            Map<String, Object> parsed = JSON_MAPPER.readValue(
+                    rawArgumentsJson, new TypeReference<LinkedHashMap<String, Object>>() {
+                    });
             return parsed != null ? parsed : new LinkedHashMap<>();
         } catch (Exception e) {
             return null;

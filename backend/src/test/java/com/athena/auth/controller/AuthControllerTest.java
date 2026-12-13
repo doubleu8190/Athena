@@ -2,8 +2,8 @@ package com.athena.auth.controller;
 
 
 
-import com.athena.org.enums.UserStatus;
-import com.athena.org.enums.AuthProvider;
+import com.athena.security.enums.UserStatus;
+import com.athena.security.enums.AuthProvider;
 import static org.hamcrest.Matchers.containsString;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -169,7 +169,7 @@ class AuthControllerTest {
 
         mvc.perform(
                         post("/api/v1/auth/logout")
-                                .cookie(new Cookie(AuthPrecheckFilter.DEFAULT_COOKIE_NAME, "tok-1")))
+                                .cookie(new Cookie("athena_session", "tok-1")))
                 .andExpect(status().isNoContent())
                 .andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("Max-Age=0")));
         verify(authService).logout("tok-1");

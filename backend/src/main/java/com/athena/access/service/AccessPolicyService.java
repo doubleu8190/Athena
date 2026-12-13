@@ -15,7 +15,7 @@ import com.athena.org.mapper.UserDepartmentMapper;
 import com.athena.org.entity.UserEntity;
 import com.athena.org.mapper.UserMapper;
 import com.athena.org.enums.DepartmentStatus;
-import com.athena.org.enums.UserStatus;
+import com.athena.security.enums.UserStatus;
 import com.athena.security.enums.UserRole;
 import com.athena.web.DomainException;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -67,6 +67,7 @@ public class AccessPolicyService {
     /**
      * 实时读取用户的角色、启用状态、活跃祖先部门与管辖子树。
      */
+    @SuppressWarnings("null")
     public UserAccessSnapshot getUserSnapshot(String userId) {
         if (userId == null || userId.isBlank()) {
             return null;
@@ -223,10 +224,9 @@ public class AccessPolicyService {
                 deptResourceIds.add(target.resourceId());
             }
         }
-        Map<String, List<VisibilityGrant>> grantsMap =
-                deptResourceIds.isEmpty()
-                        ? Map.of()
-                        : listGrantsForResources(resourceType, deptResourceIds);
+        Map<String, List<VisibilityGrant>> grantsMap = deptResourceIds.isEmpty()
+                ? Map.of()
+                : listGrantsForResources(resourceType, deptResourceIds);
         List<VisibilityGrant> allGrants = new ArrayList<>();
         for (List<VisibilityGrant> list : grantsMap.values()) {
             allGrants.addAll(list);
@@ -315,10 +315,9 @@ public class AccessPolicyService {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "visibility_scope_unsupported");
         }
 
-        String normalizedDept =
-                (ownerDepartmentId != null && !ownerDepartmentId.isBlank())
-                        ? ownerDepartmentId.trim()
-                        : null;
+        String normalizedDept = (ownerDepartmentId != null && !ownerDepartmentId.isBlank())
+                ? ownerDepartmentId.trim()
+                : null;
 
         if (visibilityScope == VisibilityScope.DEPARTMENT) {
             if (normalizedDept == null) {
@@ -348,8 +347,7 @@ public class AccessPolicyService {
             throw new DomainException(HttpStatus.FORBIDDEN, "permission_denied");
         }
 
-        String targetOwnerId =
-                forCreate ? userId : (existingTarget != null ? existingTarget.ownerId() : userId);
+        String targetOwnerId = forCreate ? userId : (existingTarget != null ? existingTarget.ownerId() : userId);
         if (!AccessPolicyEvaluator.evaluateCanManage(
                 snapshot, resourceType, visibilityScope, targetOwnerId, normalizedDept)) {
             throw new DomainException(HttpStatus.FORBIDDEN, "permission_denied");
@@ -372,11 +370,10 @@ public class AccessPolicyService {
                     && normalizedDept.equals(existingTarget.ownerDepartmentId())) {
                 return new ResolvedVisibilityConfig(visibilityScope, normalizedDept, null);
             }
-            boolean defaultIncludeSub =
-                    snapshot.role() == UserRole.SUPER_ADMIN
-                            || snapshot.subtreeManagedDepartmentIds().contains(normalizedDept);
-            VisibilityGrantInput defaultGrant =
-                    new VisibilityGrantInput(GrantTargetType.DEPARTMENT, normalizedDept, defaultIncludeSub);
+            boolean defaultIncludeSub = snapshot.role() == UserRole.SUPER_ADMIN
+                    || snapshot.subtreeManagedDepartmentIds().contains(normalizedDept);
+            VisibilityGrantInput defaultGrant = new VisibilityGrantInput(GrantTargetType.DEPARTMENT, normalizedDept,
+                    defaultIncludeSub);
             return new ResolvedVisibilityConfig(visibilityScope, normalizedDept, List.of(defaultGrant));
         }
 
@@ -410,6 +407,7 @@ public class AccessPolicyService {
         return saved;
     }
 
+    @SuppressWarnings("null")
     @Transactional(rollbackFor = Exception.class)
     public void deleteResourceGrants(ResourceType resourceType, String resourceId) {
         grantMapper.delete(
@@ -418,6 +416,7 @@ public class AccessPolicyService {
                         .eq(ResourceVisibilityGrantEntity::getResourceId, resourceId));
     }
 
+    @SuppressWarnings("null")
     public List<VisibilityGrant> listGrants(ResourceType resourceType, String resourceId) {
         List<ResourceVisibilityGrantEntity> rows = grantMapper.selectList(
                 new LambdaQueryWrapper<ResourceVisibilityGrantEntity>()
@@ -426,6 +425,7 @@ public class AccessPolicyService {
         return rows.stream().map(AccessPolicyService::toModel).toList();
     }
 
+    @SuppressWarnings("null")
     public Map<String, List<VisibilityGrant>> listGrantsForResources(
             ResourceType resourceType,
             Collection<String> resourceIds) {
@@ -520,6 +520,7 @@ public class AccessPolicyService {
         return deptIds.isEmpty() ? Set.of() : listActiveDepartmentIds(deptIds);
     }
 
+    @SuppressWarnings("null")
     private Set<String> listActiveDepartmentIds(Collection<String> deptIds) {
         if (deptIds == null || deptIds.isEmpty()) {
             return Set.of();

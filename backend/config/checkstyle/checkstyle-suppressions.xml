@@ -51,9 +51,6 @@
     <suppress checks="CyclomaticComplexity" files=".*src/main/java/com/athena/sandbox/RemoteHttpSandboxClient\.java$"/>
     <suppress checks="CyclomaticComplexity|UnusedImports" files=".*src/main/java/com/athena/sandbox/SandboxToolExecutor\.java$"/>
     <suppress checks="CyclomaticComplexity" files=".*src/main/java/com/athena/sandbox/SandboxWorkspaceService\.java$"/>
-    <suppress checks="CyclomaticComplexity" files=".*src/main/java/com/athena/security/filter/AuthPrecheckFilter\.java$"/>
-    <suppress checks="CyclomaticComplexity" files=".*src/main/java/com/athena/security/filter/OriginValidator\.java$"/>
-    <suppress checks="CyclomaticComplexity" files=".*src/main/java/com/athena/security/filter/UploadAdmissionFilter\.java$"/>
     <suppress checks="RedundantImport|UnusedImports" files=".*src/main/java/com/athena/skill/entity/SkillExecutionEntity\.java$"/>
     <suppress checks="NestedIfDepth" files=".*src/main/java/com/athena/skill/runtime/MarkdownSkillParser\.java$"/>
     <suppress checks="CyclomaticComplexity" files=".*src/main/java/com/athena/skill/runtime/SkillPackageService\.java$"/>

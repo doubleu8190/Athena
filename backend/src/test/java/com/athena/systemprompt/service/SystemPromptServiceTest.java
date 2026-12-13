@@ -3,8 +3,8 @@ package com.athena.systemprompt.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.athena.org.enums.AuthProvider;
-import com.athena.org.enums.UserStatus;
+import com.athena.security.enums.AuthProvider;
+import com.athena.security.enums.UserStatus;
 import com.athena.security.enums.UserRole;
 import com.athena.security.model.AuthContext;
 import com.athena.security.model.AuthUser;

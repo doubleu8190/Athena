@@ -2,8 +2,8 @@ package com.athena.auth.service;
 
 
 
-import com.athena.org.enums.UserStatus;
-import com.athena.org.enums.AuthProvider;
+import com.athena.security.enums.UserStatus;
+import com.athena.security.enums.AuthProvider;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;

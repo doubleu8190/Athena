@@ -23,7 +23,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import com.athena.org.enums.UserStatus;
+import com.athena.security.enums.UserStatus;
 import com.athena.systemprompt.entity.SystemPromptSettingEntity;
 import com.athena.systemprompt.entity.SystemPromptVersionEntity;
 import com.athena.systemprompt.enums.SystemPromptKind;
@@ -79,6 +79,7 @@ public class SystemPromptService {
     /**
      * 分页读取指定类别历史版本元数据（不返回正文）。
      */
+    @SuppressWarnings("null")
     public SystemPromptVersionListResponse listVersions(
             AuthContext actor, String kind, int page, int pageSize) {
         requireSuperAdmin(actor);
@@ -180,6 +181,7 @@ public class SystemPromptService {
                 source.getId());
     }
 
+    @SuppressWarnings("null")
     private SystemPromptVersionResponse insertAndSwitch(
             SystemPromptSettingEntity setting,
             SystemPromptKind kind,
@@ -208,6 +210,7 @@ public class SystemPromptService {
     /**
      * 实时复核当前登录会话与数据库中的 super_admin 角色，防止降权/注销后残留访问。
      */
+    @SuppressWarnings("null")
     private void requireSuperAdmin(AuthContext actor) {
         if (actor == null || actor.user() == null || actor.user().role() != UserRole.SUPER_ADMIN) {
             throw new DomainException(HttpStatus.FORBIDDEN, "admin_required");

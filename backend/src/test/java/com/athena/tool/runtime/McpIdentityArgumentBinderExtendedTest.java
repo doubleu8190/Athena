@@ -2,7 +2,7 @@ package com.athena.tool.runtime;
 
 
 import com.athena.common.enums.IdentitySpoofingPolicy;
-import com.athena.org.enums.UserStatus;
+import com.athena.security.enums.UserStatus;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;

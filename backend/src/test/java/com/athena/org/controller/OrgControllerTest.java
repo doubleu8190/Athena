@@ -2,9 +2,9 @@ package com.athena.org.controller;
 
 
 
-import com.athena.org.enums.AuthProvider;
+import com.athena.security.enums.AuthProvider;
 import com.athena.org.enums.DepartmentStatus;
-import com.athena.org.enums.UserStatus;
+import com.athena.security.enums.UserStatus;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;

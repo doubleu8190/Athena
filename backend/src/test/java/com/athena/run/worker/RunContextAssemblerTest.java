@@ -5,7 +5,7 @@ package com.athena.run.worker;
 
 import com.athena.systemprompt.enums.SystemPromptKind;
 import com.athena.llm.enums.TokenizerEncoding;
-import com.athena.org.enums.UserStatus;
+import com.athena.security.enums.UserStatus;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;

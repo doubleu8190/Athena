@@ -113,4 +113,39 @@ class AthenaPropertiesConfigTest {
                             assertThat(sandboxClient.isIsolatedRuntimeAvailable()).isTrue();
                         });
     }
+
+    @Test
+    void validatesSessionCookieNameAtConfigurationBindingTime() {
+        ApplicationContextRunner propertiesOnlyRunner =
+                new ApplicationContextRunner().withUserConfiguration(PropertiesRootConfig.class);
+
+        propertiesOnlyRunner
+                .withPropertyValues("athena.session-cookie-name=  custom_athena_sid  ")
+                .run(
+                        context -> {
+                            assertThat(context).hasNotFailed();
+                            assertThat(context.getBean(AthenaProperties.class).getSessionCookieName())
+                                    .isEqualTo("custom_athena_sid");
+                        });
+
+        propertiesOnlyRunner
+                .withPropertyValues("athena.session-cookie-name=   ")
+                .run(
+                        context -> {
+                            assertThat(context).hasNotFailed();
+                            assertThat(context.getBean(AthenaProperties.class).getSessionCookieName())
+                                    .isEqualTo("athena_session");
+                        });
+
+        for (String invalidName : new String[] {"bad name", "bad;name", "bad=name", "sid,1"}) {
+            propertiesOnlyRunner
+                    .withPropertyValues("athena.session-cookie-name=" + invalidName)
+                    .run(
+                            context -> {
+                                assertThat(context).hasFailed();
+                                assertThat(context.getStartupFailure())
+                                        .hasRootCauseInstanceOf(IllegalArgumentException.class);
+                            });
+        }
+    }
 }

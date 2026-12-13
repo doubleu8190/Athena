@@ -4,8 +4,8 @@ package com.athena.subagent.controller;
 
 
 import com.athena.access.enums.VisibilityScope;
-import com.athena.org.enums.UserStatus;
-import com.athena.org.enums.AuthProvider;
+import com.athena.security.enums.UserStatus;
+import com.athena.security.enums.AuthProvider;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;

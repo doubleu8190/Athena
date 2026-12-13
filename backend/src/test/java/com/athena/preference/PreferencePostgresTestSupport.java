@@ -2,8 +2,8 @@ package com.athena.preference;
 
 import static org.junit.jupiter.api.Assertions.fail;
 
-import com.athena.org.enums.AuthProvider;
-import com.athena.org.enums.UserStatus;
+import com.athena.security.enums.AuthProvider;
+import com.athena.security.enums.UserStatus;
 import com.athena.org.mapper.UserMapper;
 import com.athena.preference.mapper.UserMemoryMapper;
 import com.athena.preference.mapper.UserWorkProfileMapper;

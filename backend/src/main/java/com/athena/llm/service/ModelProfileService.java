@@ -18,7 +18,7 @@ import com.athena.llm.model.LlmModels.UserModelCatalogItemResponse;
 import com.athena.llm.model.LlmModels.UserModelCatalogResponse;
 import com.athena.llm.model.LlmModels.ValidatedProfileFields;
 import com.athena.org.entity.UserEntity;
-import com.athena.org.enums.UserStatus;
+import com.athena.security.enums.UserStatus;
 import com.athena.org.mapper.UserMapper;
 import com.athena.security.model.AuthContext;
 import com.athena.security.crypto.SecretCipher;
@@ -598,6 +598,7 @@ public class ModelProfileService {
         }
     }
 
+    @SuppressWarnings("null")
     private void requireSuperAdmin(AuthContext actor) {
         if (actor == null || actor.user() == null || actor.user().role() != UserRole.SUPER_ADMIN) {
             throw new DomainException(HttpStatus.FORBIDDEN, "llm_model_profile_forbidden");

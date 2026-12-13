@@ -4,8 +4,8 @@ package com.athena.tool.service;
 
 
 import com.athena.tool.enums.ToolSideEffectLevel;
-import com.athena.org.enums.UserStatus;
-import com.athena.org.enums.AuthProvider;
+import com.athena.security.enums.UserStatus;
+import com.athena.security.enums.AuthProvider;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;

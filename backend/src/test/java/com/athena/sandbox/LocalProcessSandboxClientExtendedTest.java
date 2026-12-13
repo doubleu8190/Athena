@@ -23,7 +23,8 @@ class LocalProcessSandboxClientExtendedTest {
         AthenaProperties props = new AthenaProperties();
         props.getSandbox().setMaxArtifacts(2);
         props.getSandbox().setMaxArtifactBytes(50L);
-        LocalProcessSandboxClient client = new LocalProcessSandboxClient(props);
+        LocalProcessSandboxClient client =
+                new LocalProcessSandboxClient(props.getSandbox(), props.getSkill());
         assertThat(client.isRemote()).isFalse();
         assertThat(client.isIsolatedRuntimeAvailable()).isFalse();
 

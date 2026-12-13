@@ -1,7 +1,7 @@
 package com.athena.run.service;
 
 import com.athena.config.AthenaProperties;
-import com.athena.config.AthenaProperties.RunStreamProperties;
+import com.athena.config.properties.RunStreamProperties;
 import com.athena.config.RedisStreamConfig.BlockingRedisConnectionProvider;
 import com.athena.message.entity.ConversationMessageEntity;
 import com.athena.message.enums.ConversationMessageRole;

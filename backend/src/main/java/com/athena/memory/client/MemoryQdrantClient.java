@@ -2,6 +2,7 @@ package com.athena.memory.client;
 
 import com.athena.config.AthenaProperties;
 import com.athena.config.JacksonConfig;
+import com.athena.config.properties.QdrantProperties;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.charset.StandardCharsets;
@@ -28,7 +29,7 @@ public class MemoryQdrantClient {
     private static final ObjectMapper JSON = JacksonConfig.sharedJsonMapper();
     private static final MediaType APPLICATION_JSON = MediaType.get("application/json");
 
-    private final AthenaProperties.QdrantProperties config;
+    private final QdrantProperties config;
     private final OkHttpClient http;
     private final int dimensions;
     private final ReentrantLock initLock = new ReentrantLock();

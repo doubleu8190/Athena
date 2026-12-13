@@ -1,6 +1,6 @@
 package com.athena.storage;
 
-import com.athena.config.AthenaProperties;
+import com.athena.config.properties.StorageProperties;
 import com.athena.web.DomainException;
 import io.minio.BucketExistsArgs;
 import io.minio.GetObjectArgs;
@@ -20,6 +20,7 @@ import java.io.InputStream;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
@@ -51,22 +52,24 @@ public class ObjectStorageService {
     private static final Pattern OBJECT_KEY_PATTERN =
             Pattern.compile("^[a-z0-9][a-z0-9._/-]{0,1022}$");
 
-    private final AthenaProperties.StorageProperties storageProperties;
+    private final StorageProperties storageProperties;
     private volatile MinioClient minioClient;
     private volatile String verifiedBucket;
     private final Object initLock = new Object();
 
     @Autowired
-    public ObjectStorageService(AthenaProperties properties) {
-        this.storageProperties = properties.getStorage();
+    public ObjectStorageService(StorageProperties storageProperties) {
+        this.storageProperties =
+                Objects.requireNonNull(storageProperties, "storageProperties must not be null");
     }
 
     /**
      * 供单元测试注入自定义 MinioClient。
      */
     ObjectStorageService(
-            AthenaProperties.StorageProperties storageProperties, MinioClient minioClient) {
-        this.storageProperties = storageProperties;
+            StorageProperties storageProperties, MinioClient minioClient) {
+        this.storageProperties =
+                Objects.requireNonNull(storageProperties, "storageProperties must not be null");
         this.minioClient = minioClient;
         this.verifiedBucket = storageProperties.getBucket();
     }

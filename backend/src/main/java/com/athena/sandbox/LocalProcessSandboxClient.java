@@ -1,6 +1,7 @@
 package com.athena.sandbox;
 
-import com.athena.config.AthenaProperties;
+import com.athena.config.properties.SandboxProperties;
+import com.athena.config.properties.SkillProperties;
 import com.athena.sandbox.SandboxModels.SandboxArtifactFile;
 import com.athena.sandbox.SandboxModels.SandboxExecutionRequest;
 import com.athena.sandbox.SandboxModels.SandboxExecutionResult;
@@ -22,6 +23,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Stream;
@@ -39,15 +41,23 @@ public class LocalProcessSandboxClient implements SandboxExecutionClient {
     private static final Logger log = LoggerFactory.getLogger(LocalProcessSandboxClient.class);
     private static final Duration DEFAULT_TIMEOUT = Duration.ofSeconds(60);
 
-    private final AthenaProperties properties;
+    private final SandboxProperties sandboxProperties;
+    private final SkillProperties skillProperties;
     private final Duration defaultTimeoutOverride;
 
-    public LocalProcessSandboxClient(AthenaProperties properties) {
-        this(properties, null);
+    public LocalProcessSandboxClient(
+            SandboxProperties sandboxProperties, SkillProperties skillProperties) {
+        this(sandboxProperties, skillProperties, null);
     }
 
-    public LocalProcessSandboxClient(AthenaProperties properties, Duration defaultTimeoutOverride) {
-        this.properties = properties != null ? properties : new AthenaProperties();
+    public LocalProcessSandboxClient(
+            SandboxProperties sandboxProperties,
+            SkillProperties skillProperties,
+            Duration defaultTimeoutOverride) {
+        this.sandboxProperties =
+                Objects.requireNonNull(sandboxProperties, "sandboxProperties must not be null");
+        this.skillProperties =
+                Objects.requireNonNull(skillProperties, "skillProperties must not be null");
         this.defaultTimeoutOverride = defaultTimeoutOverride;
     }
 
@@ -176,14 +186,12 @@ public class LocalProcessSandboxClient implements SandboxExecutionClient {
                 && !defaultTimeoutOverride.isNegative()) {
             return defaultTimeoutOverride;
         }
-        int configuredSec =
-                properties.getSandbox() != null ? properties.getSandbox().getTimeoutSeconds() : 60;
+        int configuredSec = sandboxProperties.getTimeoutSeconds();
         return configuredSec > 0 ? Duration.ofSeconds(configuredSec) : DEFAULT_TIMEOUT;
     }
 
     private Path createIsolatedWorkDir(String executionId) throws IOException {
-        String configuredRoot =
-                properties.getSkill() != null ? properties.getSkill().getTempRoot() : null;
+        String configuredRoot = skillProperties.getTempRoot();
         Path baseRoot =
                 (configuredRoot != null && !configuredRoot.isBlank())
                         ? Path.of(configuredRoot.trim())
@@ -307,16 +315,9 @@ public class LocalProcessSandboxClient implements SandboxExecutionClient {
         if (!Files.isDirectory(outputsDir)) {
             return new ArtifactCollectionResult(List.of(), false);
         }
-        int maxFiles =
-                properties.getSandbox() != null ? properties.getSandbox().getMaxArtifacts() : 10;
-        long maxSingleBytes =
-                properties.getSandbox() != null
-                        ? properties.getSandbox().getMaxArtifactBytes()
-                        : 20L * 1024 * 1024;
-        long maxTotalBytes =
-                properties.getSandbox() != null
-                        ? properties.getSandbox().getMaxArtifactsTotalBytes()
-                        : 50L * 1024 * 1024;
+        int maxFiles = sandboxProperties.getMaxArtifacts();
+        long maxSingleBytes = sandboxProperties.getMaxArtifactBytes();
+        long maxTotalBytes = sandboxProperties.getMaxArtifactsTotalBytes();
         List<SandboxArtifactFile> result = new ArrayList<>();
         boolean truncated = false;
         java.util.Set<String> allocatedNames = new java.util.HashSet<>();
@@ -367,8 +368,7 @@ public class LocalProcessSandboxClient implements SandboxExecutionClient {
     }
 
     private String resolvePythonExecutable() {
-        String configured =
-                properties.getSkill() != null ? properties.getSkill().getPythonExecutable() : null;
+        String configured = skillProperties.getPythonExecutable();
         return (configured != null && !configured.isBlank()) ? configured.trim() : "python3";
     }
 

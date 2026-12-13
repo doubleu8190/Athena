@@ -24,7 +24,8 @@ class LocalProcessSandboxClientTest {
     void executesInlineBashScriptWithInputsAndCollectsOutputsAndCleansWorkDir() throws Exception {
         AthenaProperties props = new AthenaProperties();
         props.getSkill().setTempRoot(tempDir.toString());
-        LocalProcessSandboxClient client = new LocalProcessSandboxClient(props);
+        LocalProcessSandboxClient client =
+                new LocalProcessSandboxClient(props.getSandbox(), props.getSkill());
         assertFalse(client.isRemote());
 
         String script =
@@ -79,7 +80,8 @@ class LocalProcessSandboxClientTest {
 
         AthenaProperties props = new AthenaProperties();
         props.getSkill().setTempRoot(tempDir.toString());
-        LocalProcessSandboxClient client = new LocalProcessSandboxClient(props);
+        LocalProcessSandboxClient client =
+                new LocalProcessSandboxClient(props.getSandbox(), props.getSkill());
 
         String script =
                 """

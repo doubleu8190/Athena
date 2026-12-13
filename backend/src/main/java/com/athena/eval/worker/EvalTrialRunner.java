@@ -19,7 +19,7 @@ import com.athena.eval.entity.EvalTrialEntity;
 import com.athena.eval.entity.EvalVersionCaseEntity;
 import com.athena.eval.enums.EvalGraderType;
 import com.athena.eval.enums.EvalRunStatus;
-import com.athena.eval.enums.EvalToolExecutionMode;
+import com.athena.common.enums.EvalToolExecutionMode;
 import com.athena.eval.enums.EvalTrialStatus;
 import com.athena.memory.enums.MemoryScope;
 import com.athena.eval.grader.EvalGraderEngine;

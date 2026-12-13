@@ -1,14 +1,10 @@
-package com.athena.eval.enums;
+package com.athena.common.enums;
 
-import com.athena.common.enums.CodedEnum;
 import com.baomidou.mybatisplus.annotation.EnumValue;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonValue;
 import java.util.Locale;
 
-/**
- * 评测运行时的工具执行隔离模式枚举。
- */
 public enum EvalToolExecutionMode implements CodedEnum {
     MOCK_EXTERNAL("MOCK_EXTERNAL"),
     READ_ONLY_LIVE("READ_ONLY_LIVE"),

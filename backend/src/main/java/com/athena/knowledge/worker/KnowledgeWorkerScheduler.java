@@ -3,7 +3,7 @@ package com.athena.knowledge.worker;
 import com.athena.knowledge.enums.ChunkLocatorKind;
 import com.athena.common.Ids;
 import com.athena.config.AthenaProperties;
-import com.athena.config.AthenaProperties.KnowledgeWorkerProperties;
+import com.athena.config.properties.KnowledgeWorkerProperties;
 import com.athena.knowledge.model.KnowledgeModels.ChunkLocator;
 import com.athena.knowledge.enums.DocumentState;
 import com.athena.knowledge.enums.KnowledgeJobKind;

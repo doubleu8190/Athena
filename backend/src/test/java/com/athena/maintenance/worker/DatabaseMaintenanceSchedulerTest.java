@@ -3,7 +3,7 @@ package com.athena.maintenance.worker;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 
-import com.athena.config.AthenaProperties.MaintenanceWorkerProperties;
+import com.athena.config.properties.MaintenanceWorkerProperties;
 import com.athena.maintenance.mapper.DatabaseMaintenanceMapper;
 import com.athena.maintenance.service.SessionPurgeService;
 import com.athena.memory.service.MemoryIndexService;

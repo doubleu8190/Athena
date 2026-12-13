@@ -1,6 +1,6 @@
 package com.athena.sandbox;
 
-import com.athena.sandbox.enums.SandboxMode;
+import com.athena.common.enums.SandboxMode;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.athena.access.model.AccessModels.VisibilityGrant;
@@ -23,7 +23,8 @@ class DelegatingSandboxExecutionClientTest {
     void delegatingClient_properties_configs_andZeroCoveredEntities() {
         AthenaProperties props = new AthenaProperties();
         DelegatingSandboxExecutionClient client =
-                new DelegatingSandboxExecutionClient(props, new OkHttpClient());
+                new DelegatingSandboxExecutionClient(
+                        props.getSandbox(), props.getSkill(), new OkHttpClient());
         assertThat(client.isRemote()).isFalse();
         assertThat(client.isIsolatedRuntimeAvailable()).isFalse();
 

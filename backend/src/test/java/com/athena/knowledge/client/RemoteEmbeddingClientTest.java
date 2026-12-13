@@ -5,7 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.athena.config.AthenaProperties.EmbeddingProperties;
+import com.athena.config.properties.EmbeddingProperties;
 import com.athena.knowledge.client.RemoteEmbeddingClient.EmbeddingException;
 import java.util.List;
 import java.util.concurrent.TimeUnit;

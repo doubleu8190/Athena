@@ -4,7 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.athena.config.JacksonConfig;
-import com.athena.eval.enums.EvalToolExecutionMode;
+import com.athena.common.enums.EvalToolExecutionMode;
 import com.athena.eval.model.EvalRunModels.BudgetConfig;
 import com.athena.eval.model.EvalRunModels.JudgeConfig;
 import com.athena.eval.model.EvalRunModels.RunSummaryMetrics;

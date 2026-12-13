@@ -4,7 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.athena.eval.enums.EvalMockStatus;
-import com.athena.eval.enums.EvalToolExecutionMode;
+import com.athena.common.enums.EvalToolExecutionMode;
 import com.athena.eval.model.EvalCaseModels.ToolMockMatch;
 import com.athena.eval.model.EvalCaseModels.ToolMockResponse;
 import com.athena.eval.model.EvalCaseModels.ToolMockRule;

@@ -6,8 +6,6 @@ com.athena.auth.service.LoginRateLimiterTest
 com.athena.auth.service.OAuthStateStoreTest
 com.athena.cli.OpsCliRunnerExtendedTest
 com.athena.cli.OpsCliRunnerTest
-com.athena.config.RedisStreamConfigTest
-com.athena.config.typehandler.TypeHandlersTest
 com.athena.eval.grader.EvalGraderEngineTest
 com.athena.eval.service.EvalDatasetExchangeServiceTest
 com.athena.eval.service.EvalHumanReviewTest
@@ -75,6 +73,7 @@ com.athena.run.service.RunEventPublisherTest
 com.athena.run.service.RunReasoningServiceTest
 com.athena.run.service.RunServiceExtendedTest
 com.athena.run.service.RunServiceTest
+com.athena.run.service.RunSnapshotServiceTest
 com.athena.run.service.RunStreamEpochRedisIntegrationTest
 com.athena.run.service.RunStreamEpochRegistryTest
 com.athena.run.service.RunStreamServiceExtendedTest

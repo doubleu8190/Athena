@@ -21,6 +21,20 @@ jobs:
   backend:
     name: Backend Checks
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: athena
+          POSTGRES_USER: athena_dev
+          POSTGRES_PASSWORD: U8YYdE7qEHPnrsLDrVgpjqme_XzQQ3r7o_OYH2KGvEE
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U athena_dev -d athena"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
     defaults:
       run:
         working-directory: backend
@@ -43,4 +57,4 @@ jobs:
         run: mvn -B test -Dtest=ArchitectureGuardrailTest,TestStrategyGuardrailTest -Dcheckstyle.skip=true
 
       - name: Run backend test suite
-        run: mvn -B test -Dcheckstyle.skip=true
+        run: mvn -B test -Dathena.it.require-postgres=true -Dcheckstyle.skip=true

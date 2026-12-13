@@ -1,12 +1,12 @@
 package com.athena.tool.runtime;
 
 import com.athena.config.AthenaProperties;
-import com.athena.config.AthenaProperties.SecurityProperties;
+import com.athena.config.properties.SecurityProperties;
 import com.athena.config.JacksonConfig;
 import com.athena.org.entity.UserEntity;
 import com.athena.org.enums.UserStatus;
 import com.athena.org.mapper.UserMapper;
-import com.athena.security.enums.IdentitySpoofingPolicy;
+import com.athena.common.enums.IdentitySpoofingPolicy;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.ArrayList;

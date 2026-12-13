@@ -13,9 +13,6 @@ import org.apache.ibatis.type.BaseTypeHandler;
 import org.apache.ibatis.type.JdbcType;
 import org.postgresql.util.PGobject;
 
-/**
- * PostgreSQL JSONB 列通用 MyBatis TypeHandler 基类。
- */
 public abstract class JsonbTypeHandler<T> extends BaseTypeHandler<T> {
 
     private static final ObjectMapper MAPPER = JacksonConfig.createJsonbMapper();

@@ -1,14 +1,14 @@
 package com.athena.sandbox;
 
-import com.athena.sandbox.enums.SandboxMode;
+import com.athena.common.enums.SandboxMode;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.athena.config.AthenaProperties;
 import com.athena.config.JacksonConfig;
+import com.athena.config.properties.SandboxProperties;
 import com.athena.sandbox.SandboxModels.SandboxExecutionRequest;
 import com.athena.sandbox.SandboxModels.SandboxExecutionResult;
 import com.athena.sandbox.SandboxModels.SandboxInputFile;
@@ -36,13 +36,13 @@ class RemoteHttpSandboxClientTest {
 
     private static final ObjectMapper JSON_MAPPER = JacksonConfig.sharedJsonMapper();
 
-    private static AthenaProperties remoteProps() {
-        AthenaProperties props = new AthenaProperties();
-        props.getSandbox().setMode(SandboxMode.REMOTE);
-        props.getSandbox().setEndpoint("http://sandbox-gateway:8090/");
-        props.getSandbox().setAuthToken("token-xyz");
-        props.getSandbox().setTimeoutSeconds(30);
-        props.getSandbox().setMaxTimeoutSeconds(120);
+    private static SandboxProperties remoteProps() {
+        SandboxProperties props = new SandboxProperties();
+        props.setMode(SandboxMode.REMOTE);
+        props.setEndpoint("http://sandbox-gateway:8090/");
+        props.setAuthToken("token-xyz");
+        props.setTimeoutSeconds(30);
+        props.setMaxTimeoutSeconds(120);
         return props;
     }
 

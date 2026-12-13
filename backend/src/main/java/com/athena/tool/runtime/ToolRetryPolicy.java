@@ -1,7 +1,7 @@
 package com.athena.tool.runtime;
 
 import com.athena.config.AthenaProperties;
-import com.athena.config.AthenaProperties.RetryProperties;
+import com.athena.config.properties.RetryProperties;
 import com.athena.mcp.entity.McpToolEntity;
 import com.athena.tool.model.ToolModels;
 import com.athena.web.DomainException;

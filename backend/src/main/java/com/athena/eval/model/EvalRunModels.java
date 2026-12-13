@@ -1,6 +1,6 @@
 package com.athena.eval.model;
 
-import com.athena.eval.enums.EvalToolExecutionMode;
+import com.athena.common.enums.EvalToolExecutionMode;
 import com.athena.llm.enums.ReasoningEffort;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;

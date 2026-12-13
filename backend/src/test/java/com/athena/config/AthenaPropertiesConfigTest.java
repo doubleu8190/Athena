@@ -1,0 +1,116 @@
+package com.athena.config;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.athena.config.properties.EmbeddingProperties;
+import com.athena.config.properties.EvalProperties;
+import com.athena.config.properties.FeishuProperties;
+import com.athena.config.properties.GuardrailsProperties;
+import com.athena.config.properties.HttpClientProperties;
+import com.athena.config.properties.KnowledgeWorkerProperties;
+import com.athena.config.properties.MaintenanceWorkerProperties;
+import com.athena.config.properties.McpProperties;
+import com.athena.config.properties.OcrProperties;
+import com.athena.config.properties.QdrantProperties;
+import com.athena.config.properties.RedisProperties;
+import com.athena.config.properties.RerankProperties;
+import com.athena.config.properties.RetryProperties;
+import com.athena.config.properties.RunStreamProperties;
+import com.athena.config.properties.RunWorkerProperties;
+import com.athena.config.properties.SandboxProperties;
+import com.athena.config.properties.SecurityProperties;
+import com.athena.config.properties.SkillProperties;
+import com.athena.config.properties.StorageProperties;
+import com.athena.config.properties.ToolProperties;
+import com.athena.config.properties.WorkersProperties;
+import com.athena.sandbox.DelegatingSandboxExecutionClient;
+import com.athena.storage.ObjectStorageService;
+import org.junit.jupiter.api.Test;
+import org.springframework.boot.autoconfigure.AutoConfigurations;
+import org.springframework.boot.autoconfigure.data.redis.RedisAutoConfiguration;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.context.annotation.Configuration;
+
+class AthenaPropertiesConfigTest {
+
+    @Configuration
+    @EnableConfigurationProperties(AthenaProperties.class)
+    static class PropertiesRootConfig {}
+
+    private final ApplicationContextRunner contextRunner =
+            new ApplicationContextRunner()
+                    .withUserConfiguration(
+                            PropertiesRootConfig.class,
+                            AthenaPropertiesConfig.class,
+                            HttpClientConfig.class,
+                            RedisStreamConfig.class,
+                            ObjectStorageService.class,
+                            DelegatingSandboxExecutionClient.class);
+
+    @Test
+    void exposesAllPropertySlicesAsInjectableBeansAndWiresBusinessComponents() {
+        contextRunner
+                .withConfiguration(AutoConfigurations.of(RedisAutoConfiguration.class))
+                .withPropertyValues(
+                        "spring.data.redis.host=127.0.0.1",
+                        "spring.data.redis.port=6379",
+                        "athena.storage.bucket=athena-slice-bucket",
+                        "athena.sandbox.mode=remote",
+                        "athena.sandbox.endpoint=http://sandbox:8090",
+                        "athena.sandbox.auth-token=slice-token",
+                        "athena.http-client.max-requests=200")
+                .run(
+                        context -> {
+                            AthenaProperties root = context.getBean(AthenaProperties.class);
+                            assertThat(context.getBean(RedisProperties.class))
+                                    .isSameAs(root.getRedis());
+                            assertThat(context.getBean(FeishuProperties.class))
+                                    .isSameAs(root.getFeishu());
+                            assertThat(context.getBean(McpProperties.class))
+                                    .isSameAs(root.getMcp());
+                            assertThat(context.getBean(SkillProperties.class))
+                                    .isSameAs(root.getSkill());
+                            assertThat(context.getBean(SandboxProperties.class))
+                                    .isSameAs(root.getSandbox());
+                            assertThat(context.getBean(StorageProperties.class))
+                                    .isSameAs(root.getStorage());
+                            assertThat(context.getBean(EmbeddingProperties.class))
+                                    .isSameAs(root.getEmbedding());
+                            assertThat(context.getBean(QdrantProperties.class))
+                                    .isSameAs(root.getQdrant());
+                            assertThat(context.getBean(RerankProperties.class))
+                                    .isSameAs(root.getRerank());
+                            assertThat(context.getBean(OcrProperties.class))
+                                    .isSameAs(root.getOcr());
+                            assertThat(context.getBean(WorkersProperties.class))
+                                    .isSameAs(root.getWorkers());
+                            assertThat(context.getBean(RunWorkerProperties.class))
+                                    .isSameAs(root.getWorkers().getRun());
+                            assertThat(context.getBean(KnowledgeWorkerProperties.class))
+                                    .isSameAs(root.getWorkers().getKnowledge());
+                            assertThat(context.getBean(MaintenanceWorkerProperties.class))
+                                    .isSameAs(root.getWorkers().getMaintenance());
+                            assertThat(context.getBean(GuardrailsProperties.class))
+                                    .isSameAs(root.getGuardrails());
+                            assertThat(context.getBean(HttpClientProperties.class))
+                                    .isSameAs(root.getHttpClient());
+                            assertThat(context.getBean(SecurityProperties.class))
+                                    .isSameAs(root.getSecurity());
+                            assertThat(context.getBean(RunStreamProperties.class))
+                                    .isSameAs(root.getRunStream());
+                            assertThat(context.getBean(EvalProperties.class))
+                                    .isSameAs(root.getEval());
+                            assertThat(context.getBean(ToolProperties.class))
+                                    .isSameAs(root.getTool());
+                            assertThat(context.getBean(RetryProperties.class))
+                                    .isSameAs(root.getTool().getRetry());
+
+                            assertThat(context.getBean(ObjectStorageService.class)).isNotNull();
+                            DelegatingSandboxExecutionClient sandboxClient =
+                                    context.getBean(DelegatingSandboxExecutionClient.class);
+                            assertThat(sandboxClient.isRemote()).isTrue();
+                            assertThat(sandboxClient.isIsolatedRuntimeAvailable()).isTrue();
+                        });
+    }
+}

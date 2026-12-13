@@ -12,12 +12,12 @@
 
 | 维度 | 现状指标 | 门禁基线状态 |
 | :--- | :--- | :--- |
-| 模块与规模 | 26 个顶层业务/基础包；25 个文件超过 600 行（最高 1,604 行） | 已通过 `checkstyle.xml`（`FileLength ≤ 600`）冻结基线 |
-| 控制流与复杂度 | 最高花括号深度 11 层（`OpenAiStreamingClient.java:427`）；单方法最长 334 行（`RunExecutor.execute`）；Checkstyle 存量违规 **202 处（71 个文件）**（圈复杂度 117、方法长度 26、文件长度 25、无用/冗余导入 32、深层 `if` 嵌套 2） | 已在 `backend/config/checkstyle/checkstyle-suppressions.xml` 精确冻结，禁止新增 |
-| 模块耦合与循环依赖 | 存在 **14 对双向包级循环依赖**，强连通分量（SCC）共 **120 条循环依赖边** | 已通过 `ArchitectureGuardrailTest` + `legacy-cycle-edges-baseline.txt` 冻结，禁止新增 |
+| 模块与规模 | 26 个顶层业务/基础包；24 个文件超过 600 行（原 25 个，最高 1,604 行） | 已通过 `checkstyle.xml`（`FileLength ≤ 600`）冻结基线 |
+| 控制流与复杂度 | 最高花括号深度 11 层（`OpenAiStreamingClient.java:427`）；单方法最长 334 行（`RunExecutor.execute`）；Checkstyle 存量豁免 **69 个文件**（原 71 个，已清零 `config` 2 处） | 已在 `backend/config/checkstyle/checkstyle-suppressions.xml` 精确冻结并收紧 |
+| 模块耦合与循环依赖 | 剩余 **11 对双向包级循环依赖**（原 14 对），强连通分量（SCC）降至 **44 条循环依赖边**（原 120 条） | 已通过 `ArchitectureGuardrailTest` + `legacy-cycle-edges-baseline.txt` 冻结并收紧 |
 | 接口与参数默认值 | 外部 Controller 合计 48 处 `@RequestParam(defaultValue=...)`；内部 Service/Client/Model 存在多处 `DEFAULT_*` 隐式默认值与未显式暴露的并发/缓存内存状态 | 待按模块逐步上移至外部边界并显式传参 |
-| 注释与静态约束 | 生产代码含 **904 块 Javadoc**，大部分为解释“是什么（What）”的类/方法文档注释；此前无 Java Lint 与后端 CI | 已落地 `maven-checkstyle-plugin:3.6.0` + `archunit-junit5:1.3.0` + `.github/workflows/backend-ci.yml` |
-| 测试策略 | 共 162 个存量测试类，其中 **114 个使用 Mockito、5 个使用 MockWebServer**（ArchUnit 字节码基线共 119 个类），**0 个 `@SpringBootTest` / `@JdbcTest` 集成测试**，无后端文档驱动 E2E 套件 | 已通过 `TestStrategyGuardrailTest` + `legacy-mock-tests-baseline.txt` 冻结，禁止新测试引入 Mock |
+| 注释与静态约束 | 生产代码原含 **904 块 Javadoc**（已清理 `config` 28 块）；已接入 Java Lint 与后端 CI | 已落地 `maven-checkstyle-plugin:3.6.0` + `archunit-junit5:1.3.0` + `.github/workflows/backend-ci.yml` |
+| 测试策略 | 共 163 个存量测试类，ArchUnit 字节码替身基线冻结为 **118 个类**（已清零 `config` 2 个 Mockito 测试，并新增 `java.lang.reflect.Proxy` 动态代理检测补齐 1 个存量类 `RunSnapshotServiceTest`），无后端文档驱动 E2E 套件 | 已通过 `TestStrategyGuardrailTest` + `legacy-mock-tests-baseline.txt` 冻结并收紧 |
 
 ## 2. 全后端 26 个模块总览表
 
@@ -43,7 +43,7 @@
 | `message` | 14 / 1,168 | `MessageModels` (202) | 6 | 无 | 7.0% | 3 / 3 |
 | `preference` | 8 / 754 | `PreferenceService` (257) | 5 | `memory` | 6.9% | 2 / 2 |
 | `systemprompt` | 8 / 601 | `SystemPromptService` (265) | 4 | 无 | 6.7% | 2 / 2 |
-| `config` | 15 / 1,997 | `AthenaProperties` (1363) | 6 | `eval`, `sandbox`, `security` | 4.8% | 2 / 5 |
+| `config` ✅ | 37 / 2,124 | `AthenaProperties` (218) | 3 | 无 | 0.7% | 0 / 6 |
 | `maintenance` | 3 / 546 | `DatabaseMaintenanceScheduler` (227) | 5 | 无 | 3.7% | 2 / 2 |
 | `cli` | 1 / 421 | `OpsCliRunner` (421) | 6 | 无 | 4.8% | 2 / 2 |
 | `storage` | 1 / 340 | `ObjectStorageService` (340) | 5 | 无 | 10.3% | 1 / 1 |
@@ -182,11 +182,11 @@
 
 ### 第四梯队：配置、运维与基础设施模块（6 个）
 
-#### 3.21 `config`（15 文件 / 1,997 行）
-- **架构与控制流（不符）**：`AthenaProperties`（1,363 行）将全平台子域配置揉入单类，导致 `config` 与 `eval`、`sandbox`、`security` 形成 **3 对循环依赖**。
-- **接口与参数（部分符合）**：集中承载外部配置默认值本身合理，但粒度过大导致各模块无法仅依赖最小配置切片。
-- **代码与静态约束（不符）**：28 块 Javadoc、96 行注释（4.8%）。
-- **测试策略（部分符合）**：5 个测试中 2 个 Mockito、3 个无 Mock。
+#### 3.21 `config`（37 文件 / 2,124 行）— ✅ 已完成（2026-12-13）
+- **架构与控制流（已符合）**：将 `EvalToolExecutionMode`、`SandboxMode`、`IdentitySpoofingPolicy` 上提至 `com.athena.common.enums`，彻底斩断 `config <-> eval`、`config <-> sandbox`、`config <-> security` 3 对循环依赖（全局 SCC 边由 120 降至 44）；将 `AthenaProperties` 内部 21 个配置子类拆至 `com.athena.config.properties`（主类由 1,363 行降至 218 行）；拆分 `RedisStreamConfig` 连接构建辅助方法，移除 Checkstyle 全部 2 条 `config` 豁免。
+- **接口与参数（已符合）**：新增 `AthenaPropertiesConfig` 在 Spring 装配入口将全部 21 个 `*Properties` 切片暴露为独立 Bean，并已将 `HttpClientConfig`、`RedisStreamConfig`、`ObjectStorageService`、`DelegatingSandboxExecutionClient`、`RemoteHttpSandboxClient`、`LocalProcessSandboxClient` 改造为仅依赖所需最小配置切片（其余业务模块将在各自模块整改时按同模式切换）。
+- **代码与静态约束（已符合）**：清理 28 块冗余 What-Javadoc，仅保留 14 行 Why 注释（0.7%）。
+- **测试策略（已符合）**：彻底移除 `RedisStreamConfigTest` 与 `TypeHandlersTest` 中的 Mockito 与 `java.lang.reflect.Proxy` JDBC 动态代理替身（替身 0 / 6）；`TypeHandlersTest` 全部 5 个 JSONB TypeHandler 的读写、`CallableStatement`、空值与畸形 JSON 校验均迁移至真实 PostgreSQL 执行，并在 CI 集成测试任务（`backend-ci.yml` + `-Dathena.it.require-postgres=true`）中将数据库连接失败设为测试失败；`TestStrategyGuardrailTest` 已同步加强以检测 `java.lang.reflect.Proxy`。
 
 #### 3.22 `maintenance`（3 文件 / 546 行）
 - **架构与控制流（符合）**：最大类 227 行、最长方法 41 行、嵌套 5 层，无循环依赖。
@@ -222,7 +222,7 @@
 
 | 环路类别 | 涉及包对 | 建议解耦方案 |
 | :--- | :--- | :--- |
-| 配置反向依赖（3 对） | `config <-> eval`、`config <-> sandbox`、`config <-> security` | 按子域拆分 `AthenaProperties` 下沉至各业务包，或将共享枚举/常量上提至 `common` |
+| 配置反向依赖（3 对）✅ | ~~`config <-> eval`、`config <-> sandbox`、`config <-> security`~~ | **已解除**：3 个配置枚举已上提至 `com.athena.common.enums` |
 | 工具枢纽环（4 对） | `tool <-> mcp`、`tool <-> run`、`tool <-> skill`、`tool <-> subagent` | 抽出纯 SPI/契约接口包（如 `tool.spi`），让具体实现单向依赖 SPI |
 | 执行与沙箱环（2 对） | `run <-> sandbox`、`sandbox <-> skill` | 将沙箱执行请求/响应契约与 `run`/`skill` 领域实体解耦 |
 | 身份与组织环（2 对） | `auth <-> org`、`org <-> security` | 提取用户身份主体接口/只读查询端口，消除 `security`/`auth` 对 `org` 实现的回指 |

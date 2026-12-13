@@ -1,6 +1,6 @@
 package com.athena.config;
 
-import com.athena.sandbox.enums.SandboxMode;
+import com.athena.common.enums.SandboxMode;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;

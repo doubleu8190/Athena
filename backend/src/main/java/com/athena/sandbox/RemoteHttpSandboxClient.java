@@ -1,6 +1,6 @@
 package com.athena.sandbox;
 
-import com.athena.config.AthenaProperties;
+import com.athena.config.properties.SandboxProperties;
 import com.athena.config.HttpClientConfig;
 import com.athena.config.JacksonConfig;
 import com.athena.sandbox.SandboxModels.SandboxArtifactFile;
@@ -18,6 +18,7 @@ import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.RequestBody;
@@ -37,20 +38,22 @@ public class RemoteHttpSandboxClient implements SandboxExecutionClient {
     private static final long RESPONSE_ENVELOPE_OVERHEAD_BYTES = 8L * 1024 * 1024;
     private static final Duration GATEWAY_OVERHEAD_BUFFER = Duration.ofSeconds(15);
 
-    private final AthenaProperties properties;
+    private final SandboxProperties sandboxProperties;
     private final OkHttpClient httpClient;
     private final int maxResponseBytes;
     private final ObjectMapper responseMapper;
 
-    public RemoteHttpSandboxClient(AthenaProperties properties, OkHttpClient okHttpClient) {
-        this(properties, okHttpClient, resolveDefaultMaxResponseBytes(properties));
+    public RemoteHttpSandboxClient(SandboxProperties sandboxProperties, OkHttpClient okHttpClient) {
+        this(
+                Objects.requireNonNull(sandboxProperties, "sandboxProperties must not be null"),
+                okHttpClient,
+                resolveDefaultMaxResponseBytes(sandboxProperties));
     }
 
-    static int resolveDefaultMaxResponseBytes(AthenaProperties properties) {
-        long rawArtifactsQuota =
-                properties != null && properties.getSandbox() != null
-                        ? Math.max(0L, properties.getSandbox().getMaxArtifactsTotalBytes())
-                        : 50L * 1024 * 1024;
+    static int resolveDefaultMaxResponseBytes(SandboxProperties sandboxProperties) {
+        SandboxProperties requiredProps =
+                Objects.requireNonNull(sandboxProperties, "sandboxProperties must not be null");
+        long rawArtifactsQuota = Math.max(0L, requiredProps.getMaxArtifactsTotalBytes());
         long base64ArtifactsBytes = ((rawArtifactsQuota + 2L) / 3L) * 4L;
         long required = base64ArtifactsBytes + RESPONSE_ENVELOPE_OVERHEAD_BYTES;
         long effective = Math.max(DEFAULT_MAX_RESPONSE_BYTES, required);
@@ -58,8 +61,9 @@ public class RemoteHttpSandboxClient implements SandboxExecutionClient {
     }
 
     RemoteHttpSandboxClient(
-            AthenaProperties properties, OkHttpClient okHttpClient, int maxResponseBytes) {
-        this.properties = properties;
+            SandboxProperties sandboxProperties, OkHttpClient okHttpClient, int maxResponseBytes) {
+        this.sandboxProperties =
+                Objects.requireNonNull(sandboxProperties, "sandboxProperties must not be null");
         this.httpClient =
                 (okHttpClient != null ? okHttpClient : new OkHttpClient())
                         .newBuilder()
@@ -89,7 +93,7 @@ public class RemoteHttpSandboxClient implements SandboxExecutionClient {
             throw new DomainException(
                     HttpStatus.UNPROCESSABLE_ENTITY, "sandbox_request_invalid");
         }
-        AthenaProperties.SandboxProperties cfg = properties.getSandbox();
+        SandboxProperties cfg = sandboxProperties;
         String endpoint = cfg != null && cfg.getEndpoint() != null ? cfg.getEndpoint().trim() : "";
         String authToken =
                 cfg != null && cfg.getAuthToken() != null ? cfg.getAuthToken().trim() : "";
@@ -262,7 +266,7 @@ public class RemoteHttpSandboxClient implements SandboxExecutionClient {
     }
 
     private static int resolveTimeoutSeconds(
-            Duration requested, AthenaProperties.SandboxProperties cfg) {
+            Duration requested, SandboxProperties cfg) {
         int defaultSec = cfg != null && cfg.getTimeoutSeconds() > 0 ? cfg.getTimeoutSeconds() : 60;
         int maxSec =
                 cfg != null && cfg.getMaxTimeoutSeconds() > 0 ? cfg.getMaxTimeoutSeconds() : 180;

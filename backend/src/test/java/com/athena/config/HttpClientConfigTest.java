@@ -2,6 +2,17 @@ package com.athena.config;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.athena.config.properties.EmbeddingProperties;
+import com.athena.config.properties.FeishuProperties;
+import com.athena.config.properties.GuardrailsProperties;
+import com.athena.config.properties.HttpClientProperties;
+import com.athena.config.properties.McpProperties;
+import com.athena.config.properties.RedisProperties;
+import com.athena.config.properties.RerankProperties;
+import com.athena.config.properties.SandboxProperties;
+import com.athena.config.properties.SkillProperties;
+import com.athena.config.properties.StorageProperties;
+import com.athena.config.properties.WorkersProperties;
 import java.io.InterruptedIOException;
 import java.net.SocketTimeoutException;
 import okhttp3.OkHttpClient;
@@ -21,7 +32,7 @@ class HttpClientConfigTest {
     @Test
     void athenaOkHttpClient_buildsConfiguredClientAndDestroysCleanly() {
         HttpClientConfig config = new HttpClientConfig();
-        OkHttpClient client = config.athenaOkHttpClient(new AthenaProperties());
+        OkHttpClient client = config.athenaOkHttpClient(new HttpClientProperties());
         assertThat(client.followRedirects()).isFalse();
         assertThat(client.followSslRedirects()).isFalse();
         assertThat(client.dispatcher().getMaxRequests()).isEqualTo(128);
@@ -35,8 +46,7 @@ class HttpClientConfigTest {
 
     @Test
     void athenaOkHttpClient_appliesCustomHttpClientPropertiesWhileKeepingRedirectBaseline() {
-        AthenaProperties props = new AthenaProperties();
-        AthenaProperties.HttpClientProperties httpProps = new AthenaProperties.HttpClientProperties();
+        HttpClientProperties httpProps = new HttpClientProperties();
         httpProps.setMaxRequests(256);
         httpProps.setMaxRequestsPerHost(96);
         httpProps.setMaxIdleConnections(32);
@@ -45,10 +55,9 @@ class HttpClientConfigTest {
         httpProps.setWriteTimeoutSeconds(12);
         httpProps.setReadTimeoutSeconds(24);
         httpProps.setRetryOnConnectionFailure(false);
-        props.setHttpClient(httpProps);
 
         HttpClientConfig config = new HttpClientConfig();
-        OkHttpClient client = config.athenaOkHttpClient(props);
+        OkHttpClient client = config.athenaOkHttpClient(httpProps);
         assertThat(client.dispatcher().getMaxRequests()).isEqualTo(256);
         assertThat(client.dispatcher().getMaxRequestsPerHost()).isEqualTo(96);
         assertThat(client.connectTimeoutMillis()).isEqualTo(8_000);
@@ -65,20 +74,20 @@ class HttpClientConfigTest {
         AthenaProperties props = new AthenaProperties();
         props.setCookieSecure(true);
         props.setPublicOrigin("https://athena.example");
-        props.setRedis(new AthenaProperties.RedisProperties());
+        props.setRedis(new RedisProperties());
         props.getRedis().setUrl("redis://localhost:6379");
-        props.setFeishu(new AthenaProperties.FeishuProperties());
-        props.setMcp(new AthenaProperties.McpProperties());
+        props.setFeishu(new FeishuProperties());
+        props.setMcp(new McpProperties());
         props.getMcp().setStdioBaseEnvNames("PATH");
-        props.setSkill(new AthenaProperties.SkillProperties());
+        props.setSkill(new SkillProperties());
         props.getSkill().setPythonExecutable("/usr/bin/python3");
         props.getSkill().setTempRoot("/tmp");
-        props.setSandbox(new AthenaProperties.SandboxProperties());
-        props.setStorage(new AthenaProperties.StorageProperties());
-        props.setEmbedding(new AthenaProperties.EmbeddingProperties());
-        props.setRerank(new AthenaProperties.RerankProperties());
-        props.setWorkers(new AthenaProperties.WorkersProperties());
-        props.setGuardrails(new AthenaProperties.GuardrailsProperties());
+        props.setSandbox(new SandboxProperties());
+        props.setStorage(new StorageProperties());
+        props.setEmbedding(new EmbeddingProperties());
+        props.setRerank(new RerankProperties());
+        props.setWorkers(new WorkersProperties());
+        props.setGuardrails(new GuardrailsProperties());
         props.setSecurity(null);
 
         assertThat(props.isCookieSecure()).isTrue();

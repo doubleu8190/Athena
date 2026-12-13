@@ -1,6 +1,7 @@
 package com.athena.org.client;
 
 import com.athena.config.AthenaProperties;
+import com.athena.config.properties.FeishuProperties;
 import com.athena.org.model.OrgModels.FeishuUserIdentity;
 import com.athena.org.model.OrgModels.RemoteDepartment;
 import com.athena.org.model.OrgModels.RemoteEmployee;
@@ -87,7 +88,7 @@ public class FeishuClient {
      */
     public String buildAuthorizeUrl(String state) {
         ensureEnabled();
-        AthenaProperties.FeishuProperties cfg = properties.getFeishu();
+        FeishuProperties cfg = properties.getFeishu();
         if (state == null || state.isBlank()) {
             throw new DomainException(HttpStatus.BAD_REQUEST, "invalid_oauth_state");
         }
@@ -116,7 +117,7 @@ public class FeishuClient {
             if (!forceRefresh && current != null && now < current.expiresAtMillis()) {
                 return current.value();
             }
-            AthenaProperties.FeishuProperties cfg = properties.getFeishu();
+            FeishuProperties cfg = properties.getFeishu();
             Map<String, Object> payload = executePost(
                     "/open-apis/auth/v3/tenant_access_token/internal",
                     null,

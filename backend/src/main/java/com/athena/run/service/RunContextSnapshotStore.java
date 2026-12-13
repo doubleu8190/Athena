@@ -1,7 +1,7 @@
 package com.athena.run.service;
 
 import com.athena.config.AthenaProperties;
-import com.athena.config.AthenaProperties.RunWorkerProperties;
+import com.athena.config.properties.RunWorkerProperties;
 import com.athena.config.JacksonConfig;
 import com.athena.llm.client.OpenAiStreamingClient.ChatMessage;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;

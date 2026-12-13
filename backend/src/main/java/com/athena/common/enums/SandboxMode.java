@@ -1,14 +1,10 @@
-package com.athena.sandbox.enums;
+package com.athena.common.enums;
 
-import com.athena.common.enums.CodedEnum;
 import com.baomidou.mybatisplus.annotation.EnumValue;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonValue;
 import java.util.Locale;
 
-/**
- * 沙盒执行模式枚举：本地子进程或远程隔离沙盒网关。
- */
 public enum SandboxMode implements CodedEnum {
     LOCAL("local"),
     REMOTE("remote");

@@ -2,7 +2,7 @@ package com.athena.run.service;
 
 import com.athena.common.Ids;
 import com.athena.config.AthenaProperties;
-import com.athena.config.AthenaProperties.RunStreamProperties;
+import com.athena.config.properties.RunStreamProperties;
 import com.athena.run.entity.RunEntity;
 import com.athena.run.enums.RunStatus;
 import com.athena.run.mapper.RunMapper;

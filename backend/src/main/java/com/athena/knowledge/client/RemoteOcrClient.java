@@ -1,7 +1,7 @@
 package com.athena.knowledge.client;
 
 import com.athena.config.AthenaProperties;
-import com.athena.config.AthenaProperties.OcrProperties;
+import com.athena.config.properties.OcrProperties;
 import com.athena.config.JacksonConfig;
 import com.athena.knowledge.model.KnowledgeModels.ChunkLocator;
 import com.athena.knowledge.model.KnowledgeModels.TextBlock;

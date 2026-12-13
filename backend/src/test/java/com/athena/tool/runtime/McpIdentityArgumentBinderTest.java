@@ -1,7 +1,7 @@
 package com.athena.tool.runtime;
 
 
-import com.athena.security.enums.IdentitySpoofingPolicy;
+import com.athena.common.enums.IdentitySpoofingPolicy;
 import com.athena.org.enums.UserStatus;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;

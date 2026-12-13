@@ -2,7 +2,7 @@ package com.athena.run.worker;
 
 import com.athena.common.Ids;
 import com.athena.config.AthenaProperties;
-import com.athena.config.AthenaProperties.RunWorkerProperties;
+import com.athena.config.properties.RunWorkerProperties;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import java.time.Instant;

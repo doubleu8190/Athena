@@ -8,7 +8,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import com.athena.config.AthenaProperties;
+import com.athena.config.properties.StorageProperties;
 import com.athena.storage.ObjectStorageService.ObjectItem;
 import com.athena.storage.ObjectStorageService.ObjectStat;
 import com.athena.web.DomainException;
@@ -36,13 +36,13 @@ import org.springframework.http.HttpStatus;
 
 class ObjectStorageServiceTest {
 
-    private AthenaProperties.StorageProperties props;
+    private StorageProperties props;
     private MinioClient minioClient;
     private ObjectStorageService service;
 
     @BeforeEach
     void setUp() {
-        props = new AthenaProperties.StorageProperties();
+        props = new StorageProperties();
         props.setEndpoint("http://localhost:9000");
         props.setAccessKey("ak");
         props.setSecretKey("sk");
@@ -67,8 +67,7 @@ class ObjectStorageServiceTest {
 
     @Test
     void unconfiguredStorage_throws503ServiceUnavailable() {
-        AthenaProperties allProps = new AthenaProperties();
-        ObjectStorageService unconfigured = new ObjectStorageService(allProps);
+        ObjectStorageService unconfigured = new ObjectStorageService(new StorageProperties());
         assertThatThrownBy(() -> unconfigured.putBytes("knowledge/a", new byte[] {1}, "text/plain"))
                 .isInstanceOf(DomainException.class)
                 .hasMessage("file_storage_unavailable")

@@ -1,7 +1,7 @@
 package com.athena.knowledge.client;
 
 import com.athena.config.AthenaProperties;
-import com.athena.config.AthenaProperties.RerankProperties;
+import com.athena.config.properties.RerankProperties;
 import com.athena.config.HttpClientConfig;
 import com.athena.config.JacksonConfig;
 import com.fasterxml.jackson.databind.JsonNode;

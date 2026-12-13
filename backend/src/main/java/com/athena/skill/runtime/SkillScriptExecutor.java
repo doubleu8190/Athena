@@ -112,7 +112,10 @@ public class SkillScriptExecutor {
                 executionMapper,
                 executionTimeout,
                 argumentsValidator,
-                new LocalProcessSandboxClient(properties, executionTimeout),
+                new LocalProcessSandboxClient(
+                        properties != null ? properties.getSandbox() : null,
+                        properties != null ? properties.getSkill() : null,
+                        executionTimeout),
                 null);
     }
 

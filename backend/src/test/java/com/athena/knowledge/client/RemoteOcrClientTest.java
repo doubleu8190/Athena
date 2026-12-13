@@ -6,7 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.athena.config.AthenaProperties;
-import com.athena.config.AthenaProperties.OcrProperties;
+import com.athena.config.properties.OcrProperties;
 import com.athena.knowledge.model.KnowledgeModels.ParsedDocument;
 import com.athena.knowledge.model.KnowledgeModels.TextBlock;
 import com.athena.knowledge.pipeline.DocumentParserService;

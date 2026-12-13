@@ -2,7 +2,7 @@ package com.athena.knowledge.client;
 
 import com.athena.common.Hashes;
 import com.athena.config.AthenaProperties;
-import com.athena.config.AthenaProperties.EmbeddingProperties;
+import com.athena.config.properties.EmbeddingProperties;
 import com.athena.config.HttpClientConfig;
 import com.athena.config.JacksonConfig;
 import com.fasterxml.jackson.databind.JsonNode;

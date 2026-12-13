@@ -1,7 +1,7 @@
 package com.athena.maintenance.worker;
 
 import com.athena.config.AthenaProperties;
-import com.athena.config.AthenaProperties.MaintenanceWorkerProperties;
+import com.athena.config.properties.MaintenanceWorkerProperties;
 import com.athena.maintenance.mapper.DatabaseMaintenanceMapper;
 import com.athena.maintenance.service.SessionPurgeService;
 import com.athena.memory.service.MemoryIndexService;

@@ -5,7 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.athena.config.AthenaProperties.RerankProperties;
+import com.athena.config.properties.RerankProperties;
 import com.athena.config.JacksonConfig;
 import com.athena.knowledge.client.RemoteRerankClient.RerankException;
 import com.athena.knowledge.client.RemoteRerankClient.RerankItem;

@@ -1,7 +1,7 @@
 package com.athena.config;
 
-import com.athena.sandbox.enums.SandboxMode;
-import com.athena.security.enums.IdentitySpoofingPolicy;
+import com.athena.common.enums.SandboxMode;
+import com.athena.common.enums.IdentitySpoofingPolicy;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;

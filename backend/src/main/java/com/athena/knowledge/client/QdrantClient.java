@@ -2,6 +2,7 @@ package com.athena.knowledge.client;
 
 import com.athena.config.AthenaProperties;
 import com.athena.config.JacksonConfig;
+import com.athena.config.properties.QdrantProperties;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.charset.StandardCharsets;
@@ -22,7 +23,7 @@ import org.springframework.stereotype.Component;
 public class QdrantClient {
     private static final ObjectMapper JSON = JacksonConfig.sharedJsonMapper();
     private static final MediaType APPLICATION_JSON = MediaType.get("application/json");
-    private final AthenaProperties.QdrantProperties config;
+    private final QdrantProperties config;
     private final OkHttpClient http;
     private final int dimensions;
     private volatile boolean initialized;

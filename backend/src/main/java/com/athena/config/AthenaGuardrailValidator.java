@@ -1,14 +1,11 @@
 package com.athena.config;
 
-import com.athena.sandbox.enums.SandboxMode;
+import com.athena.common.enums.SandboxMode;
 import jakarta.annotation.PostConstruct;
 import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
-/**
- * 启动期生产安全护栏校验器（Fail-Fast 校验关键密钥、存储及环境开关）。
- */
 @Component
 public class AthenaGuardrailValidator {
 
@@ -38,7 +35,6 @@ public class AthenaGuardrailValidator {
             throw new IllegalStateException("redis_required_in_production");
         }
 
-        // 生产环境开启飞书 SSO 必须提供凭据、回调地址且 Cookie 为 Secure
         if (properties.getFeishu().isEnabled()) {
             if (!StringUtils.hasText(properties.getFeishu().getAppId())
                     || !StringUtils.hasText(properties.getFeishu().getAppSecret())

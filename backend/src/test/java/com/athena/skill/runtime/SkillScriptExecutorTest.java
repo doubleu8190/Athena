@@ -250,7 +250,8 @@ class SkillScriptExecutorTest {
                                 new SavedArtifactInfo(
                                         "file_out_1", "report.txt", "text/plain", 7L, 0)));
 
-        SandboxExecutionClient localClient = new LocalProcessSandboxClient(props);
+        SandboxExecutionClient localClient =
+                new LocalProcessSandboxClient(props.getSandbox(), props.getSkill());
         SkillScriptExecutor executor =
                 new SkillScriptExecutor(
                         props,

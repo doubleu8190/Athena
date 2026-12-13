@@ -3,7 +3,7 @@ package com.athena.maintenance.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 
-import com.athena.config.AthenaProperties;
+import com.athena.config.properties.StorageProperties;
 import com.athena.maintenance.mapper.DatabaseMaintenanceMapper;
 import com.athena.storage.ObjectStorageService;
 import java.lang.reflect.Proxy;
@@ -35,9 +35,8 @@ class SessionPurgeServiceTest {
                                 });
 
         List<String> deletedKeys = new ArrayList<>();
-        AthenaProperties props = new AthenaProperties();
         ObjectStorageService storage =
-                new ObjectStorageService(props) {
+                new ObjectStorageService(new StorageProperties()) {
                     @Override
                     public void delete(String objectKey) {
                         if ("uploads/a.pdf".equals(objectKey)) {

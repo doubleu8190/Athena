@@ -4,10 +4,6 @@ import com.athena.common.enums.CodedEnum;
 import org.springframework.core.convert.converter.Converter;
 import org.springframework.core.convert.converter.ConverterFactory;
 
-/**
- * Spring MVC 请求参数枚举转换工厂：支持按 {@link CodedEnum#value()}（或枚举名）绑定查询参数与路径变量。
- */
-@SuppressWarnings({"rawtypes", "unchecked"})
 public final class CodedEnumConverterFactory implements ConverterFactory<String, CodedEnum> {
 
     @Override

@@ -1,4 +1,4 @@
-package com.athena.memory.enums;
+package com.athena.preference.enums;
 
 import com.athena.common.enums.CodedEnum;
 import com.athena.web.DomainException;
@@ -9,20 +9,18 @@ import java.util.Locale;
 import org.springframework.http.HttpStatus;
 
 /**
- * 显式记忆分类枚举：偏好、事实、决策、经历。
+ * 显式记忆作用域枚举：个人或项目。
  */
-public enum MemoryCategory implements CodedEnum {
-    PREFERENCE("preference", "偏好"),
-    FACT("fact", "事实"),
-    DECISION("decision", "决策"),
-    EXPERIENCE("experience", "经历");
+public enum MemoryScope implements CodedEnum {
+    PERSONAL("personal", "个人"),
+    PROJECT("project", "项目");
 
     @EnumValue
     private final String value;
 
     private final String label;
 
-    MemoryCategory(String value, String label) {
+    MemoryScope(String value, String label) {
         this.value = value;
         this.label = label;
     }
@@ -38,16 +36,16 @@ public enum MemoryCategory implements CodedEnum {
     }
 
     @JsonCreator
-    public static MemoryCategory fromValue(String raw) {
+    public static MemoryScope fromValue(String raw) {
         if (raw == null || raw.isBlank()) {
-            return FACT;
+            return PERSONAL;
         }
         String normalized = raw.trim().toLowerCase(Locale.ROOT);
-        for (MemoryCategory cat : values()) {
-            if (cat.value.equals(normalized)) {
-                return cat;
+        for (MemoryScope scope : values()) {
+            if (scope.value.equals(normalized)) {
+                return scope;
             }
         }
-        throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "memory_category_invalid");
+        throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "memory_scope_invalid");
     }
 }

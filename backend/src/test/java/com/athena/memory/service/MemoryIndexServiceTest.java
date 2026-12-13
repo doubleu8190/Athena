@@ -4,8 +4,8 @@ package com.athena.memory.service;
 
 
 import com.athena.preference.enums.UserMemorySource;
-import com.athena.memory.enums.MemoryScope;
-import com.athena.memory.enums.MemoryCategory;
+import com.athena.preference.enums.MemoryScope;
+import com.athena.preference.enums.MemoryCategory;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.mock;

@@ -14,10 +14,10 @@
 | :--- | :--- | :--- |
 | 模块与规模 | 26 个顶层业务/基础包；24 个文件超过 600 行（原 25 个，最高 1,604 行） | 已通过 `checkstyle.xml`（`FileLength ≤ 600`）冻结基线 |
 | 控制流与复杂度 | 最高花括号深度 11 层（`OpenAiStreamingClient.java:427`）；单方法最长 334 行（`RunExecutor.execute`）；Checkstyle 存量豁免 **66 个文件**（原 71 个，已清零 `config` 2 处、`cli` 1 处、`storage` 1 处、`systemprompt` 1 处） | 已在 `backend/config/checkstyle/checkstyle-suppressions.xml` 精确冻结并收紧 |
-| 模块耦合与循环依赖 | 剩余 **11 对双向包级循环依赖**（原 14 对），强连通分量（SCC）降至 **44 条循环依赖边**（原 120 条） | 已通过 `ArchitectureGuardrailTest` + `legacy-cycle-edges-baseline.txt` 冻结并收紧 |
+| 模块耦合与循环依赖 | 剩余 **10 对双向包级循环依赖**（原 14 对），强连通分量（SCC）降至 **40 条循环依赖边**（原 120 条） | 已通过 `ArchitectureGuardrailTest` + `legacy-cycle-edges-baseline.txt` 冻结并收紧 |
 | 接口与参数默认值 | 外部 Controller 合计 48 处 `@RequestParam(defaultValue=...)`；内部 Service/Client/Model 存在多处 `DEFAULT_*` 隐式默认值与未显式暴露的并发/缓存内存状态 | 待按模块逐步上移至外部边界并显式传参 |
 | 注释与静态约束 | 生产代码原含 **904 块 Javadoc**（已清理 `config` 28 块、`maintenance` 5 块、`cli` 3 块、`storage` 11 块、`common` 13 块）；已接入 Java Lint 与后端 CI | 已落地 `maven-checkstyle-plugin:3.6.0` + `archunit-junit5:1.3.0` + `.github/workflows/backend-ci.yml` |
-| 测试策略 | 共 163 个存量测试类，ArchUnit 字节码替身基线收紧至 **110 个类**（已清零 `config` 2 个、`maintenance` 2 个、`cli` 2 个、`storage` 1 个、`web` 1 个、`systemprompt` 2 个替身测试，含 `java.lang.reflect.Proxy` 检测），无后端文档驱动 E2E 套件 | 已通过 `TestStrategyGuardrailTest` + `legacy-mock-tests-baseline.txt` 冻结并收紧 |
+| 测试策略 | 共 164 个存量测试类，ArchUnit 字节码替身基线收紧至 **108 个类**（已清零 `config` 2 个、`maintenance` 2 个、`cli` 2 个、`storage` 1 个、`web` 1 个、`systemprompt` 2 个、`preference` 2 个替身测试，含 `java.lang.reflect.Proxy` 检测），无后端文档驱动 E2E 套件 | 已通过 `TestStrategyGuardrailTest` + `legacy-mock-tests-baseline.txt` 冻结并收紧 |
 
 ## 2. 全后端 26 个模块总览表
 
@@ -31,7 +31,7 @@
 | `skill` | 20 / 4,056 | `SkillService` (925) | 7 | `sandbox`, `tool` | 4.2% | 7 / 9 |
 | `mcp` | 10 / 2,840 | `McpModels` (948) | 7 | `tool` | 3.8% | 3 / 3 |
 | `org` | 16 / 2,354 | `OrgService` (922) | 5 | `auth`, `security` | 3.9% | 3 / 4 |
-| `memory` | 7 / 2,020 | `MemoryService` (997) | 7 | `preference`, `project` | 4.2% | 3 / 3 |
+| `memory` | 6 / 2,020 | `MemoryService` (997) | 7 | `project` | 4.2% | 3 / 4 |
 | `file` | 7 / 1,422 | `SessionFileService` (846) | 7 | 无 | 3.1% | 4 / 4 |
 | `subagent` | 6 / 1,205 | `SubagentService` (728) | 5 | `tool` | 3.2% | 3 / 3 |
 | `sandbox` | 8 / 1,579 | `LocalProcessSandboxClient` (415) | 7 | `config`, `run`, `skill` | 4.4% | 3 / 7 |
@@ -41,7 +41,7 @@
 | `project` | 5 / 660 | `ProjectService` (309) | 5 | `memory`, `session` | 6.8% | 3 / 3 |
 | `session` | 6 / 722 | `SessionService` (317) | 5 | `project` | 8.0% | 2 / 2 |
 | `message` | 14 / 1,168 | `MessageModels` (202) | 6 | 无 | 7.0% | 3 / 3 |
-| `preference` | 8 / 754 | `PreferenceService` (257) | 5 | `memory` | 6.9% | 2 / 2 |
+| `preference` ✅ | 10 / 747 | `PreferenceService` (218) | 5 | 无 | 6.9% | 0 / 2 |
 | `systemprompt` ✅ | 8 / 601 | `SystemPromptService` (265) | 4 | 无 | 6.7% | 0 / 2 |
 | `config` ✅ | 37 / 2,124 | `AthenaProperties` (218) | 3 | 无 | 0.7% | 0 / 6 |
 | `maintenance` 🚧 | 3 / 492 | `DatabaseMaintenanceScheduler` (205) | 5 | 无 | 1.0% | 0 / 2 |
@@ -168,11 +168,11 @@
 - **代码与静态约束（不符）**：31 块 Javadoc、82 行注释（7.0%）。
 - **测试策略（严重不符）**：3 个测试全部使用 Mockito。
 
-#### 3.19 `preference`（8 文件 / 754 行）
-- **架构与控制流（部分符合）**：最大类 257 行、最长方法 47 行、嵌套 5 层，但与 `memory` 循环依赖。
-- **接口与参数（不符）**：内部 `PreferenceService` 定义 `DEFAULT_MEMORY_TOKEN_BUDGET`。
-- **代码与静态约束（不符）**：17 块 Javadoc、52 行注释（6.9%）。
-- **测试策略（严重不符）**：2 个测试全部使用 Mockito。
+#### 3.19 `preference`（10 文件 / 747 行）— ✅ 已完成（2026-12-13）
+- **架构与控制流（已符合）**：彻底斩断 `preference <-> memory` 双向循环依赖（全局环路对 11 → 10，SCC 边 44 → 40）：移除 `PreferenceService` 中 4 个无生产调用方的旧记忆转发方法及对 `MemoryService` 的依赖；将 `/api/v1/me/memories` 4 个接口拆出至 `com.athena.memory.controller.UserMemoryController`（HTTP 契约完全不变）；将 `MemoryCategory`、`MemoryScope` 迁入 `com.athena.preference.enums`；拆分 `PreferenceService.selectMemoryLines` 确保圈复杂度达标，Checkstyle 0 豁免。
+- **接口与参数（已符合）**：移除 `PreferenceService.DEFAULT_MEMORY_TOKEN_BUDGET` 内部默认常量，将 `buildPreferencePromptContext(userId, memoryTokenBudget)` 改为显式传参并校验正整数预算。
+- **代码与静态约束（按确认保留）**：按用户要求保留现有生产代码 Javadoc/注释，Checkstyle 0 违规。
+- **测试策略（已符合）**：彻底移除 `PreferenceServiceTest` 与 `PreferenceControllerTest` 中的 Mockito 替身（替身 0 / 2，全局基线 110 → 108）；`PreferencePostgresTestSupport` 与 `UserMemoryControllerTest` 均通过 Spring `@EnableTransactionManagement` 事务代理装配服务，对接真实 PostgreSQL 隔离 Schema，覆盖偏好读写锁保护、`/api/v1/me/memories` 完整 CRUD、提交后异步索引同步路径与 500 条配额冲突 409（本地无 PostgreSQL 时按 `Assumptions` 跳过，CI `-Dathena.it.require-postgres=true` 强制执行）。
 
 #### 3.20 `systemprompt`（8 文件 / 601 行）— ✅ 已完成（2026-12-13）
 - **架构与控制流（已符合）**：最大类 265 行、最长方法 23 行、嵌套 4 层，无循环依赖；移除 `SystemPromptService` 无用导入 `java.util.Set` 并删除 `checkstyle-suppressions.xml` 对应 `UnusedImports` 豁免（全局豁免 67 → 66）。
@@ -226,7 +226,7 @@
 | 工具枢纽环（4 对） | `tool <-> mcp`、`tool <-> run`、`tool <-> skill`、`tool <-> subagent` | 抽出纯 SPI/契约接口包（如 `tool.spi`），让具体实现单向依赖 SPI |
 | 执行与沙箱环（2 对） | `run <-> sandbox`、`sandbox <-> skill` | 将沙箱执行请求/响应契约与 `run`/`skill` 领域实体解耦 |
 | 身份与组织环（2 对） | `auth <-> org`、`org <-> security` | 提取用户身份主体接口/只读查询端口，消除 `security`/`auth` 对 `org` 实现的回指 |
-| 记忆与会话环（3 对） | `memory <-> preference`、`memory <-> project`、`project <-> session` | 通过领域事件或只读查询端口切断双向引用 |
+| 记忆与会话环（2 对，原 3 对） | ~~`memory <-> preference`~~（已解除）、`memory <-> project`、`project <-> session` | 通过领域事件或只读查询端口切断双向引用 |
 
 ## 5. 分阶段整改路线与基线收紧指引
 

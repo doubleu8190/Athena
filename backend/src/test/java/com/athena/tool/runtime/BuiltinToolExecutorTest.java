@@ -2,8 +2,8 @@ package com.athena.tool.runtime;
 
 
 
-import com.athena.memory.enums.MemoryScope;
-import com.athena.memory.enums.MemoryCategory;
+import com.athena.preference.enums.MemoryScope;
+import com.athena.preference.enums.MemoryCategory;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;

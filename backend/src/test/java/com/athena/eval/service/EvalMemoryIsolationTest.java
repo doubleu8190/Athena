@@ -2,8 +2,8 @@ package com.athena.eval.service;
 
 
 
-import com.athena.memory.enums.MemoryScope;
-import com.athena.memory.enums.MemoryCategory;
+import com.athena.preference.enums.MemoryScope;
+import com.athena.preference.enums.MemoryCategory;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;

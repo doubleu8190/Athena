@@ -1,7 +1,7 @@
 package com.athena.preference.model;
 
-import com.athena.memory.enums.MemoryCategory;
-import com.athena.memory.enums.MemoryScope;
+import com.athena.preference.enums.MemoryCategory;
+import com.athena.preference.enums.MemoryScope;
 import com.athena.preference.enums.UserMemorySource;
 import com.athena.web.DomainException;
 import jakarta.validation.constraints.NotNull;
@@ -20,16 +20,19 @@ public final class PreferenceModels {
     public static final int MAX_USER_MEMORIES_PER_USER = 500;
     public static final int MAX_PINNED_MEMORIES_PER_SCOPE = 20;
 
-    private PreferenceModels() {}
+    private PreferenceModels() {
+    }
 
     public record UpdateUserWorkProfileRequest(
             @NotNull String customInstructions,
-            @NotNull Boolean memoryEnabled) {}
+            @NotNull Boolean memoryEnabled) {
+    }
 
     public record UserWorkProfileResponse(
             String customInstructions,
             boolean memoryEnabled,
-            Instant updatedAt) {}
+            Instant updatedAt) {
+    }
 
     public record CreateUserMemoryRequest(
             @NotNull String content,
@@ -72,7 +75,8 @@ public final class PreferenceModels {
                 UserMemorySource source,
                 Instant createdAt,
                 Instant updatedAt) {
-            this(id, content, MemoryScope.PERSONAL, null, null, MemoryCategory.PREFERENCE, true, source, null, createdAt, updatedAt);
+            this(id, content, MemoryScope.PERSONAL, null, null, MemoryCategory.PREFERENCE, true, source, null,
+                    createdAt, updatedAt);
         }
     }
 
@@ -86,20 +90,22 @@ public final class PreferenceModels {
             int pinnedLimit) {
 
         public UserMemoryListResponse(List<UserMemoryResponse> items, int total, int limit) {
-            this(items, total, limit, 1, Math.max(1, items != null ? items.size() : 20), 0, MAX_PINNED_MEMORIES_PER_SCOPE);
+            this(items, total, limit, 1, Math.max(1, items != null ? items.size() : 20), 0,
+                    MAX_PINNED_MEMORIES_PER_SCOPE);
         }
     }
 
     public record PreferenceContext(
             String customInstructions,
             boolean memoryEnabled,
-            List<UserMemoryResponse> memories) {}
+            List<UserMemoryResponse> memories) {
+    }
 
     /**
      * 检查字符串是否包含除换行、回车与制表符以外的 Unicode Cc 控制字符。
      */
     public static boolean hasForbiddenControlChar(String value) {
-        for (int i = 0; i < value.length(); ) {
+        for (int i = 0; i < value.length();) {
             int cp = value.codePointAt(i);
             if (Character.getType(cp) == Character.CONTROL
                     && cp != '\n'

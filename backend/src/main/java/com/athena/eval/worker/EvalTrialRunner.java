@@ -21,7 +21,7 @@ import com.athena.eval.enums.EvalGraderType;
 import com.athena.eval.enums.EvalRunStatus;
 import com.athena.common.enums.EvalToolExecutionMode;
 import com.athena.eval.enums.EvalTrialStatus;
-import com.athena.memory.enums.MemoryScope;
+import com.athena.preference.enums.MemoryScope;
 import com.athena.eval.grader.EvalGraderEngine;
 import com.athena.eval.grader.EvalGraderEngine.GradingOutcome;
 import com.athena.eval.grader.TrialEvidence;
@@ -56,7 +56,6 @@ import com.athena.run.entity.RunToolCallEntity;
 import com.athena.run.enums.RunStatus;
 import com.athena.run.mapper.RunMapper;
 import com.athena.run.mapper.RunToolCallMapper;
-import com.athena.run.model.RunModels;
 import com.athena.run.model.RunModels.RunResponse;
 import com.athena.run.model.RunModels.RunSubmitRequest;
 import com.athena.run.service.RunEventPublisher;
@@ -182,14 +181,12 @@ public class EvalTrialRunner {
             String projectId = contextSetup.projectId();
             BudgetConfig budget = evalRun.getBudgetConfig();
             Integer maxToolCalls = budget != null ? budget.maxToolCalls() : null;
-            EvalToolExecutionMode defaultToolMode =
-                    properties.getEval().getDefaultToolExecutionMode() != null
-                            ? properties.getEval().getDefaultToolExecutionMode()
-                            : EvalToolExecutionMode.MOCK_EXTERNAL;
-            EvalToolExecutionMode effectiveToolMode =
-                    executionOverrides.toolExecutionMode() != null
-                            ? executionOverrides.toolExecutionMode()
-                            : defaultToolMode;
+            EvalToolExecutionMode defaultToolMode = properties.getEval().getDefaultToolExecutionMode() != null
+                    ? properties.getEval().getDefaultToolExecutionMode()
+                    : EvalToolExecutionMode.MOCK_EXTERNAL;
+            EvalToolExecutionMode effectiveToolMode = executionOverrides.toolExecutionMode() != null
+                    ? executionOverrides.toolExecutionMode()
+                    : defaultToolMode;
             var interceptor = new EvalToolMockDecorator(payload.toolMocks(), effectiveToolMode);
             RunExecutionOptions options = EvalExecutionOverrides.build(executionOverrides,
                     interceptor,
@@ -306,7 +303,8 @@ public class EvalTrialRunner {
                 lastError = "eval_trial_timeout";
             }
             if (lastError != null) {
-                trial.setStatus("eval_trial_timeout".equals(lastError) ? EvalTrialStatus.TIMEOUT : EvalTrialStatus.FAILED);
+                trial.setStatus(
+                        "eval_trial_timeout".equals(lastError) ? EvalTrialStatus.TIMEOUT : EvalTrialStatus.FAILED);
                 trial.setAutoScore(BigDecimal.ZERO);
                 trial.setAutoPassed(false);
                 trial.setFinalPassed(false);

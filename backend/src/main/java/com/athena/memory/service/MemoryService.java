@@ -3,8 +3,8 @@ package com.athena.memory.service;
 import com.athena.common.Ids;
 import com.athena.common.PromptBoundarySanitizer;
 import com.athena.memory.model.MemoryModels;
-import com.athena.memory.enums.MemoryCategory;
-import com.athena.memory.enums.MemoryScope;
+import com.athena.preference.enums.MemoryCategory;
+import com.athena.preference.enums.MemoryScope;
 import com.athena.memory.model.MemoryModels.SaveMemoryOutcome;
 import com.athena.memory.enums.SaveMemoryStatus;
 import com.athena.memory.model.MemoryModels.SearchMemoriesOutcome;
@@ -884,12 +884,11 @@ public class MemoryService {
         if (projectIds.isEmpty()) {
             return new HashMap<>();
         }
-        List<ProjectEntity> projects =
-                projectMapper.selectList(
-                        new LambdaQueryWrapper<ProjectEntity>()
-                                .eq(ProjectEntity::getOwnerId, userId)
-                                .in(ProjectEntity::getId, projectIds)
-                                .isNull(ProjectEntity::getDeletedAt));
+        List<ProjectEntity> projects = projectMapper.selectList(
+                new LambdaQueryWrapper<ProjectEntity>()
+                        .eq(ProjectEntity::getOwnerId, userId)
+                        .in(ProjectEntity::getId, projectIds)
+                        .isNull(ProjectEntity::getDeletedAt));
         Map<String, String> names = new LinkedHashMap<>();
         for (ProjectEntity project : projects) {
             names.put(project.getId(), project.getName());

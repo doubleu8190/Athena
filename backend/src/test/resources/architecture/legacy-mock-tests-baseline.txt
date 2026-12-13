@@ -56,8 +56,6 @@ com.athena.message.service.MessageServiceTest
 com.athena.org.controller.OrgControllerTest
 com.athena.org.service.MockOrgSeederTest
 com.athena.org.service.OrgServiceTest
-com.athena.preference.controller.PreferenceControllerTest
-com.athena.preference.service.PreferenceServiceTest
 com.athena.project.controller.ProjectControllerTest
 com.athena.project.service.ProjectServiceExtendedTest
 com.athena.project.service.ProjectServiceTest

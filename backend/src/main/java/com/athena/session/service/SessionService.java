@@ -1,8 +1,9 @@
 package com.athena.session.service;
 
 import com.athena.common.Ids;
-import com.athena.project.entity.ProjectEntity;
-import com.athena.project.mapper.ProjectMapper;
+import com.athena.session.entity.SessionEntity;
+import com.athena.session.enums.SessionOrigin;
+import com.athena.session.mapper.SessionMapper;
 import com.athena.session.model.SessionModels.SessionCreateRequest;
 import com.athena.session.model.SessionModels.SessionListResponse;
 import com.athena.session.model.SessionModels.SessionResponse;
@@ -19,9 +20,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import com.athena.session.entity.SessionEntity;
-import com.athena.session.enums.SessionOrigin;
-import com.athena.session.mapper.SessionMapper;
 
 /**
  * 会话目录应用服务。
@@ -34,13 +32,11 @@ public class SessionService {
     public static final int MAX_PAGE_SIZE = 100;
 
     private final SessionMapper sessionMapper;
-    private final ProjectMapper projectMapper;
     private final Clock clock;
 
     @Autowired
-    public SessionService(SessionMapper sessionMapper, ProjectMapper projectMapper, Clock clock) {
+    public SessionService(SessionMapper sessionMapper, Clock clock) {
         this.sessionMapper = sessionMapper;
-        this.projectMapper = projectMapper;
         this.clock = clock;
     }
 
@@ -51,16 +47,12 @@ public class SessionService {
     public SessionResponse create(String ownerId, SessionCreateRequest request) {
         String owner = requireOwnerId(ownerId);
         String title = request != null ? normalizeTitle(request.title()) : null;
-        String projectId =
-                request != null && request.projectId() != null
-                        ? normalizeProjectId(request.projectId())
-                        : null;
+        String projectId = request != null && request.projectId() != null
+                ? normalizeProjectId(request.projectId())
+                : null;
 
         if (projectId != null) {
-            ProjectEntity project = projectMapper.selectActiveByIdAndOwnerForShare(projectId, owner);
-            if (project == null) {
-                throw new DomainException(HttpStatus.NOT_FOUND, "project_not_found");
-            }
+            ensureActiveProjectOwnedBy(projectId, owner);
         }
 
         Instant now = clock.instant();
@@ -81,6 +73,7 @@ public class SessionService {
     /**
      * 读取当前用户可见的未删除会话。
      */
+    @SuppressWarnings("null")
     public SessionResponse get(String ownerId, String sessionId) {
         String owner = requireOwnerId(ownerId);
         String sid = normalizeSessionId(sessionId);
@@ -98,6 +91,7 @@ public class SessionService {
     /**
      * 分页读取当前用户的未删除会话，支持按项目过滤及标题关键字搜索。
      */
+    @SuppressWarnings("null")
     public SessionListResponse list(
             String ownerId,
             int page,
@@ -106,29 +100,12 @@ public class SessionService {
             boolean unbound,
             String q) {
         String owner = requireOwnerId(ownerId);
-        if (page < 1 || pageSize < 1 || pageSize > MAX_PAGE_SIZE) {
-            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "invalid_pagination");
-        }
+        validatePagination(page, pageSize);
         if (projectId != null && unbound) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "invalid_session_filter");
         }
-        String normalizedProjectId = null;
-        if (projectId != null) {
-            if (projectId.trim().isEmpty() || projectId.length() > MAX_SESSION_ID_LENGTH) {
-                throw new DomainException(
-                        HttpStatus.UNPROCESSABLE_ENTITY, "invalid_session_filter");
-            }
-            normalizedProjectId = projectId;
-        }
-        String normalizedQuery = null;
-        if (q != null) {
-            if (q.length() > MAX_SESSION_TITLE_LENGTH) {
-                throw new DomainException(
-                        HttpStatus.UNPROCESSABLE_ENTITY, "invalid_session_filter");
-            }
-            String trimmed = q.trim();
-            normalizedQuery = trimmed.isEmpty() ? null : trimmed;
-        }
+        String normalizedProjectId = normalizeFilterProjectId(projectId);
+        String normalizedQuery = normalizeSearchQuery(q);
 
         LambdaQueryWrapper<SessionEntity> wrapper = new LambdaQueryWrapper<SessionEntity>()
                 .eq(SessionEntity::getOwnerId, owner)
@@ -157,6 +134,7 @@ public class SessionService {
     /**
      * 修改会话标题或项目归属（存在活跃 Run 时禁止变更项目归属）。
      */
+    @SuppressWarnings("null")
     @Transactional(rollbackFor = Exception.class)
     public SessionResponse update(
             String ownerId, String sessionId, SessionUpdateRequest request) {
@@ -174,41 +152,25 @@ public class SessionService {
         boolean updateTitle = request.hasField("title");
         boolean updateProject = request.hasField("project_id");
         String normalizedTitle = updateTitle ? normalizeTitle(request.getTitle()) : null;
-        String normalizedProjectId =
-                updateProject && request.getProjectId() != null
-                        ? normalizeProjectId(request.getProjectId())
-                        : null;
+        String normalizedProjectId = updateProject && request.getProjectId() != null
+                ? normalizeProjectId(request.getProjectId())
+                : null;
 
         boolean titleChanged = updateTitle && !Objects.equals(normalizedTitle, existing.getTitle());
-        boolean projectChanged =
-                updateProject && !Objects.equals(normalizedProjectId, existing.getProjectId());
+        boolean projectChanged = updateProject && !Objects.equals(normalizedProjectId, existing.getProjectId());
         if (!titleChanged && !projectChanged) {
             return SessionResponse.fromEntity(existing);
         }
 
         if (projectChanged) {
-            // 在会话行锁内检查活跃 Run：执行中或等待中的 Run 未结束前禁止变更项目归属
-            if (sessionMapper.countActiveRuns(sid) > 0) {
-                throw new DomainException(HttpStatus.CONFLICT, "session_has_active_run");
-            }
-            if (normalizedProjectId != null) {
-                ProjectEntity project =
-                        projectMapper.selectActiveByIdAndOwnerForShare(normalizedProjectId, owner);
-                if (project == null) {
-                    throw new DomainException(HttpStatus.NOT_FOUND, "project_not_found");
-                }
-            }
+            validateProjectChange(sid, owner, normalizedProjectId);
             existing.setProjectId(normalizedProjectId);
         }
         if (titleChanged) {
             existing.setTitle(normalizedTitle);
         }
 
-        Instant now = clock.instant();
-        Instant nextUpdatedAt =
-                existing.getUpdatedAt() != null && existing.getUpdatedAt().isAfter(now)
-                        ? existing.getUpdatedAt()
-                        : now;
+        Instant nextUpdatedAt = resolveNextUpdatedAt(existing.getUpdatedAt(), clock.instant());
         existing.setUpdatedAt(nextUpdatedAt);
 
         LambdaUpdateWrapper<SessionEntity> updateWrapper = new LambdaUpdateWrapper<SessionEntity>()
@@ -229,6 +191,7 @@ public class SessionService {
     /**
      * 软删除会话（同用户重复删除保持幂等；存在活跃 Run 时拒绝）。
      */
+    @SuppressWarnings("null")
     @Transactional(rollbackFor = Exception.class)
     public void delete(String ownerId, String sessionId) {
         String owner = requireOwnerId(ownerId);
@@ -246,10 +209,7 @@ public class SessionService {
         }
 
         Instant now = clock.instant();
-        Instant nextUpdatedAt =
-                existing.getUpdatedAt() != null && existing.getUpdatedAt().isAfter(now)
-                        ? existing.getUpdatedAt()
-                        : now;
+        Instant nextUpdatedAt = resolveNextUpdatedAt(existing.getUpdatedAt(), now);
         sessionMapper.update(
                 null,
                 new LambdaUpdateWrapper<SessionEntity>()
@@ -258,6 +218,54 @@ public class SessionService {
                         .isNull(SessionEntity::getDeletedAt)
                         .set(SessionEntity::getDeletedAt, now)
                         .set(SessionEntity::getUpdatedAt, nextUpdatedAt));
+    }
+
+    private void validateProjectChange(String sessionId, String owner, String targetProjectId) {
+        // 在会话行锁内检查活跃 Run：执行中或等待中的 Run 未结束前禁止变更项目归属
+        if (sessionMapper.countActiveRuns(sessionId) > 0) {
+            throw new DomainException(HttpStatus.CONFLICT, "session_has_active_run");
+        }
+        if (targetProjectId != null) {
+            ensureActiveProjectOwnedBy(targetProjectId, owner);
+        }
+    }
+
+    private void ensureActiveProjectOwnedBy(String projectId, String owner) {
+        String activeId = sessionMapper.selectActiveProjectIdForShare(projectId, owner);
+        if (activeId == null) {
+            throw new DomainException(HttpStatus.NOT_FOUND, "project_not_found");
+        }
+    }
+
+    private static void validatePagination(int page, int pageSize) {
+        if (page < 1 || pageSize < 1 || pageSize > MAX_PAGE_SIZE) {
+            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "invalid_pagination");
+        }
+    }
+
+    private static String normalizeFilterProjectId(String projectId) {
+        if (projectId == null) {
+            return null;
+        }
+        if (projectId.trim().isEmpty() || projectId.length() > MAX_SESSION_ID_LENGTH) {
+            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "invalid_session_filter");
+        }
+        return projectId;
+    }
+
+    private static String normalizeSearchQuery(String q) {
+        if (q == null) {
+            return null;
+        }
+        if (q.length() > MAX_SESSION_TITLE_LENGTH) {
+            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "invalid_session_filter");
+        }
+        String trimmed = q.trim();
+        return trimmed.isEmpty() ? null : trimmed;
+    }
+
+    private static Instant resolveNextUpdatedAt(Instant currentUpdatedAt, Instant now) {
+        return currentUpdatedAt != null && currentUpdatedAt.isAfter(now) ? currentUpdatedAt : now;
     }
 
     private static String requireOwnerId(String ownerId) {

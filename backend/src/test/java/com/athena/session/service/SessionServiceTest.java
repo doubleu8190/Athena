@@ -2,68 +2,40 @@ package com.athena.session.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
 
-import com.athena.project.entity.ProjectEntity;
-import com.athena.project.mapper.ProjectMapper;
-import com.athena.session.entity.SessionEntity;
-import com.athena.session.mapper.SessionMapper;
+import com.athena.session.SessionPostgresTestSupport;
 import com.athena.session.model.SessionModels.SessionCreateRequest;
 import com.athena.session.model.SessionModels.SessionListResponse;
 import com.athena.session.model.SessionModels.SessionResponse;
 import com.athena.session.model.SessionModels.SessionUpdateRequest;
 import com.athena.web.DomainException;
-import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
-import java.util.List;
-import org.junit.jupiter.api.BeforeEach;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import org.junit.jupiter.api.Test;
+import org.springframework.aop.support.AopUtils;
 import org.springframework.http.HttpStatus;
 
 class SessionServiceTest {
 
     private static final Instant NOW = Instant.parse("2026-12-05T10:00:00Z");
 
-    private SessionMapper sessionMapper;
-    private ProjectMapper projectMapper;
-    private SessionService service;
-
-    @org.junit.jupiter.api.BeforeAll
-    static void initMyBatisLambdaCache() {
-        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
-                new org.apache.ibatis.builder.MapperBuilderAssistant(
-                        new com.baomidou.mybatisplus.core.MybatisConfiguration(), ""),
-                SessionEntity.class);
-    }
-
-    @BeforeEach
-    void setUp() {
-        sessionMapper = mock(SessionMapper.class);
-        projectMapper = mock(ProjectMapper.class);
-        service = new SessionService(sessionMapper, projectMapper, Clock.fixed(NOW, ZoneOffset.UTC));
-    }
-
-    private static SessionEntity session(String id, String ownerId, String title, String projectId) {
-        SessionEntity s = new SessionEntity();
-        s.setId(id);
-        s.setOwnerId(ownerId);
-        s.setTitle(title);
-        s.setProjectId(projectId);
-        s.setLastMessageSequence(0L);
-        s.setCreatedAt(NOW);
-        s.setUpdatedAt(NOW);
-        return s;
-    }
-
     @Test
-    void create_validatesOwnerTitleAndProject() {
-        assertThatThrownBy(() -> service.create("  ", null)).isInstanceOf(IllegalArgumentException.class);
+    void validationRules_workOffline() {
+        SessionService service = new SessionService(null, Clock.fixed(NOW, ZoneOffset.UTC));
+
+        assertThatThrownBy(() -> service.create("  ", null))
+                .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> service.create("u1", new SessionCreateRequest("   ", null)))
                 .isInstanceOf(DomainException.class)
                 .hasMessage("session_title_invalid");
@@ -74,34 +46,10 @@ class SessionServiceTest {
                 .isInstanceOf(DomainException.class)
                 .hasMessage("project_not_found");
 
-        when(projectMapper.selectActiveByIdAndOwnerForShare("p_missing", "u1")).thenReturn(null);
-        assertThatThrownBy(() -> service.create("u1", new SessionCreateRequest("ok", "p_missing")))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("project_not_found");
-
-        when(projectMapper.selectActiveByIdAndOwnerForShare("p1", "u1")).thenReturn(new ProjectEntity());
-        SessionResponse resp = service.create("u1", new SessionCreateRequest("  My Chat  ", "p1"));
-        assertThat(resp.title()).isEqualTo("My Chat");
-        assertThat(resp.projectId()).isEqualTo("p1");
-        verify(sessionMapper).insert(any(SessionEntity.class));
-    }
-
-    @Test
-    void get_andList_handleFiltersAndValidation() {
         assertThatThrownBy(() -> service.get("u1", "  "))
                 .isInstanceOf(DomainException.class)
                 .hasMessage("session_not_found");
 
-        when(sessionMapper.selectOne(any())).thenReturn(null);
-        assertThatThrownBy(() -> service.get("u1", "sess_missing"))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("session_not_found");
-
-        SessionEntity s1 = session("sess_1", "u1", "Chat 1", "p1");
-        when(sessionMapper.selectOne(any())).thenReturn(s1);
-        assertThat(service.get("u1", "sess_1").title()).isEqualTo("Chat 1");
-
-        // List validation
         assertThatThrownBy(() -> service.list("u1", 0, 10, null, false, null))
                 .isInstanceOf(DomainException.class)
                 .hasMessage("invalid_pagination");
@@ -115,86 +63,262 @@ class SessionServiceTest {
                 .isInstanceOf(DomainException.class)
                 .hasMessage("invalid_session_filter");
 
-        Page<SessionEntity> page = new Page<>(1, 10);
-        page.setRecords(List.of(s1));
-        page.setTotal(1L);
-        when(sessionMapper.selectPage(any(), any())).thenReturn(page);
-        SessionListResponse list = service.list("u1", 1, 10, "p1", false, "100%_test\\q");
-        assertThat(list.total()).isEqualTo(1L);
-        assertThat(list.items()).hasSize(1);
-
-        SessionListResponse unboundList = service.list("u1", 1, 10, null, true, "  ");
-        assertThat(unboundList.items()).hasSize(1);
-    }
-
-    @Test
-    void update_handlesNoOpTitleProjectChangeAndActiveRunConflict() {
         SessionUpdateRequest emptyReq = new SessionUpdateRequest();
         assertThatThrownBy(() -> service.update("u1", "sess_1", emptyReq))
                 .isInstanceOf(DomainException.class)
                 .hasMessage("session_update_invalid");
-
-        SessionUpdateRequest titleReq = new SessionUpdateRequest();
-        titleReq.setTitle("Same");
-        when(sessionMapper.selectActiveByIdAndOwnerForUpdate("sess_1", "u1")).thenReturn(null);
-        assertThatThrownBy(() -> service.update("u1", "sess_1", titleReq))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("session_not_found");
-
-        // No-op when title unchanged
-        SessionEntity s1 = session("sess_1", "u1", "Same", "p1");
-        when(sessionMapper.selectActiveByIdAndOwnerForUpdate("sess_1", "u1")).thenReturn(s1);
-        service.update("u1", "sess_1", titleReq);
-        verify(sessionMapper, never()).update(any(), any());
-
-        // Project change blocked by active run
-        SessionUpdateRequest projReq = new SessionUpdateRequest();
-        projReq.setProjectId("p2");
-        when(sessionMapper.countActiveRuns("sess_1")).thenReturn(1L);
-        assertThatThrownBy(() -> service.update("u1", "sess_1", projReq))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("session_has_active_run")
-                .extracting(e -> ((DomainException) e).getStatus())
-                .isEqualTo(HttpStatus.CONFLICT);
-
-        // Project change with missing project
-        when(sessionMapper.countActiveRuns("sess_1")).thenReturn(0L);
-        when(projectMapper.selectActiveByIdAndOwnerForShare("p2", "u1")).thenReturn(null);
-        assertThatThrownBy(() -> service.update("u1", "sess_1", projReq))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("project_not_found");
-
-        // Successful title + project update
-        projReq.setTitle("New Title");
-        when(projectMapper.selectActiveByIdAndOwnerForShare("p2", "u1")).thenReturn(new ProjectEntity());
-        SessionResponse updated = service.update("u1", "sess_1", projReq);
-        assertThat(updated.title()).isEqualTo("New Title");
-        assertThat(updated.projectId()).isEqualTo("p2");
-        verify(sessionMapper).update(any(), any());
     }
 
     @Test
-    void delete_handlesNotFoundIdempotentDeletedActiveRunAndSuccess() {
-        when(sessionMapper.selectByIdAndOwnerForUpdate("sess_1", "u1")).thenReturn(null);
-        assertThatThrownBy(() -> service.delete("u1", "sess_1"))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("session_not_found");
+    void createGetAndList_handleProjectCheckFiltersAndEscapedSearchInPostgres() throws Exception {
+        SessionPostgresTestSupport.withIsolatedSchema(
+                "sess_read",
+                NOW,
+                ctx -> {
+                    SessionService service = ctx.sessionService();
+                    assertThat(AopUtils.isAopProxy(service)).isTrue();
+                    SessionPostgresTestSupport.seedMember(ctx, "u1", NOW);
+                    SessionPostgresTestSupport.seedProject(ctx, "p1", "u1", "Project 1", NOW);
 
-        SessionEntity alreadyDeleted = session("sess_1", "u1", "T", null);
-        alreadyDeleted.setDeletedAt(NOW);
-        when(sessionMapper.selectByIdAndOwnerForUpdate("sess_1", "u1")).thenReturn(alreadyDeleted);
-        service.delete("u1", "sess_1");
-        verify(sessionMapper, never()).update(any(), any());
+                    assertThatThrownBy(
+                                    () ->
+                                            service.create(
+                                                    "u1",
+                                                    new SessionCreateRequest("ok", "p_missing")))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("project_not_found");
 
-        SessionEntity active = session("sess_1", "u1", "T", null);
-        when(sessionMapper.selectByIdAndOwnerForUpdate("sess_1", "u1")).thenReturn(active);
-        when(sessionMapper.countActiveRuns("sess_1")).thenReturn(2L);
-        assertThatThrownBy(() -> service.delete("u1", "sess_1"))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("session_has_active_run");
+                    SessionResponse bound =
+                            service.create(
+                                    "u1", new SessionCreateRequest("  100%_test\\q Chat  ", "p1"));
+                    assertThat(bound).isNotNull();
+                    assertThat(bound.title()).isEqualTo("100%_test\\q Chat");
+                    assertThat(bound.projectId()).isEqualTo("p1");
 
-        when(sessionMapper.countActiveRuns("sess_1")).thenReturn(0L);
-        service.delete("u1", "sess_1");
-        verify(sessionMapper).update(any(), any());
+                    SessionResponse unbound =
+                            service.create("u1", new SessionCreateRequest("Unbound Chat", null));
+                    assertThat(unbound).isNotNull();
+
+                    assertThatThrownBy(() -> service.get("u1", "sess_missing"))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("session_not_found");
+                    assertThat(service.get("u1", bound.id()).title()).isEqualTo("100%_test\\q Chat");
+
+                    SessionListResponse filtered =
+                            service.list("u1", 1, 10, "p1", false, "100%_test\\q");
+                    assertThat(filtered.total()).isEqualTo(1L);
+                    assertThat(filtered.items()).hasSize(1);
+                    assertThat(filtered.items().get(0).id()).isEqualTo(bound.id());
+
+                    SessionListResponse unboundList = service.list("u1", 1, 10, null, true, "  ");
+                    assertThat(unboundList.total()).isEqualTo(1L);
+                    assertThat(unboundList.items().get(0).id()).isEqualTo(unbound.id());
+                });
+    }
+
+    @Test
+    void updateAndDelete_handleNoOpActiveRunConflictAndIdempotencyInPostgres() throws Exception {
+        SessionPostgresTestSupport.withIsolatedSchema(
+                "sess_write",
+                NOW,
+                ctx -> {
+                    SessionService service = ctx.sessionService();
+                    assertThat(AopUtils.isAopProxy(service)).isTrue();
+                    SessionPostgresTestSupport.seedMember(ctx, "u1", NOW);
+                    SessionPostgresTestSupport.seedProject(ctx, "p1", "u1", "Project 1", NOW);
+                    SessionPostgresTestSupport.seedProject(ctx, "p2", "u1", "Project 2", NOW);
+
+                    SessionResponse created =
+                            service.create("u1", new SessionCreateRequest("Same", "p1"));
+                    assertThat(created).isNotNull();
+                    String sid = created.id();
+
+                    SessionUpdateRequest sameTitle = new SessionUpdateRequest();
+                    sameTitle.setTitle("Same");
+                    assertThatThrownBy(() -> service.update("u1", "sess_missing", sameTitle))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("session_not_found");
+
+                    SessionResponse noOp = service.update("u1", sid, sameTitle);
+                    assertThat(noOp).isNotNull();
+                    assertThat(noOp.title()).isEqualTo("Same");
+
+                    SessionUpdateRequest missingProj = new SessionUpdateRequest();
+                    missingProj.setProjectId("p_missing");
+                    assertThatThrownBy(() -> service.update("u1", sid, missingProj))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("project_not_found");
+
+                    SessionUpdateRequest moveReq = new SessionUpdateRequest();
+                    moveReq.setTitle("New Title");
+                    moveReq.setProjectId("p2");
+                    SessionResponse updated = service.update("u1", sid, moveReq);
+                    assertThat(updated).isNotNull();
+                    assertThat(updated.title()).isEqualTo("New Title");
+                    assertThat(updated.projectId()).isEqualTo("p2");
+
+                    SessionPostgresTestSupport.seedActiveRun(ctx, "run_active", sid, "u1", NOW);
+
+                    SessionUpdateRequest blockedMove = new SessionUpdateRequest();
+                    blockedMove.setProjectId("p1");
+                    assertThatThrownBy(() -> service.update("u1", sid, blockedMove))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("session_has_active_run")
+                            .extracting(e -> ((DomainException) e).getStatus())
+                            .isEqualTo(HttpStatus.CONFLICT);
+
+                    assertThatThrownBy(() -> service.delete("u1", sid))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("session_has_active_run");
+
+                    ctx.jdbc()
+                            .update("UPDATE runs SET status = 'completed' WHERE id = 'run_active'");
+
+                    service.delete("u1", sid);
+                    service.delete("u1", sid);
+
+                    assertThatThrownBy(() -> service.get("u1", sid))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("session_not_found");
+
+                    assertThatThrownBy(() -> service.delete("u1", "sess_missing"))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("session_not_found");
+                });
+    }
+
+    @Test
+    void projectShareLock_heldAcrossSessionInsertAndSerializedWithConcurrentProjectDelete()
+            throws Exception {
+        SessionPostgresTestSupport.withIsolatedSchema(
+                "sess_lock",
+                NOW,
+                ctx -> {
+                    SessionService service = ctx.sessionService();
+                    assertThat(AopUtils.isAopProxy(service)).isTrue();
+                    SessionPostgresTestSupport.seedMember(ctx, "u1", NOW);
+                    SessionPostgresTestSupport.seedProject(ctx, "p1", "u1", "Project 1", NOW);
+
+                    ctx.jdbc().execute(
+                            "CREATE OR REPLACE FUNCTION assert_project_row_share_lock()"
+                                    + " RETURNS trigger AS $$"
+                                    + " DECLARE lock_count integer;"
+                                    + " BEGIN"
+                                    + "   IF NEW.project_id IS NOT NULL THEN"
+                                    + "     SELECT COUNT(*) INTO lock_count FROM pg_locks"
+                                    + "       WHERE pid = pg_backend_pid()"
+                                    + "         AND relation = 'projects'::regclass"
+                                    + "         AND mode = 'RowShareLock'"
+                                    + "         AND granted = true;"
+                                    + "     IF lock_count < 1 THEN"
+                                    + "       RAISE EXCEPTION 'project_share_lock_released_early';"
+                                    + "     END IF;"
+                                    + "   END IF;"
+                                    + "   RETURN NEW;"
+                                    + " END;"
+                                    + " $$ LANGUAGE plpgsql");
+                    ctx.jdbc().execute(
+                            "CREATE TRIGGER trg_assert_project_row_share_lock"
+                                    + " BEFORE INSERT ON sessions"
+                                    + " FOR EACH ROW EXECUTE FUNCTION assert_project_row_share_lock()");
+
+                    SessionResponse firstBound =
+                            service.create("u1", new SessionCreateRequest("Locked Insert", "p1"));
+                    assertThat(firstBound.projectId()).isEqualTo("p1");
+
+                    CountDownLatch lockAcquired = new CountDownLatch(1);
+                    CountDownLatch proceedDelete = new CountDownLatch(1);
+                    ExecutorService pool = Executors.newFixedThreadPool(2);
+                    try {
+                        Future<?> deleteTx =
+                                pool.submit(
+                                        () -> {
+                                            try (Connection conn = ctx.dataSource().getConnection()) {
+                                                conn.setAutoCommit(false);
+                                                try (PreparedStatement lockStmt =
+                                                        conn.prepareStatement(
+                                                                "SELECT id FROM projects"
+                                                                        + " WHERE id = 'p1' FOR UPDATE")) {
+                                                    lockStmt.executeQuery().close();
+                                                }
+                                                lockAcquired.countDown();
+                                                assertThat(
+                                                                proceedDelete.await(
+                                                                        5, TimeUnit.SECONDS))
+                                                        .isTrue();
+                                                try (PreparedStatement delStmt =
+                                                        conn.prepareStatement(
+                                                                "UPDATE projects SET deleted_at = ?"
+                                                                        + " WHERE id = 'p1'")) {
+                                                    delStmt.setTimestamp(1, Timestamp.from(NOW));
+                                                    delStmt.executeUpdate();
+                                                }
+                                                conn.commit();
+                                            } catch (Exception e) {
+                                                throw new RuntimeException(e);
+                                            }
+                                        });
+
+                        assertThat(lockAcquired.await(5, TimeUnit.SECONDS)).isTrue();
+
+                        Future<SessionResponse> bindTx =
+                                pool.submit(
+                                        () ->
+                                                service.create(
+                                                        "u1",
+                                                        new SessionCreateRequest(
+                                                                "Concurrent Bind", "p1")));
+
+                        assertThatThrownBy(() -> bindTx.get(200, TimeUnit.MILLISECONDS))
+                                .isInstanceOf(TimeoutException.class);
+
+                        proceedDelete.countDown();
+                        deleteTx.get(5, TimeUnit.SECONDS);
+
+                        assertThatThrownBy(() -> bindTx.get(5, TimeUnit.SECONDS))
+                                .isInstanceOf(ExecutionException.class)
+                                .hasCauseInstanceOf(DomainException.class)
+                                .cause()
+                                .hasMessage("project_not_found");
+
+                        Integer totalSessions =
+                                ctx.jdbc().queryForObject("SELECT COUNT(*) FROM sessions", Integer.class);
+                        assertThat(totalSessions).isEqualTo(1);
+                    } finally {
+                        proceedDelete.countDown();
+                        pool.shutdownNow();
+                    }
+                });
+    }
+
+    @Test
+    void setTitleIfEmpty_onlyPopulatesActiveNullTitleInPostgres() throws Exception {
+        SessionPostgresTestSupport.withIsolatedSchema(
+                "sess_title",
+                NOW,
+                ctx -> {
+                    SessionService service = ctx.sessionService();
+                    SessionPostgresTestSupport.seedMember(ctx, "u1", NOW);
+
+                    SessionResponse untitled = service.create("u1", null);
+                    assertThat(untitled.title()).isNull();
+
+                    int firstUpdate =
+                            ctx.sessionMapper().setTitleIfEmpty("u1", untitled.id(), "Auto Title");
+                    assertThat(firstUpdate).isEqualTo(1);
+                    assertThat(service.get("u1", untitled.id()).title()).isEqualTo("Auto Title");
+
+                    int secondUpdate =
+                            ctx.sessionMapper().setTitleIfEmpty("u1", untitled.id(), "Overwritten");
+                    assertThat(secondUpdate).isZero();
+                    assertThat(service.get("u1", untitled.id()).title()).isEqualTo("Auto Title");
+
+                    SessionResponse deletedUntitled = service.create("u1", null);
+                    service.delete("u1", deletedUntitled.id());
+                    int deletedUpdate =
+                            ctx.sessionMapper()
+                                    .setTitleIfEmpty("u1", deletedUntitled.id(), "Should Skip");
+                    assertThat(deletedUpdate).isZero();
+                });
     }
 }

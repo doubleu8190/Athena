@@ -5,13 +5,9 @@ memory -> knowledge
 run -> mcp
 run -> memory
 run -> skill
-run -> subagent
 run -> tool
 skill -> tool
-subagent -> mcp
-subagent -> skill
 tool -> mcp
 tool -> memory
 tool -> run
 tool -> skill
-tool -> subagent

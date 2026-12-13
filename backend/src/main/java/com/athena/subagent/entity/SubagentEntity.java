@@ -22,6 +22,8 @@ public class SubagentEntity {
     private String name;
     private String description;
     private String systemPrompt;
+
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String modelProfileId;
 
     @TableField(typeHandler = StringListJsonbTypeHandler.class)

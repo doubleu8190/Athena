@@ -1,5 +1,6 @@
 package com.athena.skill.model;
 
+import com.athena.common.BuiltinToolIds;
 import com.athena.access.model.AccessModels.VisibilityGrant;
 import com.athena.access.model.AccessModels.VisibilityGrantInput;
 import com.athena.access.enums.GrantTargetType;
@@ -43,9 +44,9 @@ public final class SkillModels {
         public static final int MAX_VERSION_LABEL_CHARACTERS = 64;
         public static final long MAX_PERSONAL_MARKDOWN_BYTES = 1024L * 1024;
 
-        public static final String SKILL_LOAD_TOOL_ID = "builtin_skill_load";
-        public static final String SKILL_READ_RESOURCE_TOOL_ID = "builtin_skill_read_resource";
-        public static final String SKILL_EXECUTE_TOOL_ID = "builtin_skill_execute";
+        public static final String SKILL_LOAD_TOOL_ID = BuiltinToolIds.SKILL_LOAD_TOOL_ID;
+        public static final String SKILL_READ_RESOURCE_TOOL_ID = BuiltinToolIds.SKILL_READ_RESOURCE_TOOL_ID;
+        public static final String SKILL_EXECUTE_TOOL_ID = BuiltinToolIds.SKILL_EXECUTE_TOOL_ID;
 
         public static final String SCOPE_COMPANY = "company";
         public static final String SCOPE_DEPARTMENT = "department";

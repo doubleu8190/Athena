@@ -76,9 +76,6 @@ com.athena.skill.runtime.SkillScriptExecutorExtendedTest
 com.athena.skill.runtime.SkillScriptExecutorTest
 com.athena.skill.service.SkillServiceExtendedTest
 com.athena.skill.service.SkillServiceTest
-com.athena.subagent.controller.SubagentControllerTest
-com.athena.subagent.service.SubagentServiceExtendedTest
-com.athena.subagent.service.SubagentServiceTest
 com.athena.tool.controller.ToolControllerTest
 com.athena.tool.runtime.AthenaToolExecutionBridgeExtendedTest
 com.athena.tool.runtime.AthenaToolExecutionBridgeTest

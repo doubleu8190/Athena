@@ -50,7 +50,6 @@
     <suppress checks="CyclomaticComplexity|MethodLength|UnusedImports" files=".*src/main/java/com/athena/skill/runtime/SkillScriptExecutor\.java$"/>
     <suppress checks="UnusedImports" files=".*src/main/java/com/athena/skill/service/PersonalSkillService\.java$"/>
     <suppress checks="FileLength|UnusedImports" files=".*src/main/java/com/athena/skill/service/SkillService\.java$"/>
-    <suppress checks="CyclomaticComplexity|FileLength|UnusedImports" files=".*src/main/java/com/athena/subagent/service/SubagentService\.java$"/>
     <suppress checks="CyclomaticComplexity" files=".*src/main/java/com/athena/tool/model/ToolModels\.java$"/>
     <suppress checks="CyclomaticComplexity" files=".*src/main/java/com/athena/tool/runtime/McpIdentityArgumentBinder\.java$"/>
     <suppress checks="CyclomaticComplexity" files=".*src/main/java/com/athena/tool/runtime/McpToolProvider\.java$"/>

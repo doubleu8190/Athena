@@ -62,6 +62,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -103,6 +105,7 @@ public class RunService {
     private final SkillService skillService;
     private final ProjectMapper projectMapper;
     private final RunSnapshotService runSnapshotService;
+    private final RunContextSnapshotStore snapshotStore;
 
     public RunService(
             SessionMapper sessionMapper,
@@ -123,6 +126,91 @@ public class RunService {
             SkillService skillService,
             ProjectMapper projectMapper,
             RunSnapshotService runSnapshotService) {
+        this(
+                sessionMapper,
+                runMapper,
+                runRequestMapper,
+                runEventMapper,
+                runInputRequestMapper,
+                runToolCallMapper,
+                conversationMessageMapper,
+                executionMessageWriter,
+                systemPromptSettingMapper,
+                modelProfileService,
+                eventPublisher,
+                clock,
+                toolCallProjectionHelper,
+                subagentProjectionService,
+                subagentRunCoordinator,
+                skillService,
+                projectMapper,
+                runSnapshotService,
+                (RunContextSnapshotStore) null);
+    }
+
+    @Autowired
+    public RunService(
+            SessionMapper sessionMapper,
+            RunMapper runMapper,
+            RunRequestMapper runRequestMapper,
+            RunEventMapper runEventMapper,
+            RunInputRequestMapper runInputRequestMapper,
+            RunToolCallMapper runToolCallMapper,
+            ConversationMessageMapper conversationMessageMapper,
+            ExecutionMessageWriter executionMessageWriter,
+            SystemPromptSettingMapper systemPromptSettingMapper,
+            ModelProfileService modelProfileService,
+            RunEventPublisher eventPublisher,
+            Clock clock,
+            ToolCallProjectionHelper toolCallProjectionHelper,
+            SubagentProjectionService subagentProjectionService,
+            SubagentRunCoordinator subagentRunCoordinator,
+            SkillService skillService,
+            ProjectMapper projectMapper,
+            RunSnapshotService runSnapshotService,
+            ObjectProvider<RunContextSnapshotStore> snapshotStoreProvider) {
+        this(
+                sessionMapper,
+                runMapper,
+                runRequestMapper,
+                runEventMapper,
+                runInputRequestMapper,
+                runToolCallMapper,
+                conversationMessageMapper,
+                executionMessageWriter,
+                systemPromptSettingMapper,
+                modelProfileService,
+                eventPublisher,
+                clock,
+                toolCallProjectionHelper,
+                subagentProjectionService,
+                subagentRunCoordinator,
+                skillService,
+                projectMapper,
+                runSnapshotService,
+                snapshotStoreProvider != null ? snapshotStoreProvider.getIfAvailable() : null);
+    }
+
+    public RunService(
+            SessionMapper sessionMapper,
+            RunMapper runMapper,
+            RunRequestMapper runRequestMapper,
+            RunEventMapper runEventMapper,
+            RunInputRequestMapper runInputRequestMapper,
+            RunToolCallMapper runToolCallMapper,
+            ConversationMessageMapper conversationMessageMapper,
+            ExecutionMessageWriter executionMessageWriter,
+            SystemPromptSettingMapper systemPromptSettingMapper,
+            ModelProfileService modelProfileService,
+            RunEventPublisher eventPublisher,
+            Clock clock,
+            ToolCallProjectionHelper toolCallProjectionHelper,
+            SubagentProjectionService subagentProjectionService,
+            SubagentRunCoordinator subagentRunCoordinator,
+            SkillService skillService,
+            ProjectMapper projectMapper,
+            RunSnapshotService runSnapshotService,
+            RunContextSnapshotStore snapshotStore) {
         this.sessionMapper = sessionMapper;
         this.runMapper = runMapper;
         this.runRequestMapper = runRequestMapper;
@@ -141,6 +229,7 @@ public class RunService {
         this.skillService = skillService;
         this.projectMapper = projectMapper;
         this.runSnapshotService = runSnapshotService;
+        this.snapshotStore = snapshotStore;
     }
 
     /**
@@ -374,6 +463,9 @@ public class RunService {
                 runAfterCommit(
                         () -> subagentRunCoordinator.onSubRunTerminal(
                                 run, RunStatus.CANCELLED, null, "run_cancelled"));
+            }
+            if (snapshotStore != null) {
+                runAfterCommit(() -> snapshotStore.delete(runId));
             }
         }
         return toRunResponse(runMapper.selectByIdSessionOwner(runId, sessionId, ownerId), false);

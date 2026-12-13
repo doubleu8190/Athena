@@ -34,6 +34,7 @@ import com.athena.run.mapper.RunInputRequestMapper;
 import com.athena.run.mapper.RunMapper;
 import com.athena.run.mapper.RunToolCallMapper;
 import com.athena.run.model.RunModels;
+import com.athena.run.service.RunContextSnapshotStore;
 import com.athena.run.service.RunEventPublisher;
 import com.athena.run.worker.SubagentRunCoordinator.DispatchOutcome;
 import com.athena.run.worker.SubagentRunCoordinator.DispatchStatus;
@@ -769,5 +770,44 @@ class SubagentRunCoordinatorTest {
                                 Clock.fixed(now, ZoneOffset.UTC),
                                 null,
                                 mock(com.athena.run.service.RunSnapshotService.class)));
+    }
+
+    @Test
+    void cascadeCancelChildrenDeletesContextSnapshotForNonRunningSubRuns() {
+        RunContextSnapshotStore snapshotStore = mock(RunContextSnapshotStore.class);
+        TransactionTemplate txTemplate = TestTransactionTemplates.passthrough();
+        SubagentRunCoordinator cachedCoordinator =
+                new SubagentRunCoordinator(
+                        runMapper,
+                        runToolCallMapper,
+                        runInputRequestMapper,
+                        executionMessageMapper,
+                        new ExecutionMessageWriter(executionMessageMapper, txTemplate),
+                        subagentMapper,
+                        accessPolicyService,
+                        modelProfileService,
+                        eventPublisher,
+                        Clock.fixed(now, ZoneOffset.UTC),
+                        txTemplate,
+                        mock(com.athena.run.service.RunSnapshotService.class),
+                        snapshotStore);
+
+        RunEntity parent = sampleParentRun();
+        RunEntity waitingChild = new RunEntity();
+        waitingChild.setId("sub_waiting");
+        waitingChild.setSessionId("ses_1");
+        waitingChild.setParentRunId("run_parent");
+        waitingChild.setStatus(com.athena.run.enums.RunStatus.WAITING_FOR_APPROVAL);
+
+        when(runMapper.listByParentRunIdForUpdate("run_parent")).thenReturn(List.of(waitingChild));
+        when(runToolCallMapper.selectPendingApprovals("sub_waiting")).thenReturn(List.of());
+        when(runToolCallMapper.selectApprovedCalls("sub_waiting")).thenReturn(List.of());
+        when(runToolCallMapper.selectExecutingDispatchCalls("run_parent")).thenReturn(List.of());
+        when(runToolCallMapper.selectApprovedCalls("run_parent")).thenReturn(List.of());
+        when(runToolCallMapper.selectPendingApprovals("run_parent")).thenReturn(List.of());
+
+        cachedCoordinator.cascadeCancelChildren(parent, now);
+
+        verify(snapshotStore).delete("sub_waiting");
     }
 }

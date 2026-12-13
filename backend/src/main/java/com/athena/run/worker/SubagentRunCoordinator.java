@@ -26,6 +26,7 @@ import com.athena.run.mapper.RunMapper;
 import com.athena.run.mapper.RunToolCallMapper;
 import com.athena.run.model.RunModels;
 import com.athena.run.model.RunSnapshotModels.RunToolSnapshot;
+import com.athena.run.service.RunContextSnapshotStore;
 import com.athena.run.service.RunEventPublisher;
 import com.athena.run.service.RunSnapshotService;
 import com.athena.run.worker.RunExecutionOptions.ToolOptions;
@@ -49,6 +50,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.Supplier;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -241,6 +243,7 @@ public class SubagentRunCoordinator {
     private final Clock clock;
     private final TransactionTemplate transactionTemplate;
     private final RunSnapshotService runSnapshotService;
+    private final RunContextSnapshotStore snapshotStore;
 
     public SubagentRunCoordinator(
             RunMapper runMapper,
@@ -255,6 +258,67 @@ public class SubagentRunCoordinator {
             Clock clock,
             TransactionTemplate transactionTemplate,
             RunSnapshotService runSnapshotService) {
+        this(
+                runMapper,
+                runToolCallMapper,
+                runInputRequestMapper,
+                executionMessageMapper,
+                executionMessageWriter,
+                subagentMapper,
+                accessPolicyService,
+                modelProfileService,
+                eventPublisher,
+                clock,
+                transactionTemplate,
+                runSnapshotService,
+                (RunContextSnapshotStore) null);
+    }
+
+    @Autowired
+    public SubagentRunCoordinator(
+            RunMapper runMapper,
+            RunToolCallMapper runToolCallMapper,
+            RunInputRequestMapper runInputRequestMapper,
+            ExecutionMessageMapper executionMessageMapper,
+            ExecutionMessageWriter executionMessageWriter,
+            SubagentMapper subagentMapper,
+            AccessPolicyService accessPolicyService,
+            ModelProfileService modelProfileService,
+            RunEventPublisher eventPublisher,
+            Clock clock,
+            TransactionTemplate transactionTemplate,
+            RunSnapshotService runSnapshotService,
+            ObjectProvider<RunContextSnapshotStore> snapshotStoreProvider) {
+        this(
+                runMapper,
+                runToolCallMapper,
+                runInputRequestMapper,
+                executionMessageMapper,
+                executionMessageWriter,
+                subagentMapper,
+                accessPolicyService,
+                modelProfileService,
+                eventPublisher,
+                clock,
+                transactionTemplate,
+                runSnapshotService,
+                snapshotStoreProvider != null ? snapshotStoreProvider.getIfAvailable() : null);
+    }
+
+    public SubagentRunCoordinator(
+            RunMapper runMapper,
+            RunToolCallMapper runToolCallMapper,
+            RunInputRequestMapper runInputRequestMapper,
+            ExecutionMessageMapper executionMessageMapper,
+            ExecutionMessageWriter executionMessageWriter,
+            SubagentMapper subagentMapper,
+            AccessPolicyService accessPolicyService,
+            ModelProfileService modelProfileService,
+            RunEventPublisher eventPublisher,
+            Clock clock,
+            TransactionTemplate transactionTemplate,
+            RunSnapshotService runSnapshotService,
+            RunContextSnapshotStore snapshotStore) {
         this.runMapper = runMapper;
         this.runToolCallMapper = runToolCallMapper;
         this.runInputRequestMapper = runInputRequestMapper;
@@ -268,6 +332,7 @@ public class SubagentRunCoordinator {
         this.transactionTemplate = Objects.requireNonNull(
                 transactionTemplate, "transactionTemplate must not be null");
         this.runSnapshotService = runSnapshotService;
+        this.snapshotStore = snapshotStore;
     }
 
     /**
@@ -997,6 +1062,9 @@ public class SubagentRunCoordinator {
                                                 child.getId(),
                                                 "status",
                                                 RunStatus.CANCELLED.value()));
+                                if (snapshotStore != null) {
+                                    snapshotStore.delete(child.getId());
+                                }
                             }
                         }
                     }

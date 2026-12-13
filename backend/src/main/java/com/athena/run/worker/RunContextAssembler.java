@@ -37,6 +37,8 @@ import com.athena.run.mapper.RunToolCallMapper;
 import com.athena.run.mapper.SessionContextSummaryMapper;
 import com.athena.run.model.RunSnapshotModels.RunSkillSnapshot;
 import com.athena.run.model.RunSnapshotModels.SkillSnapshotItem;
+import com.athena.run.service.RunContextSnapshotStore;
+import com.athena.run.service.RunContextSnapshotStore.RunContextSnapshot;
 import com.athena.run.service.SessionHistoryRecallService;
 import com.athena.run.worker.ContextBudgetCalculator.BudgetSpec;
 import com.athena.run.worker.RunExecutionOptions.PromptOptions;
@@ -56,10 +58,12 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
@@ -146,6 +150,7 @@ public class RunContextAssembler {
     private final OrgService orgService;
     private final SkillService skillService;
     private final MemoryService memoryService;
+    private final RunContextSnapshotStore snapshotStore;
 
     public RunContextAssembler(
             ProjectMapper projectMapper,
@@ -163,6 +168,79 @@ public class RunContextAssembler {
             OrgService orgService,
             SkillService skillService,
             MemoryService memoryService) {
+        this(
+                projectMapper,
+                conversationMessageMapper,
+                executionMessageMapper,
+                runToolCallMapper,
+                summaryMapper,
+                systemPromptVersionMapper,
+                preferenceService,
+                modelProfileService,
+                tokenCounter,
+                llmClient,
+                clock,
+                userMapper,
+                orgService,
+                skillService,
+                memoryService,
+                (RunContextSnapshotStore) null);
+    }
+
+    @Autowired
+    public RunContextAssembler(
+            ProjectMapper projectMapper,
+            ConversationMessageMapper conversationMessageMapper,
+            ExecutionMessageMapper executionMessageMapper,
+            RunToolCallMapper runToolCallMapper,
+            SessionContextSummaryMapper summaryMapper,
+            SystemPromptVersionMapper systemPromptVersionMapper,
+            PreferenceService preferenceService,
+            ModelProfileService modelProfileService,
+            TokenCounter tokenCounter,
+            OpenAiStreamingClient llmClient,
+            Clock clock,
+            UserMapper userMapper,
+            OrgService orgService,
+            SkillService skillService,
+            MemoryService memoryService,
+            ObjectProvider<RunContextSnapshotStore> snapshotStoreProvider) {
+        this(
+                projectMapper,
+                conversationMessageMapper,
+                executionMessageMapper,
+                runToolCallMapper,
+                summaryMapper,
+                systemPromptVersionMapper,
+                preferenceService,
+                modelProfileService,
+                tokenCounter,
+                llmClient,
+                clock,
+                userMapper,
+                orgService,
+                skillService,
+                memoryService,
+                snapshotStoreProvider != null ? snapshotStoreProvider.getIfAvailable() : null);
+    }
+
+    public RunContextAssembler(
+            ProjectMapper projectMapper,
+            ConversationMessageMapper conversationMessageMapper,
+            ExecutionMessageMapper executionMessageMapper,
+            RunToolCallMapper runToolCallMapper,
+            SessionContextSummaryMapper summaryMapper,
+            SystemPromptVersionMapper systemPromptVersionMapper,
+            PreferenceService preferenceService,
+            ModelProfileService modelProfileService,
+            TokenCounter tokenCounter,
+            OpenAiStreamingClient llmClient,
+            Clock clock,
+            UserMapper userMapper,
+            OrgService orgService,
+            SkillService skillService,
+            MemoryService memoryService,
+            RunContextSnapshotStore snapshotStore) {
         this.projectMapper = projectMapper;
         this.conversationMessageMapper = conversationMessageMapper;
         this.executionMessageMapper = executionMessageMapper;
@@ -178,6 +256,7 @@ public class RunContextAssembler {
         this.orgService = orgService;
         this.skillService = skillService;
         this.memoryService = memoryService;
+        this.snapshotStore = snapshotStore;
     }
 
     TokenCounter getTokenCounter() {
@@ -186,6 +265,115 @@ public class RunContextAssembler {
 
     ModelProfileService getModelProfileService() {
         return modelProfileService;
+    }
+
+    RunContextSnapshotStore getSnapshotStore() {
+        return snapshotStore;
+    }
+
+    public record AssembledContext(List<ChatMessage> messages, int executionPrefixEndIndex) {}
+
+    /**
+     * 优先从 Redis 快照恢复上下文并增量拼接挂起后新增执行消息；未命中或校验不通过时回退全量构建。
+     */
+    public AssembledContext assembleInitialContext(
+            RunEntity run,
+            RuntimeModelProfile runtime,
+            SessionEntity session,
+            PromptOptions options,
+            List<Map<String, Object>> tools,
+            CompressionEventListener eventListener,
+            boolean hasRecallTool) {
+        String runId = run.getId();
+        boolean subagentRun = run.getDepth() != null && run.getDepth() > 0;
+        long currentEpoch = run.getExecutionEpoch() != null ? run.getExecutionEpoch() : 1L;
+        if (snapshotStore != null) {
+            Optional<RunContextSnapshot> snapshotOpt = snapshotStore.load(runId);
+            if (snapshotOpt.isPresent()) {
+                RunContextSnapshot snapshot = snapshotOpt.get();
+                String missReason = validateSnapshot(snapshot, run, subagentRun, currentEpoch);
+                if (missReason == null) {
+                    List<ChatMessage> messages = new ArrayList<>(snapshot.messages());
+                    Set<String> existingToolResultIds = collectExistingToolResultIds(messages);
+                    appendPersistedExecutionMessagesAfter(
+                            runId,
+                            messages,
+                            subagentRun,
+                            snapshot.lastExecutionSequence(),
+                            existingToolResultIds,
+                            hasRecallTool);
+                    log.info(
+                            "run_context_snapshot_hit run_id={} epoch={} last_exec_seq={} msg_count={}",
+                            runId,
+                            currentEpoch,
+                            snapshot.lastExecutionSequence(),
+                            messages.size());
+                    return new AssembledContext(messages, snapshot.executionPrefixEndIndex());
+                }
+                log.info("run_context_snapshot_miss run_id={} reason={}", runId, missReason);
+            } else {
+                log.debug("run_context_snapshot_miss run_id={} reason=absent", runId);
+            }
+        }
+        List<ChatMessage> messages =
+                buildInitialMessages(run, runtime, session, options, tools, eventListener);
+        return new AssembledContext(messages, resolveExecutionPrefixEndIndex(messages));
+    }
+
+    private static String validateSnapshot(
+            RunContextSnapshot snapshot, RunEntity run, boolean subagentRun, long currentEpoch) {
+        if (snapshot.schemaVersion() != RunContextSnapshotStore.SCHEMA_VERSION) {
+            return "invalid_schema";
+        }
+        if (snapshot.messages() == null || snapshot.messages().isEmpty()) {
+            return "empty_messages";
+        }
+        if (snapshot.executionEpoch() > currentEpoch) {
+            return "epoch_mismatch";
+        }
+        if (snapshot.lastExecutionSequence() <= 0L) {
+            return "invalid_exec_seq";
+        }
+        if (snapshot.executionPrefixEndIndex() < 0
+                || snapshot.executionPrefixEndIndex() > snapshot.messages().size()) {
+            return "invalid_prefix_index";
+        }
+        if (!subagentRun
+                && !Objects.equals(snapshot.contextCutoffSequence(), run.getContextCutoffSequence())) {
+            return "cutoff_changed";
+        }
+        return null;
+    }
+
+    private static Set<String> collectExistingToolResultIds(List<ChatMessage> messages) {
+        Set<String> ids = new HashSet<>();
+        for (ChatMessage msg : messages) {
+            if (msg != null && "tool".equals(msg.role()) && msg.toolCallId() != null) {
+                ids.add(msg.toolCallId());
+            }
+        }
+        return ids;
+    }
+
+    static int resolveExecutionPrefixEndIndex(List<ChatMessage> messages) {
+        if (messages == null || messages.isEmpty()) {
+            return 0;
+        }
+        for (int i = 0; i < messages.size(); i++) {
+            ChatMessage msg = messages.get(i);
+            if (msg == null) {
+                continue;
+            }
+            if ("assistant".equals(msg.role()) && msg.toolCalls() != null && !msg.toolCalls().isEmpty()) {
+                return i;
+            }
+            if ("user".equals(msg.role())
+                    && msg.content() instanceof String text
+                    && text.contains("<run_execution_summary>")) {
+                return i;
+            }
+        }
+        return messages.size();
     }
 
     /**
@@ -1312,15 +1500,29 @@ public class RunContextAssembler {
      */
     public void appendPersistedExecutionMessages(
             String runId, List<ChatMessage> messages, boolean includeUserMessages) {
+        appendPersistedExecutionMessagesAfter(
+                runId, messages, includeUserMessages, 0L, Set.of(), true);
+    }
+
+    void appendPersistedExecutionMessagesAfter(
+            String runId,
+            List<ChatMessage> messages,
+            boolean includeUserMessages,
+            long afterSequence,
+            Set<String> existingToolResultIds,
+            boolean hasRecallTool) {
         List<ExecutionMessageRole> roles = includeUserMessages
                 ? List.of(ExecutionMessageRole.USER, ExecutionMessageRole.ASSISTANT, ExecutionMessageRole.TOOL)
                 : List.of(ExecutionMessageRole.ASSISTANT, ExecutionMessageRole.TOOL);
-        List<ExecutionMessageEntity> execRows = executionMessageMapper.selectList(
-                new LambdaQueryWrapper<ExecutionMessageEntity>()
-                        .eq(ExecutionMessageEntity::getRunId, runId)
-                        .in(ExecutionMessageEntity::getRole, roles)
-                        .orderByAsc(ExecutionMessageEntity::getSequence));
-        Set<String> seenToolResultIds = new HashSet<>();
+        LambdaQueryWrapper<ExecutionMessageEntity> query = new LambdaQueryWrapper<ExecutionMessageEntity>()
+                .eq(ExecutionMessageEntity::getRunId, runId)
+                .in(ExecutionMessageEntity::getRole, roles);
+        if (afterSequence > 0L) {
+            query.gt(ExecutionMessageEntity::getSequence, afterSequence);
+        }
+        query.orderByAsc(ExecutionMessageEntity::getSequence);
+        List<ExecutionMessageEntity> execRows = executionMessageMapper.selectList(query);
+        Set<String> seenToolResultIds = new HashSet<>(existingToolResultIds);
         if (execRows != null) {
             for (ExecutionMessageEntity row : execRows) {
                 if (row.getRole() == ExecutionMessageRole.USER) {
@@ -1339,10 +1541,12 @@ public class RunContextAssembler {
                     }
                 } else if (row.getRole() == ExecutionMessageRole.TOOL && row.getProtocolToolCallId() != null) {
                     seenToolResultIds.add(row.getProtocolToolCallId());
-                    messages.add(
-                            ChatMessage.ofToolResult(
-                                    row.getProtocolToolCallId(),
-                                    MessageModels.extractText(row.getParts())));
+                    String rawText = MessageModels.extractText(row.getParts());
+                    String content = afterSequence > 0L
+                            ? MidRunContextCompactor.truncateToolResultForContext(
+                                    row.getProtocolToolCallId(), rawText, hasRecallTool)
+                            : rawText;
+                    messages.add(ChatMessage.ofToolResult(row.getProtocolToolCallId(), content));
                 }
             }
         }

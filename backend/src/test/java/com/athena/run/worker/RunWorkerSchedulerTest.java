@@ -15,6 +15,7 @@ import com.athena.config.AthenaProperties;
 import com.athena.run.entity.RunEntity;
 import com.athena.run.mapper.RunMapper;
 import com.athena.run.model.RunModels;
+import com.athena.run.service.RunContextSnapshotStore;
 import com.athena.run.service.RunEventPublisher;
 import com.athena.run.service.RunStreamEpochRegistry;
 import java.util.List;
@@ -33,6 +34,7 @@ class RunWorkerSchedulerTest {
     private SubagentRunCoordinator coordinator;
     private RunStreamEpochRegistry streamEpochRegistry;
     private RunEventPublisher eventPublisher;
+    private RunContextSnapshotStore snapshotStore;
     private AthenaProperties props;
     private RunWorkerScheduler scheduler;
 
@@ -43,6 +45,7 @@ class RunWorkerSchedulerTest {
         coordinator = mock(SubagentRunCoordinator.class);
         streamEpochRegistry = mock(RunStreamEpochRegistry.class);
         eventPublisher = mock(RunEventPublisher.class);
+        snapshotStore = mock(RunContextSnapshotStore.class);
 
         props = new AthenaProperties();
         props.getWorkers().getRun().setEnabled(true);
@@ -61,7 +64,8 @@ class RunWorkerSchedulerTest {
                 streamEpochRegistry,
                 eventPublisher,
                 mock(com.athena.run.service.RunSnapshotService.class),
-                com.athena.common.TestTransactionTemplates.passthrough());
+                com.athena.common.TestTransactionTemplates.passthrough(),
+                snapshotStore);
     }
 
     @AfterEach
@@ -409,5 +413,28 @@ class RunWorkerSchedulerTest {
 
         assertTrue(execExited.await(2, TimeUnit.SECONDS));
         assertTrue(interrupted.get(), "超过停机排空宽限期后应中断仍未完成的在途线程");
+    }
+
+    @Test
+    void reclaimExpiredLeasesDeletesContextSnapshotsForReclaimedRuns() {
+        RunEntity cancelledMain = new RunEntity();
+        cancelledMain.setId("run_reclaim_cancel");
+        RunEntity timedOutSub = new RunEntity();
+        timedOutSub.setId("sub_reclaim_timeout");
+        timedOutSub.setParentRunId("run_parent");
+        RunEntity lostMain = new RunEntity();
+        lostMain.setId("run_reclaim_lost");
+
+        when(runMapper.reclaimExpiredCancellingRuns(any())).thenReturn(List.of(cancelledMain));
+        when(runMapper.failDeadlineExceededRuns(any())).thenReturn(List.of(timedOutSub));
+        when(runMapper.failLeaseExpiredRuns(any())).thenReturn(List.of(lostMain));
+        when(runMapper.listReadyWaitingParentRunIds()).thenReturn(List.of());
+
+        scheduler.start();
+        scheduler.reclaimExpiredLeases();
+
+        verify(snapshotStore).delete("run_reclaim_cancel");
+        verify(snapshotStore).delete("sub_reclaim_timeout");
+        verify(snapshotStore).delete("run_reclaim_lost");
     }
 }

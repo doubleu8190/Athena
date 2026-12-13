@@ -13,11 +13,14 @@ import com.athena.llm.client.OpenAiStreamingClient.StreamResult;
 import com.athena.message.model.MessagePart;
 import com.athena.message.model.MessagePart.OpenAiToolCall;
 import com.athena.message.service.ExecutionMessageWriter;
+import com.athena.message.service.ExecutionMessageWriter.WrittenExecutionMessage;
 import com.athena.run.entity.RunEntity;
 import com.athena.run.entity.RunToolCallEntity;
 import com.athena.run.mapper.RunMapper;
 import com.athena.run.mapper.RunToolCallMapper;
 import com.athena.run.model.RunModels;
+import com.athena.run.service.RunContextSnapshotStore;
+import com.athena.run.service.RunContextSnapshotStore.RunContextSnapshot;
 import com.athena.run.service.RunEventPublisher;
 import com.athena.run.worker.RunExecutionOptions.ToolOptions;
 import com.athena.run.worker.SubagentRunCoordinator.CompletedDispatchMessage;
@@ -52,6 +55,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -92,6 +97,7 @@ public class ToolRoundCoordinator {
     private final RunEventPublisher eventPublisher;
     private final SubagentRunCoordinator subagentRunCoordinator;
     private final RunContextAssembler contextAssembler;
+    private final RunContextSnapshotStore snapshotStore;
     private final Clock clock;
     private final TransactionTemplate transactionTemplate;
     private final Duration cancelPollInterval;
@@ -108,6 +114,59 @@ public class ToolRoundCoordinator {
             Clock clock,
             AthenaProperties properties,
             TransactionTemplate transactionTemplate) {
+        this(
+                runMapper,
+                runToolCallMapper,
+                executionMessageWriter,
+                toolBridge,
+                eventPublisher,
+                subagentRunCoordinator,
+                contextAssembler,
+                (RunContextSnapshotStore) null,
+                clock,
+                properties,
+                transactionTemplate);
+    }
+
+    @Autowired
+    public ToolRoundCoordinator(
+            RunMapper runMapper,
+            RunToolCallMapper runToolCallMapper,
+            ExecutionMessageWriter executionMessageWriter,
+            ToolExecutionBridge toolBridge,
+            RunEventPublisher eventPublisher,
+            SubagentRunCoordinator subagentRunCoordinator,
+            RunContextAssembler contextAssembler,
+            ObjectProvider<RunContextSnapshotStore> snapshotStoreProvider,
+            Clock clock,
+            AthenaProperties properties,
+            TransactionTemplate transactionTemplate) {
+        this(
+                runMapper,
+                runToolCallMapper,
+                executionMessageWriter,
+                toolBridge,
+                eventPublisher,
+                subagentRunCoordinator,
+                contextAssembler,
+                snapshotStoreProvider != null ? snapshotStoreProvider.getIfAvailable() : null,
+                clock,
+                properties,
+                transactionTemplate);
+    }
+
+    public ToolRoundCoordinator(
+            RunMapper runMapper,
+            RunToolCallMapper runToolCallMapper,
+            ExecutionMessageWriter executionMessageWriter,
+            ToolExecutionBridge toolBridge,
+            RunEventPublisher eventPublisher,
+            SubagentRunCoordinator subagentRunCoordinator,
+            RunContextAssembler contextAssembler,
+            RunContextSnapshotStore snapshotStore,
+            Clock clock,
+            AthenaProperties properties,
+            TransactionTemplate transactionTemplate) {
         this.runMapper = runMapper;
         this.runToolCallMapper = runToolCallMapper;
         this.executionMessageWriter = executionMessageWriter;
@@ -115,6 +174,7 @@ public class ToolRoundCoordinator {
         this.eventPublisher = eventPublisher;
         this.subagentRunCoordinator = subagentRunCoordinator;
         this.contextAssembler = contextAssembler;
+        this.snapshotStore = snapshotStore;
         this.clock = clock;
         this.transactionTemplate = transactionTemplate;
         this.cancelPollInterval = resolveCancelPollInterval(properties);
@@ -128,7 +188,7 @@ public class ToolRoundCoordinator {
             int round,
             ToolOptions options,
             ToolFailureCircuitBreaker circuitBreaker) {
-        return executeRound(run, result, messages, round, options, circuitBreaker, true);
+        return executeRound(run, result, messages, round, options, circuitBreaker, true, 0);
     }
 
     public ToolRoundOutcome executeRound(
@@ -139,6 +199,18 @@ public class ToolRoundCoordinator {
             ToolOptions options,
             ToolFailureCircuitBreaker circuitBreaker,
             boolean hasRecallTool) {
+        return executeRound(run, result, messages, round, options, circuitBreaker, hasRecallTool, 0);
+    }
+
+    public ToolRoundOutcome executeRound(
+            RunEntity run,
+            StreamResult result,
+            List<ChatMessage> messages,
+            int round,
+            ToolOptions options,
+            ToolFailureCircuitBreaker circuitBreaker,
+            boolean hasRecallTool,
+            int executionPrefixEndIndex) {
         String runId = run.getId();
         String sessionId = run.getSessionId();
         Instant now = clock.instant();
@@ -152,17 +224,19 @@ public class ToolRoundCoordinator {
             serializedToolCalls.add(item.toMap());
         }
 
-        String callMsgId = transactionTemplate.execute(status -> {
+        WrittenExecutionMessage writtenCallMsg = transactionTemplate.execute(status -> {
             if (runMapper.lockActiveLeaseOwner(runId, run.getWorkerId(), epoch) == null) {
                 return null;
             }
-            return executionMessageWriter.writeParts(
+            return executionMessageWriter.writePartsWithSequence(
                     null, sessionId, runId, "assistant",
                     List.of(MessagePart.toolCalls(toolCallItems)), null, null, now);
         });
-        if (callMsgId == null) {
+        if (writtenCallMsg == null) {
             return interruptedRound(run);
         }
+        String callMsgId = writtenCallMsg.id();
+        long callMsgSeq = writtenCallMsg.sequence();
 
         messages.add(
                 new ChatMessage(
@@ -300,6 +374,7 @@ public class ToolRoundCoordinator {
         }
 
         if (!pendingApprovals.isEmpty()) {
+            saveWaitingContextSnapshot(run, epoch, callMsgSeq, executionPrefixEndIndex, messages);
             return suspendForToolApproval(
                     run, epoch, pendingApprovals, runnableTasks, pendingSubagentDispatches);
         }
@@ -383,6 +458,7 @@ public class ToolRoundCoordinator {
         }
 
         if (hasDispatchedSubagents) {
+            saveWaitingContextSnapshot(run, epoch, callMsgSeq, executionPrefixEndIndex, messages);
             FinalizeDispatchOutcome finalizeOutcome =
                     subagentRunCoordinator.suspendParentOrCollectCompleted(
                             run,
@@ -421,6 +497,27 @@ public class ToolRoundCoordinator {
             }
         }
         return ToolRoundOutcome.CONTINUE;
+    }
+
+    private void saveWaitingContextSnapshot(
+            RunEntity run,
+            long epoch,
+            long callMsgSeq,
+            int executionPrefixEndIndex,
+            List<ChatMessage> messages) {
+        if (snapshotStore == null || callMsgSeq <= 0L || messages == null || messages.isEmpty()) {
+            return;
+        }
+        snapshotStore.save(
+                new RunContextSnapshot(
+                        RunContextSnapshotStore.SCHEMA_VERSION,
+                        run.getId(),
+                        epoch,
+                        run.getContextCutoffSequence(),
+                        callMsgSeq,
+                        Math.max(0, Math.min(executionPrefixEndIndex, messages.size())),
+                        List.copyOf(messages),
+                        clock.instant()));
     }
 
     private ToolRoundOutcome suspendForToolApproval(

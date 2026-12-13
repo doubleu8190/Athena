@@ -34,10 +34,12 @@ public class ExecutionMessageWriter {
                         transactionTemplate, "transactionTemplate must not be null");
     }
 
+    public record WrittenExecutionMessage(String id, long sequence) {}
+
     /**
-     * 在事务级咨询锁下为会话分配唯一递增的 execution_messages.sequence 并落库。
+     * 在事务级咨询锁下为会话分配唯一递增的 execution_messages.sequence 并落库，返回消息 ID 与分配序号。
      */
-    public String writeParts(
+    public WrittenExecutionMessage writePartsWithSequence(
             String id,
             String sessionId,
             String runId,
@@ -59,7 +61,45 @@ public class ExecutionMessageWriter {
         entity.setCreatedAt(now != null ? now : Instant.now());
         entity.setMetadata(Map.of());
         insertAtomically(entity);
-        return msgId;
+        long seq = entity.getSequence() != null ? entity.getSequence() : 0L;
+        return new WrittenExecutionMessage(msgId, seq);
+    }
+
+    public WrittenExecutionMessage writePartsWithSequence(
+            String id,
+            String sessionId,
+            String runId,
+            String role,
+            List<MessagePart> parts,
+            String toolCallId,
+            String sourceMessageId,
+            Instant now) {
+        return writePartsWithSequence(
+                id,
+                sessionId,
+                runId,
+                ExecutionMessageRole.fromValue(role),
+                parts,
+                toolCallId,
+                sourceMessageId,
+                now);
+    }
+
+    /**
+     * 在事务级咨询锁下为会话分配唯一递增的 execution_messages.sequence 并落库。
+     */
+    public String writeParts(
+            String id,
+            String sessionId,
+            String runId,
+            ExecutionMessageRole role,
+            List<MessagePart> parts,
+            String toolCallId,
+            String sourceMessageId,
+            Instant now) {
+        return writePartsWithSequence(
+                        id, sessionId, runId, role, parts, toolCallId, sourceMessageId, now)
+                .id();
     }
 
     public String writeParts(

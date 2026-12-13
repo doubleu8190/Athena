@@ -46,8 +46,10 @@ import com.athena.run.mapper.RunToolCallMapper;
 import com.athena.run.model.RunModels;
 import com.athena.run.model.RunSnapshotModels.RunUsage;
 import com.athena.run.service.AutoTitleService;
+import com.athena.run.service.RunContextSnapshotStore;
 import com.athena.run.service.RunEventPublisher;
 import com.athena.run.service.RunReasoningService;
+import com.athena.run.worker.RunContextAssembler.AssembledContext;
 import com.athena.run.worker.RunContextAssembler.CompressionEventListener;
 import com.athena.web.DomainException;
 
@@ -233,19 +235,21 @@ public class RunExecutor {
 
             List<Map<String, Object>> tools = toolBridge.listToolsForRun(run, toolOptions);
             CompressionEventListener compressionListener = buildCompressionEventListener(run, subagentRun);
+            boolean hasRecallTool = MidRunContextCompactor.hasGetToolCallResultTool(tools);
 
-            // 构建历史上下文（主 Run 过滤 depth=0 并检查压缩，子 Run 仅使用自身系统提示与执行轨迹）
-            List<ChatMessage> messages = contextAssembler.buildInitialMessages(
+            // 优先复用挂起前缓存的上下文快照并增量拼接，未命中时回退全量构建
+            AssembledContext assembled = contextAssembler.assembleInitialContext(
                     run,
                     modelProfile,
                     session,
                     options.prompts(),
                     tools,
-                    compressionListener);
-            int executionPrefixEndIndex = resolveExecutionPrefixEndIndex(messages);
+                    compressionListener,
+                    hasRecallTool);
+            List<ChatMessage> messages = assembled.messages();
+            int executionPrefixEndIndex = assembled.executionPrefixEndIndex();
             int toolsTokens = ContextBudgetCalculator.countToolsTokens(
                     tools, contextAssembler.getTokenCounter(), modelProfile.tokenizerEncoding().value());
-            boolean hasRecallTool = MidRunContextCompactor.hasGetToolCallResultTool(tools);
             LlmCompressionPolicyVersionEntity compressionPolicy = contextAssembler.getModelProfileService() != null
                     ? contextAssembler.getModelProfileService()
                             .getCompressionPolicyEntity(run.getCompressionPolicyVersionId())
@@ -393,7 +397,7 @@ public class RunExecutor {
 
                 // 处理工具调用轮次
                 ToolRoundOutcome roundOutcome = toolRoundCoordinator.executeRound(
-                        run, result, messages, round, toolOptions, circuitBreaker, hasRecallTool);
+                        run, result, messages, round, toolOptions, circuitBreaker, hasRecallTool, executionPrefixEndIndex);
                 if (roundOutcome == ToolRoundOutcome.WAITING_FOR_APPROVAL
                         || roundOutcome == ToolRoundOutcome.WAITING_FOR_SUBAGENTS
                         || roundOutcome == ToolRoundOutcome.LEASE_LOST) {
@@ -664,6 +668,7 @@ public class RunExecutor {
         }
         run.setUsage(runUsage);
         usage.markPersisted();
+        deleteContextSnapshotSafely(runId);
 
         Map<String, Object> completedPayload = assistantMsgId != null
                 ? Map.of(
@@ -706,6 +711,7 @@ public class RunExecutor {
                     epoch);
             return;
         }
+        deleteContextSnapshotSafely(run.getId());
         eventPublisher.publish(
                 run.getId(),
                 run.getSessionId(),
@@ -739,6 +745,7 @@ public class RunExecutor {
                     epoch);
             return;
         }
+        deleteContextSnapshotSafely(run.getId());
         eventPublisher.publish(
                 run.getId(),
                 run.getSessionId(),
@@ -821,24 +828,10 @@ public class RunExecutor {
         };
     }
 
-    private static int resolveExecutionPrefixEndIndex(List<ChatMessage> messages) {
-        if (messages == null || messages.isEmpty()) {
-            return 0;
+    private void deleteContextSnapshotSafely(String runId) {
+        RunContextSnapshotStore store = contextAssembler.getSnapshotStore();
+        if (store != null) {
+            store.delete(runId);
         }
-        for (int i = 0; i < messages.size(); i++) {
-            ChatMessage msg = messages.get(i);
-            if (msg == null) {
-                continue;
-            }
-            if ("assistant".equals(msg.role()) && msg.toolCalls() != null && !msg.toolCalls().isEmpty()) {
-                return i;
-            }
-            if ("user".equals(msg.role())
-                    && msg.content() instanceof String text
-                    && text.contains("<run_execution_summary>")) {
-                return i;
-            }
-        }
-        return messages.size();
     }
 }

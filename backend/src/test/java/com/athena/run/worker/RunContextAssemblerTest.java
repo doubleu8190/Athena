@@ -12,6 +12,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -27,6 +28,7 @@ import com.athena.llm.service.ModelProfileService;
 import com.athena.message.entity.ConversationMessageEntity;
 import com.athena.message.entity.ExecutionMessageEntity;
 import com.athena.message.enums.ConversationMessageRole;
+import com.athena.message.enums.ExecutionMessageRole;
 import com.athena.message.mapper.ConversationMessageMapper;
 import com.athena.message.mapper.ExecutionMessageMapper;
 import com.athena.message.model.MessagePart;
@@ -45,6 +47,11 @@ import com.athena.run.mapper.RunToolCallMapper;
 import com.athena.run.mapper.SessionContextSummaryMapper;
 import com.athena.run.model.RunSnapshotModels.RunSkillSnapshot;
 import com.athena.run.model.RunSnapshotModels.SkillSnapshotItem;
+import com.athena.run.service.RunContextSnapshotStore;
+import com.athena.run.service.RunContextSnapshotStore.RunContextSnapshot;
+import com.athena.run.worker.RunContextAssembler.AssembledContext;
+import com.athena.run.worker.RunContextAssembler.CompressionEventListener;
+import com.athena.run.worker.RunExecutionOptions.PromptOptions;
 import com.athena.session.entity.SessionEntity;
 import com.athena.skill.service.SkillService;
 import com.athena.systemprompt.entity.SystemPromptVersionEntity;
@@ -53,6 +60,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -429,6 +437,158 @@ class RunContextAssemblerTest {
         assertTrue(compTranscript.contains("[tool_call] tool_call_id=tc_pay_99"));
         assertTrue(compTranscript.contains("PAY-202612"));
         assertTrue(compTranscript.contains("ERR_BATCH_99"));
+    }
+
+    @Test
+    void assembleInitialContextReusesSnapshotAndAppendsIncrementalMessagesAndRejectedReceipts() {
+        RunContextSnapshotStore snapshotStore = mock(RunContextSnapshotStore.class);
+        com.athena.memory.service.MemoryService memoryService = mock(com.athena.memory.service.MemoryService.class);
+        RunContextAssembler cachedAssembler =
+                new RunContextAssembler(
+                        projectMapper,
+                        conversationMessageMapper,
+                        executionMessageMapper,
+                        runToolCallMapper,
+                        summaryMapper,
+                        systemPromptVersionMapper,
+                        preferenceService,
+                        modelProfileService,
+                        new TokenCounter(),
+                        llmClient,
+                        Clock.fixed(now, ZoneOffset.UTC),
+                        userMapper,
+                        orgService,
+                        skillService,
+                        memoryService,
+                        snapshotStore);
+
+        RunEntity run = sampleRun();
+        run.setExecutionEpoch(2L);
+        List<ChatMessage> cachedMessages =
+                List.of(
+                        ChatMessage.ofText("system", "cached system"),
+                        ChatMessage.ofText("user", "question"),
+                        new ChatMessage(
+                                "assistant",
+                                "",
+                                null,
+                                List.of(
+                                        Map.of(
+                                                "id",
+                                                "call_ok",
+                                                "type",
+                                                "function",
+                                                "function",
+                                                Map.of("name", "t1", "arguments", "{}")),
+                                        Map.of(
+                                                "id",
+                                                "call_rej",
+                                                "type",
+                                                "function",
+                                                "function",
+                                                Map.of("name", "t2", "arguments", "{}")))));
+        when(snapshotStore.load("run_1"))
+                .thenReturn(
+                        Optional.of(
+                                new RunContextSnapshot(
+                                        RunContextSnapshotStore.SCHEMA_VERSION,
+                                        "run_1",
+                                        1L,
+                                        100L,
+                                        10L,
+                                        2,
+                                        cachedMessages,
+                                        now)));
+
+        ExecutionMessageEntity approvedToolResult = new ExecutionMessageEntity();
+        approvedToolResult.setRole(ExecutionMessageRole.TOOL);
+        approvedToolResult.setProtocolToolCallId("call_ok");
+        approvedToolResult.setSequence(11L);
+        approvedToolResult.setParts(MessagePart.textParts("approved result"));
+        when(executionMessageMapper.selectList(any())).thenReturn(List.of(approvedToolResult));
+
+        RunToolCallEntity rejected = new RunToolCallEntity();
+        rejected.setProtocolToolCallId("call_rej");
+        when(runToolCallMapper.selectCancelledCallsWithoutResult("run_1"))
+                .thenReturn(List.of(rejected));
+
+        AssembledContext ctx =
+                cachedAssembler.assembleInitialContext(
+                        run,
+                        sampleRuntime(),
+                        null,
+                        PromptOptions.DEFAULT,
+                        List.of(),
+                        CompressionEventListener.NOOP,
+                        true);
+
+        assertEquals(2, ctx.executionPrefixEndIndex());
+        assertEquals(5, ctx.messages().size());
+        assertEquals("approved result", ctx.messages().get(3).content());
+        assertEquals("call_ok", ctx.messages().get(3).toolCallId());
+        assertEquals("用户已拒绝执行该工具。", ctx.messages().get(4).content());
+        assertEquals("call_rej", ctx.messages().get(4).toolCallId());
+
+        verify(systemPromptVersionMapper, never()).selectByIdAndKind(any(), any());
+        verify(conversationMessageMapper, never()).selectList(any());
+        verify(memoryService, never()).buildMemoryPromptSections(any(), any(), any(), any());
+    }
+
+    @Test
+    void assembleInitialContextFallsBackToFullBuildWhenCutoffChangedOrEpochMismatch() {
+        RunContextSnapshotStore snapshotStore = mock(RunContextSnapshotStore.class);
+        com.athena.memory.service.MemoryService memoryService = mock(com.athena.memory.service.MemoryService.class);
+        when(memoryService.buildMemoryPromptSections(any(), any(), any(), any()))
+                .thenReturn(com.athena.memory.service.MemoryService.MemoryPromptSections.empty());
+        RunContextAssembler cachedAssembler =
+                new RunContextAssembler(
+                        projectMapper,
+                        conversationMessageMapper,
+                        executionMessageMapper,
+                        runToolCallMapper,
+                        summaryMapper,
+                        systemPromptVersionMapper,
+                        preferenceService,
+                        modelProfileService,
+                        new TokenCounter(),
+                        llmClient,
+                        Clock.fixed(now, ZoneOffset.UTC),
+                        userMapper,
+                        orgService,
+                        skillService,
+                        memoryService,
+                        snapshotStore);
+
+        RunEntity run = sampleRun();
+        run.setExecutionEpoch(1L);
+        run.setContextCutoffSequence(200L);
+        when(snapshotStore.load("run_1"))
+                .thenReturn(
+                        Optional.of(
+                                new RunContextSnapshot(
+                                        RunContextSnapshotStore.SCHEMA_VERSION,
+                                        "run_1",
+                                        1L,
+                                        100L,
+                                        10L,
+                                        1,
+                                        List.of(ChatMessage.ofText("system", "stale")),
+                                        now)));
+        when(conversationMessageMapper.selectList(any())).thenReturn(List.of());
+        when(executionMessageMapper.selectList(any())).thenReturn(List.of());
+
+        AssembledContext ctx =
+                cachedAssembler.assembleInitialContext(
+                        run,
+                        sampleRuntime(),
+                        null,
+                        PromptOptions.DEFAULT,
+                        List.of(),
+                        CompressionEventListener.NOOP,
+                        true);
+
+        assertTrue(String.valueOf(ctx.messages().get(0).content()).contains("你是 Athena 助手。"));
+        verify(conversationMessageMapper).selectList(any());
     }
 
     private static RunEntity sampleRun() {

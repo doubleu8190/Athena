@@ -792,6 +792,9 @@ public class AthenaProperties {
         private double toolTimeoutSeconds = 30.0;
         private int toolConcurrency = 4;
         private double shutdownDrainSeconds = 30.0;
+        private boolean contextCacheEnabled = true;
+        private int contextCacheTtlSeconds = 86400;
+        private int contextCacheMaxBytes = 2 * 1024 * 1024;
 
         public boolean isEnabled() {
             return enabled;
@@ -879,6 +882,30 @@ public class AthenaProperties {
 
         public void setShutdownDrainSeconds(double shutdownDrainSeconds) {
             this.shutdownDrainSeconds = shutdownDrainSeconds;
+        }
+
+        public boolean isContextCacheEnabled() {
+            return contextCacheEnabled;
+        }
+
+        public void setContextCacheEnabled(boolean contextCacheEnabled) {
+            this.contextCacheEnabled = contextCacheEnabled;
+        }
+
+        public int getContextCacheTtlSeconds() {
+            return contextCacheTtlSeconds;
+        }
+
+        public void setContextCacheTtlSeconds(int contextCacheTtlSeconds) {
+            this.contextCacheTtlSeconds = Math.max(60, contextCacheTtlSeconds);
+        }
+
+        public int getContextCacheMaxBytes() {
+            return contextCacheMaxBytes;
+        }
+
+        public void setContextCacheMaxBytes(int contextCacheMaxBytes) {
+            this.contextCacheMaxBytes = Math.max(1024, contextCacheMaxBytes);
         }
 
         /**

@@ -14,6 +14,7 @@ import com.athena.org.enums.UserStatus;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -92,6 +93,8 @@ import com.athena.run.model.RunSnapshotModels.RunSkillSnapshot;
 import com.athena.run.model.RunSnapshotModels.RunUsage;
 import com.athena.run.model.RunSnapshotModels.SkillSnapshotItem;
 import com.athena.run.service.AutoTitleService;
+import com.athena.run.service.RunContextSnapshotStore;
+import com.athena.run.service.RunContextSnapshotStore.RunContextSnapshot;
 import com.athena.run.service.RunEventPublisher;
 import com.athena.run.service.RunReasoningService;
 import com.athena.run.worker.SubagentRunCoordinator.FinalizeDispatchOutcome;
@@ -206,6 +209,69 @@ class RunExecutorTest {
         when(runMapper.lockActiveLeaseOwner(any(), any(), anyLong()))
                 .thenAnswer(invocation -> invocation.getArgument(0));
         when(runMapper.updateUsageIfOwner(any(), any(), anyLong(), any(), any())).thenReturn(1);
+    }
+
+    private RunExecutor buildExecutorWithSnapshotStore(RunContextSnapshotStore snapshotStore) {
+        AthenaProperties props = new AthenaProperties();
+        props.getWorkers().getRun().setCancelPollSeconds(0.25);
+        props.getWorkers().getRun().setToolConcurrency(4);
+        ExecutionMessageWriter execWriter =
+                new ExecutionMessageWriter(
+                        executionMessageMapper, TestTransactionTemplates.passthrough());
+        Clock fixedClock = Clock.fixed(now, ZoneOffset.UTC);
+        com.athena.memory.service.MemoryService memSvc =
+                mock(com.athena.memory.service.MemoryService.class);
+        when(memSvc.buildMemoryPromptSections(any(), any(), any(), any()))
+                .thenReturn(com.athena.memory.service.MemoryService.MemoryPromptSections.empty());
+        RunContextAssembler cachedAssembler =
+                new RunContextAssembler(
+                        projectMapper,
+                        conversationMessageMapper,
+                        executionMessageMapper,
+                        runToolCallMapper,
+                        summaryMapper,
+                        systemPromptVersionMapper,
+                        preferenceService,
+                        modelProfileService,
+                        new TokenCounter(),
+                        llmClient,
+                        fixedClock,
+                        mock(com.athena.org.mapper.UserMapper.class),
+                        mock(com.athena.org.service.OrgService.class),
+                        mock(com.athena.skill.service.SkillService.class),
+                        memSvc,
+                        snapshotStore);
+        ToolRoundCoordinator toolRoundCoordinator =
+                new ToolRoundCoordinator(
+                        runMapper,
+                        runToolCallMapper,
+                        execWriter,
+                        toolBridge,
+                        eventPublisher,
+                        coordinator,
+                        cachedAssembler,
+                        snapshotStore,
+                        fixedClock,
+                        props,
+                        TestTransactionTemplates.passthrough());
+        return new RunExecutor(
+                runMapper,
+                runToolCallMapper,
+                sessionMapper,
+                conversationMessageMapper,
+                execWriter,
+                modelProfileService,
+                llmClient,
+                toolBridge,
+                toolRoundCoordinator,
+                eventPublisher,
+                autoTitleService,
+                fixedClock,
+                props,
+                coordinator,
+                cachedAssembler,
+                reasoningService,
+                TestTransactionTemplates.passthrough());
     }
 
     private RunExecutor buildExecutorWithToolConcurrency(int toolConcurrency) {
@@ -2708,5 +2774,237 @@ class RunExecutorTest {
                 .publish(eq("sub_1"), eq("ses_1"), eq(RunEventType.TOOL_CALL_STARTED), any());
         verify(eventPublisher, never())
                 .publish(eq("sub_1"), eq("ses_1"), eq(RunEventType.TOOL_CALL_FINISHED), any());
+    }
+
+    @Test
+    void savesContextSnapshotBeforeWaitingForApprovalAndReusesOnResumeThenDeletesOnComplete() {
+        java.util.concurrent.atomic.AtomicReference<RunContextSnapshot> storeSlot =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        RunContextSnapshotStore snapshotStore =
+                new RunContextSnapshotStore(null, Clock.fixed(now, ZoneOffset.UTC), true, java.time.Duration.ofHours(24), 1024 * 1024) {
+                    @Override
+                    public void save(RunContextSnapshot candidate) {
+                        storeSlot.set(candidate);
+                    }
+
+                    @Override
+                    public java.util.Optional<RunContextSnapshot> load(String runId) {
+                        RunContextSnapshot s = storeSlot.get();
+                        return s != null && runId.equals(s.runId()) ? java.util.Optional.of(s) : java.util.Optional.empty();
+                    }
+
+                    @Override
+                    public void delete(String runId) {
+                        storeSlot.set(null);
+                    }
+                };
+        RunExecutor cachedExecutor = buildExecutorWithSnapshotStore(snapshotStore);
+
+        RunEntity run = sampleRun();
+        run.setExecutionEpoch(1L);
+        when(runMapper.selectStatusById("run_1")).thenReturn(RunModels.STATUS_RUNNING);
+        when(runToolCallMapper.selectApprovedCalls("run_1")).thenReturn(List.of());
+        when(conversationMessageMapper.selectList(any())).thenReturn(List.of());
+        when(executionMessageMapper.selectMaxSequenceBySessionId("ses_1")).thenReturn(9L, 10L);
+        when(executionMessageMapper.selectList(any())).thenReturn(List.of());
+        when(runMapper.incrementLlmRequestCountIfOwner(eq("run_1"), eq("wrk_1"), eq(1L), any()))
+                .thenReturn(1);
+        when(runMapper.markWaitingForApprovalIfOwner(eq("run_1"), eq("wrk_1"), eq(1L), any()))
+                .thenReturn(1);
+        when(toolBridge.prepareToolCall(eq(run), any()))
+                .thenReturn(preparedOk("tool_danger", "builtin", true));
+
+        StreamResult approvalRound =
+                new StreamResult(
+                        "",
+                        "",
+                        List.of(new OpenAiStreamingClient.MergedToolCall("c_app", "danger_op", "{\"x\":1}")),
+                        "tool_calls",
+                        new UsageInfo(10, 5, 15));
+        when(llmClient.stream(any(), any(), any(), any(), any())).thenReturn(approvalRound);
+
+        cachedExecutor.execute(run);
+
+        assertNotNull(storeSlot.get());
+        assertEquals(10L, storeSlot.get().lastExecutionSequence());
+        assertEquals(1L, storeSlot.get().executionEpoch());
+
+        // 审批恢复：应复用快照且不再查询 conversationMessageMapper
+        RunEntity resumed = sampleRun();
+        resumed.setExecutionEpoch(2L);
+        resumed.setLlmRequestCount(1L);
+        RunToolCallEntity approvedCall = new RunToolCallEntity();
+        approvedCall.setId("rtc_app");
+        approvedCall.setRunId("run_1");
+        approvedCall.setSessionId("ses_1");
+        approvedCall.setProtocolToolCallId("c_app");
+        approvedCall.setFunctionName("danger_op");
+        approvedCall.setStatus(com.athena.run.enums.RunToolCallStatus.APPROVED);
+        approvedCall.setCallMessageId("emsg_call");
+        ExecutionMessageEntity callMsg = new ExecutionMessageEntity();
+        callMsg.setId("emsg_call");
+        callMsg.setParts(
+                List.of(
+                        com.athena.message.model.MessagePart.toolCalls(
+                                List.of(
+                                        com.athena.message.model.MessagePart.OpenAiToolCall.function(
+                                                "c_app", "danger_op", "{\"x\":1}")))));
+        ExecutionMessageEntity toolResultMsg = new ExecutionMessageEntity();
+        toolResultMsg.setRole(com.athena.message.enums.ExecutionMessageRole.TOOL);
+        toolResultMsg.setProtocolToolCallId("c_app");
+        toolResultMsg.setSequence(11L);
+        toolResultMsg.setParts(com.athena.message.model.MessagePart.textParts("approved ok"));
+
+        when(runToolCallMapper.selectApprovedCalls("run_1")).thenReturn(List.of(approvedCall));
+        when(executionMessageMapper.selectById("emsg_call")).thenReturn(callMsg);
+        when(toolBridge.executeToolCall(any(), any()))
+                .thenReturn(ToolExecutionResult.ok("approved ok", Map.of("status", "ok")));
+        when(executionMessageMapper.selectList(any())).thenReturn(List.of(toolResultMsg));
+        when(runMapper.incrementLlmRequestCountIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any()))
+                .thenReturn(1);
+        when(runMapper.markCompletedIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any(), any(), any()))
+                .thenReturn(1);
+
+        ArgumentCaptor<ChatCompletionRequest> resumeReqCaptor =
+                ArgumentCaptor.forClass(ChatCompletionRequest.class);
+        when(llmClient.stream(any(), resumeReqCaptor.capture(), any(), any(), any()))
+                .thenReturn(new StreamResult("final answer", "", List.of(), "stop", new UsageInfo(10, 5, 15)));
+
+        cachedExecutor.execute(resumed);
+
+        verify(conversationMessageMapper, org.mockito.Mockito.times(1)).selectList(any());
+        List<ChatMessage> resumedMsgs = resumeReqCaptor.getValue().messages();
+        assertTrue(resumedMsgs.stream().anyMatch(m -> "tool".equals(m.role()) && "approved ok".equals(m.content())));
+        assertNull(storeSlot.get(), "Run 完成后应清理上下文快照");
+    }
+
+    @Test
+    void savesContextSnapshotBeforeWaitingForSubagentsAndReusesOnResume() {
+        java.util.concurrent.atomic.AtomicReference<RunContextSnapshot> storeSlot =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        RunContextSnapshotStore snapshotStore =
+                new RunContextSnapshotStore(null, Clock.fixed(now, ZoneOffset.UTC), true, java.time.Duration.ofHours(24), 1024 * 1024) {
+                    @Override
+                    public void save(RunContextSnapshot candidate) {
+                        storeSlot.set(candidate);
+                    }
+
+                    @Override
+                    public java.util.Optional<RunContextSnapshot> load(String runId) {
+                        RunContextSnapshot s = storeSlot.get();
+                        return s != null && runId.equals(s.runId()) ? java.util.Optional.of(s) : java.util.Optional.empty();
+                    }
+
+                    @Override
+                    public void delete(String runId) {
+                        storeSlot.set(null);
+                    }
+                };
+        RunExecutor cachedExecutor = buildExecutorWithSnapshotStore(snapshotStore);
+
+        RunEntity run = sampleRun();
+        run.setExecutionEpoch(1L);
+        when(runMapper.selectStatusById("run_1")).thenReturn(RunModels.STATUS_RUNNING);
+        when(runToolCallMapper.selectApprovedCalls("run_1")).thenReturn(List.of());
+        when(conversationMessageMapper.selectList(any())).thenReturn(List.of());
+        when(executionMessageMapper.selectMaxSequenceBySessionId("ses_1")).thenReturn(4L, 5L);
+        when(executionMessageMapper.selectList(any())).thenReturn(List.of());
+        when(runMapper.incrementLlmRequestCountIfOwner(eq("run_1"), eq("wrk_1"), eq(1L), any()))
+                .thenReturn(1);
+        when(toolBridge.prepareToolCall(eq(run), any()))
+                .thenReturn(
+                        PreparedToolCall.ready(
+                                "dispatch_subagents",
+                                SubagentModels.DISPATCH_SUBAGENTS_TOOL_ID,
+                                "builtin",
+                                false,
+                                false,
+                                ToolInterceptTarget.BUILTIN,
+                                Map.of("subagent_slug", "analyst", "task", "分析"),
+                                null,
+                                (ctx, timeout) -> null));
+        when(coordinator.prepareSubagentDispatch(eq(run), any()))
+                .thenReturn(
+                        SubagentRunCoordinator.PreparedSubagentDispatch.ok(
+                                new com.athena.subagent.entity.SubagentEntity(),
+                                null,
+                                List.of(),
+                                "分析",
+                                "分析"));
+        when(coordinator.dispatchSubRuns(eq(run), eq(1L), any(), any()))
+                .thenReturn(
+                        SubagentRunCoordinator.PreDispatchOutcome.dispatched(
+                                List.of("sub_1"), List.of("c_sub"), List.of()));
+        when(coordinator.suspendParentOrCollectCompleted(eq(run), eq(1L), any(), any()))
+                .thenReturn(SubagentRunCoordinator.FinalizeDispatchOutcome.suspended());
+        when(llmClient.stream(any(), any(), any(), any(), any()))
+                .thenReturn(
+                        new StreamResult(
+                                "",
+                                "",
+                                List.of(
+                                        new OpenAiStreamingClient.MergedToolCall(
+                                                "c_sub", "dispatch_subagents", "{}")),
+                                "tool_calls",
+                                new UsageInfo(10, 5, 15)));
+
+        cachedExecutor.execute(run);
+
+        assertNotNull(storeSlot.get());
+        assertEquals(5L, storeSlot.get().lastExecutionSequence());
+
+        // 子智能体完成后恢复：命中快照，不再查 conversationMessageMapper，并增量追加子智能体结果
+        RunEntity resumed = sampleRun();
+        resumed.setExecutionEpoch(2L);
+        resumed.setLlmRequestCount(1L);
+        ExecutionMessageEntity subResultMsg = new ExecutionMessageEntity();
+        subResultMsg.setRole(com.athena.message.enums.ExecutionMessageRole.TOOL);
+        subResultMsg.setProtocolToolCallId("c_sub");
+        subResultMsg.setSequence(6L);
+        subResultMsg.setParts(com.athena.message.model.MessagePart.textParts("subagent result"));
+
+        when(runToolCallMapper.selectExecutingDispatchCalls("run_1")).thenReturn(List.of());
+        when(runMapper.countActiveChildrenByParentRunId("run_1")).thenReturn(0L);
+        when(executionMessageMapper.selectList(any())).thenReturn(List.of(subResultMsg));
+        when(runMapper.incrementLlmRequestCountIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any()))
+                .thenReturn(1);
+        when(runMapper.markCompletedIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any(), any(), any()))
+                .thenReturn(1);
+
+        ArgumentCaptor<ChatCompletionRequest> resumeReqCaptor =
+                ArgumentCaptor.forClass(ChatCompletionRequest.class);
+        when(llmClient.stream(any(), resumeReqCaptor.capture(), any(), any(), any()))
+                .thenReturn(new StreamResult("done", "", List.of(), "stop", new UsageInfo(10, 5, 15)));
+
+        cachedExecutor.execute(resumed);
+
+        verify(conversationMessageMapper, org.mockito.Mockito.times(1)).selectList(any());
+        assertTrue(
+                resumeReqCaptor.getValue().messages().stream()
+                        .anyMatch(m -> "tool".equals(m.role()) && "subagent result".equals(m.content())));
+        assertNull(storeSlot.get());
+    }
+
+    @Test
+    void doesNotDeleteContextSnapshotWhenCompleteRunFailsLeaseCheck() {
+        RunContextSnapshotStore snapshotStore = mock(RunContextSnapshotStore.class);
+        RunExecutor cachedExecutor = buildExecutorWithSnapshotStore(snapshotStore);
+
+        RunEntity run = sampleRun();
+        run.setExecutionEpoch(2L);
+        when(runMapper.selectStatusById("run_1")).thenReturn(RunModels.STATUS_RUNNING);
+        when(runToolCallMapper.selectApprovedCalls("run_1")).thenReturn(List.of());
+        when(conversationMessageMapper.selectList(any())).thenReturn(List.of());
+        when(executionMessageMapper.selectList(any())).thenReturn(List.of());
+        when(runMapper.incrementLlmRequestCountIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any()))
+                .thenReturn(1);
+        when(runMapper.markCompletedIfOwner(eq("run_1"), eq("wrk_1"), eq(2L), any(), any(), any()))
+                .thenReturn(0);
+        when(llmClient.stream(any(), any(), any(), any(), any()))
+                .thenReturn(new StreamResult("done", "", List.of(), "stop", new UsageInfo(5, 5, 10)));
+
+        cachedExecutor.execute(run);
+
+        verify(snapshotStore, never()).delete("run_1");
     }
 }

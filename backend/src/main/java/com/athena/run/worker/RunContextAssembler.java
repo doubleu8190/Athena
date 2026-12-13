@@ -1,7 +1,7 @@
 package com.athena.run.worker;
 
-import com.athena.auth.model.AuthModels.UserDepartmentItem;
-import com.athena.auth.model.AuthModels.UserOrgMembership;
+import com.athena.org.model.OrgModels.UserDepartmentItem;
+import com.athena.org.model.OrgModels.UserOrgMembership;
 import com.athena.common.Ids;
 import com.athena.common.PromptBoundarySanitizer;
 import com.athena.llm.client.OpenAiStreamingClient;

@@ -66,7 +66,7 @@ public class LoginRateLimiter {
         this(redisTemplateProvider.getIfAvailable(), properties.isProduction(), clock);
     }
 
-    LoginRateLimiter(StringRedisTemplate redisTemplate, boolean production, Clock clock) {
+    public LoginRateLimiter(StringRedisTemplate redisTemplate, boolean production, Clock clock) {
         this.redisTemplate = redisTemplate;
         this.production = production;
         this.clock = clock;
@@ -109,6 +109,20 @@ public class LoginRateLimiter {
             }
         }
         memoryWindows.remove(key);
+    }
+
+    /**
+     * 返回当前是否启用 Redis 限流后端。
+     */
+    public boolean isRedisBacked() {
+        return redisTemplate != null;
+    }
+
+    /**
+     * 返回当前内存降级限流窗口表中的键数量。
+     */
+    public int inMemoryWindowCount() {
+        return memoryWindows.size();
     }
 
     private synchronized boolean consumeInMemory(String key, int limit, long windowMillis) {

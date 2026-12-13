@@ -1,9 +1,5 @@
 com.athena.access.service.AccessPolicyServiceExtendedTest
 com.athena.access.service.AccessPolicyServiceTest
-com.athena.auth.controller.AuthControllerTest
-com.athena.auth.service.AuthServiceTest
-com.athena.auth.service.LoginRateLimiterTest
-com.athena.auth.service.OAuthStateStoreTest
 com.athena.eval.grader.EvalGraderEngineTest
 com.athena.eval.service.EvalDatasetExchangeServiceTest
 com.athena.eval.service.EvalHumanReviewTest

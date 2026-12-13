@@ -1,0 +1,19 @@
+package com.athena.security.model;
+
+import java.time.Instant;
+
+/**
+ * 认证会话状态校验与批量吊销端口，由认证模块实现并供组织架构等服务调用。
+ */
+public interface AuthSessionPort {
+
+    /**
+     * 判断指定用户的会话在给定时刻是否仍处于未撤销且未过期的活跃状态。
+     */
+    boolean isSessionActive(String userId, String sessionId, Instant now);
+
+    /**
+     * 批量吊销指定用户的全部未撤销会话，返回被吊销的会话数。
+     */
+    int revokeAllByUserId(String userId, Instant now);
+}

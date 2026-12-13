@@ -35,11 +35,21 @@ jobs:
           --health-interval=5s
           --health-timeout=5s
           --health-retries=10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
       qdrant:
         image: qdrant/qdrant:v1.20.3
         ports:
           - 6333:6333
     env:
+      ATHENA_REDIS_URL: redis://127.0.0.1:6379/0
       ATHENA_STORAGE_ENDPOINT: http://127.0.0.1:9000
       ATHENA_STORAGE_ACCESS_KEY: athena_ci
       ATHENA_STORAGE_SECRET_KEY: athena_ci_storage_password
@@ -75,8 +85,18 @@ jobs:
             coollabsio/minio:RELEASE.2025-10-15T17-29-55Z@sha256:69b55a1c1c5dc285ce04db96689f5b2102317fc77a50680a1874ca6efd1c87f9 \
             server /data
 
-      - name: Wait for MinIO and Qdrant
+      - name: Wait for Redis, MinIO and Qdrant
         run: |
+          for i in $(seq 1 30); do
+            if timeout 2 bash -c 'exec 3<>/dev/tcp/127.0.0.1/6379 && printf "PING\r\n" >&3 && head -c 5 <&3 | grep -q "+PONG"'; then
+              break
+            fi
+            if [ "$i" -eq 30 ]; then
+              echo "Redis did not become ready in time" >&2
+              exit 1
+            fi
+            sleep 1
+          done
           curl --fail --silent --show-error --max-time 5 \
             --retry 30 --retry-delay 1 --retry-all-errors --retry-max-time 60 \
             "$ATHENA_STORAGE_ENDPOINT/minio/health/ready" >/dev/null
@@ -88,5 +108,6 @@ jobs:
         run: >-
           mvn -B test -Dcheckstyle.skip=true
           -Dathena.it.require-postgres=true
+          -Dathena.it.require-redis=true
           -Dathena.it.require-minio=true
           -Dathena.it.require-qdrant=true

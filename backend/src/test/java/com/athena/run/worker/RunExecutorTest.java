@@ -29,8 +29,8 @@ import static org.mockito.Mockito.when;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
-import com.athena.auth.model.AuthModels.UserDepartmentItem;
-import com.athena.auth.model.AuthModels.UserOrgMembership;
+import com.athena.org.model.OrgModels.UserDepartmentItem;
+import com.athena.org.model.OrgModels.UserOrgMembership;
 import com.athena.common.TestTransactionTemplates;
 import com.athena.config.AthenaProperties;
 import com.athena.llm.entity.LlmCompressionPolicyVersionEntity;

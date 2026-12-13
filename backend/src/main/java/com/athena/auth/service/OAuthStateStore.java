@@ -32,7 +32,6 @@ public class OAuthStateStore {
 
     private static final Logger log = LoggerFactory.getLogger(OAuthStateStore.class);
     private static final String KEY_PREFIX = "athena:oauth:state:";
-    private static final Duration DEFAULT_TTL = Duration.ofSeconds(300);
     private static final int MAX_RETURN_TO_LENGTH = 1024;
     private static final int MAX_STATE_LENGTH = 256;
     private static final int MAX_IN_MEMORY_STATES = 2048;
@@ -44,12 +43,15 @@ public class OAuthStateStore {
                     + "return val",
             String.class);
 
-    public record StatePayload(String provider, String returnTo) {}
+    public record StatePayload(String provider, String returnTo) {
+    }
 
-    private record MemoryEntry(StatePayload payload, long expiresAtMillis) {}
+    private record MemoryEntry(StatePayload payload, long expiresAtMillis) {
+    }
 
     private final StringRedisTemplate redisTemplate;
     private final boolean production;
+    private final Duration stateTtl;
     private final Clock clock;
     private final ObjectMapper objectMapper = JacksonConfig.sharedJsonMapper();
     private final SecureRandom secureRandom = new SecureRandom();
@@ -60,13 +62,46 @@ public class OAuthStateStore {
             ObjectProvider<StringRedisTemplate> redisTemplateProvider,
             AthenaProperties properties,
             Clock clock) {
-        this(redisTemplateProvider.getIfAvailable(), properties.isProduction(), clock);
+        this(
+                redisTemplateProvider.getIfAvailable(),
+                properties.isProduction(),
+                Duration.ofSeconds(properties.getOauthStateTtlSeconds()),
+                clock);
     }
 
-    OAuthStateStore(StringRedisTemplate redisTemplate, boolean production, Clock clock) {
+    public OAuthStateStore(
+            StringRedisTemplate redisTemplate,
+            boolean production,
+            Duration stateTtl,
+            Clock clock) {
+        if (stateTtl == null || stateTtl.isZero() || stateTtl.isNegative()) {
+            throw new IllegalArgumentException("oauth_state_ttl_must_be_positive");
+        }
         this.redisTemplate = redisTemplate;
         this.production = production;
+        this.stateTtl = stateTtl;
         this.clock = clock;
+    }
+
+    /**
+     * 返回当前是否启用 Redis 后端。
+     */
+    public boolean isRedisBacked() {
+        return redisTemplate != null;
+    }
+
+    /**
+     * 返回配置的 OAuth state 有效期。
+     */
+    public Duration getStateTtl() {
+        return stateTtl;
+    }
+
+    /**
+     * 返回当前内存降级表中的 state 条目数。
+     */
+    public synchronized int inMemoryStateCount() {
+        return memoryEntries.size();
     }
 
     /**
@@ -100,7 +135,7 @@ public class OAuthStateStore {
     }
 
     /**
-     * 签发高熵随机 state 并写入存储（TTL 300s）。
+     * 签发高熵随机 state 并写入存储。
      */
     public String issue(String provider, String returnTo) {
         String safeReturnTo = validateSafeReturnTo(returnTo);
@@ -110,7 +145,7 @@ public class OAuthStateStore {
         if (redisTemplate != null) {
             try {
                 String json = objectMapper.writeValueAsString(payload);
-                redisTemplate.opsForValue().set(KEY_PREFIX + state, json, DEFAULT_TTL);
+                redisTemplate.opsForValue().set(KEY_PREFIX + state, json, stateTtl);
                 return state;
             } catch (JsonProcessingException | DataAccessException | IllegalStateException e) {
                 log.warn("oauth_state_unavailable operation=issue type={}", e.getClass().getSimpleName());
@@ -168,7 +203,7 @@ public class OAuthStateStore {
                 it.remove();
             }
         }
-        memoryEntries.put(state, new MemoryEntry(payload, now + DEFAULT_TTL.toMillis()));
+        memoryEntries.put(state, new MemoryEntry(payload, now + stateTtl.toMillis()));
     }
 
     private synchronized StatePayload consumeInMemory(String state, String provider) {

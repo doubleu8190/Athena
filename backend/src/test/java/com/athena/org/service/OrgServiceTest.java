@@ -16,9 +16,8 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import com.athena.auth.entity.AuthSessionEntity;
-import com.athena.auth.mapper.AuthSessionMapper;
-import com.athena.auth.model.AuthModels.UserOrgMembership;
+import com.athena.org.model.OrgModels.UserOrgMembership;
+import com.athena.security.model.AuthSessionPort;
 import com.athena.common.TestTransactionTemplates;
 import com.athena.org.client.FeishuClient;
 import com.athena.org.entity.DepartmentEntity;
@@ -58,7 +57,7 @@ class OrgServiceTest {
     private DepartmentMapper departmentMapper;
     private UserDepartmentMapper userDepartmentMapper;
     private DeptAdminScopeMapper deptAdminScopeMapper;
-    private AuthSessionMapper authSessionMapper;
+    private AuthSessionPort authSessionPort;
     private FeishuClient feishuClient;
     private OrgService orgService;
     private AuthContext superAdminActor;
@@ -69,7 +68,7 @@ class OrgServiceTest {
         departmentMapper = mock(DepartmentMapper.class);
         userDepartmentMapper = mock(UserDepartmentMapper.class);
         deptAdminScopeMapper = mock(DeptAdminScopeMapper.class);
-        authSessionMapper = mock(AuthSessionMapper.class);
+        authSessionPort = mock(AuthSessionPort.class);
         feishuClient = mock(FeishuClient.class);
 
         orgService = new OrgService(
@@ -77,7 +76,7 @@ class OrgServiceTest {
                 departmentMapper,
                 userDepartmentMapper,
                 deptAdminScopeMapper,
-                authSessionMapper,
+                authSessionPort,
                 feishuClient,
                 TestTransactionTemplates.passthrough(),
                 Clock.fixed(NOW, ZoneOffset.UTC));
@@ -97,11 +96,7 @@ class OrgServiceTest {
     }
 
     private void stubActiveSuperAdmin() {
-        AuthSessionEntity session = new AuthSessionEntity();
-        session.setId("sess_admin");
-        session.setUserId("usr_admin");
-        session.setExpiresAt(NOW.plusSeconds(3600));
-        when(authSessionMapper.selectOne(any())).thenReturn(session);
+        when(authSessionPort.isSessionActive("usr_admin", "sess_admin", NOW)).thenReturn(true);
 
         UserEntity adminEntity = userEntity("usr_admin", "admin@athena.local", "Admin", "active", "super_admin", "local");
         when(userMapper.selectOne(any())).thenReturn(adminEntity);
@@ -177,14 +172,12 @@ class OrgServiceTest {
                 .isInstanceOf(DomainException.class)
                 .hasMessage("admin_required");
 
-        when(authSessionMapper.selectOne(any())).thenReturn(null);
+        when(authSessionPort.isSessionActive("usr_admin", "sess_admin", NOW)).thenReturn(false);
         assertThatThrownBy(() -> orgService.listDepartments(superAdminActor, false))
                 .isInstanceOf(DomainException.class)
                 .hasMessage("admin_required");
 
-        AuthSessionEntity session = new AuthSessionEntity();
-        session.setId("sess_admin");
-        when(authSessionMapper.selectOne(any())).thenReturn(session);
+        when(authSessionPort.isSessionActive("usr_admin", "sess_admin", NOW)).thenReturn(true);
         when(userMapper.selectOne(any())).thenReturn(null);
         assertThatThrownBy(() -> orgService.listDepartments(superAdminActor, false))
                 .isInstanceOf(DomainException.class)
@@ -400,11 +393,11 @@ class OrgServiceTest {
 
         OrgUserResponse disabledResp = orgService.updateUserStatus(superAdminActor, "u1", UserStatus.DISABLED);
         assertThat(disabledResp.status()).isEqualTo(UserStatus.DISABLED);
-        verify(authSessionMapper).revokeAllByUserId("u1", NOW);
+        verify(authSessionPort).revokeAllByUserId("u1", NOW);
 
         OrgUserResponse activeResp = orgService.updateUserStatus(superAdminActor, "u1", UserStatus.ACTIVE);
         assertThat(activeResp.status()).isEqualTo(UserStatus.ACTIVE);
-        verify(authSessionMapper, times(1)).revokeAllByUserId("u1", NOW);
+        verify(authSessionPort, times(1)).revokeAllByUserId("u1", NOW);
     }
 
     // ---- getUserOrgMembership & listActiveMockUsers ----
@@ -567,8 +560,8 @@ class OrgServiceTest {
         existingLocal.setExternalUnionId("on_local");
 
         when(userMapper.selectList(any())).thenReturn(List.of(existingFeishuActive, existingDeparted, existingInactive, existingLocal));
-        when(authSessionMapper.revokeAllByUserId(eq("u_gone"), eq(NOW))).thenReturn(2);
-        when(authSessionMapper.revokeAllByUserId(eq("u_bob"), eq(NOW))).thenReturn(1);
+        when(authSessionPort.revokeAllByUserId(eq("u_gone"), eq(NOW))).thenReturn(2);
+        when(authSessionPort.revokeAllByUserId(eq("u_bob"), eq(NOW))).thenReturn(1);
 
         FeishuSyncResponse resp = orgService.syncFromFeishu(superAdminActor);
 

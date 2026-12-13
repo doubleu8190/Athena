@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.fail;
 
 import com.athena.auth.mapper.AuthSessionMapper;
 import com.athena.auth.service.AuthService;
+import com.athena.auth.service.AuthSessionPortAdapter;
 import com.athena.config.AthenaProperties;
 import com.athena.config.properties.StorageProperties;
 import com.athena.file.mapper.SessionFileMapper;
@@ -533,7 +534,7 @@ class OpsCliRunnerExtendedTest {
                     sqlSession.getMapper(DepartmentMapper.class),
                     sqlSession.getMapper(UserDepartmentMapper.class),
                     sqlSession.getMapper(DeptAdminScopeMapper.class),
-                    authSessionMapper,
+                    new AuthSessionPortAdapter(authSessionMapper),
                     feishuClient,
                     tx,
                     clock);

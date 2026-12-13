@@ -1,6 +1,5 @@
 package com.athena.org.model;
 
-import com.athena.auth.model.AuthModels.UserDepartmentItem;
 import com.athena.security.enums.AuthProvider;
 import com.athena.org.enums.DepartmentStatus;
 import com.athena.security.enums.UserStatus;
@@ -35,6 +34,18 @@ public final class OrgModels {
         }
 
         public record DepartmentListResponse(List<DepartmentResponse> items) {
+        }
+
+        public record UserDepartmentItem(
+                        String id,
+                        String name,
+                        String path,
+                        boolean primaryDepartment) {
+        }
+
+        public record UserOrgMembership(
+                        List<UserDepartmentItem> departments,
+                        List<String> managedDepartmentIds) {
         }
 
         public record DeptAdminScopeResponse(

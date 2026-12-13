@@ -148,4 +148,45 @@ class AthenaPropertiesConfigTest {
                             });
         }
     }
+
+    @Test
+    void validatesSessionAndOauthTtlBoundsAtConfigurationBindingTime() {
+        ApplicationContextRunner propertiesOnlyRunner =
+                new ApplicationContextRunner().withUserConfiguration(PropertiesRootConfig.class);
+
+        propertiesOnlyRunner
+                .withPropertyValues(
+                        "athena.session-ttl-seconds=" + Integer.MAX_VALUE,
+                        "athena.remember-session-ttl-seconds=86400",
+                        "athena.oauth-state-ttl-seconds=600")
+                .run(
+                        context -> {
+                            assertThat(context).hasNotFailed();
+                            AthenaProperties props = context.getBean(AthenaProperties.class);
+                            assertThat(props.getSessionTtlSeconds()).isEqualTo(Integer.MAX_VALUE);
+                            assertThat(props.getRememberSessionTtlSeconds()).isEqualTo(86400L);
+                            assertThat(props.getOauthStateTtlSeconds()).isEqualTo(600L);
+                        });
+
+        long overflowValue = (long) Integer.MAX_VALUE + 1L;
+        for (String prop :
+                new String[] {
+                    "athena.session-ttl-seconds=0",
+                    "athena.session-ttl-seconds=-10",
+                    "athena.session-ttl-seconds=" + overflowValue,
+                    "athena.remember-session-ttl-seconds=0",
+                    "athena.remember-session-ttl-seconds=" + overflowValue,
+                    "athena.oauth-state-ttl-seconds=0",
+                    "athena.oauth-state-ttl-seconds=" + overflowValue
+                }) {
+            propertiesOnlyRunner
+                    .withPropertyValues(prop)
+                    .run(
+                            context -> {
+                                assertThat(context).hasFailed();
+                                assertThat(context.getStartupFailure())
+                                        .hasRootCauseInstanceOf(IllegalArgumentException.class);
+                            });
+        }
+    }
 }

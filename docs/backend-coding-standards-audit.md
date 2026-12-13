@@ -12,12 +12,12 @@
 
 | 维度 | 现状指标 | 门禁基线状态 |
 | :--- | :--- | :--- |
-| 模块与规模 | 26 个顶层业务/基础包；24 个文件超过 600 行（原 25 个，最高 1,604 行） | 已通过 `checkstyle.xml`（`FileLength ≤ 600`）冻结基线 |
-| 控制流与复杂度 | 最高花括号深度 11 层（`OpenAiStreamingClient.java:427`）；单方法最长 334 行（`RunExecutor.execute`）；Checkstyle 存量豁免 **62 个文件**（原 71 个，已清零 `config` 2 处、`cli` 1 处、`storage` 1 处、`systemprompt` 1 处、`session` 1 处、`security` 3 处） | 已在 `backend/config/checkstyle/checkstyle-suppressions.xml` 精确冻结并收紧 |
-| 模块耦合与循环依赖 | 剩余 **7 对双向包级循环依赖**（原 14 对），强连通分量（SCC）降至 **24 条循环依赖边**（原 120 条） | 已通过 `ArchitectureGuardrailTest` + `legacy-cycle-edges-baseline.txt` 冻结并收紧 |
+| 模块与规模 | 26 个顶层业务/基础包；23 个文件超过 600 行（原 25 个，最高 1,604 行） | 已通过 `checkstyle.xml`（`FileLength ≤ 600`）冻结基线 |
+| 控制流与复杂度 | 最高花括号深度 11 层（`OpenAiStreamingClient.java:427`）；单方法最长 334 行（`RunExecutor.execute`）；Checkstyle 存量豁免 **61 个文件**（原 71 个，已清零 `config` 2 处、`cli` 1 处、`storage` 1 处、`systemprompt` 1 处、`session` 1 处、`security` 3 处、`auth` 1 处） | 已在 `backend/config/checkstyle/checkstyle-suppressions.xml` 精确冻结并收紧 |
+| 模块耦合与循环依赖 | 剩余 **6 对双向包级循环依赖**（原 14 对），强连通分量（SCC）降至 **22 条循环依赖边**（原 120 条） | 已通过 `ArchitectureGuardrailTest` + `legacy-cycle-edges-baseline.txt` 冻结并收紧 |
 | 接口与参数默认值 | 外部 Controller 合计 48 处 `@RequestParam(defaultValue=...)`；内部 Service/Client/Model 存在多处 `DEFAULT_*` 隐式默认值与未显式暴露的并发/缓存内存状态 | 待按模块逐步上移至外部边界并显式传参 |
 | 注释与静态约束 | 生产代码原含 **904 块 Javadoc**（已清理 `config` 28 块、`maintenance` 5 块、`cli` 3 块、`storage` 11 块、`common` 13 块）；已接入 Java Lint 与后端 CI | 已落地 `maven-checkstyle-plugin:3.6.0` + `archunit-junit5:1.3.0` + `.github/workflows/backend-ci.yml` |
-| 测试策略 | 共 164 个存量测试类，ArchUnit 字节码替身基线收紧至 **99 个类**（已清零 `config` 2 个、`maintenance` 2 个、`cli` 2 个、`storage` 1 个、`web` 1 个、`systemprompt` 2 个、`preference` 2 个、`message` 3 个、`session` 2 个、`project` 3 个、`security` 1 个替身测试，含 `java.lang.reflect.Proxy` 检测），无后端文档驱动 E2E 套件 | 已通过 `TestStrategyGuardrailTest` + `legacy-mock-tests-baseline.txt` 冻结并收紧 |
+| 测试策略 | 共 164 个存量测试类，ArchUnit 字节码替身基线收紧至 **95 个类**（已清零 `config` 2 个、`maintenance` 2 个、`cli` 2 个、`storage` 1 个、`web` 1 个、`systemprompt` 2 个、`preference` 2 个、`message` 3 个、`session` 2 个、`project` 3 个、`security` 1 个、`auth` 4 个替身测试，含 `java.lang.reflect.Proxy` 检测），无后端文档驱动 E2E 套件 | 已通过 `TestStrategyGuardrailTest` + `legacy-mock-tests-baseline.txt` 冻结并收紧 |
 
 ## 2. 全后端 26 个模块总览表
 
@@ -30,13 +30,13 @@
 | `llm` | 16 / 2,947 | `LlmModels` (787) | 11 | 无 | 4.9% | 5 / 6 |
 | `skill` | 20 / 4,056 | `SkillService` (925) | 7 | `sandbox`, `tool` | 4.2% | 7 / 9 |
 | `mcp` | 10 / 2,840 | `McpModels` (948) | 7 | `tool` | 3.8% | 3 / 3 |
-| `org` | 14 / 2,282 | `OrgService` (922) | 5 | `auth` | 3.9% | 3 / 4 |
+| `org` | 14 / 2,282 | `OrgService` (922) | 5 | 无 | 3.9% | 3 / 4 |
 | `memory` | 7 / 2,030 | `MemoryService` (1007) | 7 | 无 | 4.2% | 3 / 4 |
 | `file` | 7 / 1,422 | `SessionFileService` (846) | 7 | 无 | 3.1% | 4 / 4 |
 | `subagent` | 6 / 1,205 | `SubagentService` (728) | 5 | `tool` | 3.2% | 3 / 3 |
 | `sandbox` | 8 / 1,579 | `LocalProcessSandboxClient` (415) | 7 | `run`, `skill` | 4.4% | 3 / 7 |
 | `access` | 9 / 1,099 | `AccessPolicyService` (548) | 8 | 无 | 7.0% | 2 / 2 |
-| `auth` | 7 / 1,454 | `AuthService` (716) | 5 | `org` | 6.5% | 4 / 4 |
+| `auth` ✅ | 9 / 1,600 | `AuthService` (582) | 5 | 无 | 6.5% | 0 / 4 |
 | `security` ✅ | 11 / 1,086 | `UploadAdmissionFilter` (327) | 6 | 无 | 9.0% | 0 / 8 |
 | `project` ✅ | 6 / 654 | `ProjectService` (310) | 5 | 无 | 6.8% | 0 / 3 |
 | `session` ✅ | 6 / 732 | `SessionService` (325) | 5 | 无 | 8.0% | 0 / 2 |
@@ -138,11 +138,11 @@
 
 ### 第三梯队：身份、会话与用户资产模块（7 个）
 
-#### 3.14 `auth`（7 文件 / 1,454 行）
-- **架构与控制流（部分符合）**：`AuthService`（716 行，`handleFeishuCallback` 92 行）略长，嵌套 5 层；与 `org` 循环依赖。
-- **接口与参数（不符）**：`AuthService`（`DEFAULT_SESSION_SECONDS`）与 `OAuthStateStore`（`DEFAULT_TTL`）硬编码内部默认值；`LoginRateLimiter.memoryWindows` 与 `OAuthStateStore.memoryEntries` 为隐藏内存状态。
-- **代码与静态约束（不符）**：29 块 Javadoc、95 行注释（6.5%）。
-- **测试策略（严重不符）**：4 个测试全部使用 Mockito。
+#### 3.14 `auth`（9 文件 / 1,600 行）— ✅ 已完成（2026-12-13）
+- **架构与控制流（已符合）**：新增 `com.athena.security.model.AuthSessionPort` 与独立适配器 `AuthSessionPortAdapter`（避免 Spring Bean 循环注入），将 `UserDepartmentItem`、`UserOrgMembership` 从 `AuthModels` 迁入 `OrgModels` 并让 `OrgService` 改由 `AuthSessionPort` 撤销会话，彻底斩断 `auth <-> org` 双向循环依赖（全局环路对 7 → 6，SCC 边 24 → 22，`auth` 与 `org` 同步退出强连通分量，“身份与组织环”全部清零）；抽离 `AuthInputNormalizer` 承载入参校验与用户信息构造，将 `AuthService` 瘦身至 582 行（≤ 600 行）且圈复杂度达标，删除 `checkstyle-suppressions.xml` 中 `AuthService.java` 豁免（全局豁免 62 → 61）。
+- **接口与参数（已符合）**：在 `AthenaProperties` 外部配置边界新增 `sessionTtlSeconds`、`rememberSessionTtlSeconds`、`oauthStateTtlSeconds`，移除 `AuthService` 与 `OAuthStateStore` 内部默认常量；显式暴露 `LoginRateLimiter.isRedisBacked()`/`inMemoryWindowCount()` 与 `OAuthStateStore.isRedisBacked()`/`getStateTtl()`/`inMemoryStateCount()` 并开放显式构造器；为 `FeishuClient` 新增 `forBaseUrl(...)` 静态工厂。
+- **代码与静态约束（按确认保留）**：按用户要求保留现有生产代码 Javadoc/注释，Checkstyle 0 违规。
+- **测试策略（已符合）**：彻底移除 `LoginRateLimiterTest`、`OAuthStateStoreTest`、`AuthServiceTest` 与 `AuthControllerTest` 全部 4 个测试类的 Mockito 替身（替身 0 / 4，全局基线 99 → 95）；新增 `AuthPostgresTestSupport` 基于真实 PostgreSQL 隔离 Schema + Spring `@EnableTransactionManagement` + 本地 JDK `HttpServer`（模拟飞书 OAuth 端点）完整验证本地/飞书登录、限流、状态存储、会话鉴权/登出/撤销及 Controller 真实 HTTP 链路（本地无 PostgreSQL 时按 `Assumptions` 跳过，CI `-Dathena.it.require-postgres=true` 强制执行）。
 
 #### 3.15 `security`（11 文件 / 1,065 行）— ✅ 已完成（2026-12-13）
 - **架构与控制流（已符合）**：将 `AuthProvider`、`UserStatus` 从 `com.athena.org.enums` 迁入 `com.athena.security.enums` 并更新全仓 59 个文件引用，彻底斩断 `security <-> org` 双向循环依赖（全局环路对 8 → 7，SCC 边 27 → 24，`security` 完全退出强连通分量）；拆分 `AuthPrecheckFilter`、`OriginValidator`、`UploadAdmissionFilter` 辅助方法并移除全部 3 条 Checkstyle `CyclomaticComplexity` 豁免（全局豁免 65 → 62）。
@@ -225,7 +225,7 @@
 | 配置反向依赖（3 对）✅ | ~~`config <-> eval`、`config <-> sandbox`、`config <-> security`~~ | **已解除**：3 个配置枚举已上提至 `com.athena.common.enums` |
 | 工具枢纽环（4 对） | `tool <-> mcp`、`tool <-> run`、`tool <-> skill`、`tool <-> subagent` | 抽出纯 SPI/契约接口包（如 `tool.spi`），让具体实现单向依赖 SPI |
 | 执行与沙箱环（2 对） | `run <-> sandbox`、`sandbox <-> skill` | 将沙箱执行请求/响应契约与 `run`/`skill` 领域实体解耦 |
-| 身份与组织环（1 对，原 2 对） | ~~`org <-> security`~~（已解除）、`auth <-> org` | 已将 `AuthProvider`/`UserStatus` 迁入 `security.enums`；待解耦 `auth <-> org` |
+| 身份与组织环（0 对，原 2 对）✅ | ~~`org <-> security`~~、~~`auth <-> org`~~ | **已全部解除**：将 `AuthProvider`/`UserStatus` 迁入 `security.enums`，将 `UserDepartmentItem`/`UserOrgMembership` 迁入 `org.model`，并通过 `security.model.AuthSessionPort` 反转会话状态/撤销依赖 |
 | 记忆与会话环（0 对，原 3 对）✅ | ~~`memory <-> preference`~~、~~`project <-> session`~~、~~`memory <-> project`~~ | **已全部解除**：拆分 `UserMemoryController`、下沉共享锁查询至 `SessionMapper`、通过 `ProjectDeletedEvent` 领域事件解耦 |
 
 ## 5. 分阶段整改路线与基线收紧指引

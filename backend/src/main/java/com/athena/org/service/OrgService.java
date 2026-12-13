@@ -1,9 +1,5 @@
 package com.athena.org.service;
 
-import com.athena.auth.model.AuthModels.UserDepartmentItem;
-import com.athena.auth.model.AuthModels.UserOrgMembership;
-import com.athena.auth.entity.AuthSessionEntity;
-import com.athena.auth.mapper.AuthSessionMapper;
 import com.athena.common.Ids;
 import com.athena.security.enums.AuthProvider;
 import com.athena.org.enums.DepartmentStatus;
@@ -17,7 +13,10 @@ import com.athena.org.model.OrgModels.OrgUserListResponse;
 import com.athena.org.model.OrgModels.OrgUserResponse;
 import com.athena.org.model.OrgModels.RemoteDepartment;
 import com.athena.org.model.OrgModels.RemoteEmployee;
+import com.athena.org.model.OrgModels.UserDepartmentItem;
+import com.athena.org.model.OrgModels.UserOrgMembership;
 import com.athena.security.model.AuthContext;
+import com.athena.security.model.AuthSessionPort;
 import com.athena.security.enums.UserRole;
 import com.athena.web.DomainException;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -63,7 +62,7 @@ public class OrgService {
     private final DepartmentMapper departmentMapper;
     private final UserDepartmentMapper userDepartmentMapper;
     private final DeptAdminScopeMapper deptAdminScopeMapper;
-    private final AuthSessionMapper authSessionMapper;
+    private final AuthSessionPort authSessionPort;
     private final FeishuClient feishuClient;
     private final TransactionTemplate transactionTemplate;
     private final Clock clock;
@@ -74,7 +73,7 @@ public class OrgService {
             DepartmentMapper departmentMapper,
             UserDepartmentMapper userDepartmentMapper,
             DeptAdminScopeMapper deptAdminScopeMapper,
-            AuthSessionMapper authSessionMapper,
+            AuthSessionPort authSessionPort,
             FeishuClient feishuClient,
             TransactionTemplate transactionTemplate,
             Clock clock) {
@@ -82,7 +81,7 @@ public class OrgService {
         this.departmentMapper = departmentMapper;
         this.userDepartmentMapper = userDepartmentMapper;
         this.deptAdminScopeMapper = deptAdminScopeMapper;
-        this.authSessionMapper = authSessionMapper;
+        this.authSessionPort = authSessionPort;
         this.feishuClient = feishuClient;
         this.transactionTemplate = transactionTemplate;
         this.clock = clock;
@@ -303,7 +302,7 @@ public class OrgService {
 
         if (targetStatus == UserStatus.DISABLED) {
             // 停用账号必须同事务批量吊销全部未撤销会话，确保既有 Cookie 立即失效
-            authSessionMapper.revokeAllByUserId(target.getId(), now);
+            authSessionPort.revokeAllByUserId(target.getId(), now);
         }
 
         OrgRelations relations = loadOrgRelations(List.of(target.getId()));
@@ -486,7 +485,7 @@ public class OrgService {
                 userMapper.updateById(user);
                 disabled++;
             }
-            sessionsRevoked += authSessionMapper.revokeAllByUserId(user.getId(), now);
+            sessionsRevoked += authSessionPort.revokeAllByUserId(user.getId(), now);
         }
         return new EmployeeSyncResult(upserted, disabled, sessionsRevoked);
     }
@@ -672,13 +671,7 @@ public class OrgService {
             throw new DomainException(HttpStatus.FORBIDDEN, "admin_required");
         }
         Instant now = clock.instant();
-        AuthSessionEntity session = authSessionMapper.selectOne(
-                new LambdaQueryWrapper<AuthSessionEntity>()
-                        .eq(AuthSessionEntity::getId, actor.sessionId())
-                        .eq(AuthSessionEntity::getUserId, actor.user().id())
-                        .isNull(AuthSessionEntity::getRevokedAt)
-                        .gt(AuthSessionEntity::getExpiresAt, now));
-        if (session == null) {
+        if (!authSessionPort.isSessionActive(actor.user().id(), actor.sessionId(), now)) {
             throw new DomainException(HttpStatus.FORBIDDEN, "admin_required");
         }
         UserEntity user = userMapper.selectOne(

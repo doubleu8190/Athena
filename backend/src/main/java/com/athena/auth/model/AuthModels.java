@@ -1,9 +1,10 @@
 package com.athena.auth.model;
 
 import com.athena.common.Hashes;
+import com.athena.org.model.OrgModels.UserDepartmentItem;
 import com.athena.security.enums.AuthProvider;
-import com.athena.security.model.AuthUser;
 import com.athena.security.enums.UserRole;
+import com.athena.security.model.AuthUser;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import java.time.Instant;
@@ -38,18 +39,6 @@ public final class AuthModels {
         }
 
         public record MockLoginRequest(@NotNull @Size(min = 1, max = 128) String userId) {
-        }
-
-        public record UserDepartmentItem(
-                        String id,
-                        String name,
-                        String path,
-                        boolean primaryDepartment) {
-        }
-
-        public record UserOrgMembership(
-                        List<UserDepartmentItem> departments,
-                        List<String> managedDepartmentIds) {
         }
 
         public record UserResponse(

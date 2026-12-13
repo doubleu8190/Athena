@@ -26,6 +26,9 @@ public class AthenaProperties {
     private String env = "development";
     private boolean cookieSecure = false;
     private String sessionCookieName = "athena_session";
+    private long sessionTtlSeconds = 7L * 24L * 60L * 60L;
+    private long rememberSessionTtlSeconds = 30L * 24L * 60L * 60L;
+    private long oauthStateTtlSeconds = 300L;
     private String publicOrigin;
     private boolean authMockEnabled = false;
     private RedisProperties redis = new RedisProperties();
@@ -76,6 +79,40 @@ public class AthenaProperties {
             ResponseCookie.from(normalized, "").build();
             this.sessionCookieName = normalized;
         }
+    }
+
+    public long getSessionTtlSeconds() {
+        return sessionTtlSeconds;
+    }
+
+    public void setSessionTtlSeconds(long sessionTtlSeconds) {
+        this.sessionTtlSeconds = validatePositiveIntSeconds("sessionTtlSeconds", sessionTtlSeconds);
+    }
+
+    public long getRememberSessionTtlSeconds() {
+        return rememberSessionTtlSeconds;
+    }
+
+    public void setRememberSessionTtlSeconds(long rememberSessionTtlSeconds) {
+        this.rememberSessionTtlSeconds =
+                validatePositiveIntSeconds("rememberSessionTtlSeconds", rememberSessionTtlSeconds);
+    }
+
+    public long getOauthStateTtlSeconds() {
+        return oauthStateTtlSeconds;
+    }
+
+    public void setOauthStateTtlSeconds(long oauthStateTtlSeconds) {
+        this.oauthStateTtlSeconds =
+                validatePositiveIntSeconds("oauthStateTtlSeconds", oauthStateTtlSeconds);
+    }
+
+    private static long validatePositiveIntSeconds(String fieldName, long value) {
+        if (value <= 0L || value > Integer.MAX_VALUE) {
+            throw new IllegalArgumentException(
+                    fieldName + " must be between 1 and " + Integer.MAX_VALUE + ", got: " + value);
+        }
+        return value;
     }
 
     public String getPublicOrigin() {

@@ -40,10 +40,11 @@ public class FeishuClient {
     private static final int MAX_PAGES = 1000;
     private static final long TOKEN_REFRESH_LEAD_MILLIS = 300_000L;
     private static final Set<Integer> TOKEN_EXPIRED_CODES = Set.of(99991663, 99991664, 99991668);
-    private static final ParameterizedTypeReference<Map<String, Object>> MAP_TYPE =
-            new ParameterizedTypeReference<>() {};
+    private static final ParameterizedTypeReference<Map<String, Object>> MAP_TYPE = new ParameterizedTypeReference<>() {
+    };
 
-    private record CachedToken(String value, long expiresAtMillis) {}
+    private record CachedToken(String value, long expiresAtMillis) {
+    }
 
     private final AthenaProperties properties;
     private final RestClient restClient;
@@ -55,6 +56,14 @@ public class FeishuClient {
     @Autowired
     public FeishuClient(AthenaProperties properties, Clock clock) {
         this(properties, createDefaultRestClient(DEFAULT_BASE_URL), DEFAULT_BASE_URL, clock);
+    }
+
+    /**
+     * 使用显式指定的飞书 API 基础地址构造客户端（供私有化部署或本地集成测试使用）。
+     */
+    public static FeishuClient forBaseUrl(
+            AthenaProperties properties, String baseUrl, Clock clock) {
+        return new FeishuClient(properties, createDefaultRestClient(baseUrl), baseUrl, clock);
     }
 
     FeishuClient(
@@ -192,7 +201,7 @@ public class FeishuClient {
 
         for (int page = 0; page < MAX_PAGES; page++) {
             UriComponentsBuilder builder = UriComponentsBuilder.fromPath(
-                            "/open-apis/contact/v3/departments/0/children")
+                    "/open-apis/contact/v3/departments/0/children")
                     .queryParam("department_id_type", "open_department_id")
                     .queryParam("fetch_child", "true")
                     .queryParam("page_size", DEFAULT_PAGE_SIZE);
@@ -235,7 +244,7 @@ public class FeishuClient {
 
         for (int page = 0; page < MAX_PAGES; page++) {
             UriComponentsBuilder builder = UriComponentsBuilder.fromPath(
-                            "/open-apis/contact/v3/users/find_by_department")
+                    "/open-apis/contact/v3/users/find_by_department")
                     .queryParam("department_id", departmentExternalId)
                     .queryParam("department_id_type", "open_department_id")
                     .queryParam("user_id_type", "open_id")
@@ -335,8 +344,7 @@ public class FeishuClient {
     private Map<String, Object> executePostRaw(
             String uri, String bearerToken, Map<String, Object> payload) {
         try {
-            RestClient.RequestBodySpec spec =
-                    restClient.post().uri(uri).contentType(MediaType.APPLICATION_JSON);
+            RestClient.RequestBodySpec spec = restClient.post().uri(uri).contentType(MediaType.APPLICATION_JSON);
             if (bearerToken != null) {
                 spec = spec.header(HttpHeaders.AUTHORIZATION, "Bearer " + bearerToken);
             }

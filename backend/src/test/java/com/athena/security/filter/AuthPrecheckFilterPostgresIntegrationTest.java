@@ -14,8 +14,10 @@ import com.athena.auth.controller.AuthController;
 import com.athena.auth.mapper.AuthSessionMapper;
 import com.athena.auth.model.AuthModels;
 import com.athena.auth.service.AuthService;
+import com.athena.auth.service.AuthSessionPortAdapter;
 import com.athena.auth.service.LoginRateLimiter;
 import com.athena.auth.service.OAuthStateStore;
+import com.athena.security.model.AuthSessionPort;
 import com.athena.config.AthenaProperties;
 import com.athena.org.client.FeishuClient;
 import com.athena.org.mapper.DepartmentMapper;
@@ -144,12 +146,17 @@ class AuthPrecheckFilterPostgresIntegrationTest {
         }
 
         @Bean
+        AuthSessionPort authSessionPort(AuthSessionMapper authSessionMapper) {
+            return new AuthSessionPortAdapter(authSessionMapper);
+        }
+
+        @Bean
         OrgService orgService(
                 UserMapper userMapper,
                 DepartmentMapper departmentMapper,
                 UserDepartmentMapper userDepartmentMapper,
                 DeptAdminScopeMapper deptAdminScopeMapper,
-                AuthSessionMapper authSessionMapper,
+                AuthSessionPort authSessionPort,
                 FeishuClient feishuClient,
                 TransactionTemplate transactionTemplate,
                 Clock clock) {
@@ -158,7 +165,7 @@ class AuthPrecheckFilterPostgresIntegrationTest {
                     departmentMapper,
                     userDepartmentMapper,
                     deptAdminScopeMapper,
-                    authSessionMapper,
+                    authSessionPort,
                     feishuClient,
                     transactionTemplate,
                     clock);

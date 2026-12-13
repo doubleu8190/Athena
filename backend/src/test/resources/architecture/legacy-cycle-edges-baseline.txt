@@ -1,9 +1,7 @@
-auth -> org
 knowledge -> run
 knowledge -> tool
 mcp -> tool
 memory -> knowledge
-org -> auth
 run -> mcp
 run -> memory
 run -> sandbox

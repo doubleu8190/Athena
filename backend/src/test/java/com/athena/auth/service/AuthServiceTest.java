@@ -1,471 +1,436 @@
 package com.athena.auth.service;
 
-
-
-import com.athena.security.enums.UserStatus;
-import com.athena.security.enums.AuthProvider;
+import static com.athena.auth.AuthPostgresTestSupport.DEFAULT_NOW;
+import static com.athena.auth.AuthPostgresTestSupport.seedDepartment;
+import static com.athena.auth.AuthPostgresTestSupport.seedDeptAdminScope;
+import static com.athena.auth.AuthPostgresTestSupport.seedUser;
+import static com.athena.auth.AuthPostgresTestSupport.seedUserDepartment;
+import static com.athena.auth.AuthPostgresTestSupport.withIsolatedSchema;
+import static com.athena.auth.AuthPostgresTestSupport.withIsolatedSchemaAndFeishu;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.doThrow;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
-
-import com.athena.auth.entity.AuthSessionEntity;
-import com.athena.auth.mapper.AuthSessionMapper;
-import com.athena.auth.model.AuthModels;
 import com.athena.auth.model.AuthModels.AuthProvidersResponse;
 import com.athena.auth.model.AuthModels.IssuedAuthResult;
 import com.athena.auth.model.AuthModels.MockUserListResponse;
-import com.athena.auth.model.AuthModels.UserDepartmentItem;
-import com.athena.auth.model.AuthModels.UserOrgMembership;
 import com.athena.auth.model.AuthModels.UserResponse;
 import com.athena.common.TestTransactionTemplates;
 import com.athena.config.AthenaProperties;
 import com.athena.org.client.FeishuClient;
-import com.athena.org.entity.UserEntity;
-import com.athena.org.mapper.UserMapper;
-import com.athena.org.model.OrgModels.FeishuUserIdentity;
-import com.athena.org.model.OrgModels.OrgUserResponse;
-import com.athena.org.service.OrgService;
 import com.athena.security.crypto.Argon2PasswordHasher;
+import com.athena.security.enums.AuthProvider;
+import com.athena.security.enums.UserRole;
+import com.athena.security.enums.UserStatus;
 import com.athena.security.model.AuthContext;
 import com.athena.security.model.AuthUser;
-import com.athena.security.enums.UserRole;
 import com.athena.web.DomainException;
 import java.time.Clock;
 import java.time.Duration;
-import java.time.Instant;
 import java.time.ZoneOffset;
-import java.util.List;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 
 class AuthServiceTest {
 
-    private static final Instant NOW = Instant.parse("2026-12-05T10:00:00Z");
-
-    private UserMapper userMapper;
-    private AuthSessionMapper authSessionMapper;
-    private OrgService orgService;
-    private FeishuClient feishuClient;
-    private OAuthStateStore oauthStateStore;
-    private LoginRateLimiter rateLimiter;
-    private Argon2PasswordHasher passwordHasher;
-    private AthenaProperties properties;
-    private AuthService authService;
-
-    @BeforeEach
-    void setUp() {
-        userMapper = mock(UserMapper.class);
-        authSessionMapper = mock(AuthSessionMapper.class);
-        orgService = mock(OrgService.class);
-        feishuClient = mock(FeishuClient.class);
-        oauthStateStore = mock(OAuthStateStore.class);
-        rateLimiter = mock(LoginRateLimiter.class);
-        passwordHasher = mock(Argon2PasswordHasher.class);
-        properties = new AthenaProperties();
-
-        when(passwordHasher.getDummyHash()).thenReturn("$argon2id$dummy");
-
-        authService = new AuthService(
-                userMapper,
-                authSessionMapper,
-                orgService,
-                feishuClient,
-                oauthStateStore,
-                rateLimiter,
-                passwordHasher,
-                properties,
-                TestTransactionTemplates.passthrough(),
-                Clock.fixed(NOW, ZoneOffset.UTC));
-    }
-
-    private static UserEntity localUser(String id, String email, String status, String role) {
-        UserEntity u = new UserEntity();
-        u.setId(id);
-        u.setEmail(email);
-        u.setDisplayName("Alice");
-        u.setStatus(UserStatus.fromValue(status));
-        u.setRole(UserRole.fromValue(role));
-        u.setAuthProvider(AuthProvider.LOCAL);
-        u.setPasswordHash("$argon2id$real");
-        u.setCreatedAt(NOW);
-        u.setUpdatedAt(NOW);
-        return u;
-    }
-
-    private static AuthContext authContext(String userId, String sessionId) {
-        return new AuthContext(
-                new AuthUser(userId, "a@b.com", "Alice", UserStatus.ACTIVE, UserRole.MEMBER, AuthProvider.LOCAL, null, "Dev", NOW, NOW),
-                sessionId);
-    }
-
     @Test
-    void providersAndFlags() {
-        when(feishuClient.isEnabled()).thenReturn(true);
-        properties.setAuthMockEnabled(true);
-        AuthProvidersResponse resp = authService.getProviders();
-        assertThat(resp.feishuEnabled()).isTrue();
-        assertThat(resp.localLoginEnabled()).isTrue();
-        assertThat(resp.mockEnabled()).isTrue();
-    }
+    void providersAndOfflineInputValidationWorkWithoutDatabase() {
+        AthenaProperties props = new AthenaProperties();
+        props.setAuthMockEnabled(true);
+        props.getFeishu().setEnabled(true);
+        props.getFeishu().setAppId("cli_123");
+        props.getFeishu().setAppSecret("sec_123");
+        props.getFeishu().setRedirectUri("http://localhost:8000/api/v1/auth/feishu/callback");
 
-    @Test
-    void authenticate_handlesInvalidTokensAndSlidingExpiry() {
-        assertThat(authService.authenticate(null)).isNull();
-        assertThat(authService.authenticate("")).isNull();
-        assertThat(authService.authenticate("x".repeat(513))).isNull();
+        Clock clock = Clock.fixed(DEFAULT_NOW, ZoneOffset.UTC);
+        FeishuClient feishuClient = new FeishuClient(props, clock);
+        OAuthStateStore stateStore = new OAuthStateStore(null, false, Duration.ofSeconds(300), clock);
+        LoginRateLimiter rateLimiter = new LoginRateLimiter(null, false, clock);
+        AuthService offlineService =
+                new AuthService(
+                        null,
+                        null,
+                        null,
+                        feishuClient,
+                        stateStore,
+                        rateLimiter,
+                        new Argon2PasswordHasher(),
+                        props,
+                        TestTransactionTemplates.passthrough(),
+                        clock);
 
-        when(authSessionMapper.selectOne(any())).thenReturn(null);
-        assertThat(authService.authenticate("tok_missing")).isNull();
+        AuthProvidersResponse providers = offlineService.getProviders();
+        assertThat(providers.feishuEnabled()).isTrue();
+        assertThat(providers.localLoginEnabled()).isTrue();
+        assertThat(providers.mockEnabled()).isTrue();
 
-        AuthSessionEntity session = new AuthSessionEntity();
-        session.setId("ses_1");
-        session.setUserId("usr_1");
-        session.setExpiresAt(NOW.plusSeconds(1000)); // less than half of 7 days -> should extend!
-        when(authSessionMapper.selectOne(any())).thenReturn(session);
-        when(userMapper.selectOne(any())).thenReturn(null);
-        assertThat(authService.authenticate("tok_no_user")).isNull();
+        assertThat(offlineService.authenticate(null)).isNull();
+        assertThat(offlineService.authenticate("")).isNull();
+        assertThat(offlineService.authenticate("x".repeat(513))).isNull();
+        assertThat(offlineService.verifyActiveSessionUser(null, "s1")).isNull();
+        assertThat(offlineService.verifyActiveSessionUser("u1", null)).isNull();
 
-        UserEntity user = localUser("usr_1", "a@b.com", "active", "member");
-        when(userMapper.selectOne(any())).thenReturn(user);
-        AuthContext ctx = authService.authenticate("tok_valid");
-        assertThat(ctx).isNotNull();
-        assertThat(ctx.user().id()).isEqualTo("usr_1");
-        assertThat(ctx.sessionId()).isEqualTo("ses_1");
-        verify(authSessionMapper).extendExpiry("ses_1", NOW.plusSeconds(AuthService.DEFAULT_SESSION_SECONDS));
+        offlineService.logout(null);
+        offlineService.logout("");
+        offlineService.logout("x".repeat(513));
 
-        // Fresh session with > half remaining -> should not extend
-        session.setExpiresAt(NOW.plusSeconds(AuthService.DEFAULT_SESSION_SECONDS));
-        authService.authenticate("tok_valid_fresh");
-        verify(authSessionMapper, org.mockito.Mockito.times(1)).extendExpiry(any(), any());
-    }
-
-    @Test
-    void verifyActiveSessionUser_checksNullsSessionAndUser() {
-        assertThat(authService.verifyActiveSessionUser(null, "s1")).isNull();
-        assertThat(authService.verifyActiveSessionUser("u1", null)).isNull();
-
-        when(authSessionMapper.selectOne(any())).thenReturn(null);
-        assertThat(authService.verifyActiveSessionUser("u1", "s1")).isNull();
-
-        AuthSessionEntity ses = new AuthSessionEntity();
-        ses.setId("s1");
-        when(authSessionMapper.selectOne(any())).thenReturn(ses);
-        when(userMapper.selectOne(any())).thenReturn(localUser("u1", "a@b.com", "active", "member"));
-        assertThat(authService.verifyActiveSessionUser("u1", "s1")).isNotNull();
-    }
-
-    @Test
-    void login_enforcesRateLimitsValidatesPasswordAndIssuesSession() {
-        // IP rate limited
-        when(rateLimiter.consume(eq("login:ip:1.2.3.4"), eq(30), any(Duration.class))).thenReturn(false);
-        assertThatThrownBy(() -> authService.login("a@b.com", "secret123456", false, "1.2.3.4"))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("rate_limited")
-                .extracting(e -> ((DomainException) e).getStatus())
-                .isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
-
-        // Account rate limited
-        when(rateLimiter.consume(any(), eq(30), any())).thenReturn(true);
-        when(rateLimiter.consume(any(), eq(5), any())).thenReturn(false);
-        assertThatThrownBy(() -> authService.login("a@b.com", "secret123456", false, null))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("rate_limited");
-
-        // Blank or too long password
-        when(rateLimiter.consume(any(), any(Integer.class), any())).thenReturn(true);
-        assertThatThrownBy(() -> authService.login("a@b.com", "", false, "1.2.3.4"))
+        // 密码空白或超长在查库前直接拒绝
+        assertThatThrownBy(() -> offlineService.login("a@b.com", "", false, "client-1"))
                 .isInstanceOf(DomainException.class)
                 .hasMessage("invalid_credentials");
-        assertThatThrownBy(() -> authService.login("a@b.com", "x".repeat(129), false, "1.2.3.4"))
+        assertThatThrownBy(() -> offlineService.login("a@b.com", "x".repeat(129), false, "client-1"))
                 .isInstanceOf(DomainException.class)
                 .hasMessage("invalid_credentials");
 
-        // Invalid email triggers dummy hash
-        assertThatThrownBy(() -> authService.login("not-an-email", "secret123456", false, "1.2.3.4"))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("invalid_credentials");
-        verify(passwordHasher).verifyPassword("secret123456", "$argon2id$dummy");
-
-        // Missing user triggers dummy hash
-        when(userMapper.selectOne(any())).thenReturn(null);
-        assertThatThrownBy(() -> authService.login("a@b.com", "secret123456", false, "1.2.3.4"))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("invalid_credentials");
-
-        // Disabled user fails even if password matches
-        UserEntity disabled = localUser("u1", "a@b.com", "disabled", "member");
-        when(userMapper.selectOne(any())).thenReturn(disabled);
-        when(passwordHasher.verifyPassword("secret123456", "$argon2id$real")).thenReturn(true);
-        assertThatThrownBy(() -> authService.login("a@b.com", "secret123456", false, "1.2.3.4"))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("invalid_credentials");
-
-        // Active user succeeds with rememberMe
-        UserEntity active = localUser("u1", "a@b.com", "active", "super_admin");
-        when(userMapper.selectOne(any())).thenReturn(active);
-        IssuedAuthResult result = authService.login(" A@B.COM ", "secret123456", true, "1.2.3.4");
-        assertThat(result.user().id()).isEqualTo("u1");
-        assertThat(result.maxAgeSeconds()).isEqualTo(AuthService.REMEMBER_SESSION_SECONDS);
-        assertThat(result.token()).isNotBlank();
-        verify(authSessionMapper).insert(any(AuthSessionEntity.class));
-        verify(rateLimiter).reset(any());
-    }
-
-    @Test
-    void logout_revokesValidTokenAndIgnoresInvalid() {
-        authService.logout(null);
-        authService.logout("");
-        authService.logout("x".repeat(513));
-        verify(authSessionMapper, never()).revokeByTokenSha256(any(), any());
-
-        authService.logout("raw_tok");
-        verify(authSessionMapper).revokeByTokenSha256(AuthModels.sha256Hex("raw_tok"), NOW);
-    }
-
-    @Test
-    void buildFeishuAuthorizeUrl_andHandleFeishuCallback_newAndExistingAndDisabled() {
-        when(feishuClient.isEnabled()).thenReturn(false);
-        assertThatThrownBy(() -> authService.buildFeishuAuthorizeUrl("/"))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("feishu_not_enabled");
-        assertThatThrownBy(() -> authService.handleFeishuCallback("c", "s"))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("feishu_not_enabled");
-
-        when(feishuClient.isEnabled()).thenReturn(true);
-        when(oauthStateStore.issue("feishu", "/chat")).thenReturn("st_1");
-        when(feishuClient.buildAuthorizeUrl("st_1")).thenReturn("https://feishu/auth?state=st_1");
-        assertThat(authService.buildFeishuAuthorizeUrl("/chat")).isEqualTo("https://feishu/auth?state=st_1");
-
-        // Missing code/state
-        assertThatThrownBy(() -> authService.handleFeishuCallback(" ", "st_1"))
+        // 飞书回调缺参校验
+        String authorizeUrl = offlineService.buildFeishuAuthorizeUrl("/chat");
+        assertThat(authorizeUrl).contains("cli_123").contains("state=");
+        assertThatThrownBy(() -> offlineService.handleFeishuCallback(" ", "st_1"))
                 .isInstanceOf(DomainException.class)
                 .hasMessage("invalid_oauth_callback");
-        // Missing state payload
-        when(oauthStateStore.consume("st_bad", "feishu")).thenReturn(null);
-        assertThatThrownBy(() -> authService.handleFeishuCallback("code1", "st_bad"))
+        assertThatThrownBy(() -> offlineService.handleFeishuCallback("code1", "unknown_state"))
                 .isInstanceOf(DomainException.class)
                 .hasMessage("invalid_oauth_state");
 
-        // Create new Feishu user
-        when(oauthStateStore.consume("st_ok", "feishu"))
-                .thenReturn(new OAuthStateStore.StatePayload("feishu", "/chat"));
-        when(feishuClient.exchangeCodeForUser("code1"))
-                .thenReturn(new FeishuUserIdentity("on_1", "ou_1", "Alice\u0000", "alice@corp.com", "https://av", "E1", "Dev"));
-        when(userMapper.selectOne(any())).thenReturn(null);
-        when(userMapper.selectCount(any())).thenReturn(0L);
-
-        AuthService.FeishuCallbackResult createdRes = authService.handleFeishuCallback("code1", "st_ok");
-        assertThat(createdRes.returnTo()).isEqualTo("/chat");
-        assertThat(createdRes.issued().user().displayName()).isEqualTo("Alice");
-        verify(userMapper).insert(any(UserEntity.class));
-
-        // Existing active Feishu user updated
-        UserEntity existingFeishu = localUser("u_f", "old@corp.com", "active", "member");
-        existingFeishu.setAuthProvider(AuthProvider.FEISHU);
-        when(userMapper.selectOne(any())).thenReturn(existingFeishu);
-        AuthService.FeishuCallbackResult updatedRes = authService.handleFeishuCallback("code1", "st_ok");
-        assertThat(updatedRes.issued().user().id()).isEqualTo("u_f");
-        verify(userMapper).updateById(existingFeishu);
-
-        // Existing disabled Feishu user -> revokes sessions and throws 403
-        UserEntity disabledFeishu = localUser("u_dis", "d@corp.com", "disabled", "member");
-        disabledFeishu.setAuthProvider(AuthProvider.FEISHU);
-        when(userMapper.selectOne(any())).thenReturn(disabledFeishu);
-        assertThatThrownBy(() -> authService.handleFeishuCallback("code1", "st_ok"))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("user_disabled")
-                .extracting(e -> ((DomainException) e).getStatus())
-                .isEqualTo(HttpStatus.FORBIDDEN);
-        verify(authSessionMapper).revokeAllByUserId("u_dis", NOW);
-    }
-
-    @Test
-    void getMe_andUpdateMe_validatesDisplayNameAndSession() {
-        AuthContext ctx = authContext("u1", "s1");
-        UserOrgMembership membership = new UserOrgMembership(
-                List.of(new UserDepartmentItem("d1", "RD", "/d1/", true)), List.of("d1"));
-        when(orgService.getUserOrgMembership("u1")).thenReturn(membership);
-
-        UserResponse me = authService.getMe(ctx);
-        assertThat(me.id()).isEqualTo("u1");
-        assertThat(me.managedDepartmentIds()).containsExactly("d1");
-
-        // Invalid display name (too long or control char)
-        assertThatThrownBy(() -> authService.updateMe(ctx, "a".repeat(81)))
+        // display_name 离线边界校验
+        AuthContext ctx =
+                new AuthContext(
+                        new AuthUser(
+                                "u1",
+                                "a@b.com",
+                                "Alice",
+                                UserStatus.ACTIVE,
+                                UserRole.MEMBER,
+                                AuthProvider.LOCAL,
+                                null,
+                                "Dev",
+                                DEFAULT_NOW,
+                                DEFAULT_NOW),
+                        "s1");
+        assertThatThrownBy(() -> offlineService.updateMe(ctx, "a".repeat(81)))
                 .isInstanceOf(DomainException.class)
                 .hasMessage("display_name_invalid");
-        assertThatThrownBy(() -> authService.updateMe(ctx, "Bad\nName"))
+        assertThatThrownBy(() -> offlineService.updateMe(ctx, "Bad\nName"))
                 .isInstanceOf(DomainException.class)
                 .hasMessage("display_name_invalid");
 
-        // Session expired
-        when(authSessionMapper.selectOne(any())).thenReturn(null);
-        assertThatThrownBy(() -> authService.updateMe(ctx, "New Name"))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("not_authenticated");
-
-        // Success
-        AuthSessionEntity ses = new AuthSessionEntity();
-        ses.setId("s1");
-        UserEntity u = localUser("u1", "a@b.com", "active", "member");
-        when(authSessionMapper.selectOne(any())).thenReturn(ses);
-        when(userMapper.selectOne(any())).thenReturn(u);
-        when(userMapper.selectByIdForUpdate("u1")).thenReturn(u);
-
-        UserResponse updated = authService.updateMe(ctx, "  New Name  ");
-        assertThat(updated.displayName()).isEqualTo("New Name");
-        verify(userMapper).updateById(u);
-    }
-
-    @Test
-    void changePassword_validatesProviderRateLimitCurrentAndNewPassword() {
-        AuthContext ctx = authContext("u1", "s1");
-
-        when(userMapper.selectByIdForUpdate("u1")).thenReturn(null);
-        assertThatThrownBy(() -> authService.changePassword(ctx, "old", "newpassword123"))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("not_authenticated");
-
-        UserEntity feishuUser = localUser("u1", "a@b.com", "active", "member");
-        feishuUser.setAuthProvider(AuthProvider.FEISHU);
-        when(userMapper.selectByIdForUpdate("u1")).thenReturn(feishuUser);
-        assertThatThrownBy(() -> authService.changePassword(ctx, "old", "newpassword123"))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("password_change_not_supported");
-
-        UserEntity local = localUser("u1", "a@b.com", "active", "member");
-        when(userMapper.selectByIdForUpdate("u1")).thenReturn(local);
-        when(rateLimiter.consume(eq("change_password:user:u1"), eq(5), any())).thenReturn(false);
-        assertThatThrownBy(() -> authService.changePassword(ctx, "old", "newpassword123"))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("rate_limited");
-
-        when(rateLimiter.consume(eq("change_password:user:u1"), eq(5), any())).thenReturn(true);
-        when(passwordHasher.verifyPassword("wrong", "$argon2id$real")).thenReturn(false);
-        assertThatThrownBy(() -> authService.changePassword(ctx, "wrong", "newpassword123"))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("current_password_invalid");
-
-        when(passwordHasher.verifyPassword("oldpass12345", "$argon2id$real")).thenReturn(true);
-        assertThatThrownBy(() -> authService.changePassword(ctx, "oldpass12345", "short"))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("password_invalid");
-
-        when(passwordHasher.hashPassword("newpassword123")).thenReturn("$argon2id$new");
-        doThrow(new DomainException(HttpStatus.SERVICE_UNAVAILABLE, "rate_limit_unavailable"))
-                .when(rateLimiter)
-                .reset("change_password:user:u1");
-
-        // Even if rateLimiter.reset throws DomainException, changePassword succeeds
-        authService.changePassword(ctx, "oldpass12345", "newpassword123");
-        assertThat(local.getPasswordHash()).isEqualTo("$argon2id$new");
-        verify(authSessionMapper).revokeOtherSessions("u1", "s1", NOW);
-    }
-
-    @Test
-    void mockUsersAndMockLogin_handlesEnabledDisabledMissingAndInactive() {
-        properties.setAuthMockEnabled(false);
-        assertThatThrownBy(() -> authService.listMockUsers())
-                .isInstanceOf(DomainException.class)
-                .hasMessage("auth_mock_not_enabled");
-        assertThatThrownBy(() -> authService.mockLogin("mock_1"))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("auth_mock_not_enabled");
-
-        properties.setAuthMockEnabled(true);
-        OrgUserResponse mockOrgUser = new OrgUserResponse(
-                "mock_1", "m@mock", "Mock", UserRole.MEMBER, UserStatus.ACTIVE, AuthProvider.MOCK, "M1", "Dev", null, NOW, NOW, NOW, List.of(), List.of(), List.of());
-        when(orgService.listActiveMockUsers()).thenReturn(List.of(mockOrgUser));
-        MockUserListResponse list = authService.listMockUsers();
-        assertThat(list.items()).hasSize(1);
-
-        assertThatThrownBy(() -> authService.mockLogin("  "))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("mock_user_not_found");
-
-        when(userMapper.selectById("mock_missing")).thenReturn(null);
-        assertThatThrownBy(() -> authService.mockLogin("mock_missing"))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("mock_user_not_found");
-
-        UserEntity inactiveMock = localUser("mock_2", "m2@mock", "disabled", "member");
-        inactiveMock.setAuthProvider(AuthProvider.MOCK);
-        when(userMapper.selectById("mock_2")).thenReturn(inactiveMock);
-        assertThatThrownBy(() -> authService.mockLogin("mock_2"))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("invalid_credentials");
-
-        UserEntity activeMock = localUser("mock_1", "m1@mock", "active", "member");
-        activeMock.setAuthProvider(AuthProvider.MOCK);
-        when(userMapper.selectById("mock_1")).thenReturn(activeMock);
-        IssuedAuthResult issued = authService.mockLogin(" mock_1 ");
-        assertThat(issued.user().id()).isEqualTo("mock_1");
-    }
-
-    @Test
-    void bootstrapSuperAdmin_createsUpdatesAndRejectsNonLocalConflict() {
-        when(passwordHasher.hashPassword("superSecret123")).thenReturn("$argon2id$hash");
-        when(userMapper.selectOne(any())).thenReturn(null);
-
-        AuthService.BootstrapSuperAdminResult created =
-                authService.bootstrapSuperAdmin("Admin@Corp.COM", "superSecret123", null);
-        assertThat(created.created()).isTrue();
-        assertThat(created.user().email()).isEqualTo("admin@corp.com");
-        assertThat(created.user().displayName()).isEqualTo("Super Admin");
-        verify(userMapper).insert(any(UserEntity.class));
-
-        // Existing local user -> updated + sessions revoked
-        UserEntity existingLocal = localUser("u_adm", "admin@corp.com", "disabled", "member");
-        existingLocal.setDisplayName("");
-        when(userMapper.selectOne(any())).thenReturn(existingLocal);
-        AuthService.BootstrapSuperAdminResult updated =
-                authService.bootstrapSuperAdmin("admin@corp.com", "superSecret123", null);
-        assertThat(updated.created()).isFalse();
-        assertThat(existingLocal.getRole()).isEqualTo(UserRole.SUPER_ADMIN);
-        assertThat(existingLocal.getStatus()).isEqualTo(UserStatus.ACTIVE);
-        assertThat(existingLocal.getDisplayName()).isEqualTo("Super Admin");
-        verify(authSessionMapper).revokeAllByUserId("u_adm", NOW);
-
-        // Existing non-local user -> conflict
-        UserEntity existingFeishu = localUser("u_f", "admin@corp.com", "active", "member");
-        existingFeishu.setAuthProvider(AuthProvider.FEISHU);
-        when(userMapper.selectOne(any())).thenReturn(existingFeishu);
-        assertThatThrownBy(() -> authService.bootstrapSuperAdmin("admin@corp.com", "superSecret123", "Boss"))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("admin_promotion_unavailable");
-    }
-
-    @Test
-    void promoteAdmin_byIdAndByEmailAndValidationErrors() {
-        assertThatThrownBy(() -> authService.promoteAdmin("  ", ""))
+        // promoteAdmin 空参数与非法邮箱校验
+        assertThatThrownBy(() -> offlineService.promoteAdmin("  ", ""))
                 .isInstanceOf(DomainException.class)
                 .hasMessage("email_or_user_id_required");
-
-        assertThatThrownBy(() -> authService.promoteAdmin("bad-email", null))
+        assertThatThrownBy(() -> offlineService.promoteAdmin("bad-email", null))
                 .isInstanceOf(DomainException.class)
                 .hasMessage("admin_promotion_unavailable");
 
-        when(userMapper.selectByIdForUpdate("u_missing")).thenReturn(null);
-        assertThatThrownBy(() -> authService.promoteAdmin(null, "u_missing"))
+        // mockLogin 空 ID 校验
+        assertThatThrownBy(() -> offlineService.mockLogin("   "))
                 .isInstanceOf(DomainException.class)
-                .hasMessage("admin_promotion_unavailable");
+                .hasMessage("mock_user_not_found");
+    }
 
-        UserEntity byIdUser = localUser("u1", "a@b.com", "active", "member");
-        when(userMapper.selectByIdForUpdate("u1")).thenReturn(byIdUser);
-        AuthUser promoted1 = authService.promoteAdmin(null, " u1 ");
-        assertThat(promoted1.role()).isEqualTo(UserRole.SUPER_ADMIN);
+    @Test
+    void loginAuthenticateSlidingExpiryLogoutAndRateLimitPersistInRealPostgres() throws Exception {
+        withIsolatedSchema(
+                "auth_login_flow",
+                props -> {
+                    props.setSessionTtlSeconds(3600);
+                    props.setRememberSessionTtlSeconds(7200);
+                },
+                null,
+                ctx -> {
+                    String password = "StrongPassword123!";
+                    String hash = ctx.passwordHasher().hashPassword(password);
+                    seedUser(
+                            ctx.jdbc(),
+                            "usr_active",
+                            "alice@corp.com",
+                            hash,
+                            "Alice",
+                            UserRole.SUPER_ADMIN,
+                            UserStatus.ACTIVE,
+                            AuthProvider.LOCAL,
+                            DEFAULT_NOW);
+                    seedUser(
+                            ctx.jdbc(),
+                            "usr_disabled",
+                            "disabled@corp.com",
+                            hash,
+                            "Disabled",
+                            UserRole.MEMBER,
+                            UserStatus.DISABLED,
+                            AuthProvider.LOCAL,
+                            DEFAULT_NOW);
 
-        UserEntity byEmailUser = localUser("u2", "b@b.com", "active", "dept_admin");
-        when(userMapper.selectOne(any())).thenReturn(byEmailUser);
-        AuthUser promoted2 = authService.promoteAdmin("B@B.COM", null);
-        assertThat(promoted2.role()).isEqualTo(UserRole.SUPER_ADMIN);
+                    // 非法邮箱、不存在用户、停用用户均返回 invalid_credentials
+                    assertThatThrownBy(
+                                    () -> ctx.authService().login("not-email", password, false, "c1"))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("invalid_credentials");
+                    assertThatThrownBy(
+                                    () -> ctx.authService().login("missing@corp.com", password, false, "c1"))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("invalid_credentials");
+                    assertThatThrownBy(
+                                    () -> ctx.authService().login("disabled@corp.com", password, false, "c1"))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("invalid_credentials");
+
+                    // 账号级限流（5 次失败后第 6 次触发 429）
+                    for (int i = 0; i < 5; i++) {
+                        assertThatThrownBy(
+                                        () -> ctx.authService().login("alice@corp.com", "wrong-pass", false, "ip-rate"))
+                                .isInstanceOf(DomainException.class)
+                                .hasMessage("invalid_credentials");
+                    }
+                    assertThatThrownBy(
+                                    () -> ctx.authService().login("alice@corp.com", password, false, "ip-rate"))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("rate_limited")
+                            .extracting(e -> ((DomainException) e).getStatus())
+                            .isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+
+                    // 推进时间超过 15 分钟窗口后恢复登录，并验证可配置 rememberSessionTtlSeconds
+                    ctx.clock().advanceSeconds(16 * 60);
+                    IssuedAuthResult rememberIssued =
+                            ctx.authService().login(" ALICE@CORP.COM ", password, true, "ip-ok");
+                    assertThat(rememberIssued.user().id()).isEqualTo("usr_active");
+                    assertThat(rememberIssued.maxAgeSeconds()).isEqualTo(7200);
+                    assertThat(ctx.authService().authenticate(rememberIssued.token())).isNotNull();
+
+                    // 普通会话与滑动续期验证（TTL=3600s，剩余 < 1800s 时触发续期）
+                    seedDepartment(ctx.jdbc(), "dept_hq", "ext_hq", "HQ", "/dept_hq/", DEFAULT_NOW);
+                    IssuedAuthResult normalIssued =
+                            ctx.authService().login("alice@corp.com", password, false, "ip-ok");
+                    assertThat(normalIssued.maxAgeSeconds()).isEqualTo(3600);
+                    AuthContext initialCtx = ctx.authService().authenticate(normalIssued.token());
+                    assertThat(initialCtx).isNotNull();
+                    assertThat(
+                                    ctx.authSessionPort()
+                                            .isSessionActive(
+                                                    "usr_active",
+                                                    initialCtx.sessionId(),
+                                                    ctx.clock().instant()))
+                            .isTrue();
+                    // 真实 AuthSessionPortAdapter + OrgService 联调：合法超管可执行组织管理操作
+                    assertThat(ctx.orgService().listDepartments(initialCtx, false).items())
+                            .extracting(d -> d.id())
+                            .containsExactly("dept_hq");
+
+                    ctx.clock().advanceSeconds(2000);
+                    AuthContext extendedCtx = ctx.authService().authenticate(normalIssued.token());
+                    assertThat(extendedCtx).isNotNull();
+
+                    // 再推进 2000s（超过原 3600s 但未超过续期后时间）依然有效
+                    ctx.clock().advanceSeconds(2000);
+                    assertThat(ctx.authService().authenticate(normalIssued.token())).isNotNull();
+
+                    // 登出后会话立即吊销，且组织管理复核同步拒绝
+                    ctx.authService().logout(normalIssued.token());
+                    assertThat(ctx.authService().authenticate(normalIssued.token())).isNull();
+                    assertThat(
+                                    ctx.authSessionPort()
+                                            .isSessionActive(
+                                                    "usr_active",
+                                                    initialCtx.sessionId(),
+                                                    ctx.clock().instant()))
+                            .isFalse();
+                    assertThatThrownBy(() -> ctx.orgService().listDepartments(initialCtx, false))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("admin_required")
+                            .extracting(e -> ((DomainException) e).getStatus())
+                            .isEqualTo(HttpStatus.FORBIDDEN);
+                });
+    }
+
+    @Test
+    void feishuCallbackCreatesUpdatesAndBlocksDisabledUsersViaRealHttpServer() throws Exception {
+        String feishuUserJson =
+                "{\"code\":0,\"data\":{\"union_id\":\"on_1\",\"open_id\":\"ou_1\","
+                        + "\"name\":\"Alice\\u0000\",\"enterprise_email\":\"alice@feishu.corp\","
+                        + "\"avatar_url\":\"https://avatar.example/1\","
+                        + "\"employee_no\":\"E001\",\"job_title\":\"Engineer\"}}";
+
+        withIsolatedSchemaAndFeishu(
+                "auth_feishu_cb",
+                props -> {
+                    props.getFeishu().setEnabled(true);
+                    props.getFeishu().setAppId("cli_test");
+                    props.getFeishu().setAppSecret("sec_test");
+                    props.getFeishu().setRedirectUri("http://localhost:8000/api/v1/auth/feishu/callback");
+                },
+                feishuUserJson,
+                (ctx, feishu) -> {
+                    String state1 = ctx.oauthStateStore().issue("feishu", "/chat");
+                    AuthService.FeishuCallbackResult created =
+                            ctx.authService().handleFeishuCallback("code_1", state1);
+                    assertThat(created.returnTo()).isEqualTo("/chat");
+                    assertThat(created.issued().user().displayName()).isEqualTo("Alice");
+                    assertThat(created.issued().user().authProvider()).isEqualTo(AuthProvider.FEISHU);
+                    String feishuUserId = created.issued().user().id();
+
+                    // 再次登录更新已有飞书账号
+                    feishu.userInfoJson()
+                            .set(
+                                    "{\"code\":0,\"data\":{\"union_id\":\"on_1\",\"open_id\":\"ou_1\","
+                                            + "\"name\":\"Alice Updated\",\"enterprise_email\":\"alice@feishu.corp\","
+                                            + "\"avatar_url\":\"https://avatar.example/2\","
+                                            + "\"employee_no\":\"E001\",\"job_title\":\"Staff\"}}");
+                    String state2 = ctx.oauthStateStore().issue("feishu", "/workspace");
+                    AuthService.FeishuCallbackResult updated =
+                            ctx.authService().handleFeishuCallback("code_2", state2);
+                    assertThat(updated.issued().user().id()).isEqualTo(feishuUserId);
+                    assertThat(updated.issued().user().displayName()).isEqualTo("Alice Updated");
+
+                    // 停用该用户后再次回调应吊销所有会话并抛出 403 user_disabled
+                    ctx.jdbc()
+                            .update(
+                                    "UPDATE users SET status = 'disabled' WHERE id = ?",
+                                    feishuUserId);
+                    String state3 = ctx.oauthStateStore().issue("feishu", "/");
+                    assertThatThrownBy(
+                                    () -> ctx.authService().handleFeishuCallback("code_3", state3))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("user_disabled")
+                            .extracting(e -> ((DomainException) e).getStatus())
+                            .isEqualTo(HttpStatus.FORBIDDEN);
+
+                    assertThat(ctx.authService().authenticate(created.issued().token())).isNull();
+                    assertThat(ctx.authService().authenticate(updated.issued().token())).isNull();
+                });
+    }
+
+    @Test
+    void profileUpdateChangePasswordMockLoginBootstrapAndPromotePersistInRealPostgres()
+            throws Exception {
+        withIsolatedSchema(
+                "auth_profile_ops",
+                props -> props.setAuthMockEnabled(true),
+                null,
+                ctx -> {
+                    String oldPass = "OldPassword123!";
+                    String hash = ctx.passwordHasher().hashPassword(oldPass);
+                    seedUser(
+                            ctx.jdbc(),
+                            "u_local",
+                            "local@corp.com",
+                            hash,
+                            "Local User",
+                            UserRole.DEPT_ADMIN,
+                            UserStatus.ACTIVE,
+                            AuthProvider.LOCAL,
+                            DEFAULT_NOW);
+                    seedUser(
+                            ctx.jdbc(),
+                            "u_feishu",
+                            "feishu@corp.com",
+                            null,
+                            "Feishu User",
+                            UserRole.MEMBER,
+                            UserStatus.ACTIVE,
+                            AuthProvider.FEISHU,
+                            DEFAULT_NOW);
+                    seedUser(
+                            ctx.jdbc(),
+                            "u_mock_active",
+                            "mock1@mock.local",
+                            null,
+                            "Mock Active",
+                            UserRole.MEMBER,
+                            UserStatus.ACTIVE,
+                            AuthProvider.MOCK,
+                            DEFAULT_NOW);
+                    seedUser(
+                            ctx.jdbc(),
+                            "u_mock_disabled",
+                            "mock2@mock.local",
+                            null,
+                            "Mock Disabled",
+                            UserRole.MEMBER,
+                            UserStatus.DISABLED,
+                            AuthProvider.MOCK,
+                            DEFAULT_NOW);
+                    seedDepartment(ctx.jdbc(), "dept_rd", "ext_rd", "RD", "/dept_rd/", DEFAULT_NOW);
+                    seedUserDepartment(ctx.jdbc(), "u_local", "dept_rd", true);
+                    seedDeptAdminScope(ctx.jdbc(), "u_local", "dept_rd", "u_local", DEFAULT_NOW);
+
+                    // 双会话登录
+                    IssuedAuthResult sess1 = ctx.authService().login("local@corp.com", oldPass, false, "c1");
+                    IssuedAuthResult sess2 = ctx.authService().login("local@corp.com", oldPass, false, "c2");
+                    AuthContext auth1 = ctx.authService().authenticate(sess1.token());
+                    assertThat(auth1).isNotNull();
+
+                    // getMe & updateMe
+                    UserResponse me = ctx.authService().getMe(auth1);
+                    assertThat(me.departments()).hasSize(1);
+                    assertThat(me.managedDepartmentIds()).containsExactly("dept_rd");
+
+                    UserResponse updatedMe = ctx.authService().updateMe(auth1, "  Renamed User  ");
+                    assertThat(updatedMe.displayName()).isEqualTo("Renamed User");
+
+                    // changePassword: 错误旧密码、过短新密码、成功修改并吊销其他会话
+                    assertThatThrownBy(
+                                    () -> ctx.authService().changePassword(auth1, "wrong-old", "NewPassword123!"))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("current_password_invalid");
+                    assertThatThrownBy(
+                                    () -> ctx.authService().changePassword(auth1, oldPass, "short"))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("password_invalid");
+
+                    ctx.authService().changePassword(auth1, oldPass, "NewPassword123!");
+                    assertThat(ctx.authService().authenticate(sess1.token())).isNotNull();
+                    assertThat(ctx.authService().authenticate(sess2.token())).isNull();
+
+                    // 非本地用户不支持改密
+                    AuthContext feishuCtx =
+                            new AuthContext(
+                                    new AuthUser(
+                                            "u_feishu",
+                                            "feishu@corp.com",
+                                            "Feishu User",
+                                            UserStatus.ACTIVE,
+                                            UserRole.MEMBER,
+                                            AuthProvider.FEISHU,
+                                            null,
+                                            null,
+                                            DEFAULT_NOW,
+                                            DEFAULT_NOW),
+                                    "ses_f");
+                    assertThatThrownBy(
+                                    () -> ctx.authService().changePassword(feishuCtx, "any", "NewPassword123!"))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("password_change_not_supported");
+
+                    // Mock 登录列表与校验
+                    MockUserListResponse mockList = ctx.authService().listMockUsers();
+                    assertThat(mockList.items()).extracting(i -> i.id()).containsExactly("u_mock_active");
+
+                    assertThatThrownBy(() -> ctx.authService().mockLogin("u_mock_disabled"))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("invalid_credentials");
+                    IssuedAuthResult mockIssued = ctx.authService().mockLogin(" u_mock_active ");
+                    assertThat(mockIssued.user().id()).isEqualTo("u_mock_active");
+
+                    // bootstrapSuperAdmin 创建、重置及非本地冲突
+                    AuthService.BootstrapSuperAdminResult createdAdmin =
+                            ctx.authService().bootstrapSuperAdmin("Admin@Corp.COM", "SuperSecret123!", null);
+                    assertThat(createdAdmin.created()).isTrue();
+                    assertThat(createdAdmin.user().email()).isEqualTo("admin@corp.com");
+                    assertThat(createdAdmin.user().displayName()).isEqualTo("Super Admin");
+
+                    AuthService.BootstrapSuperAdminResult resetAdmin =
+                            ctx.authService().bootstrapSuperAdmin("admin@corp.com", "SuperSecret456!", "Boss");
+                    assertThat(resetAdmin.created()).isFalse();
+                    assertThat(resetAdmin.user().displayName()).isEqualTo("Boss");
+
+                    assertThatThrownBy(
+                                    () -> ctx.authService().bootstrapSuperAdmin("feishu@corp.com", "SuperSecret456!", "X"))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("admin_promotion_unavailable");
+
+                    // promoteAdmin 按 userId 与按 email 提权
+                    assertThat(ctx.authService().promoteAdmin(null, "u_mock_active").role())
+                            .isEqualTo(UserRole.SUPER_ADMIN);
+                    assertThat(ctx.authService().promoteAdmin("LOCAL@CORP.COM", null).role())
+                            .isEqualTo(UserRole.SUPER_ADMIN);
+                });
     }
 }

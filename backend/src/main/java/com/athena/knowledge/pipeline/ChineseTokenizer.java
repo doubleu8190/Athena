@@ -1,5 +1,6 @@
 package com.athena.knowledge.pipeline;
 
+import com.athena.common.SearchTextTokenizer;
 import com.huaban.analysis.jieba.JiebaSegmenter;
 import com.huaban.analysis.jieba.JiebaSegmenter.SegMode;
 import com.huaban.analysis.jieba.SegToken;
@@ -17,29 +18,27 @@ import org.springframework.stereotype.Component;
  * 基于 jieba-analysis 搜索模式的确定性中文分词器（保留英文标识符与多段版本号）。
  */
 @Component
-public class ChineseTokenizer {
+public class ChineseTokenizer implements SearchTextTokenizer {
 
     public static final int MAX_KEYWORD_TOKENS = 20;
 
-    private static final Pattern IDENTIFIER_PATTERN =
-            Pattern.compile("[A-Za-z0-9](?:[A-Za-z0-9_.:/@+-]*[A-Za-z0-9])?(?:\\+\\+)?");
+    private static final Pattern IDENTIFIER_PATTERN = Pattern
+            .compile("[A-Za-z0-9](?:[A-Za-z0-9_.:/@+-]*[A-Za-z0-9])?(?:\\+\\+)?");
 
-    private static final Pattern PRIORITY_IDENTIFIER_PATTERN =
-            Pattern.compile(
-                    "^(?:(?=.*[A-Za-z])(?=.*\\d)[A-Za-z0-9_.:/@+-]+|\\d+(?:[._:/-]\\d+)+|[A-Za-z0-9._+-]+@[A-Za-z0-9.-]+)$");
+    private static final Pattern PRIORITY_IDENTIFIER_PATTERN = Pattern.compile(
+            "^(?:(?=.*[A-Za-z])(?=.*\\d)[A-Za-z0-9_.:/@+-]+|\\d+(?:[._:/-]\\d+)+|[A-Za-z0-9._+-]+@[A-Za-z0-9.-]+)$");
 
     // 过滤高频中英文结构停用词（严格保留否定词与单字母等级）
-    private static final Set<String> KEYWORD_STOPWORDS =
-            Set.of(
-                    "的", "了", "在", "是", "和", "与", "及", "或", "也", "都", "就", "中", "里",
-                    "着", "过", "把", "被", "对", "从", "到", "为", "之", "其", "这", "那", "什么",
-                    "怎么", "怎样", "如何", "多少", "是否", "分别", "还是", "请问", "哪些", "哪个",
-                    "哪里", "为什么", "一下", "吗", "呢", "啊", "吧", "呀", "the", "an",
-                    "is", "are", "was", "were", "be", "been", "being", "of", "to", "in",
-                    "for", "on", "with", "at", "by", "from", "as", "and", "or", "if",
-                    "that", "this", "these", "those", "it", "its", "what", "which", "who",
-                    "whom", "where", "when", "why", "how", "do", "does", "did", "can",
-                    "could", "should", "would", "will", "please", "about", "into");
+    private static final Set<String> KEYWORD_STOPWORDS = Set.of(
+            "的", "了", "在", "是", "和", "与", "及", "或", "也", "都", "就", "中", "里",
+            "着", "过", "把", "被", "对", "从", "到", "为", "之", "其", "这", "那", "什么",
+            "怎么", "怎样", "如何", "多少", "是否", "分别", "还是", "请问", "哪些", "哪个",
+            "哪里", "为什么", "一下", "吗", "呢", "啊", "吧", "呀", "the", "an",
+            "is", "are", "was", "were", "be", "been", "being", "of", "to", "in",
+            "for", "on", "with", "at", "by", "from", "as", "and", "or", "if",
+            "that", "this", "these", "those", "it", "its", "what", "which", "who",
+            "whom", "where", "when", "why", "how", "do", "does", "did", "can",
+            "could", "should", "would", "will", "please", "about", "into");
 
     private final JiebaSegmenter segmenter = new JiebaSegmenter();
 
@@ -73,7 +72,8 @@ public class ChineseTokenizer {
         return List.copyOf(tokens);
     }
 
-    private record TokenOccurrence(String token, int startOffset, int endOffset) {}
+    private record TokenOccurrence(String token, int startOffset, int endOffset) {
+    }
 
     /**
      * 将分词结果拼接为空格分隔文本，供 Qdrant whitespace BM25 索引使用。

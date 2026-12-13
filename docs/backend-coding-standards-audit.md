@@ -12,12 +12,12 @@
 
 | 维度 | 现状指标 | 门禁基线状态 |
 | :--- | :--- | :--- |
-| 模块与规模 | 26 个顶层业务/基础包；21 个文件超过 600 行（原 25 个，最高 1,604 行） | 已通过 `checkstyle.xml`（`FileLength ≤ 600`）冻结基线 |
-| 控制流与复杂度 | 最高花括号深度 11 层（`OpenAiStreamingClient.java:427`）；单方法最长 334 行（`RunExecutor.execute`）；Checkstyle 存量豁免 **53 个文件**（原 71 个，已清零 `config` 2 处、`cli` 1 处、`storage` 1 处、`systemprompt` 1 处、`session` 1 处、`security` 3 处、`auth` 1 处、`access` 2 处、`sandbox` 4 处、`subagent` 1 处、`file` 1 处） | 已在 `backend/config/checkstyle/checkstyle-suppressions.xml` 精确冻结并收紧 |
-| 模块耦合与循环依赖 | 剩余 **3 对双向包级循环依赖**（原 14 对），强连通分量（SCC）降至 **13 条循环依赖边**（原 120 条） | 已通过 `ArchitectureGuardrailTest` + `legacy-cycle-edges-baseline.txt` 冻结并收紧 |
+| 模块与规模 | 26 个顶层业务/基础包；20 个文件超过 600 行（原 25 个，最高 1,604 行） | 已通过 `checkstyle.xml`（`FileLength ≤ 600`）冻结基线 |
+| 控制流与复杂度 | 最高花括号深度 11 层（`OpenAiStreamingClient.java:427`）；单方法最长 334 行（`RunExecutor.execute`）；Checkstyle 存量豁免 **51 个文件**（原 71 个，已清零 `config` 2 处、`cli` 1 处、`storage` 1 处、`systemprompt` 1 处、`session` 1 处、`security` 3 处、`auth` 1 处、`access` 2 处、`sandbox` 4 处、`subagent` 1 处、`file` 1 处、`memory` 2 处） | 已在 `backend/config/checkstyle/checkstyle-suppressions.xml` 精确冻结并收紧 |
+| 模块耦合与循环依赖 | 剩余 **3 对双向包级循环依赖**（原 14 对），强连通分量（SCC）降至 **8 条循环依赖边**（原 120 条） | 已通过 `ArchitectureGuardrailTest` + `legacy-cycle-edges-baseline.txt` 冻结并收紧 |
 | 接口与参数默认值 | 外部 Controller 合计 48 处 `@RequestParam(defaultValue=...)`；内部 Service/Client/Model 存在多处 `DEFAULT_*` 隐式默认值与未显式暴露的并发/缓存内存状态 | 待按模块逐步上移至外部边界并显式传参 |
 | 注释与静态约束 | 生产代码原含 **904 块 Javadoc**（已清理 `config` 28 块、`maintenance` 5 块、`cli` 3 块、`storage` 11 块、`common` 13 块）；已接入 Java Lint 与后端 CI | 已落地 `maven-checkstyle-plugin:3.6.0` + `archunit-junit5:1.3.0` + `.github/workflows/backend-ci.yml` |
-| 测试策略 | 共 164 个存量测试类，ArchUnit 字节码替身基线收紧至 **83 个类**（已清零 `config` 2 个、`maintenance` 2 个、`cli` 2 个、`storage` 1 个、`web` 1 个、`systemprompt` 2 个、`preference` 2 个、`message` 3 个、`session` 2 个、`project` 3 个、`security` 1 个、`auth` 4 个、`access` 2 个、`sandbox` 3 个、`subagent` 3 个、`file` 4 个替身测试，含 `java.lang.reflect.Proxy` 检测），无后端文档驱动 E2E 套件 | 已通过 `TestStrategyGuardrailTest` + `legacy-mock-tests-baseline.txt` 冻结并收紧 |
+| 测试策略 | 共 164 个存量测试类，ArchUnit 字节码替身基线收紧至 **80 个类**（已清零 `config` 2 个、`maintenance` 2 个、`cli` 2 个、`storage` 1 个、`web` 1 个、`systemprompt` 2 个、`preference` 2 个、`message` 3 个、`session` 2 个、`project` 3 个、`security` 1 个、`auth` 4 个、`access` 2 个、`sandbox` 3 个、`subagent` 3 个、`file` 4 个、`memory` 3 个替身测试，含 `java.lang.reflect.Proxy` 检测），无后端文档驱动 E2E 套件 | 已通过 `TestStrategyGuardrailTest` + `legacy-mock-tests-baseline.txt` 冻结并收紧 |
 
 ## 2. 全后端 26 个模块总览表
 
@@ -31,7 +31,7 @@
 | `skill` | 20 / 4,056 | `SkillService` (925) | 7 | `tool` | 4.2% | 7 / 9 |
 | `mcp` | 10 / 2,840 | `McpModels` (948) | 7 | `tool` | 3.8% | 3 / 3 |
 | `org` | 14 / 2,282 | `OrgService` (922) | 5 | 无 | 3.9% | 3 / 4 |
-| `memory` | 7 / 2,030 | `MemoryService` (1007) | 7 | 无 | 4.2% | 3 / 4 |
+| `memory` ✅ | 9 / 2,416 | `MemoryService` (556) | 5 | 无 | 4.2% | 0 / 4 |
 | `file` ✅ | 8 / 1,521 | `SessionFileService` (568) | 5 | 无 | 3.1% | 0 / 4 |
 | `subagent` ✅ | 7 / 1,395 | `SubagentService` (507) | 5 | 无 | 3.2% | 0 / 3 |
 | `sandbox` ✅ | 7 / 1,652 | `LocalProcessSandboxClient` (449) | 5 | 无 | 4.4% | 0 / 7 |
@@ -106,11 +106,11 @@
 - **代码与静态约束（不符）**：29 块 Javadoc、92 行注释（3.9%）。
 - **测试策略（不符）**：4 个测试中 3 个 Mockito，1 个无 Mock。
 
-#### 3.9 `memory`（7 文件 / 2,020 行）
-- **架构与控制流（不符）**：`MemoryService`（997 行，行 530 达 7 层）与 `MemoryIndexService.deleteProjectMemoriesAsync`（行 156 达 7 层）嵌套偏深；`MemoryQdrantClient.initialize` 长 83 行；与 `preference`、`project` 形成 2 对循环依赖。
-- **接口与参数（不符）**：内部 `MemoryModels` 定义 `DEFAULT_TOOL_SEARCH_LIMIT`、`DEFAULT_PAGE_SIZE`；`MemoryIndexService` 隐藏 `memoryEpochs`、`projectEpoch` 内存状态。
-- **代码与静态约束（不符）**：25 块 Javadoc、84 行注释（4.2%）。
-- **测试策略（严重不符）**：3 个测试全部使用 Mockito。
+#### 3.9 `memory`（9 文件 / 2,416 行）— ✅ 已完成（2026-12-13）
+- **架构与控制流（已符合）**：新增 `com.athena.common.TextEmbeddingPort` 与 `com.athena.common.SearchTextTokenizer` 共享端口（`RemoteEmbeddingClient` 与 `ChineseTokenizer` 实现），彻底切断 `memory -> knowledge` 依赖（全局 SCC 边 13 → 8，`memory` 与 `knowledge` 同步退出强连通分量）；抽离 `MemoryPromptBuilder`（157 行）、`MemoryQuerySupport`（306 行）与 `MemorySearchSupport`（323 行），将 `MemoryService` 从 1,007 行瘦身至 556 行、拉平 `MemoryIndexService`（388 行）中 `reconcileOrphanVectors`/`searchCandidates` 与 `MemoryQdrantClient.initialize`（拆分为 `acquireInitLock`/`ensureCollectionExists`/`ensurePayloadIndexes`），移除 `checkstyle-suppressions.xml` 中 `MemoryService.java` 与 `MemoryIndexService.java` 全部 2 条豁免（全局豁免 53 → 51，超 600 行文件 21 → 20）；同步修复 Qdrant 索引异步刷新滞后时 PostgreSQL 候选回查未应用 `category` / `pinned` 筛选条件的问题。
+- **接口与参数（已符合）**：移除 `MemoryModels.DEFAULT_PAGE_SIZE` 与 `DEFAULT_TOOL_SEARCH_LIMIT` 内部默认常量（分别上移至 `UserMemoryController` `defaultValue` 与 `BuiltinToolExecutor` 工具边界）；`MemoryService.listMemories` 改为显式 `int page, int pageSize`；`MemoryQdrantClient` 改用最小配置切片 `QdrantProperties` + `EmbeddingProperties`（保留 `AthenaProperties` 兼容构造）；`MemoryIndexService` 显式暴露 `getTrackedMemoryEpochCount()`、`getMemoryEpoch(String)` 与 `getProjectEpoch()` 只读状态。
+- **代码与静态约束（按确认保留）**：按用户要求保留现有生产代码 Javadoc/注释，Checkstyle 0 违规。
+- **测试策略（已符合）**：彻底移除 `MemoryServiceTest`、`MemoryIndexServiceTest` 与 `MemoryIndexReconcileTest` 全部 3 个测试类的 Mockito/Proxy 替身（叠加已无替身的 `UserMemoryControllerTest`，替身 0 / 4，全局基线 83 → 80）；新增 `MemoryIntegrationTestSupport` 基于真实 PostgreSQL 隔离 Schema + 真实 Qdrant 隔离 Collection + 确定性 `TextEmbeddingPort` 完整验证 CRUD/去重/项目边界/配额、`updated_at` 保留语义、Qdrant 混合检索与降级回退及自愈补建、Prompt 组装、异步写删竞态取消与多页孤儿向量对账（本地无 PG/Qdrant 时按 `Assumptions` 跳过，CI `-Dathena.it.require-postgres=true -Dathena.it.require-qdrant=true` 强制执行）。
 
 #### 3.10 `file`（8 文件 / 1,521 行）— ✅ 已完成（2026-12-13）
 - **架构与控制流（已符合）**：抽离无状态校验器 `SessionFileValidator`（377 行）承载文件名清洗、幂等键校验、文本/二进制/Office ZIP/魔数校验、产物兜底 MIME 推导与严格 UTF-8 分片解码，拉平 `validateArtifactMimeType` 与 `SessionFileService` 高复杂度逻辑（`SessionFileService` 由 846 行降至 568 行，最大嵌套由 7 层降至 5 层，圈复杂度 ≤ 15），移除 `checkstyle-suppressions.xml` 中 `SessionFileService.java` 豁免（全局豁免 54 → 53，超 600 行文件 22 → 21），无循环依赖。

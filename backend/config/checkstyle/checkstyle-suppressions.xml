@@ -31,8 +31,6 @@
     <suppress checks="CyclomaticComplexity|UnusedImports" files=".*src/main/java/com/athena/mcp/client/McpTransportClient\.java$"/>
     <suppress checks="CyclomaticComplexity|FileLength|UnusedImports" files=".*src/main/java/com/athena/mcp/model/McpModels\.java$"/>
     <suppress checks="CyclomaticComplexity|FileLength|MethodLength" files=".*src/main/java/com/athena/mcp/service/McpService\.java$"/>
-    <suppress checks="CyclomaticComplexity" files=".*src/main/java/com/athena/memory/service/MemoryIndexService\.java$"/>
-    <suppress checks="CyclomaticComplexity|FileLength" files=".*src/main/java/com/athena/memory/service/MemoryService\.java$"/>
     <suppress checks="CyclomaticComplexity|FileLength" files=".*src/main/java/com/athena/org/service/OrgService\.java$"/>
     <suppress checks="CyclomaticComplexity|FileLength|MethodLength|UnusedImports" files=".*src/main/java/com/athena/run/service/RunService\.java$"/>
     <suppress checks="CyclomaticComplexity|FileLength|MethodLength" files=".*src/main/java/com/athena/run/service/RunStreamService\.java$"/>

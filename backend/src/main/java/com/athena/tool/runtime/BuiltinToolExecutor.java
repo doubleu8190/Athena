@@ -181,7 +181,7 @@ public class BuiltinToolExecutor {
         }
         String scope = arguments.get("scope") instanceof String s ? s : "all";
         String category = arguments.get("category") instanceof String c ? c : null;
-        int limit = MemoryModels.DEFAULT_TOOL_SEARCH_LIMIT;
+        int limit = 8;
         if (arguments.get("limit") instanceof Number num) {
             limit = Math.max(1, Math.min(MemoryModels.MAX_TOOL_SEARCH_LIMIT, num.intValue()));
         }

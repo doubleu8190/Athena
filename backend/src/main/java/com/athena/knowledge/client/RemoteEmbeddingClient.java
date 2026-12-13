@@ -1,6 +1,7 @@
 package com.athena.knowledge.client;
 
 import com.athena.common.Hashes;
+import com.athena.common.TextEmbeddingPort;
 import com.athena.config.AthenaProperties;
 import com.athena.config.properties.EmbeddingProperties;
 import com.athena.config.HttpClientConfig;
@@ -27,7 +28,7 @@ import org.springframework.stereotype.Component;
  * 基于 OkHttp 的 OpenAI 兼容远程 Embedding 客户端（支持分批、维度校验与 send_dimensions 开关）。
  */
 @Component
-public class RemoteEmbeddingClient {
+public class RemoteEmbeddingClient implements TextEmbeddingPort {
 
     public static final int MAX_PROFILE_ID_LENGTH = 128;
     public static final int MAX_BATCH_SIZE = 256;
@@ -45,12 +46,11 @@ public class RemoteEmbeddingClient {
     RemoteEmbeddingClient(EmbeddingProperties config, OkHttpClient okHttpClient) {
         this.config = config;
         // 禁止自动跟随重定向，避免外部 Embedding 端点返回 3xx 导致凭据转发或 SSRF 风险
-        this.httpClient =
-                okHttpClient
-                        .newBuilder()
-                        .followRedirects(false)
-                        .followSslRedirects(false)
-                        .build();
+        this.httpClient = okHttpClient
+                .newBuilder()
+                .followRedirects(false)
+                .followSslRedirects(false)
+                .build();
     }
 
     /**
@@ -86,10 +86,9 @@ public class RemoteEmbeddingClient {
      * 返回稳定的 Embedding Profile 标识（openai_compatible:{model}:{dimensions}）。
      */
     public String profileId() {
-        String model =
-                config.getModel() != null && !config.getModel().isBlank()
-                        ? config.getModel().trim()
-                        : "BAAI/bge-m3";
+        String model = config.getModel() != null && !config.getModel().isBlank()
+                ? config.getModel().trim()
+                : "BAAI/bge-m3";
         int dimensions = config.getDimensions() > 0 ? config.getDimensions() : 1024;
         String candidate = "openai_compatible:" + model + ":" + dimensions;
         if (candidate.length() <= MAX_PROFILE_ID_LENGTH) {
@@ -154,26 +153,24 @@ public class RemoteEmbeddingClient {
         long totalTimeoutMs = Math.max(100L, Math.round(timeoutSec * 1000.0));
         long connectTimeoutMs = Math.min(10_000L, totalTimeoutMs);
 
-        Request.Builder reqBuilder =
-                new Request.Builder()
-                        .url(parsedUrl)
-                        .header("Content-Type", "application/json")
-                        .post(
-                                RequestBody.create(
-                                        jsonBody.getBytes(StandardCharsets.UTF_8),
-                                        HttpClientConfig.JSON_MEDIA_TYPE));
+        Request.Builder reqBuilder = new Request.Builder()
+                .url(parsedUrl)
+                .header("Content-Type", "application/json")
+                .post(
+                        RequestBody.create(
+                                jsonBody.getBytes(StandardCharsets.UTF_8),
+                                HttpClientConfig.JSON_MEDIA_TYPE));
         if (config.getApiKey() != null && !config.getApiKey().isBlank()) {
             reqBuilder.header("Authorization", "Bearer " + config.getApiKey().trim());
         }
 
         // 派生单批调用超时，复用底层连接池与调度器
-        OkHttpClient callClient =
-                httpClient
-                        .newBuilder()
-                        .connectTimeout(Duration.ofMillis(connectTimeoutMs))
-                        .readTimeout(Duration.ofMillis(totalTimeoutMs))
-                        .callTimeout(Duration.ofMillis(totalTimeoutMs))
-                        .build();
+        OkHttpClient callClient = httpClient
+                .newBuilder()
+                .connectTimeout(Duration.ofMillis(connectTimeoutMs))
+                .readTimeout(Duration.ofMillis(totalTimeoutMs))
+                .callTimeout(Duration.ofMillis(totalTimeoutMs))
+                .build();
 
         String rawBody;
         try (Response response = callClient.newCall(reqBuilder.build()).execute()) {

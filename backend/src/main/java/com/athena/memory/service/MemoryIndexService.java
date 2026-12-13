@@ -1,7 +1,7 @@
 package com.athena.memory.service;
 
-import com.athena.knowledge.client.RemoteEmbeddingClient;
-import com.athena.knowledge.pipeline.ChineseTokenizer;
+import com.athena.common.SearchTextTokenizer;
+import com.athena.common.TextEmbeddingPort;
 import com.athena.memory.client.MemoryQdrantClient;
 import com.athena.memory.client.MemoryQdrantClient.MemoryPoint;
 import com.athena.memory.client.MemoryQdrantClient.RankedMemoryPoint;
@@ -37,11 +37,15 @@ public class MemoryIndexService {
     public record SearchCandidatesResult(List<String> memoryIds, boolean degraded) {
     }
 
-    public record ReconcileResult(int scanned, int deletedOrphans) {}
+    public record ReconcileResult(int scanned, int deletedOrphans) {
+    }
+
+    private record EmbeddingAttempt(float[] vector, boolean degraded) {
+    }
 
     private final MemoryQdrantClient qdrantClient;
-    private final RemoteEmbeddingClient embeddingClient;
-    private final ChineseTokenizer tokenizer;
+    private final TextEmbeddingPort embeddingClient;
+    private final SearchTextTokenizer tokenizer;
     private final ExecutorService searchExecutor;
     private final ExecutorService writeExecutor;
     private final ConcurrentHashMap<String, AtomicLong> memoryEpochs = new ConcurrentHashMap<>();
@@ -49,8 +53,8 @@ public class MemoryIndexService {
 
     public MemoryIndexService(
             MemoryQdrantClient qdrantClient,
-            RemoteEmbeddingClient embeddingClient,
-            ChineseTokenizer tokenizer) {
+            TextEmbeddingPort embeddingClient,
+            SearchTextTokenizer tokenizer) {
         this.qdrantClient = qdrantClient;
         this.embeddingClient = embeddingClient;
         this.tokenizer = tokenizer;
@@ -79,12 +83,29 @@ public class MemoryIndexService {
         return true;
     }
 
+    public int getTrackedMemoryEpochCount() {
+        return memoryEpochs.size();
+    }
+
+    public long getMemoryEpoch(String memoryId) {
+        if (memoryId == null) {
+            return 0L;
+        }
+        AtomicLong counter = memoryEpochs.get(memoryId);
+        return counter != null ? counter.get() : 0L;
+    }
+
+    public long getProjectEpoch() {
+        return projectEpoch.get();
+    }
+
     public void indexMemoryAsync(UserMemoryEntity entity) {
         if (entity == null || entity.getId() == null) {
             return;
         }
         UserMemoryEntity snapshot = copySnapshot(entity);
-        long expectedEpoch = memoryEpochs.computeIfAbsent(snapshot.getId(), ignored -> new AtomicLong())
+        long expectedEpoch = memoryEpochs
+                .computeIfAbsent(snapshot.getId(), ignored -> new AtomicLong())
                 .incrementAndGet();
         long expectedProjectEpoch = projectEpoch.get();
         writeExecutor.execute(() -> indexMemorySync(snapshot, expectedEpoch, expectedProjectEpoch));
@@ -96,10 +117,9 @@ public class MemoryIndexService {
         }
         memoryEpochs.computeIfAbsent(memoryId, ignored -> new AtomicLong()).incrementAndGet();
         writeExecutor.execute(
-                () ->
-                        runDeleteWithRetry(
-                                "memoryId=" + memoryId,
-                                () -> qdrantClient.deleteByMemoryId(memoryId)));
+                () -> runDeleteWithRetry(
+                        "memoryId=" + memoryId,
+                        () -> qdrantClient.deleteByMemoryId(memoryId)));
     }
 
     public void deleteProjectMemoriesAsync(String userId, String projectId) {
@@ -111,10 +131,9 @@ public class MemoryIndexService {
         }
         projectEpoch.incrementAndGet();
         writeExecutor.execute(
-                () ->
-                        runDeleteWithRetry(
-                                "userId=" + userId + ", projectId=" + projectId,
-                                () -> qdrantClient.deleteByProject(userId, projectId)));
+                () -> runDeleteWithRetry(
+                        "userId=" + userId + ", projectId=" + projectId,
+                        () -> qdrantClient.deleteByProject(userId, projectId)));
     }
 
     /**
@@ -135,45 +154,7 @@ public class MemoryIndexService {
                 break;
             }
             scanned += points.size();
-
-            List<String> memoryIds =
-                    points.stream()
-                            .map(ScrolledMemoryPoint::memoryId)
-                            .filter(id -> id != null && !id.isBlank())
-                            .distinct()
-                            .toList();
-
-            Set<String> existingIds = new HashSet<>();
-            if (!memoryIds.isEmpty()) {
-                List<UserMemoryEntity> existing =
-                        memoryMapper.selectList(
-                                new QueryWrapper<UserMemoryEntity>()
-                                        .select("id")
-                                        .in("id", memoryIds)
-                                        .isNull("eval_trial_id"));
-                if (existing != null) {
-                    for (UserMemoryEntity row : existing) {
-                        if (row != null && row.getId() != null) {
-                            existingIds.add(row.getId());
-                        }
-                    }
-                }
-            }
-
-            List<String> orphanPointIds = new ArrayList<>();
-            for (ScrolledMemoryPoint point : points) {
-                if (point.memoryId() == null
-                        || point.memoryId().isBlank()
-                        || !existingIds.contains(point.memoryId())) {
-                    orphanPointIds.add(point.pointId());
-                }
-            }
-
-            if (!orphanPointIds.isEmpty()) {
-                qdrantClient.deleteByPointIds(orphanPointIds);
-                deletedOrphans += orphanPointIds.size();
-            }
-
+            deletedOrphans += deletePageOrphans(memoryMapper, points);
             offset = scrollPage.nextOffset();
             if (offset == null || offset.isBlank()) {
                 break;
@@ -186,79 +167,6 @@ public class MemoryIndexService {
                     deletedOrphans);
         }
         return new ReconcileResult(scanned, deletedOrphans);
-    }
-
-    private void runDeleteWithRetry(String targetDesc, Runnable action) {
-        int maxAttempts = 3;
-        for (int attempt = 1; attempt <= maxAttempts; attempt++) {
-            try {
-                action.run();
-                return;
-            } catch (Exception e) {
-                if (attempt == maxAttempts) {
-                    log.warn(
-                            "异步删除 Qdrant 记忆点失败（已达最大重试次数）: {}, err={}",
-                            targetDesc,
-                            e.getMessage());
-                    return;
-                }
-                try {
-                    Thread.sleep(attempt == 1 ? 200L : 500L);
-                } catch (InterruptedException ie) {
-                    Thread.currentThread().interrupt();
-                    return;
-                }
-            }
-        }
-    }
-
-    void awaitPendingWritesForTest() throws Exception {
-        writeExecutor.submit(() -> null).get(5, TimeUnit.SECONDS);
-    }
-
-    void indexMemorySync(UserMemoryEntity entity, long expectedEpoch, long expectedProjectEpoch) {
-        if (entity == null) {
-            return;
-        }
-        if (!isWriteStillCurrent(entity.getId(), expectedEpoch, expectedProjectEpoch)) {
-            return;
-        }
-        try {
-            String indexText = tokenizer.buildSearchDocumentText(entity.getContent());
-            float[] vector = null;
-            if (embeddingClient.isConfigured()) {
-                List<float[]> vectors = embeddingClient.embed(List.of(entity.getContent()));
-                if (!vectors.isEmpty()) {
-                    vector = vectors.get(0);
-                }
-            }
-            if (!isWriteStillCurrent(entity.getId(), expectedEpoch, expectedProjectEpoch)) {
-                return;
-            }
-            if (vector == null && (indexText == null || indexText.isBlank())) {
-                return;
-            }
-            qdrantClient.upsert(
-                    new MemoryPoint(
-                            entity.getId(),
-                            entity.getUserId(),
-                            entity.getScope() != null ? entity.getScope().value() : "personal",
-                            entity.getProjectId(),
-                            entity.getCategory() != null ? entity.getCategory().value() : "fact",
-                            Boolean.TRUE.equals(entity.getPinned()),
-                            indexText,
-                            vector));
-        } catch (Exception e) {
-            log.warn("索引记忆到 Qdrant 失败: memoryId={}, err={}", entity.getId(), e.getMessage());
-        }
-    }
-
-    private boolean isWriteStillCurrent(
-            String memoryId, long expectedEpoch, long expectedProjectEpoch) {
-        AtomicLong current = memoryEpochs.get(memoryId);
-        return current != null
-                && current.get() == expectedEpoch
-                && projectEpoch.get() == expectedProjectEpoch;
     }
 
     /**
@@ -278,38 +186,14 @@ public class MemoryIndexService {
         }
         long deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(Math.max(200L, timeoutMs));
         String queryKeywords = tokenizer.buildQueryText(tokenizer.tokenize(query));
-        float[] queryVector = null;
-        boolean embeddingDegraded = false;
-
-        if (embeddingClient.isConfigured()) {
-            long remainingMs = remainingMillis(deadlineNanos);
-            if (remainingMs <= 100L) {
-                embeddingDegraded = true;
-            } else {
-                try {
-                    queryVector = CompletableFuture.supplyAsync(
-                            () -> {
-                                List<float[]> vecs = embeddingClient.embed(List.of(query));
-                                return vecs.isEmpty() ? null : vecs.get(0);
-                            },
-                            searchExecutor)
-                            .get(remainingMs, TimeUnit.MILLISECONDS);
-                } catch (Exception e) {
-                    embeddingDegraded = true;
-                    log.debug("记忆检索 Embedding 降级: err={}", e.getMessage());
-                }
-            }
-        }
-
-        if ((queryKeywords == null || queryKeywords.isBlank()) && queryVector == null) {
+        EmbeddingAttempt embedding = embedQueryWithDeadline(query, deadlineNanos);
+        if ((queryKeywords == null || queryKeywords.isBlank()) && embedding.vector() == null) {
             return new SearchCandidatesResult(List.of(), true);
         }
-
         long remainingMs = remainingMillis(deadlineNanos);
         if (remainingMs <= 50L) {
             return new SearchCandidatesResult(List.of(), true);
         }
-
         try {
             List<RankedMemoryPoint> ranked = qdrantClient.hybridSearch(
                     userId,
@@ -318,15 +202,168 @@ public class MemoryIndexService {
                     category,
                     pinnedFilter,
                     queryKeywords,
-                    queryVector,
+                    embedding.vector(),
                     limit,
                     remainingMs);
             List<String> ids = ranked.stream().map(RankedMemoryPoint::memoryId).toList();
-            return new SearchCandidatesResult(ids, embeddingDegraded);
+            return new SearchCandidatesResult(ids, embedding.degraded());
         } catch (Exception e) {
             log.warn("记忆 Qdrant 检索失败，回退到 Postgres: err={}", e.getMessage());
             return new SearchCandidatesResult(List.of(), true);
         }
+    }
+
+    void awaitPendingWritesForTest() throws Exception {
+        writeExecutor.submit(() -> null).get(5, TimeUnit.SECONDS);
+    }
+
+    void indexMemorySync(UserMemoryEntity entity, long expectedEpoch, long expectedProjectEpoch) {
+        if (entity == null
+                || !isWriteStillCurrent(entity.getId(), expectedEpoch, expectedProjectEpoch)) {
+            return;
+        }
+        try {
+            String indexText = tokenizer.buildSearchDocumentText(entity.getContent());
+            float[] vector = embedSingleIfConfigured(entity.getContent());
+            if (!isWriteStillCurrent(entity.getId(), expectedEpoch, expectedProjectEpoch)) {
+                return;
+            }
+            if (vector == null && (indexText == null || indexText.isBlank())) {
+                return;
+            }
+            qdrantClient.upsert(toMemoryPoint(entity, indexText, vector));
+        } catch (Exception e) {
+            log.warn("索引记忆到 Qdrant 失败: memoryId={}, err={}", entity.getId(), e.getMessage());
+        }
+    }
+
+    private int deletePageOrphans(
+            UserMemoryMapper memoryMapper, List<ScrolledMemoryPoint> points) {
+        Set<String> existingIds = loadExistingMemoryIds(memoryMapper, points);
+        List<String> orphanPointIds = collectOrphanPointIds(points, existingIds);
+        if (orphanPointIds.isEmpty()) {
+            return 0;
+        }
+        qdrantClient.deleteByPointIds(orphanPointIds);
+        return orphanPointIds.size();
+    }
+
+    private static Set<String> loadExistingMemoryIds(
+            UserMemoryMapper memoryMapper, List<ScrolledMemoryPoint> points) {
+        List<String> memoryIds = points.stream()
+                .map(ScrolledMemoryPoint::memoryId)
+                .filter(id -> id != null && !id.isBlank())
+                .distinct()
+                .toList();
+        if (memoryIds.isEmpty()) {
+            return Set.of();
+        }
+        List<UserMemoryEntity> existing = memoryMapper.selectList(
+                new QueryWrapper<UserMemoryEntity>()
+                        .select("id")
+                        .in("id", memoryIds)
+                        .isNull("eval_trial_id"));
+        Set<String> existingIds = new HashSet<>();
+        if (existing != null) {
+            for (UserMemoryEntity row : existing) {
+                if (row != null && row.getId() != null) {
+                    existingIds.add(row.getId());
+                }
+            }
+        }
+        return existingIds;
+    }
+
+    private static List<String> collectOrphanPointIds(
+            List<ScrolledMemoryPoint> points, Set<String> existingIds) {
+        List<String> orphanPointIds = new ArrayList<>();
+        for (ScrolledMemoryPoint point : points) {
+            if (point.memoryId() == null
+                    || point.memoryId().isBlank()
+                    || !existingIds.contains(point.memoryId())) {
+                orphanPointIds.add(point.pointId());
+            }
+        }
+        return orphanPointIds;
+    }
+
+    private EmbeddingAttempt embedQueryWithDeadline(String query, long deadlineNanos) {
+        if (!embeddingClient.isConfigured()) {
+            return new EmbeddingAttempt(null, false);
+        }
+        long remainingMs = remainingMillis(deadlineNanos);
+        if (remainingMs <= 100L) {
+            return new EmbeddingAttempt(null, true);
+        }
+        try {
+            float[] vector = CompletableFuture.supplyAsync(
+                    () -> embedSingleIfConfigured(query), searchExecutor)
+                    .get(remainingMs, TimeUnit.MILLISECONDS);
+            return new EmbeddingAttempt(vector, false);
+        } catch (Exception e) {
+            log.debug("记忆检索 Embedding 降级: err={}", e.getMessage());
+            return new EmbeddingAttempt(null, true);
+        }
+    }
+
+    private float[] embedSingleIfConfigured(String text) {
+        if (!embeddingClient.isConfigured()) {
+            return null;
+        }
+        List<float[]> vectors = embeddingClient.embed(List.of(text));
+        return vectors.isEmpty() ? null : vectors.get(0);
+    }
+
+    private void runDeleteWithRetry(String targetDesc, Runnable action) {
+        int maxAttempts = 3;
+        for (int attempt = 1; attempt <= maxAttempts; attempt++) {
+            try {
+                action.run();
+                return;
+            } catch (Exception e) {
+                if (attempt == maxAttempts) {
+                    log.warn(
+                            "异步删除 Qdrant 记忆点失败（已达最大重试次数）: {}, err={}",
+                            targetDesc,
+                            e.getMessage());
+                    return;
+                }
+                if (!sleepRetryBackoff(attempt)) {
+                    return;
+                }
+            }
+        }
+    }
+
+    private static boolean sleepRetryBackoff(int attempt) {
+        try {
+            Thread.sleep(attempt == 1 ? 200L : 500L);
+            return true;
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+    }
+
+    private boolean isWriteStillCurrent(
+            String memoryId, long expectedEpoch, long expectedProjectEpoch) {
+        AtomicLong current = memoryEpochs.get(memoryId);
+        return current != null
+                && current.get() == expectedEpoch
+                && projectEpoch.get() == expectedProjectEpoch;
+    }
+
+    private static MemoryPoint toMemoryPoint(
+            UserMemoryEntity entity, String indexText, float[] vector) {
+        return new MemoryPoint(
+                entity.getId(),
+                entity.getUserId(),
+                entity.getScope() != null ? entity.getScope().value() : "personal",
+                entity.getProjectId(),
+                entity.getCategory() != null ? entity.getCategory().value() : "fact",
+                Boolean.TRUE.equals(entity.getPinned()),
+                indexText,
+                vector);
     }
 
     private static long remainingMillis(long deadlineNanos) {

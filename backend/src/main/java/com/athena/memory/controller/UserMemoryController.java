@@ -34,68 +34,67 @@ import org.springframework.web.bind.annotation.RestController;
 @Validated
 public class UserMemoryController {
 
-    private final MemoryService memoryService;
+        private final MemoryService memoryService;
 
-    public UserMemoryController(MemoryService memoryService) {
-        this.memoryService = memoryService;
-    }
+        public UserMemoryController(MemoryService memoryService) {
+                this.memoryService = memoryService;
+        }
 
-    @GetMapping
-    public UserMemoryListResponse listMemories(
-            @RequestParam(value = "scope", required = false) String scope,
-            @RequestParam(value = "project_id", required = false) String projectId,
-            @RequestParam(value = "category", required = false) String category,
-            @RequestParam(value = "pinned", required = false) Boolean pinned,
-            @RequestParam(value = "q", required = false) String query,
-            @RequestParam(value = "page", required = false) @Min(1) Integer page,
-            @RequestParam(value = "page_size", required = false) @Min(1) @Max(100) Integer pageSize,
-            HttpServletRequest request) {
-        AuthContext auth = AuthPrecheckFilter.requireAuth(request);
-        return memoryService.listMemories(
-                auth.user().id(), scope, projectId, category, pinned, query, page, pageSize);
-    }
+        @GetMapping
+        public UserMemoryListResponse listMemories(
+                        @RequestParam(value = "scope", required = false) String scope,
+                        @RequestParam(value = "project_id", required = false) String projectId,
+                        @RequestParam(value = "category", required = false) String category,
+                        @RequestParam(value = "pinned", required = false) Boolean pinned,
+                        @RequestParam(value = "q", required = false) String query,
+                        @RequestParam(value = "page", defaultValue = "1") @Min(1) int page,
+                        @RequestParam(value = "page_size", defaultValue = "20") @Min(1) @Max(100) int pageSize,
+                        HttpServletRequest request) {
+                AuthContext auth = AuthPrecheckFilter.requireAuth(request);
+                return memoryService.listMemories(
+                                auth.user().id(), scope, projectId, category, pinned, query, page, pageSize);
+        }
 
-    @PostMapping
-    public ResponseEntity<UserMemoryResponse> createMemory(
-            @Valid @RequestBody CreateUserMemoryRequest body,
-            HttpServletRequest request) {
-        AuthContext auth = AuthPrecheckFilter.requireAuth(request);
-        UserMemoryResponse created =
-                memoryService
-                        .saveMemory(
+        @PostMapping
+        public ResponseEntity<UserMemoryResponse> createMemory(
+                        @Valid @RequestBody CreateUserMemoryRequest body,
+                        HttpServletRequest request) {
+                AuthContext auth = AuthPrecheckFilter.requireAuth(request);
+                UserMemoryResponse created = memoryService
+                                .saveMemory(
+                                                auth.user().id(),
+                                                body.content(),
+                                                body.scope() != null ? body.scope().value() : null,
+                                                body.projectId(),
+                                                body.category() != null ? body.category().value() : null,
+                                                body.pinned(),
+                                                UserMemorySource.MANUAL,
+                                                null)
+                                .memory();
+                return ResponseEntity.created(URI.create("/api/v1/me/memories/" + created.id()))
+                                .body(created);
+        }
+
+        @PatchMapping("/{memory_id}")
+        public UserMemoryResponse updateMemory(
+                        @PathVariable("memory_id") @Size(min = 1, max = 64) String memoryId,
+                        @Valid @RequestBody UpdateUserMemoryRequest body,
+                        HttpServletRequest request) {
+                AuthContext auth = AuthPrecheckFilter.requireAuth(request);
+                return memoryService.updateMemory(
                                 auth.user().id(),
+                                memoryId,
                                 body.content(),
-                                body.scope() != null ? body.scope().value() : null,
-                                body.projectId(),
                                 body.category() != null ? body.category().value() : null,
-                                body.pinned(),
-                                UserMemorySource.MANUAL,
-                                null)
-                        .memory();
-        return ResponseEntity.created(URI.create("/api/v1/me/memories/" + created.id()))
-                .body(created);
-    }
+                                body.pinned());
+        }
 
-    @PatchMapping("/{memory_id}")
-    public UserMemoryResponse updateMemory(
-            @PathVariable("memory_id") @Size(min = 1, max = 64) String memoryId,
-            @Valid @RequestBody UpdateUserMemoryRequest body,
-            HttpServletRequest request) {
-        AuthContext auth = AuthPrecheckFilter.requireAuth(request);
-        return memoryService.updateMemory(
-                auth.user().id(),
-                memoryId,
-                body.content(),
-                body.category() != null ? body.category().value() : null,
-                body.pinned());
-    }
-
-    @DeleteMapping("/{memory_id}")
-    public ResponseEntity<Void> deleteMemory(
-            @PathVariable("memory_id") @Size(min = 1, max = 64) String memoryId,
-            HttpServletRequest request) {
-        AuthContext auth = AuthPrecheckFilter.requireAuth(request);
-        memoryService.deleteMemory(auth.user().id(), memoryId);
-        return ResponseEntity.noContent().build();
-    }
+        @DeleteMapping("/{memory_id}")
+        public ResponseEntity<Void> deleteMemory(
+                        @PathVariable("memory_id") @Size(min = 1, max = 64) String memoryId,
+                        HttpServletRequest request) {
+                AuthContext auth = AuthPrecheckFilter.requireAuth(request);
+                memoryService.deleteMemory(auth.user().id(), memoryId);
+                return ResponseEntity.noContent().build();
+        }
 }

@@ -1,13 +1,8 @@
-knowledge -> run
-knowledge -> tool
 mcp -> tool
-memory -> knowledge
 run -> mcp
-run -> memory
 run -> skill
 run -> tool
 skill -> tool
 tool -> mcp
-tool -> memory
 tool -> run
 tool -> skill

@@ -12,6 +12,7 @@ import static org.mockito.Mockito.when;
 import com.athena.config.JacksonConfig;
 import com.athena.llm.client.OpenAiStreamingClient.ChatMessage;
 import com.athena.run.service.RunContextSnapshotStore.RunContextSnapshot;
+import java.net.URI;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -19,8 +20,13 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.mockito.ArgumentCaptor;
+import org.springframework.data.redis.connection.RedisStandaloneConfiguration;
+import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
 import org.springframework.data.redis.core.HashOperations;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.RedisScript;
@@ -130,29 +136,6 @@ class RunContextSnapshotStoreTest {
     }
 
     @Test
-    void skipsWriteAndDeletesOldSnapshotWhenOversized() {
-        StringRedisTemplate redis = mock(StringRedisTemplate.class);
-        RunContextSnapshotStore store =
-                new RunContextSnapshotStore(redis, clock, true, Duration.ofHours(24), 1024);
-
-        RunContextSnapshot oversized =
-                new RunContextSnapshot(
-                        RunContextSnapshotStore.SCHEMA_VERSION,
-                        "run_oversize",
-                        1L,
-                        1L,
-                        10L,
-                        1,
-                        List.of(ChatMessage.ofText("user", "x".repeat(2000))),
-                        clock.instant());
-
-        store.save(oversized);
-
-        verify(redis, never()).execute(any(RedisScript.class), anyList(), any(), any(), any());
-        verify(redis).delete(RunContextSnapshotStore.snapshotKey("run_oversize"));
-    }
-
-    @Test
     @SuppressWarnings("unchecked")
     void returnsEmptyAndDoesNotThrowWhenRedisFails() {
         StringRedisTemplate redis = mock(StringRedisTemplate.class);
@@ -197,6 +180,61 @@ class RunContextSnapshotStoreTest {
         assertThat(loaded).isPresent();
         assertThat(loaded.get().messages()).hasSize(1);
         assertThat(loaded.get().messages().get(0).content()).isEqualTo("hi");
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "ATHENA_EPOCH_TEST_REDIS_URL", matches = ".+")
+    void guardsSnapshotWritesAndOversizeCleanupInRedis() {
+        URI redisUri = URI.create(System.getenv("ATHENA_EPOCH_TEST_REDIS_URL"));
+        var configuration = new RedisStandaloneConfiguration(redisUri.getHost(), redisUri.getPort());
+        var factory = new LettuceConnectionFactory(configuration);
+        factory.afterPropertiesSet();
+        factory.start();
+
+        var redis = new StringRedisTemplate(factory);
+        var store = new RunContextSnapshotStore(redis, clock, true, Duration.ofMinutes(2), 1024);
+        String runId = "ctx_test_" + UUID.randomUUID();
+        String key = RunContextSnapshotStore.snapshotKey(runId);
+        long oldEpoch = 9_007_199_254_740_992L;
+        long newEpoch = oldEpoch + 1L;
+        try {
+            store.save(sampleSnapshot(runId, oldEpoch, 5L));
+            store.save(sampleSnapshot(runId, newEpoch, 10L));
+            store.save(sampleSnapshot(runId, oldEpoch, 20L));
+            assertThat(store.load(runId)).contains(sampleSnapshot(runId, newEpoch, 10L));
+
+            redis.expire(key, Duration.ofSeconds(30));
+            store.save(sampleSnapshot(runId, newEpoch, 30L));
+            assertThat(store.load(runId)).contains(sampleSnapshot(runId, newEpoch, 30L));
+            assertThat(redis.getExpire(key, TimeUnit.SECONDS)).isBetween(110L, 120L);
+
+            store.save(oversizedSnapshot(runId, oldEpoch));
+            assertThat(store.load(runId)).contains(sampleSnapshot(runId, newEpoch, 30L));
+            store.save(oversizedSnapshot(runId, newEpoch));
+            assertThat(store.load(runId)).isEmpty();
+
+            store.save(sampleSnapshot(runId, newEpoch, 40L));
+            store.delete(runId);
+            assertThat(redis.hasKey(key)).isFalse();
+        } finally {
+            try {
+                redis.delete(key);
+            } finally {
+                factory.destroy();
+            }
+        }
+    }
+
+    private RunContextSnapshot oversizedSnapshot(String runId, long epoch) {
+        return new RunContextSnapshot(
+                RunContextSnapshotStore.SCHEMA_VERSION,
+                runId,
+                epoch,
+                1L,
+                50L,
+                1,
+                List.of(ChatMessage.ofText("user", "长".repeat(500))),
+                clock.instant());
     }
 
     private RunContextSnapshot sampleSnapshot(String runId, long epoch, long lastExecSeq) {

@@ -509,8 +509,10 @@ class RunContextAssemblerTest {
 
         RunToolCallEntity rejected = new RunToolCallEntity();
         rejected.setProtocolToolCallId("call_rej");
+        RunToolCallEntity compactedRejection = new RunToolCallEntity();
+        compactedRejection.setProtocolToolCallId("call_compacted");
         when(runToolCallMapper.selectCancelledCallsWithoutResult("run_1"))
-                .thenReturn(List.of(rejected));
+                .thenReturn(List.of(rejected, compactedRejection));
 
         AssembledContext ctx =
                 cachedAssembler.assembleInitialContext(

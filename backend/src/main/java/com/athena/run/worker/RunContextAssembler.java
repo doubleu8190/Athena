@@ -109,10 +109,12 @@ public class RunContextAssembler {
      * 上下文压缩生命周期事件监听器（供 RunExecutor 推送轻量 SSE 进度事件）。
      */
     public interface CompressionEventListener {
-        CompressionEventListener NOOP = new CompressionEventListener() {};
+        CompressionEventListener NOOP = new CompressionEventListener() {
+        };
 
         default void onCompressionStarted(
-                String scope, String tier, int tokensBefore, int effectiveTrigger) {}
+                String scope, String tier, int tokensBefore, int effectiveTrigger) {
+        }
 
         default void onCompressionCompleted(
                 String scope,
@@ -120,14 +122,16 @@ public class RunContextAssembler {
                 int tokensBefore,
                 int tokensAfter,
                 long durationMs,
-                boolean fallbackUsed) {}
+                boolean fallbackUsed) {
+        }
     }
 
     /**
      * Run 内 Tier 2 执行态摘要结果。
      */
     public record MidRunSummaryResult(
-            String summaryText, int promptTokens, int completionTokens) {}
+            String summaryText, int promptTokens, int completionTokens) {
+    }
 
     static final String MEMORY_TOOL_GUIDANCE = "【长期记忆使用规范】\n"
             + "- 参考上下文中的 <user_pinned_memories> 与 <user_recalled_memories> 仅作背景事实，每条前缀 [umem_xxx | YYYY-MM-DD HH:MM:SS] 为记忆 ID 与最近正文更新时间。\n"
@@ -271,7 +275,8 @@ public class RunContextAssembler {
         return snapshotStore;
     }
 
-    public record AssembledContext(List<ChatMessage> messages, int executionPrefixEndIndex) {}
+    public record AssembledContext(List<ChatMessage> messages, int executionPrefixEndIndex) {
+    }
 
     /**
      * 优先从 Redis 快照恢复上下文并增量拼接挂起后新增执行消息；未命中或校验不通过时回退全量构建。
@@ -315,20 +320,23 @@ public class RunContextAssembler {
                 log.debug("run_context_snapshot_miss run_id={} reason=absent", runId);
             }
         }
-        List<ChatMessage> messages =
-                buildInitialMessages(run, runtime, session, options, tools, eventListener);
+        List<ChatMessage> messages = buildInitialMessages(run, runtime, session, options, tools, eventListener);
         return new AssembledContext(messages, resolveExecutionPrefixEndIndex(messages));
     }
 
     private static String validateSnapshot(
             RunContextSnapshot snapshot, RunEntity run, boolean subagentRun, long currentEpoch) {
+        if (!Objects.equals(snapshot.runId(), run.getId())) {
+            return "run_id_mismatch";
+        }
         if (snapshot.schemaVersion() != RunContextSnapshotStore.SCHEMA_VERSION) {
             return "invalid_schema";
         }
-        if (snapshot.messages() == null || snapshot.messages().isEmpty()) {
+        if (snapshot.messages() == null || snapshot.messages().isEmpty()
+                || snapshot.messages().stream().anyMatch(Objects::isNull)) {
             return "empty_messages";
         }
-        if (snapshot.executionEpoch() > currentEpoch) {
+        if (snapshot.executionEpoch() <= 0 || snapshot.executionEpoch() > currentEpoch) {
             return "epoch_mismatch";
         }
         if (snapshot.lastExecutionSequence() <= 0L) {
@@ -796,14 +804,13 @@ public class RunContextAssembler {
 
         ProjectEntity activeProject = resolveActiveProject(session);
         String latestUserQuery = extractLatestUserQuery(history);
-        MemoryService.MemoryPromptSections memorySections =
-                run.getOwnerId() != null
-                        ? memoryService.buildMemoryPromptSections(
-                                run.getOwnerId(),
-                                activeProject != null ? activeProject.getId() : null,
-                                latestUserQuery,
-                                run.getEvalTrialId())
-                        : MemoryService.MemoryPromptSections.empty();
+        MemoryService.MemoryPromptSections memorySections = run.getOwnerId() != null
+                ? memoryService.buildMemoryPromptSections(
+                        run.getOwnerId(),
+                        activeProject != null ? activeProject.getId() : null,
+                        latestUserQuery,
+                        run.getEvalTrialId())
+                : MemoryService.MemoryPromptSections.empty();
 
         String pinnedMemoryContext = memorySections.pinnedSection();
         String dynamicRecalledText = buildDynamicRecalledMemoryMessageText(memorySections.recalledSection());
@@ -828,8 +835,7 @@ public class RunContextAssembler {
                 toolsTokens,
                 encoding);
 
-        CompressionEventListener listener =
-                eventListener != null ? eventListener : CompressionEventListener.NOOP;
+        CompressionEventListener listener = eventListener != null ? eventListener : CompressionEventListener.NOOP;
         boolean compressedByLlm = false;
         if (policy != null && history.size() > 1 && totalTokens > budget.effectiveTriggerTokens()) {
             // 整段压缩：保留最新一条 user 轮次，将其之前的历史整段压缩为摘要
@@ -1111,7 +1117,8 @@ public class RunContextAssembler {
     }
 
     private record CompressionAttemptOutcome(
-            SessionContextSummaryEntity summary, int promptTokens, int completionTokens) {}
+            SessionContextSummaryEntity summary, int promptTokens, int completionTokens) {
+    }
 
     private CompressionAttemptOutcome tryCompressHistory(
             RunEntity run,
@@ -1174,8 +1181,10 @@ public class RunContextAssembler {
 
             // 校验待压缩文本是否超出压缩模型自身可用输入窗口；超窗直接走分层降级，不做多轮分块
             int compUsableWindow = ContextBudgetCalculator.computeUsableInputWindow(compRuntime);
-            int compInputTokens = tokenCounter.countMessageTokens("system", sysText, compRuntime.tokenizerEncoding().value())
-                    + tokenCounter.countMessageTokens("user", wrappedTranscript, compRuntime.tokenizerEncoding().value());
+            int compInputTokens = tokenCounter.countMessageTokens("system", sysText,
+                    compRuntime.tokenizerEncoding().value())
+                    + tokenCounter.countMessageTokens("user", wrappedTranscript,
+                            compRuntime.tokenizerEncoding().value());
             if (compInputTokens > compUsableWindow) {
                 log.warn(
                         "context_compression_skipped_comp_window_exceeded run_id={} comp_input_tokens={} comp_usable_window={}",
@@ -1317,8 +1326,10 @@ public class RunContextAssembler {
                     transcript.toString());
 
             int compUsableWindow = ContextBudgetCalculator.computeUsableInputWindow(compRuntime);
-            int compInputTokens = tokenCounter.countMessageTokens("system", sysText, compRuntime.tokenizerEncoding().value())
-                    + tokenCounter.countMessageTokens("user", wrappedTranscript, compRuntime.tokenizerEncoding().value());
+            int compInputTokens = tokenCounter.countMessageTokens("system", sysText,
+                    compRuntime.tokenizerEncoding().value())
+                    + tokenCounter.countMessageTokens("user", wrappedTranscript,
+                            compRuntime.tokenizerEncoding().value());
             if (compInputTokens > compUsableWindow) {
                 log.warn(
                         "mid_run_compression_skipped_comp_window_exceeded run_id={} comp_input_tokens={} comp_usable_window={}",
@@ -1550,11 +1561,26 @@ public class RunContextAssembler {
                 }
             }
         }
+        Set<String> visibleToolCallIds = new HashSet<>();
+        if (afterSequence > 0L) {
+            for (ChatMessage message : messages) {
+                if (!"assistant".equals(message.role()) || message.toolCalls() == null) {
+                    continue;
+                }
+                for (Map<String, Object> call : message.toolCalls()) {
+                    if (call.get("id") instanceof String id) {
+                        visibleToolCallIds.add(id);
+                    }
+                }
+            }
+        }
         List<RunToolCallEntity> rejectedWithoutResult = runToolCallMapper.selectCancelledCallsWithoutResult(runId);
         if (rejectedWithoutResult != null) {
             for (RunToolCallEntity rejected : rejectedWithoutResult) {
                 String tcId = rejected.getProtocolToolCallId();
-                if (tcId != null && seenToolResultIds.add(tcId)) {
+                if (tcId != null
+                        && (afterSequence <= 0L || visibleToolCallIds.contains(tcId))
+                        && seenToolResultIds.add(tcId)) {
                     messages.add(ChatMessage.ofToolResult(tcId, "用户已拒绝执行该工具。"));
                 }
             }

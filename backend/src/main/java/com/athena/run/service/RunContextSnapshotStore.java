@@ -38,19 +38,16 @@ public class RunContextSnapshotStore {
     static final int DEFAULT_MAX_BYTES = 2 * 1024 * 1024;
     private static final ObjectMapper JSON_MAPPER = JacksonConfig.sharedJsonMapper();
 
-    private static final DefaultRedisScript<Long> SAVE_WITH_EPOCH_GUARD_SCRIPT =
-            new DefaultRedisScript<>(
-                    "local current = redis.call('HGET', KEYS[1], 'epoch') "
-                            + "local candidate = tonumber(ARGV[1]) "
-                            + "if not candidate then return 0 end "
-                            + "if current then "
-                            + "  local curNum = tonumber(current) "
-                            + "  if curNum and curNum > candidate then return 0 end "
-                            + "end "
-                            + "redis.call('HSET', KEYS[1], 'epoch', ARGV[1], 'payload', ARGV[2]) "
-                            + "redis.call('PEXPIRE', KEYS[1], ARGV[3]) "
-                            + "return 1",
-                    Long.class);
+    private static final DefaultRedisScript<Long> SAVE_WITH_EPOCH_GUARD_SCRIPT = new DefaultRedisScript<>(
+            "local current = redis.call('HGET', KEYS[1], 'epoch') "
+                    + "local candidate = ARGV[1] "
+                    + "if current and (#current > #candidate "
+                    + "  or (#current == #candidate and current > candidate)) then return 0 end "
+                    + "if ARGV[2] == '' then return redis.call('DEL', KEYS[1]) end "
+                    + "redis.call('HSET', KEYS[1], 'epoch', ARGV[1], 'payload', ARGV[2]) "
+                    + "redis.call('PEXPIRE', KEYS[1], ARGV[3]) "
+                    + "return 1",
+            Long.class);
 
     private final StringRedisTemplate redisTemplate;
     private final Clock clock;
@@ -75,8 +72,8 @@ public class RunContextSnapshotStore {
                 redisTemplate,
                 clock,
                 props.isContextCacheEnabled(),
-                Duration.ofSeconds(Math.max(60, props.getContextCacheTtlSeconds())),
-                Math.max(1024, props.getContextCacheMaxBytes()));
+                Duration.ofSeconds(Math.max(1, props.getContextCacheTtlSeconds())),
+                props.getContextCacheMaxBytes());
     }
 
     public RunContextSnapshotStore(
@@ -89,7 +86,7 @@ public class RunContextSnapshotStore {
         this.clock = clock != null ? clock : Clock.systemUTC();
         this.enabled = enabled;
         this.ttl = ttl != null && !ttl.isNegative() && !ttl.isZero() ? ttl : DEFAULT_TTL;
-        this.maxBytes = Math.max(1024, maxBytes);
+        this.maxBytes = Math.max(1, maxBytes);
     }
 
     private static RunWorkerProperties resolveProperties(
@@ -111,7 +108,8 @@ public class RunContextSnapshotStore {
             long lastExecutionSequence,
             int executionPrefixEndIndex,
             List<ChatMessage> messages,
-            Instant createdAt) {}
+            Instant createdAt) {
+    }
 
     public static String snapshotKey(String runId) {
         return KEY_PREFIX + runId;
@@ -125,20 +123,20 @@ public class RunContextSnapshotStore {
                 || candidate.runId().isBlank()
                 || candidate.messages() == null
                 || candidate.messages().isEmpty()
+                || candidate.executionEpoch() <= 0L
                 || candidate.lastExecutionSequence() <= 0L) {
             return;
         }
         try {
-            RunContextSnapshot toStore =
-                    new RunContextSnapshot(
-                            SCHEMA_VERSION,
-                            candidate.runId(),
-                            candidate.executionEpoch(),
-                            candidate.contextCutoffSequence(),
-                            candidate.lastExecutionSequence(),
-                            candidate.executionPrefixEndIndex(),
-                            candidate.messages(),
-                            candidate.createdAt() != null ? candidate.createdAt() : clock.instant());
+            RunContextSnapshot toStore = new RunContextSnapshot(
+                    SCHEMA_VERSION,
+                    candidate.runId(),
+                    candidate.executionEpoch(),
+                    candidate.contextCutoffSequence(),
+                    candidate.lastExecutionSequence(),
+                    candidate.executionPrefixEndIndex(),
+                    candidate.messages(),
+                    candidate.createdAt() != null ? candidate.createdAt() : clock.instant());
             String json = JSON_MAPPER.writeValueAsString(toStore);
             int byteSize = json.getBytes(StandardCharsets.UTF_8).length;
             if (byteSize > maxBytes) {
@@ -147,18 +145,15 @@ public class RunContextSnapshotStore {
                         candidate.runId(),
                         byteSize,
                         maxBytes);
-                // 体积超限跳过写入时同步清理旧快照，避免恢复时误读更早轮次的过期数据
-                delete(candidate.runId());
-                return;
+                json = "";
             }
-            Long written =
-                    redisTemplate.execute(
-                            SAVE_WITH_EPOCH_GUARD_SCRIPT,
-                            List.of(snapshotKey(candidate.runId())),
-                            String.valueOf(candidate.executionEpoch()),
-                            json,
-                            String.valueOf(ttl.toMillis()));
-            if (Long.valueOf(0L).equals(written)) {
+            Long written = redisTemplate.execute(
+                    SAVE_WITH_EPOCH_GUARD_SCRIPT,
+                    List.of(snapshotKey(candidate.runId())),
+                    String.valueOf(candidate.executionEpoch()),
+                    json,
+                    String.valueOf(ttl.toMillis()));
+            if (!json.isEmpty() && Long.valueOf(0L).equals(written)) {
                 log.debug(
                         "run_context_snapshot_stale_epoch_skipped run_id={} epoch={}",
                         candidate.runId(),

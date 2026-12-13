@@ -53,6 +53,8 @@ import java.util.function.Supplier;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
@@ -1062,9 +1064,7 @@ public class SubagentRunCoordinator {
                                                 child.getId(),
                                                 "status",
                                                 RunStatus.CANCELLED.value()));
-                                if (snapshotStore != null) {
-                                    snapshotStore.delete(child.getId());
-                                }
+                                deleteSnapshotAfterCommit(child.getId());
                             }
                         }
                     }
@@ -1079,6 +1079,22 @@ public class SubagentRunCoordinator {
                             runToolCallMapper.selectPendingApprovals(parentRun.getId()),
                             now, errorCode, summary);
                 });
+    }
+
+    private void deleteSnapshotAfterCommit(String runId) {
+        if (snapshotStore == null) {
+            return;
+        }
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            snapshotStore.delete(runId);
+            return;
+        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                snapshotStore.delete(runId);
+            }
+        });
     }
 
     private RunEntity buildSubRunEntity(

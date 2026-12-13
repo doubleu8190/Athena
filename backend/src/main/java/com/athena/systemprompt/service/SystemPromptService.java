@@ -19,7 +19,6 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
-import java.util.Set;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -70,8 +69,7 @@ public class SystemPromptService {
         if (setting == null) {
             throw new DomainException(HttpStatus.SERVICE_UNAVAILABLE, "system_prompt_unavailable");
         }
-        SystemPromptVersionEntity version =
-                versionMapper.selectByIdAndKind(setting.getCurrentVersionId(), validKind);
+        SystemPromptVersionEntity version = versionMapper.selectByIdAndKind(setting.getCurrentVersionId(), validKind);
         if (version == null) {
             throw new DomainException(HttpStatus.SERVICE_UNAVAILABLE, "system_prompt_unavailable");
         }
@@ -131,8 +129,7 @@ public class SystemPromptService {
         if (setting == null) {
             throw new DomainException(HttpStatus.SERVICE_UNAVAILABLE, "system_prompt_unavailable");
         }
-        SystemPromptVersionEntity current =
-                versionMapper.selectByIdAndKind(setting.getCurrentVersionId(), validKind);
+        SystemPromptVersionEntity current = versionMapper.selectByIdAndKind(setting.getCurrentVersionId(), validKind);
         if (current == null) {
             throw new DomainException(HttpStatus.SERVICE_UNAVAILABLE, "system_prompt_unavailable");
         }
@@ -162,8 +159,7 @@ public class SystemPromptService {
         if (setting == null) {
             throw new DomainException(HttpStatus.SERVICE_UNAVAILABLE, "system_prompt_unavailable");
         }
-        SystemPromptVersionEntity current =
-                versionMapper.selectByIdAndKind(setting.getCurrentVersionId(), validKind);
+        SystemPromptVersionEntity current = versionMapper.selectByIdAndKind(setting.getCurrentVersionId(), validKind);
         if (current == null) {
             throw new DomainException(HttpStatus.SERVICE_UNAVAILABLE, "system_prompt_unavailable");
         }
@@ -171,8 +167,7 @@ public class SystemPromptService {
             throw new DomainException(HttpStatus.CONFLICT, "system_prompt_version_conflict");
         }
 
-        SystemPromptVersionEntity source =
-                versionMapper.selectByIdAndKind(request.sourceVersionId(), validKind);
+        SystemPromptVersionEntity source = versionMapper.selectByIdAndKind(request.sourceVersionId(), validKind);
         if (source == null) {
             throw new DomainException(HttpStatus.NOT_FOUND, "system_prompt_not_found");
         }

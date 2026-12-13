@@ -1,153 +1,128 @@
 package com.athena.systemprompt.controller;
 
-
-
-
-import com.athena.systemprompt.enums.SystemPromptKind;
-import com.athena.org.enums.UserStatus;
-import com.athena.org.enums.AuthProvider;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import com.athena.security.model.AuthContext;
 import com.athena.security.filter.AuthPrecheckFilter;
-import com.athena.security.model.AuthUser;
-import com.athena.security.enums.UserRole;
-import com.athena.systemprompt.model.SystemPromptModels.SystemPromptVersionListResponse;
-import com.athena.systemprompt.model.SystemPromptModels.SystemPromptVersionResponse;
-import com.athena.systemprompt.model.SystemPromptModels.SystemPromptVersionSummary;
-import com.athena.web.DomainException;
+import com.athena.security.model.AuthContext;
+import com.athena.systemprompt.SystemPromptPostgresTestSupport;
+import com.athena.systemprompt.service.SystemPromptService;
 import com.athena.web.GlobalExceptionHandler;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import java.time.Instant;
-import java.util.List;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.http.HttpStatus;
+import org.springframework.aop.support.AopUtils;
 import org.springframework.http.MediaType;
 import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
-import com.athena.systemprompt.service.SystemPromptService;
 
 class SystemPromptControllerTest {
 
-    private SystemPromptService systemPromptService;
-    private MockMvc mvc;
-
-    @BeforeEach
-    void setUp() {
-        systemPromptService = mock(SystemPromptService.class);
-
-        ObjectMapper mapper = new ObjectMapper();
-        mapper.findAndRegisterModules();
-        mapper.setPropertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE);
-        mapper.disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
-
-        SystemPromptController controller = new SystemPromptController(systemPromptService);
-        mvc = MockMvcBuilders.standaloneSetup(controller)
-                .setControllerAdvice(new GlobalExceptionHandler())
-                .setMessageConverters(new MappingJackson2HttpMessageConverter(mapper))
-                .build();
-    }
-
-    private static AuthContext superAdminContext() {
-        return new AuthContext(
-                new AuthUser(
-                        "usr_sa",
-                        "sa@corp.com",
-                        "SuperAdmin",
-                        UserStatus.ACTIVE,
-                        UserRole.SUPER_ADMIN,
-                        AuthProvider.LOCAL,
-                        null,
-                        null,
-                        Instant.now(),
-                        Instant.now()),
-                "ses_sa");
-    }
+    private static final Instant NOW = Instant.parse("2026-12-05T10:00:00Z");
 
     @Test
     void getListSaveRestoreAndCasConflict() throws Exception {
-        AuthContext ctx = superAdminContext();
-        Instant now = Instant.parse("2026-01-01T00:00:00Z");
-        SystemPromptVersionResponse current = new SystemPromptVersionResponse(
-                "sysp_1", SystemPromptKind.MAIN, "你是 Athena 助手", "usr_sa", now, null);
+        SystemPromptPostgresTestSupport.withIsolatedSchema(
+                "sysprompt_ctrl",
+                NOW,
+                pg -> {
+                    SystemPromptService service = pg.service();
+                    assertThat(AopUtils.isAopProxy(service)).isTrue();
+                    AuthContext ctx = SystemPromptPostgresTestSupport.seedSuperAdmin(
+                            pg, "usr_sa", "ses_sa", NOW);
 
-        when(systemPromptService.getCurrent(ctx, "main")).thenReturn(current);
-        mvc.perform(
-                        get("/api/v1/admin/system-prompts/main")
-                                .requestAttr(AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR, ctx))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.id").value("sysp_1"))
-                .andExpect(jsonPath("$.content").value("你是 Athena 助手"));
+                    ObjectMapper mapper = new ObjectMapper();
+                    mapper.findAndRegisterModules();
+                    mapper.setPropertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE);
+                    mapper.disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
 
-        when(systemPromptService.listVersions(ctx, "main", 1, 20))
-                .thenReturn(
-                        new SystemPromptVersionListResponse(
-                                List.of(
-                                        new SystemPromptVersionSummary(
-                                                "sysp_1", SystemPromptKind.MAIN, "usr_sa", now, null)),
-                                1,
-                                20,
-                                1));
-        mvc.perform(
-                        get("/api/v1/admin/system-prompts/main/versions")
-                                .requestAttr(AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR, ctx))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.total").value(1))
-                .andExpect(jsonPath("$.items[0].id").value("sysp_1"))
-                .andExpect(jsonPath("$.items[0].content").doesNotExist());
+                    SystemPromptController controller = new SystemPromptController(service);
+                    MockMvc mvc = MockMvcBuilders.standaloneSetup(controller)
+                            .setControllerAdvice(new GlobalExceptionHandler())
+                            .setMessageConverters(new MappingJackson2HttpMessageConverter(mapper))
+                            .build();
 
-        when(systemPromptService.getVersion(ctx, "main", "sysp_1")).thenReturn(current);
-        mvc.perform(
-                        get("/api/v1/admin/system-prompts/main/versions/sysp_1")
-                                .requestAttr(AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR, ctx))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.content").value("你是 Athena 助手"));
+                    MvcResult currentResult = mvc.perform(
+                                    get("/api/v1/admin/system-prompts/main")
+                                            .requestAttr(
+                                                    AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR, ctx))
+                            .andExpect(status().isOk())
+                            .andExpect(jsonPath("$.id").value("sysprompt_main_initial"))
+                            .andExpect(jsonPath("$.content").isNotEmpty())
+                            .andReturn();
+                    JsonNode initialJson =
+                            mapper.readTree(currentResult.getResponse().getContentAsString());
+                    String initialId = initialJson.get("id").asText();
+                    String initialContent = initialJson.get("content").asText();
 
-        SystemPromptVersionResponse v2 = new SystemPromptVersionResponse(
-                "sysp_2", SystemPromptKind.MAIN, "新提示词", "usr_sa", now, null);
-        when(systemPromptService.save(eq(ctx), eq("main"), any())).thenReturn(v2);
-        mvc.perform(
-                        post("/api/v1/admin/system-prompts/main/versions")
-                                .requestAttr(AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR, ctx)
-                                .contentType(MediaType.APPLICATION_JSON)
-                                .content("{\"content\":\"新提示词\",\"expected_current_version_id\":\"sysp_1\"}"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.id").value("sysp_2"));
+                    mvc.perform(
+                                    get("/api/v1/admin/system-prompts/main/versions")
+                                            .requestAttr(
+                                                    AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR, ctx))
+                            .andExpect(status().isOk())
+                            .andExpect(jsonPath("$.total").value(1))
+                            .andExpect(jsonPath("$.page").value(1))
+                            .andExpect(jsonPath("$.page_size").value(20))
+                            .andExpect(jsonPath("$.items[0].id").value(initialId))
+                            .andExpect(jsonPath("$.items[0].content").doesNotExist());
 
-        SystemPromptVersionResponse v3 = new SystemPromptVersionResponse(
-                "sysp_3", SystemPromptKind.MAIN, "你是 Athena 助手", "usr_sa", now, "sysp_1");
-        when(systemPromptService.restore(eq(ctx), eq("main"), any())).thenReturn(v3);
-        mvc.perform(
-                        post("/api/v1/admin/system-prompts/main/restore")
-                                .requestAttr(AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR, ctx)
-                                .contentType(MediaType.APPLICATION_JSON)
-                                .content(
-                                        "{\"source_version_id\":\"sysp_1\","
-                                                + "\"expected_current_version_id\":\"sysp_2\"}"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.restored_from_version_id").value("sysp_1"));
+                    mvc.perform(
+                                    get("/api/v1/admin/system-prompts/main/versions/" + initialId)
+                                            .requestAttr(
+                                                    AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR, ctx))
+                            .andExpect(status().isOk())
+                            .andExpect(jsonPath("$.content").value(initialContent));
 
-        when(systemPromptService.save(eq(ctx), eq("compression"), any()))
-                .thenThrow(
-                        new DomainException(
-                                HttpStatus.CONFLICT, "system_prompt_version_conflict"));
-        mvc.perform(
-                        post("/api/v1/admin/system-prompts/compression/versions")
-                                .requestAttr(AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR, ctx)
-                                .contentType(MediaType.APPLICATION_JSON)
-                                .content("{\"content\":\"压缩\",\"expected_current_version_id\":\"stale\"}"))
-                .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.detail").value("system_prompt_version_conflict"));
+                    MvcResult saveResult = mvc.perform(
+                                    post("/api/v1/admin/system-prompts/main/versions")
+                                            .requestAttr(
+                                                    AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR, ctx)
+                                            .contentType(MediaType.APPLICATION_JSON)
+                                            .content(
+                                                    "{\"content\":\"新提示词\","
+                                                            + "\"expected_current_version_id\":\""
+                                                            + initialId
+                                                            + "\"}"))
+                            .andExpect(status().isOk())
+                            .andExpect(jsonPath("$.content").value("新提示词"))
+                            .andReturn();
+                    String v2Id = mapper.readTree(saveResult.getResponse().getContentAsString())
+                            .get("id")
+                            .asText();
+
+                    mvc.perform(
+                                    post("/api/v1/admin/system-prompts/main/restore")
+                                            .requestAttr(
+                                                    AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR, ctx)
+                                            .contentType(MediaType.APPLICATION_JSON)
+                                            .content(
+                                                    "{\"source_version_id\":\""
+                                                            + initialId
+                                                            + "\",\"expected_current_version_id\":\""
+                                                            + v2Id
+                                                            + "\"}"))
+                            .andExpect(status().isOk())
+                            .andExpect(jsonPath("$.content").value(initialContent))
+                            .andExpect(jsonPath("$.restored_from_version_id").value(initialId));
+
+                    mvc.perform(
+                                    post("/api/v1/admin/system-prompts/compression/versions")
+                                            .requestAttr(
+                                                    AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR, ctx)
+                                            .contentType(MediaType.APPLICATION_JSON)
+                                            .content(
+                                                    "{\"content\":\"压缩\","
+                                                            + "\"expected_current_version_id\":\"stale\"}"))
+                            .andExpect(status().isConflict())
+                            .andExpect(jsonPath("$.detail").value("system_prompt_version_conflict"));
+                });
     }
 }

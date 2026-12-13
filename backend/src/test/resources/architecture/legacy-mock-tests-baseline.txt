@@ -99,8 +99,6 @@ com.athena.skill.service.SkillServiceTest
 com.athena.subagent.controller.SubagentControllerTest
 com.athena.subagent.service.SubagentServiceExtendedTest
 com.athena.subagent.service.SubagentServiceTest
-com.athena.systemprompt.controller.SystemPromptControllerTest
-com.athena.systemprompt.service.SystemPromptServiceTest
 com.athena.tool.controller.ToolControllerTest
 com.athena.tool.runtime.AthenaToolExecutionBridgeExtendedTest
 com.athena.tool.runtime.AthenaToolExecutionBridgeTest

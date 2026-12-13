@@ -29,11 +29,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 
-/**
- * 统一单私有桶对象存储服务（基于 MinIO SDK 封装，通过对象键前缀实现业务域隔离）。
- *
- * <p>未配置或底层不可用时统一抛出 DomainException(503, "file_storage_unavailable")。
- */
 @Service
 public class ObjectStorageService {
 
@@ -47,10 +42,8 @@ public class ObjectStorageService {
             "skills/",
             "skill-logs/");
 
-    private static final Pattern BUCKET_PATTERN =
-            Pattern.compile("^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$");
-    private static final Pattern OBJECT_KEY_PATTERN =
-            Pattern.compile("^[a-z0-9][a-z0-9._/-]{0,1022}$");
+    private static final Pattern BUCKET_PATTERN = Pattern.compile("^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$");
+    private static final Pattern OBJECT_KEY_PATTERN = Pattern.compile("^[a-z0-9][a-z0-9._/-]{0,1022}$");
 
     private final StorageProperties storageProperties;
     private volatile MinioClient minioClient;
@@ -59,24 +52,9 @@ public class ObjectStorageService {
 
     @Autowired
     public ObjectStorageService(StorageProperties storageProperties) {
-        this.storageProperties =
-                Objects.requireNonNull(storageProperties, "storageProperties must not be null");
+        this.storageProperties = Objects.requireNonNull(storageProperties, "storageProperties must not be null");
     }
 
-    /**
-     * 供单元测试注入自定义 MinioClient。
-     */
-    ObjectStorageService(
-            StorageProperties storageProperties, MinioClient minioClient) {
-        this.storageProperties =
-                Objects.requireNonNull(storageProperties, "storageProperties must not be null");
-        this.minioClient = minioClient;
-        this.verifiedBucket = storageProperties.getBucket();
-    }
-
-    /**
-     * 写入字节数组到指定前缀隔离键。
-     */
     public void putBytes(String key, byte[] content, String contentType) {
         validateKey(key);
         if (content == null) {
@@ -89,9 +67,6 @@ public class ObjectStorageService {
         }
     }
 
-    /**
-     * 流式写入对象（已知长度）。
-     */
     public void putStream(String key, InputStream stream, long size, String contentType) {
         validateKey(key);
         if (size < 0) {
@@ -111,24 +86,17 @@ public class ObjectStorageService {
         }
     }
 
-    /**
-     * 打开对象完整读取流（调用方负责关闭返回的 InputStream）。
-     */
     public InputStream getStream(String key) {
         validateKey(key);
         String bucket = ensureReady();
         try {
-            GetObjectResponse response = minioClient.getObject(
+            return minioClient.getObject(
                     GetObjectArgs.builder().bucket(bucket).object(key).build());
-            return response;
         } catch (Exception e) {
             throw storageUnavailable("getStream", e);
         }
     }
 
-    /**
-     * 按字节区间读取对象片段。
-     */
     public byte[] getRange(String key, long offset, long length) {
         validateKey(key);
         if (offset < 0 || length < 1) {
@@ -148,9 +116,6 @@ public class ObjectStorageService {
         }
     }
 
-    /**
-     * 读取完整对象字节并强制执行最大字节数上限，防止内存溢出。
-     */
     public byte[] getBytes(String key, int maximumBytes) {
         validateKey(key);
         if (maximumBytes < 1) {
@@ -172,9 +137,6 @@ public class ObjectStorageService {
         }
     }
 
-    /**
-     * 查询对象元信息；对象不存在返回 null，存储异常抛出 503。
-     */
     public ObjectStat stat(String key) {
         validateKey(key);
         String bucket = ensureReady();
@@ -183,8 +145,7 @@ public class ObjectStorageService {
                     StatObjectArgs.builder().bucket(bucket).object(key).build());
             return new ObjectStat(stat.size(), stat.contentType());
         } catch (ErrorResponseException e) {
-            String code = e.errorResponse() != null ? e.errorResponse().code() : "";
-            if ("NoSuchKey".equals(code) || "NoSuchObject".equals(code)) {
+            if (isMissingObjectError(e)) {
                 return null;
             }
             throw storageUnavailable("stat", e);
@@ -193,9 +154,6 @@ public class ObjectStorageService {
         }
     }
 
-    /**
-     * 幂等删除对象（对象不存在时静默成功）。
-     */
     public void delete(String key) {
         validateKey(key);
         String bucket = ensureReady();
@@ -203,8 +161,7 @@ public class ObjectStorageService {
             minioClient.removeObject(
                     RemoveObjectArgs.builder().bucket(bucket).object(key).build());
         } catch (ErrorResponseException e) {
-            String code = e.errorResponse() != null ? e.errorResponse().code() : "";
-            if ("NoSuchKey".equals(code) || "NoSuchObject".equals(code)) {
+            if (isMissingObjectError(e)) {
                 return;
             }
             throw storageUnavailable("delete", e);
@@ -213,9 +170,6 @@ public class ObjectStorageService {
         }
     }
 
-    /**
-     * 按前缀列举对象（最多返回 maxItems 条）。
-     */
     public List<ObjectItem> list(String prefix, String startAfter, int maxItems) {
         if (prefix == null || ALLOWED_PREFIXES.stream().noneMatch(prefix::startsWith)) {
             throw new IllegalArgumentException("file_storage_prefix_invalid");
@@ -236,8 +190,7 @@ public class ObjectStorageService {
             List<ObjectItem> items = new ArrayList<>();
             for (Result<Item> result : minioClient.listObjects(args.build())) {
                 Item item = result.get();
-                Instant lastModified =
-                        item.lastModified() != null ? item.lastModified().toInstant() : null;
+                Instant lastModified = item.lastModified() != null ? item.lastModified().toInstant() : null;
                 items.add(new ObjectItem(item.objectName(), item.size(), lastModified));
                 if (items.size() >= maxItems) {
                     break;
@@ -249,9 +202,6 @@ public class ObjectStorageService {
         }
     }
 
-    /**
-     * 校验对象键格式、路径遍历安全及允许的业务域前缀。
-     */
     public static void validateKey(String key) {
         if (key == null
                 || !OBJECT_KEY_PATTERN.matcher(key).matches()
@@ -277,44 +227,52 @@ public class ObjectStorageService {
             if (minioClient != null && verifiedBucket != null) {
                 return verifiedBucket;
             }
-            String endpoint = trimToNull(storageProperties.getEndpoint());
-            String accessKey = trimToNull(storageProperties.getAccessKey());
-            String secretKey = trimToNull(storageProperties.getSecretKey());
-            String bucket = trimToNull(storageProperties.getBucket());
-            if (endpoint == null
-                    || accessKey == null
-                    || secretKey == null
-                    || bucket == null
-                    || !isValidBucket(bucket)) {
-                throw new DomainException(
-                        HttpStatus.SERVICE_UNAVAILABLE, "file_storage_unavailable");
-            }
+            ResolvedConfig config = resolveConfigOrThrow();
             try {
-                String scheme = storageProperties.isSecure() ? "https://" : "http://";
-                String fullEndpoint =
-                        endpoint.startsWith("http://") || endpoint.startsWith("https://")
-                                ? endpoint
-                                : scheme + endpoint;
                 MinioClient client = MinioClient.builder()
-                        .endpoint(fullEndpoint)
-                        .credentials(accessKey, secretKey)
+                        .endpoint(config.fullEndpoint())
+                        .credentials(config.accessKey(), config.secretKey())
                         .build();
                 boolean exists = client.bucketExists(
-                        BucketExistsArgs.builder().bucket(bucket).build());
+                        BucketExistsArgs.builder().bucket(config.bucket()).build());
                 if (!exists) {
-                    log.warn("file_storage_bucket_missing bucket={}", bucket);
+                    log.warn("file_storage_bucket_missing bucket={}", config.bucket());
                     throw new DomainException(
                             HttpStatus.SERVICE_UNAVAILABLE, "file_storage_unavailable");
                 }
                 this.minioClient = client;
-                this.verifiedBucket = bucket;
-                return bucket;
+                this.verifiedBucket = config.bucket();
+                return config.bucket();
             } catch (DomainException e) {
                 throw e;
             } catch (Exception e) {
                 throw storageUnavailable("ensureReady", e);
             }
         }
+    }
+
+    private ResolvedConfig resolveConfigOrThrow() {
+        String endpoint = trimToNull(storageProperties.getEndpoint());
+        String accessKey = trimToNull(storageProperties.getAccessKey());
+        String secretKey = trimToNull(storageProperties.getSecretKey());
+        String bucket = trimToNull(storageProperties.getBucket());
+        if (endpoint == null
+                || accessKey == null
+                || secretKey == null
+                || bucket == null
+                || !isValidBucket(bucket)) {
+            throw new DomainException(HttpStatus.SERVICE_UNAVAILABLE, "file_storage_unavailable");
+        }
+        String scheme = storageProperties.isSecure() ? "https://" : "http://";
+        String fullEndpoint = endpoint.startsWith("http://") || endpoint.startsWith("https://")
+                ? endpoint
+                : scheme + endpoint;
+        return new ResolvedConfig(fullEndpoint, accessKey, secretKey, bucket);
+    }
+
+    private static boolean isMissingObjectError(ErrorResponseException e) {
+        String code = e.errorResponse() != null ? e.errorResponse().code() : "";
+        return "NoSuchKey".equals(code) || "NoSuchObject".equals(code);
     }
 
     private static boolean isValidBucket(String bucket) {
@@ -337,7 +295,13 @@ public class ObjectStorageService {
         return new DomainException(HttpStatus.SERVICE_UNAVAILABLE, "file_storage_unavailable");
     }
 
-    public record ObjectStat(long sizeBytes, String contentType) {}
+    private record ResolvedConfig(
+            String fullEndpoint, String accessKey, String secretKey, String bucket) {
+    }
 
-    public record ObjectItem(String objectKey, long sizeBytes, Instant lastModified) {}
+    public record ObjectStat(long sizeBytes, String contentType) {
+    }
+
+    public record ObjectItem(String objectKey, long sizeBytes, Instant lastModified) {
+    }
 }

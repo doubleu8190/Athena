@@ -13,7 +13,6 @@
     <suppress checks="CyclomaticComplexity|FileLength|MethodLength" files=".*src/main/java/com/athena/eval/service/EvalRunService\.java$"/>
     <suppress checks="CyclomaticComplexity|MethodLength" files=".*src/main/java/com/athena/eval/service/EvalSessionImportService\.java$"/>
     <suppress checks="CyclomaticComplexity|FileLength|MethodLength|UnusedImports" files=".*src/main/java/com/athena/eval/worker/EvalTrialRunner\.java$"/>
-    <suppress checks="CyclomaticComplexity|FileLength" files=".*src/main/java/com/athena/file/service/SessionFileService\.java$"/>
     <suppress checks="CyclomaticComplexity" files=".*src/main/java/com/athena/knowledge/client/RemoteEmbeddingClient\.java$"/>
     <suppress checks="CyclomaticComplexity" files=".*src/main/java/com/athena/knowledge/client/RemoteRerankClient\.java$"/>
     <suppress checks="UnusedImports" files=".*src/main/java/com/athena/knowledge/model/KnowledgeModels\.java$"/>

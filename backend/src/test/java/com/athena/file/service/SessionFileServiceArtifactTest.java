@@ -1,145 +1,141 @@
 package com.athena.file.service;
 
-
-
-import com.athena.file.enums.SessionFileSource;
-import com.athena.file.enums.FileExtractionStatus;
+import static com.athena.file.SessionFileIntegrationTestSupport.DEFAULT_NOW;
+import static com.athena.file.SessionFileIntegrationTestSupport.seedRunAndToolCall;
+import static com.athena.file.SessionFileIntegrationTestSupport.seedUserAndSession;
+import static com.athena.file.SessionFileIntegrationTestSupport.withIsolatedPgAndMinio;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
 
-import com.athena.common.TestTransactionTemplates;
+import com.athena.common.Hashes;
 import com.athena.file.entity.SessionFileEntity;
 import com.athena.file.enums.SessionFileSource;
-import com.athena.file.mapper.SessionFileMapper;
 import com.athena.file.model.FileModels.SessionFileResponse;
-import com.athena.session.entity.SessionEntity;
-import com.athena.session.mapper.SessionMapper;
-import com.athena.storage.ObjectStorageService;
 import com.athena.web.DomainException;
 import java.nio.charset.StandardCharsets;
-import java.time.Clock;
-import java.time.Instant;
-import java.time.ZoneOffset;
-import org.junit.jupiter.api.BeforeEach;
+import java.util.Set;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
-import org.mockito.ArgumentCaptor;
 
 class SessionFileServiceArtifactTest {
 
-    private SessionFileMapper sessionFileMapper;
-    private SessionMapper sessionMapper;
-    private ObjectStorageService objectStorageService;
-    private SessionFileService service;
-    private final Instant now = Instant.parse("2026-12-03T00:00:00Z");
+    @Test
+    void saveArtifactPersistsCsvAndAssignsNonInlineMimeToHtmlOrSvg() throws Exception {
+        withIsolatedPgAndMinio(
+                "file_art_csv",
+                ctx -> {
+                    seedUserAndSession(ctx.jdbc(), "usr_1", "sess_1", DEFAULT_NOW);
+                    seedRunAndToolCall(
+                            ctx.jdbc(), "usr_1", "sess_1", "run_1", "rtcall_1", DEFAULT_NOW);
+                    seedRunAndToolCall(
+                            ctx.jdbc(), "usr_1", "sess_1", "run_2", "rtcall_2", DEFAULT_NOW);
+                    SessionFileService service = ctx.sessionFileService();
 
-    @BeforeEach
-    void setUp() {
-        sessionFileMapper = mock(SessionFileMapper.class);
-        sessionMapper = mock(SessionMapper.class);
-        objectStorageService = mock(ObjectStorageService.class);
-        service =
-                new SessionFileService(
-                        sessionFileMapper,
-                        sessionMapper,
-                        objectStorageService,
-                        TestTransactionTemplates.passthrough(),
-                        Clock.fixed(now, ZoneOffset.UTC));
+                    byte[] csvBytes = "a,b\n1,2\n".getBytes(StandardCharsets.UTF_8);
+                    SessionFileResponse csvRes =
+                            service.saveArtifact(
+                                    "sess_1", "usr_1", "rtcall_1", 0, "report.csv", csvBytes);
+                    assertEquals(SessionFileSource.ARTIFACT, csvRes.source());
+                    assertEquals("text/csv", csvRes.mimeType());
+                    assertEquals("report.csv", csvRes.filename());
+
+                    SessionFileEntity stored = ctx.sessionFileMapper().selectById(csvRes.id());
+                    assertNotNull(stored);
+                    assertEquals("rtcall_1", stored.getSourceToolCallId());
+                    assertEquals(0, stored.getOutputIndex());
+                    assertNull(stored.getIdempotencyKey());
+                    assertEquals(
+                            "a,b\n1,2\n",
+                            new String(
+                                    ctx.objectStorageService().getRange(stored.getObjectKey(), 0, 100),
+                                    StandardCharsets.UTF_8));
+
+                    // Verify .html / .svg never receive inline preview MIME types
+                    SessionFileResponse htmlRes =
+                            service.saveArtifact(
+                                    "sess_1",
+                                    "usr_1",
+                                    "rtcall_2",
+                                    1,
+                                    "chart.html",
+                                    "<script>alert(1)</script>".getBytes(StandardCharsets.UTF_8));
+                    assertEquals("application/octet-stream", htmlRes.mimeType());
+
+                    SessionFileResponse svgRes =
+                            service.saveArtifact(
+                                    "sess_1",
+                                    "usr_1",
+                                    "rtcall_2",
+                                    2,
+                                    "diagram.svg",
+                                    "<svg/>".getBytes(StandardCharsets.UTF_8));
+                    assertEquals("application/octet-stream", svgRes.mimeType());
+                });
     }
 
     @Test
-    void saveArtifactPersistsCsvAndAssignsNonInlineMimeToHtmlOrSvg() {
-        SessionEntity session = new SessionEntity();
-        session.setId("sess_1");
-        session.setOwnerId("usr_1");
-        when(sessionMapper.selectOne(any())).thenReturn(session);
-        when(sessionMapper.selectActiveByIdAndOwnerForUpdate("sess_1", "usr_1")).thenReturn(session);
-        when(sessionFileMapper.findByArtifactOrigin(any(), eq(0))).thenReturn(null);
-        when(sessionFileMapper.countBySessionId("sess_1")).thenReturn(0L);
+    void saveArtifactRejectsFakePngContentAndReplaysExistingOriginIdempotently() throws Exception {
+        withIsolatedPgAndMinio(
+                "file_art_png",
+                ctx -> {
+                    seedUserAndSession(ctx.jdbc(), "usr_1", "sess_1", DEFAULT_NOW);
+                    seedRunAndToolCall(
+                            ctx.jdbc(), "usr_1", "sess_1", "run_3", "rtcall_3", DEFAULT_NOW);
+                    seedRunAndToolCall(
+                            ctx.jdbc(), "usr_1", "sess_1", "run_4", "rtcall_4", DEFAULT_NOW);
+                    SessionFileService service = ctx.sessionFileService();
 
-        SessionFileResponse csvRes =
-                service.saveArtifact(
-                        "sess_1",
-                        "usr_1",
-                        "rtcall_1",
-                        0,
-                        "report.csv",
-                        "a,b\n1,2\n".getBytes(StandardCharsets.UTF_8));
-        assertEquals(SessionFileSource.ARTIFACT, csvRes.source());
-        assertEquals("text/csv", csvRes.mimeType());
-        assertEquals("report.csv", csvRes.filename());
+                    byte[] fakePngBytes = "<html>xss</html>".getBytes(StandardCharsets.UTF_8);
+                    String prefix =
+                            "session-artifacts/"
+                                    + Hashes.sha256Hex(fakePngBytes).substring(0, 2)
+                                    + "/";
+                    Set<String> keysBefore =
+                            ctx.objectStorageService().list(prefix, null, 1000).stream()
+                                    .map(o -> o.objectKey())
+                                    .collect(Collectors.toSet());
 
-        ArgumentCaptor<SessionFileEntity> entityCaptor =
-                ArgumentCaptor.forClass(SessionFileEntity.class);
-        verify(sessionFileMapper).insert(entityCaptor.capture());
-        assertEquals("rtcall_1", entityCaptor.getValue().getSourceToolCallId());
-        assertEquals(0, entityCaptor.getValue().getOutputIndex());
-        assertNull(entityCaptor.getValue().getIdempotencyKey());
-        verify(objectStorageService)
-                .putBytes(any(), any(), eq("text/csv"));
+                    DomainException badPng =
+                            assertThrows(
+                                    DomainException.class,
+                                    () ->
+                                            service.saveArtifact(
+                                                    "sess_1",
+                                                    "usr_1",
+                                                    "rtcall_3",
+                                                    0,
+                                                    "fake.png",
+                                                    fakePngBytes));
+                    assertEquals("file_content_mismatch", badPng.getCode());
 
-        // Verify .svg / .html never receive inline preview MIME types
-        when(sessionFileMapper.findByArtifactOrigin("rtcall_2", 1)).thenReturn(null);
-        SessionFileResponse htmlRes =
-                service.saveArtifact(
-                        "sess_1",
-                        "usr_1",
-                        "rtcall_2",
-                        1,
-                        "chart.html",
-                        "<script>alert(1)</script>".getBytes(StandardCharsets.UTF_8));
-        assertEquals("application/octet-stream", htmlRes.mimeType());
-    }
+                    Set<String> keysAfter =
+                            ctx.objectStorageService().list(prefix, null, 1000).stream()
+                                    .map(o -> o.objectKey())
+                                    .collect(Collectors.toSet());
+                    assertEquals(keysBefore, keysAfter);
 
-    @Test
-    void saveArtifactRejectsFakePngContentAndReplaysExistingOriginIdempotently() {
-        SessionEntity session = new SessionEntity();
-        session.setId("sess_1");
-        session.setOwnerId("usr_1");
-        when(sessionMapper.selectOne(any())).thenReturn(session);
-        when(sessionFileMapper.findByArtifactOrigin("rtcall_3", 0)).thenReturn(null);
-
-        DomainException badPng =
-                assertThrows(
-                        DomainException.class,
-                        () ->
-                                service.saveArtifact(
-                                        "sess_1",
-                                        "usr_1",
-                                        "rtcall_3",
-                                        0,
-                                        "fake.png",
-                                        "<html>xss</html>".getBytes(StandardCharsets.UTF_8)));
-        assertEquals("file_content_mismatch", badPng.getCode());
-        verify(objectStorageService, never()).putBytes(any(), any(), any());
-
-        SessionFileEntity existing = new SessionFileEntity();
-        existing.setId("file_existing");
-        existing.setSessionId("sess_1");
-        existing.setOwnerId("usr_1");
-        existing.setSource(SessionFileSource.ARTIFACT);
-        existing.setFilename("out.txt");
-        existing.setMimeType("text/plain");
-        existing.setSizeBytes(4L);
-        existing.setExtractionStatus(FileExtractionStatus.NONE);
-        existing.setCreatedAt(now);
-        when(sessionFileMapper.findByArtifactOrigin("rtcall_4", 0)).thenReturn(existing);
-
-        SessionFileResponse replay =
-                service.saveArtifact(
-                        "sess_1",
-                        "usr_1",
-                        "rtcall_4",
-                        0,
-                        "out.txt",
-                        "test".getBytes(StandardCharsets.UTF_8));
-        assertEquals("file_existing", replay.id());
-        verify(objectStorageService, never()).putBytes(any(), any(), any());
+                    SessionFileResponse first =
+                            service.saveArtifact(
+                                    "sess_1",
+                                    "usr_1",
+                                    "rtcall_4",
+                                    0,
+                                    "out.txt",
+                                    "test".getBytes(StandardCharsets.UTF_8));
+                    SessionFileResponse replay =
+                            service.saveArtifact(
+                                    "sess_1",
+                                    "usr_1",
+                                    "rtcall_4",
+                                    0,
+                                    "out.txt",
+                                    "test".getBytes(StandardCharsets.UTF_8));
+                    assertEquals(first.id(), replay.id());
+                    assertEquals(
+                            1L,
+                            ctx.sessionFileMapper().countBySessionId("sess_1"));
+                });
     }
 }

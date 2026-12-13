@@ -53,9 +53,6 @@ com.athena.memory.service.MemoryServiceTest
 com.athena.org.controller.OrgControllerTest
 com.athena.org.service.MockOrgSeederTest
 com.athena.org.service.OrgServiceTest
-com.athena.project.controller.ProjectControllerTest
-com.athena.project.service.ProjectServiceExtendedTest
-com.athena.project.service.ProjectServiceTest
 com.athena.run.controller.RunControllerTest
 com.athena.run.service.AutoTitleAndProjectionTest
 com.athena.run.service.AutoTitleServiceTest

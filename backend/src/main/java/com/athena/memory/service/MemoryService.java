@@ -20,6 +20,7 @@ import com.athena.preference.model.PreferenceModels.UserMemoryListResponse;
 import com.athena.preference.model.PreferenceModels.UserMemoryResponse;
 import com.athena.preference.enums.UserMemorySource;
 import com.athena.project.entity.ProjectEntity;
+import com.athena.project.event.ProjectDeletedEvent;
 import com.athena.project.mapper.ProjectMapper;
 import com.athena.web.DomainException;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -37,6 +38,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import org.springframework.context.event.EventListener;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -82,6 +84,7 @@ public class MemoryService {
     /**
      * 分页与多维筛选查询当前用户的记忆列表。
      */
+    @SuppressWarnings("null")
     public UserMemoryListResponse listMemories(
             String userId,
             String scope,
@@ -305,6 +308,7 @@ public class MemoryService {
                 pinned);
     }
 
+    @SuppressWarnings("null")
     private UserMemoryResponse updateMemoryInternal(
             String userId,
             String activeProjectId,
@@ -383,6 +387,7 @@ public class MemoryService {
         deleteMemoryInternal(userId, trimToNull(activeProjectId), true, trimToNull(evalTrialId), memoryId);
     }
 
+    @SuppressWarnings("null")
     private void deleteMemoryInternal(
             String userId,
             String activeProjectId,
@@ -409,8 +414,20 @@ public class MemoryService {
     }
 
     /**
+     * 监听项目软删除领域事件，在同一事务内清理项目记忆并在提交后异步清理 Qdrant 向量。
+     */
+    @EventListener
+    public void onProjectDeleted(ProjectDeletedEvent event) {
+        if (event == null) {
+            return;
+        }
+        deleteProjectMemories(event.ownerId(), event.projectId());
+    }
+
+    /**
      * 随项目删除一并清理该项目下的全部项目记忆及 Qdrant 向量（不影响个人全局记忆）。
      */
+    @SuppressWarnings("null")
     @Transactional(rollbackFor = Exception.class)
     public void deleteProjectMemories(String userId, String projectId) {
         if (userId == null || userId.isBlank() || projectId == null || projectId.isBlank()) {
@@ -693,6 +710,7 @@ public class MemoryService {
         return memoryMapper.selectList(wrapper);
     }
 
+    @SuppressWarnings("null")
     private List<UserMemoryEntity> hydrateOrderedCandidates(
             String userId, String projectId, String effectiveScope, List<String> candidateIds) {
         LambdaQueryWrapper<UserMemoryEntity> wrapper = new LambdaQueryWrapper<UserMemoryEntity>()
@@ -752,6 +770,7 @@ public class MemoryService {
         return memoryMapper.selectList(wrapper);
     }
 
+    @SuppressWarnings("null")
     private static void applyScopeFilter(
             LambdaQueryWrapper<UserMemoryEntity> wrapper, String projectId, String effectiveScope) {
         if ("personal".equals(effectiveScope) || (projectId == null && !"project".equals(effectiveScope))) {
@@ -816,6 +835,7 @@ public class MemoryService {
         }
     }
 
+    @SuppressWarnings("null")
     private static void applyTrialScope(
             LambdaQueryWrapper<UserMemoryEntity> wrapper, String evalTrialId) {
         if (evalTrialId == null || evalTrialId.isBlank()) {
@@ -825,6 +845,7 @@ public class MemoryService {
         }
     }
 
+    @SuppressWarnings("null")
     private ProjectEntity findActiveProject(String userId, String projectId) {
         if (projectId == null || projectId.isBlank()) {
             return null;
@@ -872,6 +893,7 @@ public class MemoryService {
         return projectNames.get(projectId);
     }
 
+    @SuppressWarnings("null")
     private Map<String, String> resolveProjectNames(String userId, List<UserMemoryEntity> rows) {
         if (rows == null || rows.isEmpty()) {
             return new HashMap<>();

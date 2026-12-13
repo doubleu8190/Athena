@@ -1,7 +1,9 @@
 package com.athena.project.service;
 
 import com.athena.common.Ids;
-import com.athena.memory.service.MemoryService;
+import com.athena.project.entity.ProjectEntity;
+import com.athena.project.event.ProjectDeletedEvent;
+import com.athena.project.mapper.ProjectMapper;
 import com.athena.project.model.ProjectModels.ProjectCreateRequest;
 import com.athena.project.model.ProjectModels.ProjectListResponse;
 import com.athena.project.model.ProjectModels.ProjectResponse;
@@ -17,11 +19,10 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import com.athena.project.entity.ProjectEntity;
-import com.athena.project.mapper.ProjectMapper;
 
 /**
  * 项目目录应用服务。
@@ -39,17 +40,17 @@ public class ProjectService {
     private final ProjectMapper projectMapper;
     private final SessionMapper sessionMapper;
     private final Clock clock;
-    private final MemoryService memoryService;
+    private final ApplicationEventPublisher eventPublisher;
 
     public ProjectService(
             ProjectMapper projectMapper,
             SessionMapper sessionMapper,
             Clock clock,
-            MemoryService memoryService) {
+            ApplicationEventPublisher eventPublisher) {
         this.projectMapper = projectMapper;
         this.sessionMapper = sessionMapper;
         this.clock = clock;
-        this.memoryService = memoryService;
+        this.eventPublisher = eventPublisher;
     }
 
     /**
@@ -81,6 +82,7 @@ public class ProjectService {
     /**
      * 读取当前用户的未删除项目。
      */
+    @SuppressWarnings("null")
     public ProjectResponse get(String ownerId, String projectId) {
         String owner = requireOwnerId(ownerId);
         ProjectEntity entity = projectMapper.selectOne(
@@ -97,6 +99,7 @@ public class ProjectService {
     /**
      * 分页读取当前用户的未删除项目（按 updated_at DESC, id DESC 排序）。
      */
+    @SuppressWarnings("null")
     public ProjectListResponse list(String ownerId, int page, int pageSize) {
         String owner = requireOwnerId(ownerId);
         if (page < 1 || pageSize < 1 || pageSize > MAX_PAGE_SIZE) {
@@ -132,12 +135,10 @@ public class ProjectService {
         boolean updateDefaultSkills = request.hasField("default_skill_ids");
 
         String normalizedName = updateName ? normalizeName(request.getName()) : null;
-        String normalizedDescription =
-                updateDescription ? normalizeDescription(request.getDescription()) : null;
-        String normalizedInstructions =
-                updateInstructions ? normalizeInstructions(request.getInstructions()) : null;
-        List<String> normalizedSkills =
-                updateDefaultSkills ? normalizeDefaultSkillIds(request.getDefaultSkillIds()) : null;
+        String normalizedDescription = updateDescription ? normalizeDescription(request.getDescription()) : null;
+        String normalizedInstructions = updateInstructions ? normalizeInstructions(request.getInstructions()) : null;
+        List<String> normalizedSkills = updateDefaultSkills ? normalizeDefaultSkillIds(request.getDefaultSkillIds())
+                : null;
 
         ProjectEntity existing = projectMapper.selectByIdAndOwnerForUpdate(projectId, owner);
         if (existing == null || existing.getDeletedAt() != null) {
@@ -167,6 +168,7 @@ public class ProjectService {
     /**
      * 软删除项目；detachSessions=true 时在事务内检查无活跃 Run 后解绑关联会话，否则存在会话返回 409。
      */
+    @SuppressWarnings("null")
     @Transactional(rollbackFor = Exception.class)
     public void delete(String ownerId, String projectId, boolean detachSessions) {
         String owner = requireOwnerId(ownerId);
@@ -181,8 +183,7 @@ public class ProjectService {
 
         if (detachSessions) {
             // 锁定该项目下全部未删除会话，确保检查活跃 Run 与解绑在同一事务内原子完成
-            List<String> boundSessionIds =
-                    sessionMapper.selectActiveSessionIdsByProjectForUpdate(owner, projectId);
+            List<String> boundSessionIds = sessionMapper.selectActiveSessionIdsByProjectForUpdate(owner, projectId);
             if (!boundSessionIds.isEmpty()) {
                 long activeRuns = sessionMapper.countActiveRunsBySessionIds(boundSessionIds);
                 if (activeRuns > 0) {
@@ -197,9 +198,9 @@ public class ProjectService {
             }
         }
 
-        // 清理项目与知识库绑定及项目级记忆后执行软删除
+        // 清理项目与知识库绑定并发布项目删除事件以同步清理项目级记忆，随后执行软删除
         projectMapper.deleteProjectKnowledgeBindings(projectId, owner);
-        memoryService.deleteProjectMemories(owner, projectId);
+        eventPublisher.publishEvent(new ProjectDeletedEvent(owner, projectId));
         Instant now = clock.instant();
         projectMapper.update(
                 null,

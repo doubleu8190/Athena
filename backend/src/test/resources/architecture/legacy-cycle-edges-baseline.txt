@@ -1,17 +1,13 @@
 auth -> org
 auth -> security
-knowledge -> project
 knowledge -> run
 knowledge -> tool
 mcp -> tool
 memory -> knowledge
-memory -> project
 org -> auth
 org -> security
-project -> memory
 run -> mcp
 run -> memory
-run -> project
 run -> sandbox
 run -> skill
 run -> subagent

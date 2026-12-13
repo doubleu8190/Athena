@@ -17,7 +17,7 @@
 | 模块耦合与循环依赖 | 剩余 **10 对双向包级循环依赖**（原 14 对），强连通分量（SCC）降至 **40 条循环依赖边**（原 120 条） | 已通过 `ArchitectureGuardrailTest` + `legacy-cycle-edges-baseline.txt` 冻结并收紧 |
 | 接口与参数默认值 | 外部 Controller 合计 48 处 `@RequestParam(defaultValue=...)`；内部 Service/Client/Model 存在多处 `DEFAULT_*` 隐式默认值与未显式暴露的并发/缓存内存状态 | 待按模块逐步上移至外部边界并显式传参 |
 | 注释与静态约束 | 生产代码原含 **904 块 Javadoc**（已清理 `config` 28 块、`maintenance` 5 块、`cli` 3 块、`storage` 11 块、`common` 13 块）；已接入 Java Lint 与后端 CI | 已落地 `maven-checkstyle-plugin:3.6.0` + `archunit-junit5:1.3.0` + `.github/workflows/backend-ci.yml` |
-| 测试策略 | 共 164 个存量测试类，ArchUnit 字节码替身基线收紧至 **108 个类**（已清零 `config` 2 个、`maintenance` 2 个、`cli` 2 个、`storage` 1 个、`web` 1 个、`systemprompt` 2 个、`preference` 2 个替身测试，含 `java.lang.reflect.Proxy` 检测），无后端文档驱动 E2E 套件 | 已通过 `TestStrategyGuardrailTest` + `legacy-mock-tests-baseline.txt` 冻结并收紧 |
+| 测试策略 | 共 164 个存量测试类，ArchUnit 字节码替身基线收紧至 **105 个类**（已清零 `config` 2 个、`maintenance` 2 个、`cli` 2 个、`storage` 1 个、`web` 1 个、`systemprompt` 2 个、`preference` 2 个、`message` 3 个替身测试，含 `java.lang.reflect.Proxy` 检测），无后端文档驱动 E2E 套件 | 已通过 `TestStrategyGuardrailTest` + `legacy-mock-tests-baseline.txt` 冻结并收紧 |
 
 ## 2. 全后端 26 个模块总览表
 
@@ -40,7 +40,7 @@
 | `security` | 10 / 969 | `UploadAdmissionFilter` (306) | 6 | `config`, `org` | 9.5% | 1 / 7 |
 | `project` | 5 / 660 | `ProjectService` (309) | 5 | `memory`, `session` | 6.8% | 3 / 3 |
 | `session` | 6 / 722 | `SessionService` (317) | 5 | `project` | 8.0% | 2 / 2 |
-| `message` | 14 / 1,168 | `MessageModels` (202) | 6 | 无 | 7.0% | 3 / 3 |
+| `message` ✅ | 14 / 1,168 | `MessageModels` (202) | 6 | 无 | 7.0% | 0 / 3 |
 | `preference` ✅ | 10 / 747 | `PreferenceService` (218) | 5 | 无 | 6.9% | 0 / 2 |
 | `systemprompt` ✅ | 8 / 601 | `SystemPromptService` (265) | 4 | 无 | 6.7% | 0 / 2 |
 | `config` ✅ | 37 / 2,124 | `AthenaProperties` (218) | 3 | 无 | 0.7% | 0 / 6 |
@@ -162,11 +162,11 @@
 - **代码与静态约束（不符）**：注释密度 8.0%（19 块 Javadoc、58 行）。
 - **测试策略（严重不符）**：2 个测试全部使用 Mockito。
 
-#### 3.18 `message`（14 文件 / 1,168 行）
-- **架构与控制流（较符合）**：最大类 202 行、最长方法 46 行、最大深度 6，无循环依赖。
-- **接口与参数（符合）**：1 处 `defaultValue` 在 `MessageController`，无内部默认值。
-- **代码与静态约束（不符）**：31 块 Javadoc、82 行注释（7.0%）。
-- **测试策略（严重不符）**：3 个测试全部使用 Mockito。
+#### 3.18 `message`（14 文件 / 1,168 行）— ✅ 已完成（2026-12-13）
+- **架构与控制流（已符合）**：最大类 202 行、最长方法 46 行、最大深度 6，无循环依赖，Checkstyle 0 豁免。
+- **接口与参数（已符合）**：1 处 `defaultValue` 仅在 `MessageController` 外部接口边界，无内部默认值或隐藏状态。
+- **代码与静态约束（按确认保留）**：按用户要求保留现有生产代码 Javadoc/注释，Checkstyle 0 违规。
+- **测试策略（已符合）**：彻底移除 `MessagePartTest`、`MessageServiceTest` 与 `MessageControllerTest` 中的 Mockito 替身（替身 0 / 3，全局基线 108 → 105）；新增 `MessagePostgresTestSupport` 对接真实 PostgreSQL 隔离 Schema，验证 `MessagePartListTypeHandler` 真实 JSONB 列往返、`listMainRunMessages` 联表查询/子代理隔离/游标分页/正序反转/`hasReasoning` 标记以及 `MessageController` 真实链路（本地无 PostgreSQL 时按 `Assumptions` 跳过，CI `-Dathena.it.require-postgres=true` 强制执行）。
 
 #### 3.19 `preference`（10 文件 / 747 行）— ✅ 已完成（2026-12-13）
 - **架构与控制流（已符合）**：彻底斩断 `preference <-> memory` 双向循环依赖（全局环路对 11 → 10，SCC 边 44 → 40）：移除 `PreferenceService` 中 4 个无生产调用方的旧记忆转发方法及对 `MemoryService` 的依赖；将 `/api/v1/me/memories` 4 个接口拆出至 `com.athena.memory.controller.UserMemoryController`（HTTP 契约完全不变）；将 `MemoryCategory`、`MemoryScope` 迁入 `com.athena.preference.enums`；拆分 `PreferenceService.selectMemoryLines` 确保圈复杂度达标，Checkstyle 0 豁免。

@@ -50,9 +50,6 @@ com.athena.mcp.service.McpServiceTest
 com.athena.memory.service.MemoryIndexReconcileTest
 com.athena.memory.service.MemoryIndexServiceTest
 com.athena.memory.service.MemoryServiceTest
-com.athena.message.controller.MessageControllerTest
-com.athena.message.model.MessagePartTest
-com.athena.message.service.MessageServiceTest
 com.athena.org.controller.OrgControllerTest
 com.athena.org.service.MockOrgSeederTest
 com.athena.org.service.OrgServiceTest

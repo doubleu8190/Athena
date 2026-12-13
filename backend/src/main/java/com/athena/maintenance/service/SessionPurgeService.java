@@ -11,9 +11,6 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
-/**
- * 按拓扑外键顺序物理清理会话及其全量子表，并在事务提交后最佳努力清理关联 MinIO 对象。
- */
 @Service
 public class SessionPurgeService {
 
@@ -28,21 +25,17 @@ public class SessionPurgeService {
         this.objectStorageService = objectStorageService;
     }
 
-    /**
-     * 在单事务内按外键依赖拓扑顺序物理删除指定会话及其所有关联记录。
-     */
     @Transactional(rollbackFor = Exception.class)
     public int purgeSessionsByIds(List<String> sessionIds) {
         if (sessionIds == null || sessionIds.isEmpty()) {
             return 0;
         }
-        List<String> ids =
-                sessionIds.stream()
-                        .filter(Objects::nonNull)
-                        .map(String::trim)
-                        .filter(s -> !s.isEmpty())
-                        .distinct()
-                        .toList();
+        List<String> ids = sessionIds.stream()
+                .filter(Objects::nonNull)
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .distinct()
+                .toList();
         if (ids.isEmpty()) {
             return 0;
         }

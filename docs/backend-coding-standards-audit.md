@@ -16,8 +16,8 @@
 | 控制流与复杂度 | 最高花括号深度 11 层（`OpenAiStreamingClient.java:427`）；单方法最长 334 行（`RunExecutor.execute`）；Checkstyle 存量豁免 **69 个文件**（原 71 个，已清零 `config` 2 处） | 已在 `backend/config/checkstyle/checkstyle-suppressions.xml` 精确冻结并收紧 |
 | 模块耦合与循环依赖 | 剩余 **11 对双向包级循环依赖**（原 14 对），强连通分量（SCC）降至 **44 条循环依赖边**（原 120 条） | 已通过 `ArchitectureGuardrailTest` + `legacy-cycle-edges-baseline.txt` 冻结并收紧 |
 | 接口与参数默认值 | 外部 Controller 合计 48 处 `@RequestParam(defaultValue=...)`；内部 Service/Client/Model 存在多处 `DEFAULT_*` 隐式默认值与未显式暴露的并发/缓存内存状态 | 待按模块逐步上移至外部边界并显式传参 |
-| 注释与静态约束 | 生产代码原含 **904 块 Javadoc**（已清理 `config` 28 块）；已接入 Java Lint 与后端 CI | 已落地 `maven-checkstyle-plugin:3.6.0` + `archunit-junit5:1.3.0` + `.github/workflows/backend-ci.yml` |
-| 测试策略 | 共 163 个存量测试类，ArchUnit 字节码替身基线冻结为 **118 个类**（已清零 `config` 2 个 Mockito 测试，并新增 `java.lang.reflect.Proxy` 动态代理检测补齐 1 个存量类 `RunSnapshotServiceTest`），无后端文档驱动 E2E 套件 | 已通过 `TestStrategyGuardrailTest` + `legacy-mock-tests-baseline.txt` 冻结并收紧 |
+| 注释与静态约束 | 生产代码原含 **904 块 Javadoc**（已清理 `config` 28 块、`maintenance` 5 块）；已接入 Java Lint 与后端 CI | 已落地 `maven-checkstyle-plugin:3.6.0` + `archunit-junit5:1.3.0` + `.github/workflows/backend-ci.yml` |
+| 测试策略 | 共 163 个存量测试类，ArchUnit 字节码替身基线收紧至 **116 个类**（已清零 `config` 2 个与 `maintenance` 2 个替身测试，含 `java.lang.reflect.Proxy` 检测），无后端文档驱动 E2E 套件 | 已通过 `TestStrategyGuardrailTest` + `legacy-mock-tests-baseline.txt` 冻结并收紧 |
 
 ## 2. 全后端 26 个模块总览表
 
@@ -44,7 +44,7 @@
 | `preference` | 8 / 754 | `PreferenceService` (257) | 5 | `memory` | 6.9% | 2 / 2 |
 | `systemprompt` | 8 / 601 | `SystemPromptService` (265) | 4 | 无 | 6.7% | 2 / 2 |
 | `config` ✅ | 37 / 2,124 | `AthenaProperties` (218) | 3 | 无 | 0.7% | 0 / 6 |
-| `maintenance` | 3 / 546 | `DatabaseMaintenanceScheduler` (227) | 5 | 无 | 3.7% | 2 / 2 |
+| `maintenance` 🚧 | 3 / 492 | `DatabaseMaintenanceScheduler` (205) | 5 | 无 | 1.0% | 0 / 2 |
 | `cli` | 1 / 421 | `OpsCliRunner` (421) | 6 | 无 | 4.8% | 2 / 2 |
 | `storage` | 1 / 340 | `ObjectStorageService` (340) | 5 | 无 | 10.3% | 1 / 1 |
 | `common` | 6 / 295 | `PromptBoundarySanitizer` (134) | 5 | 无 | 13.2% | 0 / 3 |
@@ -188,11 +188,11 @@
 - **代码与静态约束（已符合）**：清理 28 块冗余 What-Javadoc，仅保留 14 行 Why 注释（0.7%）。
 - **测试策略（已符合）**：彻底移除 `RedisStreamConfigTest` 与 `TypeHandlersTest` 中的 Mockito 与 `java.lang.reflect.Proxy` JDBC 动态代理替身（替身 0 / 6）；`TypeHandlersTest` 全部 5 个 JSONB TypeHandler 的读写、`CallableStatement`、空值与畸形 JSON 校验均迁移至真实 PostgreSQL 执行，并在 CI 集成测试任务（`backend-ci.yml` + `-Dathena.it.require-postgres=true`）中将数据库连接失败设为测试失败；`TestStrategyGuardrailTest` 已同步加强以检测 `java.lang.reflect.Proxy`。
 
-#### 3.22 `maintenance`（3 文件 / 546 行）
-- **架构与控制流（符合）**：最大类 227 行、最长方法 41 行、嵌套 5 层，无循环依赖。
-- **接口与参数（基本符合）**：无内部默认常量，`DatabaseMaintenanceScheduler` 存在未显式暴露的 `running` 状态位。
-- **代码与静态约束（一般）**：5 块 Javadoc、20 行注释（3.7%）。
-- **测试策略（严重不符）**：2 个测试全部使用 Mockito。
+#### 3.22 `maintenance`（3 文件 / 492 行）— 🚧 待 GitHub Actions 验证（2026-12-13）
+- **架构与控制流（已符合）**：最大类 205 行、最长方法 41 行、嵌套 5 层，无循环依赖，Checkstyle 0 豁免。
+- **接口与参数（已符合）**：`DatabaseMaintenanceScheduler` 改为直接注入 `MaintenanceWorkerProperties` 最小配置切片（显式校验非空），消除硬编码 60 秒首次调度延迟（上移至 `athena.workers.maintenance.initial-delay-seconds`），并暴露 `isRunning()` 与 `getConfig()`。
+- **代码与静态约束（已符合）**：清零全部 5 块冗余 What-Javadoc，仅保留 5 行解释外键拓扑删除顺序与阶段容错动因的 Why 注释（注释占比由 3.7% 降至 1.0%）。
+- **测试策略（本地已验证，待 GitHub Actions 验证）**：彻底移除 `SessionPurgeServiceTest` 与 `DatabaseMaintenanceSchedulerTest` 中的 Mockito、动态代理及匿名子类替身（替身 0 / 2，全局基线 118 → 116）；通过 `MaintenancePostgresTestSupport` 对接真实 PostgreSQL 隔离 Schema、真实 MinIO（验证事务提交前不删、提交后清理、回滚保留对象）与真实 Qdrant 隔离 Collection（验证孤儿向量对账清理），并利用 PostgreSQL 触发器验证 `auth_sessions` 阶段失败隔离。`.github/workflows/backend-ci.yml` 已配置 PostgreSQL、MinIO 和 Qdrant，并启用三个服务的强制测试开关。待 GitHub Actions 实跑通过后标为「已完成」。
 
 #### 3.23 `cli`（1 文件 / 421 行）
 - **架构与控制流（较符合）**：`OpsCliRunner` 421 行、`runFileMaintenance` 82 行、嵌套 6 层，无入度且无循环依赖。

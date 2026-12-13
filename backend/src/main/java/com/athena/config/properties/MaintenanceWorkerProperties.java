@@ -2,6 +2,7 @@ package com.athena.config.properties;
 
 public class MaintenanceWorkerProperties {
     private boolean enabled = true;
+    private long initialDelaySeconds = 60;
     private long intervalSeconds = 3600;
     private int batchSize = 50;
     private int authSessionRetentionDays = 30;
@@ -18,6 +19,14 @@ public class MaintenanceWorkerProperties {
 
     public void setEnabled(boolean enabled) {
         this.enabled = enabled;
+    }
+
+    public long getInitialDelaySeconds() {
+        return initialDelaySeconds;
+    }
+
+    public void setInitialDelaySeconds(long initialDelaySeconds) {
+        this.initialDelaySeconds = Math.max(0L, initialDelaySeconds);
     }
 
     public long getIntervalSeconds() {

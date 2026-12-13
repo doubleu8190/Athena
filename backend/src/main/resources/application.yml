@@ -135,6 +135,7 @@ athena:
       worker-concurrency: ${ATHENA_KNOWLEDGE_WORKER_CONCURRENCY:2}
     maintenance:
       enabled: ${ATHENA_MAINTENANCE_WORKER_ENABLED:true}
+      initial-delay-seconds: ${ATHENA_MAINTENANCE_INITIAL_DELAY_SECONDS:60}
       interval-seconds: ${ATHENA_MAINTENANCE_INTERVAL_SECONDS:3600}
       batch-size: ${ATHENA_MAINTENANCE_BATCH_SIZE:50}
       auth-session-retention-days: ${ATHENA_MAINTENANCE_AUTH_SESSION_RETENTION_DAYS:30}

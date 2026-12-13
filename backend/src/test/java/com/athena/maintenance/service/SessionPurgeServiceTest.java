@@ -1,92 +1,194 @@
 package com.athena.maintenance.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.Mockito.mock;
 
 import com.athena.config.properties.StorageProperties;
-import com.athena.maintenance.mapper.DatabaseMaintenanceMapper;
+import com.athena.maintenance.MaintenancePostgresTestSupport;
 import com.athena.storage.ObjectStorageService;
-import java.lang.reflect.Proxy;
-import java.util.ArrayList;
+import java.nio.charset.StandardCharsets;
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.util.Arrays;
 import java.util.List;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 class SessionPurgeServiceTest {
 
     @Test
-    void purgeSessionsByIds_deletesInTopologicalOrderAndCleansMinioKeys() {
-        List<String> calls = new ArrayList<>();
-        DatabaseMaintenanceMapper mapper =
-                (DatabaseMaintenanceMapper)
-                        Proxy.newProxyInstance(
-                                DatabaseMaintenanceMapper.class.getClassLoader(),
-                                new Class<?>[] {DatabaseMaintenanceMapper.class},
-                                (proxy, method, args) -> {
-                                    calls.add(method.getName());
-                                    if ("findMinioObjectKeysForSessions".equals(method.getName())) {
-                                        return List.of("uploads/a.pdf", "logs/skill.log");
-                                    }
-                                    if ("deleteSessionsByIds".equals(method.getName())) {
-                                        @SuppressWarnings("unchecked")
-                                        List<String> ids = (List<String>) args[0];
-                                        return ids.size();
-                                    }
-                                    return 1;
-                                });
-
-        List<String> deletedKeys = new ArrayList<>();
-        ObjectStorageService storage =
-                new ObjectStorageService(new StorageProperties()) {
-                    @Override
-                    public void delete(String objectKey) {
-                        if ("uploads/a.pdf".equals(objectKey)) {
-                            throw new RuntimeException("transient minio error");
-                        }
-                        deletedKeys.add(objectKey);
-                    }
-                };
-
-        SessionPurgeService service = new SessionPurgeService(mapper, storage);
-        int deleted = service.purgeSessionsByIds(List.of("sess_1", "sess_1", "sess_2"));
-
-        assertThat(deleted).isEqualTo(2);
-        assertThat(calls)
-                .containsExactly(
-                        "findMinioObjectKeysForSessions",
-                        "deleteSkillExecutionsBySessionIds",
-                        "deleteSessionFilesBySessionIds",
-                        "deleteRunInputRequestsBySessionIds",
-                        "deleteRunToolCallsBySessionIds",
-                        "deleteRunEventsBySessionIds",
-                        "deleteRunReasoningRoundsBySessionIds",
-                        "clearParentSummaryLinksBySessionIds",
-                        "deleteContextSummariesBySessionIds",
-                        "clearRunSelfAndReportLinksBySessionIds",
-                        "deleteExecutionMessagesBySessionIds",
-                        "clearConversationReplyLinksBySessionIds",
-                        "deleteConversationMessagesBySessionIds",
-                        "deleteRunSnapshotsBySessionIds",
-                        "deleteRunsBySessionIds",
-                        "deleteRunRequestsBySessionIds",
-                        "deleteSessionsByIds");
-        // 单个 MinIO 对象删除失败不阻断后续对象清理
-        assertThat(deletedKeys).containsExactly("logs/skill.log");
+    void purgeSessionsByIds_ignoresEmptyInput() {
+        SessionPurgeService service =
+                new SessionPurgeService(null, new ObjectStorageService(new StorageProperties()));
+        assertThat(service.purgeSessionsByIds(null)).isZero();
+        assertThat(service.purgeSessionsByIds(List.of())).isZero();
+        assertThat(service.purgeSessionsByIds(Arrays.asList("  ", null, ""))).isZero();
     }
 
     @Test
-    void purgeSessionsByIds_ignoresEmptyInput() {
-        List<String> calls = new ArrayList<>();
-        DatabaseMaintenanceMapper mapper =
-                (DatabaseMaintenanceMapper)
-                        Proxy.newProxyInstance(
-                                DatabaseMaintenanceMapper.class.getClassLoader(),
-                                new Class<?>[] {DatabaseMaintenanceMapper.class},
-                                (proxy, method, args) -> {
-                                    calls.add(method.getName());
-                                    return 0;
-                                });
-        SessionPurgeService service = new SessionPurgeService(mapper, mock(ObjectStorageService.class));
-        assertThat(service.purgeSessionsByIds(List.of())).isZero();
-        assertThat(calls).isEmpty();
+    void purgeSessionsByIds_deletesRealMinioObjectsOnlyAfterCommit() throws Exception {
+        MaintenancePostgresTestSupport.withIsolatedSchema("maintenance_purge", ctx ->
+                MaintenancePostgresTestSupport.withRealMinio(storage -> {
+                    JdbcTemplate jdbc = ctx.jdbc();
+                    Timestamp now = Timestamp.from(Instant.parse("2026-12-11T00:00:00Z"));
+                    String runTag = UUID.randomUUID().toString().replace("-", "");
+                    String keyA = "session-files/maint-" + runTag + "/a.pdf";
+                    String keyExtracted = "session-files-extracted/maint-" + runTag + "/a.txt";
+                    String keyKeep = "session-files/maint-" + runTag + "/keep.pdf";
+
+                    storage.putBytes(keyA, "pdf-bytes".getBytes(StandardCharsets.UTF_8), "application/pdf");
+                    storage.putBytes(keyExtracted, "extracted-text".getBytes(StandardCharsets.UTF_8), "text/plain");
+                    storage.putBytes(keyKeep, "keep-bytes".getBytes(StandardCharsets.UTF_8), "application/pdf");
+                    try {
+                        jdbc.update(
+                                "INSERT INTO users(id, status, auth_provider, created_at, updated_at) "
+                                        + "VALUES('u1', 'active', 'mock', ?, ?)",
+                                now,
+                                now);
+                        insertSession(jdbc, "sess_1", "u1", now);
+                        insertSession(jdbc, "sess_2", "u1", now);
+                        insertSession(jdbc, "sess_keep", "u1", now);
+
+                        insertRunRequest(jdbc, "rr_1", "u1", "sess_1", "ik_1", now);
+                        insertRunRequest(jdbc, "rr_keep", "u1", "sess_keep", "ik_keep", now);
+
+                        insertSessionFile(jdbc, "sf_1", "sess_1", "u1", keyA, keyExtracted, "sf_ik_1", now);
+                        insertSessionFile(jdbc, "sf_keep", "sess_keep", "u1", keyKeep, null, "sf_ik_keep", now);
+
+                        SessionPurgeService service =
+                                new SessionPurgeService(ctx.maintenanceMapper(), storage);
+
+                        Integer deleted =
+                                ctx.transactionTemplate()
+                                        .execute(
+                                                status -> {
+                                                    int count =
+                                                            service.purgeSessionsByIds(
+                                                                    List.of("sess_1", "sess_1", "sess_2"));
+                                                    // 事务提交前严禁删除 MinIO 对象，防止回滚后产生悬空引用
+                                                    assertThat(storage.stat(keyA)).isNotNull();
+                                                    assertThat(storage.stat(keyExtracted)).isNotNull();
+                                                    return count;
+                                                });
+
+                        assertThat(deleted).isEqualTo(2);
+                        assertThat(countById(jdbc, "sessions", "sess_1")).isZero();
+                        assertThat(countById(jdbc, "sessions", "sess_2")).isZero();
+                        assertThat(countById(jdbc, "sessions", "sess_keep")).isEqualTo(1);
+                        assertThat(countById(jdbc, "run_requests", "rr_1")).isZero();
+                        assertThat(countById(jdbc, "run_requests", "rr_keep")).isEqualTo(1);
+                        assertThat(countById(jdbc, "session_files", "sf_1")).isZero();
+                        assertThat(countById(jdbc, "session_files", "sf_keep")).isEqualTo(1);
+
+                        // 事务提交后真实 MinIO 对象被清理，未删除会话的对象完好保留
+                        assertThat(storage.stat(keyA)).isNull();
+                        assertThat(storage.stat(keyExtracted)).isNull();
+                        assertThat(storage.stat(keyKeep)).isNotNull();
+                    } finally {
+                        storage.delete(keyA);
+                        storage.delete(keyExtracted);
+                        storage.delete(keyKeep);
+                    }
+                }));
+    }
+
+    @Test
+    void purgeSessionsByIds_preservesRealMinioObjectsOnRollback() throws Exception {
+        MaintenancePostgresTestSupport.withIsolatedSchema("maintenance_purge_rb", ctx ->
+                MaintenancePostgresTestSupport.withRealMinio(storage -> {
+                    JdbcTemplate jdbc = ctx.jdbc();
+                    Timestamp now = Timestamp.from(Instant.parse("2026-12-11T00:00:00Z"));
+                    String runTag = UUID.randomUUID().toString().replace("-", "");
+                    String keyRollback = "session-files/maint-" + runTag + "/rollback.pdf";
+
+                    storage.putBytes(
+                            keyRollback, "rollback-bytes".getBytes(StandardCharsets.UTF_8), "application/pdf");
+                    try {
+                        jdbc.update(
+                                "INSERT INTO users(id, status, auth_provider, created_at, updated_at) "
+                                        + "VALUES('u1', 'active', 'mock', ?, ?)",
+                                now,
+                                now);
+                        insertSession(jdbc, "sess_rb", "u1", now);
+                        insertSessionFile(jdbc, "sf_rb", "sess_rb", "u1", keyRollback, null, "sf_ik_rb", now);
+
+                        SessionPurgeService service =
+                                new SessionPurgeService(ctx.maintenanceMapper(), storage);
+
+                        ctx.transactionTemplate()
+                                .executeWithoutResult(
+                                        status -> {
+                                            int count = service.purgeSessionsByIds(List.of("sess_rb"));
+                                            assertThat(count).isEqualTo(1);
+                                            assertThat(storage.stat(keyRollback)).isNotNull();
+                                            status.setRollbackOnly();
+                                        });
+
+                        assertThat(countById(jdbc, "sessions", "sess_rb")).isEqualTo(1);
+                        assertThat(countById(jdbc, "session_files", "sf_rb")).isEqualTo(1);
+                        assertThat(storage.stat(keyRollback)).isNotNull();
+                    } finally {
+                        storage.delete(keyRollback);
+                    }
+                }));
+    }
+
+    private static void insertSession(JdbcTemplate jdbc, String id, String ownerId, Timestamp ts) {
+        jdbc.update(
+                "INSERT INTO sessions(id, owner_id, title, origin, created_at, updated_at) "
+                        + "VALUES(?, ?, ?, 'user', ?, ?)",
+                id,
+                ownerId,
+                "Title " + id,
+                ts,
+                ts);
+    }
+
+    private static void insertRunRequest(
+            JdbcTemplate jdbc, String id, String ownerId, String sessionId, String key, Timestamp ts) {
+        jdbc.update(
+                "INSERT INTO run_requests(id, owner_id, session_id, operation, idempotency_key, "
+                        + "request_fingerprint, result, created_at) "
+                        + "VALUES(?, ?, ?, 'submit', ?, 'fp_1', '{}'::jsonb, ?)",
+                id,
+                ownerId,
+                sessionId,
+                key,
+                ts);
+    }
+
+    private static void insertSessionFile(
+            JdbcTemplate jdbc,
+            String id,
+            String sessionId,
+            String ownerId,
+            String objectKey,
+            String extractedKey,
+            String idempotencyKey,
+            Timestamp ts) {
+        String extractionStatus = extractedKey != null ? "ready" : "none";
+        Long extractedBytes = extractedKey != null ? 128L : null;
+        jdbc.update(
+                "INSERT INTO session_files(id, session_id, owner_id, source, filename, mime_type, "
+                        + "size_bytes, content_sha256, object_key, idempotency_key, "
+                        + "request_fingerprint, extraction_status, extracted_text_object_key, "
+                        + "extracted_text_bytes, created_at) "
+                        + "VALUES(?, ?, ?, 'upload', 'a.pdf', 'application/pdf', 1024, ?, ?, ?, "
+                        + "'fp_file', ?, ?, ?, ?)",
+                id,
+                sessionId,
+                ownerId,
+                "0".repeat(64),
+                objectKey,
+                idempotencyKey,
+                extractionStatus,
+                extractedKey,
+                extractedBytes,
+                ts);
+    }
+
+    private static int countById(JdbcTemplate jdbc, String table, String id) {
+        Integer count = jdbc.queryForObject("SELECT count(*) FROM " + table + " WHERE id = ?", Integer.class, id);
+        return count != null ? count : 0;
     }
 }

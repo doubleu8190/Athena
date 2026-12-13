@@ -6,7 +6,6 @@ import com.athena.run.enums.RunToolCallStatus;
 import com.athena.run.enums.RunEventType;
 import com.athena.common.Ids;
 import com.athena.config.AthenaProperties;
-import com.athena.llm.client.OpenAiStreamingClient;
 import com.athena.llm.client.OpenAiStreamingClient.ChatMessage;
 import com.athena.llm.client.OpenAiStreamingClient.MergedToolCall;
 import com.athena.llm.client.OpenAiStreamingClient.StreamResult;
@@ -381,12 +380,11 @@ public class ToolRoundCoordinator {
 
         PreDispatchOutcome preDispatch = null;
         if (!pendingSubagentDispatches.isEmpty()) {
-            preDispatch =
-                    subagentRunCoordinator.dispatchSubRuns(
-                            run,
-                            epoch,
-                            pendingSubagentDispatches,
-                            runnableTasks.stream().map(RunnableToolTask::entity).toList());
+            preDispatch = subagentRunCoordinator.dispatchSubRuns(
+                    run,
+                    epoch,
+                    pendingSubagentDispatches,
+                    runnableTasks.stream().map(RunnableToolTask::entity).toList());
             if (preDispatch == null
                     || preDispatch.status() == PreDispatchStatus.LEASE_LOST_OR_CANCELLED) {
                 if (isRunOrParentCancelled(run)) {
@@ -415,8 +413,7 @@ public class ToolRoundCoordinator {
                             task.argumentsJson(), task.prepared(), false))
                     .toList();
         }
-        boolean hasDispatchedSubagents =
-                preDispatch != null && preDispatch.status() == PreDispatchStatus.DISPATCHED;
+        boolean hasDispatchedSubagents = preDispatch != null && preDispatch.status() == PreDispatchStatus.DISPATCHED;
 
         BatchExecutionResult batchResult = executeToolBatch(run, runnableTasks, options);
         if (batchResult.outcome() == ToolRoundOutcome.CANCELLED) {
@@ -459,15 +456,13 @@ public class ToolRoundCoordinator {
 
         if (hasDispatchedSubagents) {
             saveWaitingContextSnapshot(run, epoch, callMsgSeq, executionPrefixEndIndex, messages);
-            FinalizeDispatchOutcome finalizeOutcome =
-                    subagentRunCoordinator.suspendParentOrCollectCompleted(
-                            run,
-                            epoch,
-                            preDispatch.dispatchedToolCallIds(),
-                            preDispatch.subRunIds());
+            FinalizeDispatchOutcome finalizeOutcome = subagentRunCoordinator.suspendParentOrCollectCompleted(
+                    run,
+                    epoch,
+                    preDispatch.dispatchedToolCallIds(),
+                    preDispatch.subRunIds());
             if (finalizeOutcome == null
-                    || finalizeOutcome.status()
-                            == FinalizeDispatchStatus.LEASE_LOST_OR_CANCELLED) {
+                    || finalizeOutcome.status() == FinalizeDispatchStatus.LEASE_LOST_OR_CANCELLED) {
                 if (isRunOrParentCancelled(run)) {
                     subagentRunCoordinator.cascadeCancelChildren(run, clock.instant());
                     return ToolRoundOutcome.CANCELLED;
@@ -607,8 +602,7 @@ public class ToolRoundCoordinator {
 
         PreDispatchOutcome preDispatch = null;
         if (!pendingSubagentDispatches.isEmpty()) {
-            preDispatch =
-                    subagentRunCoordinator.dispatchSubRuns(run, epoch, pendingSubagentDispatches, List.of());
+            preDispatch = subagentRunCoordinator.dispatchSubRuns(run, epoch, pendingSubagentDispatches, List.of());
             if (preDispatch == null
                     || preDispatch.status() == PreDispatchStatus.LEASE_LOST_OR_CANCELLED) {
                 if (isRunOrParentCancelled(run)) {
@@ -623,8 +617,7 @@ public class ToolRoundCoordinator {
                 return ToolRoundOutcome.LEASE_LOST;
             }
         }
-        boolean hasDispatchedSubagents =
-                preDispatch != null && preDispatch.status() == PreDispatchStatus.DISPATCHED;
+        boolean hasDispatchedSubagents = preDispatch != null && preDispatch.status() == PreDispatchStatus.DISPATCHED;
 
         BatchExecutionResult batchResult = executeToolBatch(run, runnableTasks, options);
         if (batchResult.outcome() == ToolRoundOutcome.CANCELLED) {
@@ -648,15 +641,13 @@ public class ToolRoundCoordinator {
         }
 
         if (hasDispatchedSubagents) {
-            FinalizeDispatchOutcome finalizeOutcome =
-                    subagentRunCoordinator.suspendParentOrCollectCompleted(
-                            run,
-                            epoch,
-                            preDispatch.dispatchedToolCallIds(),
-                            preDispatch.subRunIds());
+            FinalizeDispatchOutcome finalizeOutcome = subagentRunCoordinator.suspendParentOrCollectCompleted(
+                    run,
+                    epoch,
+                    preDispatch.dispatchedToolCallIds(),
+                    preDispatch.subRunIds());
             if (finalizeOutcome == null
-                    || finalizeOutcome.status()
-                            == FinalizeDispatchStatus.LEASE_LOST_OR_CANCELLED) {
+                    || finalizeOutcome.status() == FinalizeDispatchStatus.LEASE_LOST_OR_CANCELLED) {
                 if (isRunOrParentCancelled(run)) {
                     subagentRunCoordinator.cascadeCancelChildren(run, clock.instant());
                     return ToolRoundOutcome.CANCELLED;
@@ -958,8 +949,7 @@ public class ToolRoundCoordinator {
         }
         Integer slotIndex = subagentSlotByToolCallId.get(toolCallId);
         if (slotIndex != null && slotIndex >= 0 && slotIndex < slotMessages.length) {
-            slotMessages[slotIndex] =
-                    ChatMessage.ofToolResult(toolCallId, outputText != null ? outputText : "");
+            slotMessages[slotIndex] = ChatMessage.ofToolResult(toolCallId, outputText != null ? outputText : "");
         }
     }
 
@@ -1142,7 +1132,8 @@ public class ToolRoundCoordinator {
         if (properties == null
                 || properties.getWorkers() == null
                 || properties.getWorkers().getRun() == null) {
-            return OpenAiStreamingClient.DEFAULT_CANCEL_POLL_INTERVAL;
+            return (properties != null ? properties.getLlm() : new com.athena.config.properties.LlmProperties())
+                    .resolveCancelPollInterval();
         }
         return properties.getWorkers().getRun().resolveCancelPollInterval();
     }

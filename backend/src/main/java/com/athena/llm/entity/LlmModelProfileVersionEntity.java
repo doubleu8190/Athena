@@ -2,6 +2,8 @@ package com.athena.llm.entity;
 
 import com.athena.llm.enums.LlmProtocol;
 import com.athena.llm.enums.TokenizerEncoding;
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import java.time.Instant;
@@ -31,11 +33,19 @@ public class LlmModelProfileVersionEntity {
     private Integer requestTimeoutSeconds;
     private Integer executionTimeoutSeconds;
     private Integer maxConcurrency;
+
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private Double temperature;
+
     private Boolean enabled;
     private Boolean visibleToUsers;
+
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String scenarioLabel;
+
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String scenarioDescription;
+
     private Boolean supportsVision;
     private Instant deletedAt;
     private Integer version;

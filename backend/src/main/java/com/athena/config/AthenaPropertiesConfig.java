@@ -6,6 +6,7 @@ import com.athena.config.properties.FeishuProperties;
 import com.athena.config.properties.GuardrailsProperties;
 import com.athena.config.properties.HttpClientProperties;
 import com.athena.config.properties.KnowledgeWorkerProperties;
+import com.athena.config.properties.LlmProperties;
 import com.athena.config.properties.MaintenanceWorkerProperties;
 import com.athena.config.properties.McpProperties;
 import com.athena.config.properties.OcrProperties;
@@ -36,6 +37,11 @@ public class AthenaPropertiesConfig {
     @Bean
     public FeishuProperties feishuProperties(AthenaProperties properties) {
         return properties.getFeishu();
+    }
+
+    @Bean
+    public LlmProperties llmProperties(AthenaProperties properties) {
+        return properties.getLlm();
     }
 
     @Bean

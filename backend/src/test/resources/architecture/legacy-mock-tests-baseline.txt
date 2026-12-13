@@ -29,11 +29,6 @@ com.athena.knowledge.service.QdrantRealIntegrationTest
 com.athena.knowledge.worker.KnowledgeLifecyclePgIntegrationTest
 com.athena.knowledge.worker.KnowledgeSearchHookImplTest
 com.athena.knowledge.worker.KnowledgeWorkerSchedulerTest
-com.athena.llm.client.OpenAiStreamingClientTest
-com.athena.llm.controller.LlmControllerTest
-com.athena.llm.service.ModelProfileServiceExtendedTest
-com.athena.llm.service.ModelProfileServiceTest
-com.athena.llm.service.ModelProfileServiceUpdateTest
 com.athena.run.controller.RunControllerTest
 com.athena.run.service.AutoTitleAndProjectionTest
 com.athena.run.service.AutoTitleServiceTest

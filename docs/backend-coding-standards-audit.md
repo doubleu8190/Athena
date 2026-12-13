@@ -12,12 +12,12 @@
 
 | 维度 | 现状指标 | 门禁基线状态 |
 | :--- | :--- | :--- |
-| 模块与规模 | 26 个顶层业务/基础包；16 个文件超过 600 行（原 25 个，最高 1,604 行） | 已通过 `checkstyle.xml`（`FileLength ≤ 600`）冻结基线 |
-| 控制流与复杂度 | 最高花括号深度 11 层（`OpenAiStreamingClient.java:427`）；单方法最长 334 行（`RunExecutor.execute`）；Checkstyle 存量豁免 **41 个文件**（原 71 个，已清零 `config` 2 处、`cli` 1 处、`storage` 1 处、`systemprompt` 1 处、`session` 1 处、`security` 3 处、`auth` 1 处、`access` 2 处、`sandbox` 4 处、`subagent` 1 处、`file` 1 处、`memory` 2 处、`org` 1 处、`mcp` 3 处、`skill` 6 处） | 已在 `backend/config/checkstyle/checkstyle-suppressions.xml` 精确冻结并收紧 |
+| 模块与规模 | 26 个顶层业务/基础包；13 个文件超过 600 行（原 25 个，最高 1,604 行） | 已通过 `checkstyle.xml`（`FileLength ≤ 600`）冻结基线 |
+| 控制流与复杂度 | 最高花括号深度 9 层（`RunStreamService.java:237`，原 11 层 `OpenAiStreamingClient` 已拉平）；单方法最长 334 行（`RunExecutor.execute`）；Checkstyle 存量豁免 **38 个文件**（原 71 个，已清零 `config` 2 处、`cli` 1 处、`storage` 1 处、`systemprompt` 1 处、`session` 1 处、`security` 3 处、`auth` 1 处、`access` 2 处、`sandbox` 4 处、`subagent` 1 处、`file` 1 处、`memory` 2 处、`org` 1 处、`mcp` 3 处、`skill` 6 处、`llm` 3 处） | 已在 `backend/config/checkstyle/checkstyle-suppressions.xml` 精确冻结并收紧 |
 | 模块耦合与循环依赖 | 剩余 **1 对双向包级循环依赖**（原 14 对，仅余 `tool <-> run`），强连通分量（SCC）降至 **2 条循环依赖边**（原 120 条） | 已通过 `ArchitectureGuardrailTest` + `legacy-cycle-edges-baseline.txt` 冻结并收紧 |
 | 接口与参数默认值 | 外部 Controller 合计 48 处 `@RequestParam(defaultValue=...)`；内部 Service/Client/Model 存在多处 `DEFAULT_*` 隐式默认值与未显式暴露的并发/缓存内存状态 | 待按模块逐步上移至外部边界并显式传参 |
 | 注释与静态约束 | 生产代码原含 **904 块 Javadoc**（已清理 `config` 28 块、`maintenance` 5 块、`cli` 3 块、`storage` 11 块、`common` 13 块）；已接入 Java Lint 与后端 CI | 已落地 `maven-checkstyle-plugin:3.6.0` + `archunit-junit5:1.3.0` + `.github/workflows/backend-ci.yml` |
-| 测试策略 | 共 164 个存量测试类，ArchUnit 字节码替身基线收紧至 **67 个类**（已清零 `config` 2 个、`maintenance` 2 个、`cli` 2 个、`storage` 1 个、`web` 1 个、`systemprompt` 2 个、`preference` 2 个、`message` 3 个、`session` 2 个、`project` 3 个、`security` 1 个、`auth` 4 个、`access` 2 个、`sandbox` 3 个、`subagent` 3 个、`file` 4 个、`memory` 3 个、`org` 3 个、`mcp` 3 个、`skill` 7 个替身测试，含 `java.lang.reflect.Proxy` 检测），无后端文档驱动 E2E 套件 | 已通过 `TestStrategyGuardrailTest` + `legacy-mock-tests-baseline.txt` 冻结并收紧 |
+| 测试策略 | 共 164 个存量测试类，ArchUnit 字节码替身基线收紧至 **62 个类**（已清零 `config` 2 个、`maintenance` 2 个、`cli` 2 个、`storage` 1 个、`web` 1 个、`systemprompt` 2 个、`preference` 2 个、`message` 3 个、`session` 2 个、`project` 3 个、`security` 1 个、`auth` 4 个、`access` 2 个、`sandbox` 3 个、`subagent` 3 个、`file` 4 个、`memory` 3 个、`org` 3 个、`mcp` 3 个、`skill` 7 个、`llm` 5 个替身测试，含 `java.lang.reflect.Proxy` 检测），无后端文档驱动 E2E 套件 | 已通过 `TestStrategyGuardrailTest` + `legacy-mock-tests-baseline.txt` 冻结并收紧 |
 
 ## 2. 全后端 26 个模块总览表
 
@@ -27,7 +27,7 @@
 | `eval` | 58 / 8,483 | `EvalRunService` (778) | 8 | 无 | 2.8% | 11 / 18 |
 | `knowledge` | 42 / 7,967 | `DocumentParserService` (799) | 7 | 无 | 6.4% | 20 / 24 |
 | `tool` | 17 / 5,073 | `SkillToolProvider` (686) | 6 | `run` | 2.6% | 9 / 14 |
-| `llm` | 16 / 2,947 | `LlmModels` (787) | 11 | 无 | 4.9% | 5 / 6 |
+| `llm` ✅ | 19 / 3,306 | `ModelProfileService` (528) | 5 | 无 | 4.9% | 0 / 6 |
 | `skill` ✅ | 21 / 4,242 | `SkillModels` (538) | 5 | 无 | 4.2% | 0 / 9 |
 | `mcp` ✅ | 12 / 3,279 | `McpConfigValidator` (597) | 5 | 无 | 3.8% | 0 / 3 |
 | `org` ✅ | 16 / 2,621 | `FeishuClient` (541) | 5 | 无 | 3.9% | 0 / 4 |
@@ -80,11 +80,11 @@
 - **代码与静态约束（一般）**：42 块 Javadoc、130 行注释（2.6%）。
 - **测试策略（不符）**：14 个测试中 9 个 Mockito，5 个无 Mock。
 
-#### 3.5 `llm`（16 文件 / 2,947 行）
-- **架构与控制流（严重不符）**：`OpenAiStreamingClient.complete`（行 427）流式工具参数解析处达到全后端最深的 **11 层花括号嵌套**；`LlmModels`（787 行）、`OpenAiStreamingClient`（696 行）、`ModelProfileService`（630 行）偏长。无循环依赖（出度 6）。
-- **接口与参数（不符）**：外部无默认值，但内部 `LlmModels` 硬编码 6 个上下文压缩默认常量（`DEFAULT_TRIGGER_TOKENS`、`DEFAULT_TRIGGER_RATIO`、`DEFAULT_RECENT_RATIO`、`DEFAULT_RECENT_TOKEN_CAP`、`DEFAULT_SUMMARY_RATIO`、`DEFAULT_SUMMARY_TOKEN_CAP`），`OpenAiStreamingClient` 另有 `DEFAULT_CANCEL_POLL_INTERVAL`。
-- **代码与静态约束（不符）**：46 块 Javadoc、143 行注释（4.9%）。
-- **测试策略（不符）**：6 个测试中 4 个 Mockito、1 个 MockWebServer，仅 1 个无 Mock。
+#### 3.5 `llm`（19 文件 / 3,306 行）— ✅ 已完成（2026-12-13）
+- **架构与控制流（已符合）**：抽离包级协作者 `LlmModelValidator`（421 行）、`OpenAiStreamSupport`（390 行）与 `ModelProfileSupport`（161 行），将 `LlmModels`（787 → 491 行）、`OpenAiStreamingClient`（696 → 471 行）与 `ModelProfileService`（630 → 528 行）全部瘦身至 600 行以内；彻底拆平 `OpenAiStreamingClient` 流式工具参数解析处的全后端最深 11 层花括号嵌套（降至 ≤ 5 层，全局最深嵌套降至 `RunStreamService.java:237` 的 9 层），并将 `ModelProfileService.mergeAndValidatePatch` 圈复杂度由 19 降至 1；移除 `checkstyle-suppressions.xml` 中全部 3 条 `llm` 豁免（全局豁免 41 → 38，超 600 行文件 16 → 13），无循环依赖；同步修复模型配置 PATCH 显式清空 `temperature`、`scenario_label`、`scenario_description` 后未落库 `NULL` 的缺陷（在 `LlmModelProfileVersionEntity` 补充 `@TableField(updateStrategy = FieldStrategy.ALWAYS)`）。
+- **接口与参数（已符合）**：新增 `LlmProperties` 外部配置切片并挂载至 `AthenaProperties` / `AthenaPropertiesConfig`，承接上下文压缩 6 项默认参数（`defaultTriggerTokens`、`defaultTriggerRatio`、`defaultRecentRatio`、`defaultRecentTokenCap`、`defaultSummaryRatio`、`defaultSummaryTokenCap`）与取消轮询间隔（`cancelPollIntervalMillis`），移除 `LlmModels` 与 `OpenAiStreamingClient` 内部全部 7 个 `DEFAULT_*` 硬编码常量；`ModelProfileService`（改用 `McpProperties` + `LlmProperties` 最小切片，保留 `AthenaProperties` 兼容构造）在读写压缩策略时直接读取 Spring 绑定的 `LlmProperties` 并暴露 `getLlmProperties()`；`ContextBudgetCalculator` 新增三参 `computeBudget(runtime, policy, LlmProperties)` 重载（当前 `run` 模块两处上下文预算入口仍调用双参兼容重载并回退至默认 `new LlmProperties()`，待 `3.1 run` 整改时接入注入配置）；`OpenAiStreamingClient` 以 `LlmProperties.cancelPollIntervalMillis` 作为默认取消轮询间隔并暴露 `getCancelPollInterval()`，而主 Run 在 `RunExecutor` 中使用 `athena.workers.run.cancel-poll-seconds`（默认 1 秒），运行时缺少 Run 工作线程配置对象时才使用 `LlmProperties`。
+- **代码与静态约束（按确认保留）**：按用户要求保留现有生产代码 Javadoc/注释，Checkstyle 0 违规。
+- **测试策略（已符合）**：彻底移除 `OpenAiStreamingClientTest`（MockWebServer → 本地 JDK `HttpServer`）、`ModelProfileServiceTest`、`ModelProfileServiceExtendedTest`、`ModelProfileServiceUpdateTest` 与 `LlmControllerTest` 全部 5 个测试类的 Mockito / MockWebServer 替身（叠加已无替身的 `TokenCounterTest`，替身 0 / 6，全局基线 67 → 62）；新增 `LlmPostgresTestSupport` 基于真实 PostgreSQL 隔离 Schema + Flyway + MyBatis-Plus + Spring `@EnableTransactionManagement` + 真实 `SecretCipher` + `MockMvc` 完整验证模型配置 CRUD、加密密钥存储、乐观锁/版本回滚、默认模型切换与管理端 HTTP 链路（本地无 PostgreSQL 时按 `Assumptions` 跳过，CI `-Dathena.it.require-postgres=true` 强制执行）。
 
 ### 第二梯队：核心业务域模块（8 个）
 

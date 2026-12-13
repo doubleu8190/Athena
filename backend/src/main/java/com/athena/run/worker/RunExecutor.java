@@ -123,7 +123,8 @@ public class RunExecutor {
         if (properties == null
                 || properties.getWorkers() == null
                 || properties.getWorkers().getRun() == null) {
-            return OpenAiStreamingClient.DEFAULT_CANCEL_POLL_INTERVAL;
+            return (properties != null ? properties.getLlm() : new com.athena.config.properties.LlmProperties())
+                    .resolveCancelPollInterval();
         }
         return properties.getWorkers().getRun().resolveCancelPollInterval();
     }
@@ -397,7 +398,8 @@ public class RunExecutor {
 
                 // 处理工具调用轮次
                 ToolRoundOutcome roundOutcome = toolRoundCoordinator.executeRound(
-                        run, result, messages, round, toolOptions, circuitBreaker, hasRecallTool, executionPrefixEndIndex);
+                        run, result, messages, round, toolOptions, circuitBreaker, hasRecallTool,
+                        executionPrefixEndIndex);
                 if (roundOutcome == ToolRoundOutcome.WAITING_FOR_APPROVAL
                         || roundOutcome == ToolRoundOutcome.WAITING_FOR_SUBAGENTS
                         || roundOutcome == ToolRoundOutcome.LEASE_LOST) {

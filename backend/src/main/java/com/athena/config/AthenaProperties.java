@@ -5,6 +5,7 @@ import com.athena.config.properties.EvalProperties;
 import com.athena.config.properties.FeishuProperties;
 import com.athena.config.properties.GuardrailsProperties;
 import com.athena.config.properties.HttpClientProperties;
+import com.athena.config.properties.LlmProperties;
 import com.athena.config.properties.McpProperties;
 import com.athena.config.properties.OcrProperties;
 import com.athena.config.properties.QdrantProperties;
@@ -33,6 +34,7 @@ public class AthenaProperties {
     private boolean authMockEnabled = false;
     private RedisProperties redis = new RedisProperties();
     private FeishuProperties feishu = new FeishuProperties();
+    private LlmProperties llm = new LlmProperties();
     private McpProperties mcp = new McpProperties();
     private SkillProperties skill = new SkillProperties();
     private SandboxProperties sandbox = new SandboxProperties();
@@ -94,8 +96,8 @@ public class AthenaProperties {
     }
 
     public void setRememberSessionTtlSeconds(long rememberSessionTtlSeconds) {
-        this.rememberSessionTtlSeconds =
-                validatePositiveIntSeconds("rememberSessionTtlSeconds", rememberSessionTtlSeconds);
+        this.rememberSessionTtlSeconds = validatePositiveIntSeconds("rememberSessionTtlSeconds",
+                rememberSessionTtlSeconds);
     }
 
     public long getOauthStateTtlSeconds() {
@@ -103,8 +105,7 @@ public class AthenaProperties {
     }
 
     public void setOauthStateTtlSeconds(long oauthStateTtlSeconds) {
-        this.oauthStateTtlSeconds =
-                validatePositiveIntSeconds("oauthStateTtlSeconds", oauthStateTtlSeconds);
+        this.oauthStateTtlSeconds = validatePositiveIntSeconds("oauthStateTtlSeconds", oauthStateTtlSeconds);
     }
 
     private static long validatePositiveIntSeconds(String fieldName, long value) {
@@ -145,6 +146,14 @@ public class AthenaProperties {
 
     public void setFeishu(FeishuProperties feishu) {
         this.feishu = feishu;
+    }
+
+    public LlmProperties getLlm() {
+        return llm;
+    }
+
+    public void setLlm(LlmProperties llm) {
+        this.llm = llm != null ? llm : new LlmProperties();
     }
 
     public McpProperties getMcp() {

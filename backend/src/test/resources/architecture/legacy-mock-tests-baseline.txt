@@ -1,14 +1,3 @@
-com.athena.eval.grader.EvalGraderEngineTest
-com.athena.eval.service.EvalDatasetExchangeServiceTest
-com.athena.eval.service.EvalHumanReviewTest
-com.athena.eval.service.EvalMemoryIsolationTest
-com.athena.eval.service.EvalReportServiceTest
-com.athena.eval.service.EvalRunBudgetTest
-com.athena.eval.service.EvalSessionImportServiceTest
-com.athena.eval.worker.EvalTrialRunnerAttachmentTest
-com.athena.eval.worker.EvalTrialRunnerSubagentTest
-com.athena.eval.worker.EvalTrialRunnerTwoPhaseTest
-com.athena.eval.worker.EvalWorkerSchedulerTest
 com.athena.run.controller.RunControllerTest
 com.athena.run.service.AutoTitleAndProjectionTest
 com.athena.run.service.AutoTitleServiceTest

@@ -1,6 +1,6 @@
 package com.athena.eval.worker;
 
-import com.athena.config.AthenaProperties;
+import com.athena.config.properties.EvalProperties;
 import com.athena.eval.entity.EvalTrialEntity;
 import com.athena.eval.mapper.EvalTrialMapper;
 import jakarta.annotation.PostConstruct;
@@ -14,6 +14,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
@@ -31,32 +32,51 @@ public class EvalWorkerScheduler {
 
     private final EvalTrialMapper evalTrialMapper;
     private final EvalTrialRunner evalTrialRunner;
+    private final EvalProperties evalProperties;
     private final Clock clock;
+    private final int maxConcurrency;
+    private final int gradingMaxConcurrency;
     private final Semaphore executionConcurrencyLimiter;
     private final Semaphore gradingConcurrencyLimiter;
     private final long pollIntervalMs;
     private final AtomicBoolean running = new AtomicBoolean(false);
     private ScheduledExecutorService scheduler;
 
+    @Autowired
     public EvalWorkerScheduler(
             EvalTrialMapper evalTrialMapper,
             EvalTrialRunner evalTrialRunner,
-            AthenaProperties properties,
+            EvalProperties evalProperties,
             Clock clock) {
         this.evalTrialMapper = evalTrialMapper;
         this.evalTrialRunner = evalTrialRunner;
+        this.evalProperties = evalProperties != null ? evalProperties : new EvalProperties();
         this.clock = clock;
-        int maxConcurrency = properties != null && properties.getEval() != null
-                ? Math.max(1, properties.getEval().getMaxConcurrency())
-                : 4;
-        int gradingMaxConcurrency = properties != null && properties.getEval() != null
-                ? Math.max(1, properties.getEval().getGradingMaxConcurrency())
-                : 4;
-        this.pollIntervalMs = properties != null && properties.getEval() != null
-                ? Math.max(300L, properties.getEval().getPollIntervalMs())
-                : 1500L;
-        this.executionConcurrencyLimiter = new Semaphore(maxConcurrency);
-        this.gradingConcurrencyLimiter = new Semaphore(gradingMaxConcurrency);
+        this.maxConcurrency = Math.max(1, this.evalProperties.getMaxConcurrency());
+        this.gradingMaxConcurrency = Math.max(1, this.evalProperties.getGradingMaxConcurrency());
+        this.pollIntervalMs = Math.max(300L, this.evalProperties.getPollIntervalMs());
+        this.executionConcurrencyLimiter = new Semaphore(this.maxConcurrency);
+        this.gradingConcurrencyLimiter = new Semaphore(this.gradingMaxConcurrency);
+    }
+
+    public boolean isRunning() {
+        return running.get();
+    }
+
+    public EvalProperties getConfig() {
+        return evalProperties;
+    }
+
+    public long getPollIntervalMs() {
+        return pollIntervalMs;
+    }
+
+    public int getMaxConcurrency() {
+        return maxConcurrency;
+    }
+
+    public int getGradingMaxConcurrency() {
+        return gradingMaxConcurrency;
     }
 
     @PostConstruct

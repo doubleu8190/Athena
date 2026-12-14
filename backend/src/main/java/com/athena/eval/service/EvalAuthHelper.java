@@ -10,7 +10,8 @@ import org.springframework.http.HttpStatus;
  */
 public final class EvalAuthHelper {
 
-    private EvalAuthHelper() {}
+    private EvalAuthHelper() {
+    }
 
     public static String requireSuperAdmin(AuthContext actor) {
         if (actor == null || actor.user() == null) {

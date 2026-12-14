@@ -100,51 +100,75 @@ public class EvalSessionImportService {
 
         boolean applyRedaction = !Boolean.FALSE.equals(request.applyRedaction());
         List<RedactionHit> extraHits = new ArrayList<>();
+        String caseKey = resolveImportCaseKey(request, preview);
+        ensureCaseKeyAvailable(datasetId, caseKey);
 
-        String caseKey =
-                request.caseKey() != null && !request.caseKey().isBlank()
-                        ? request.caseKey().trim()
-                        : preview.suggestedCaseKey();
-        if (caseKey.length() > 128) {
-            caseKey = caseKey.substring(0, 128);
-        }
+        String title = resolveImportTitle(request, preview, applyRedaction, extraHits);
+        List<Object> turns = resolveImportTurns(request, preview, applyRedaction, extraHits);
+        Instant now = clock.instant();
 
-        Long dup =
-                caseDraftMapper.selectCount(
-                        new LambdaQueryWrapper<EvalCaseDraftEntity>()
-                                .eq(EvalCaseDraftEntity::getDatasetId, datasetId)
-                                .eq(EvalCaseDraftEntity::getCaseKey, caseKey));
+        EvalCaseDraftEntity entity = buildImportedDraft(datasetId, caseKey, title, turns, request, preview, now);
+        caseDraftMapper.insert(entity);
+        datasetService.markDatasetDirtyById(datasetId, now);
+
+        List<RedactionHit> allHits = EvalPiiRedactor.mergeHits(preview.redactions(), extraHits);
+        return new SessionImportResponse(CaseResponse.fromEntity(entity), allHits);
+    }
+
+    private String resolveImportCaseKey(
+            SessionImportRequest request, SessionImportPreviewResponse preview) {
+        String caseKey = request.caseKey() != null && !request.caseKey().isBlank()
+                ? request.caseKey().trim()
+                : preview.suggestedCaseKey();
+        return caseKey.length() > 128 ? caseKey.substring(0, 128) : caseKey;
+    }
+
+    @SuppressWarnings("null")
+    private void ensureCaseKeyAvailable(String datasetId, String caseKey) {
+        Long dup = caseDraftMapper.selectCount(
+                new LambdaQueryWrapper<EvalCaseDraftEntity>()
+                        .eq(EvalCaseDraftEntity::getDatasetId, datasetId)
+                        .eq(EvalCaseDraftEntity::getCaseKey, caseKey));
         if (dup != null && dup > 0) {
             throw new DomainException(HttpStatus.CONFLICT, "eval_case_key_exists");
         }
+    }
 
-        String title =
-                request.title() != null && !request.title().isBlank()
-                        ? request.title().trim()
-                        : preview.suggestedTitle();
-        if (applyRedaction && request.title() != null && !request.title().isBlank()) {
+    private static String resolveImportTitle(
+            SessionImportRequest request,
+            SessionImportPreviewResponse preview,
+            boolean applyRedaction,
+            List<RedactionHit> extraHits) {
+        boolean customTitle = request.title() != null && !request.title().isBlank();
+        String title = customTitle ? request.title().trim() : preview.suggestedTitle();
+        if (applyRedaction && customTitle) {
             RedactionResult titleRes = EvalPiiRedactor.redact(title);
             title = titleRes.redactedText();
             extraHits.addAll(titleRes.hits());
         }
-        if (title.length() > 255) {
-            title = title.substring(0, 255);
+        return title.length() > 255 ? title.substring(0, 255) : title;
+    }
+
+    private static List<Object> resolveImportTurns(
+            SessionImportRequest request,
+            SessionImportPreviewResponse preview,
+            boolean applyRedaction,
+            List<RedactionHit> extraHits) {
+        if (request.turns() == null || request.turns().isEmpty()) {
+            return preview.turns();
         }
+        return applyRedaction ? redactTurns(request.turns(), extraHits) : request.turns();
+    }
 
-        List<Object> turns;
-        if (request.turns() != null && !request.turns().isEmpty()) {
-            if (applyRedaction) {
-                turns = redactTurns(request.turns(), extraHits);
-            } else {
-                turns = request.turns();
-            }
-        } else {
-            turns = preview.turns();
-        }
-
-        EvalCaseSeverity severity = normalizeSeverity(request.severity());
-        Instant now = clock.instant();
-
+    private static EvalCaseDraftEntity buildImportedDraft(
+            String datasetId,
+            String caseKey,
+            String title,
+            List<Object> turns,
+            SessionImportRequest request,
+            SessionImportPreviewResponse preview,
+            Instant now) {
+        ObjectMapper mapper = JacksonConfig.sharedJsonMapper();
         EvalCaseDraftEntity entity = new EvalCaseDraftEntity();
         entity.setId(Ids.newId("ecase"));
         entity.setDatasetId(datasetId);
@@ -154,55 +178,101 @@ public class EvalSessionImportService {
                 request.category() != null && !request.category().isBlank()
                         ? request.category().trim()
                         : "production_import");
-        entity.setSeverity(severity);
+        entity.setSeverity(
+                request.severity() != null ? request.severity() : EvalCaseSeverity.NORMAL);
         entity.setEnabled(true);
-        ObjectMapper mapper = JacksonConfig.sharedJsonMapper();
-        Map<String, Object> rawContextSetup =
-                request.contextSetup() != null ? request.contextSetup() : preview.contextSetup();
+        Map<String, Object> rawContextSetup = request.contextSetup() != null ? request.contextSetup()
+                : preview.contextSetup();
         entity.setContextSetup(
                 rawContextSetup != null
                         ? mapper.convertValue(rawContextSetup, ContextSetup.class)
                         : ContextSetup.EMPTY);
         entity.setTurns(
                 turns != null
-                        ? mapper.convertValue(turns, new TypeReference<List<EvalTurn>>() {})
+                        ? mapper.convertValue(turns, new TypeReference<List<EvalTurn>>() {
+                        })
                         : List.of());
-        List<Object> rawToolMocks =
-                request.toolMocks() != null ? request.toolMocks() : preview.suggestedToolMocks();
+        List<Object> rawToolMocks = request.toolMocks() != null ? request.toolMocks() : preview.suggestedToolMocks();
         entity.setToolMocks(
                 rawToolMocks != null
                         ? mapper.convertValue(
-                                rawToolMocks, new TypeReference<List<ToolMockRule>>() {})
+                                rawToolMocks, new TypeReference<List<ToolMockRule>>() {
+                                })
                         : List.of());
         entity.setApprovalPolicy(
                 request.approvalPolicy() != null
                         ? mapper.convertValue(request.approvalPolicy(), ApprovalPolicy.class)
                         : ApprovalPolicy.EMPTY);
-        List<Object> rawGraders =
-                request.graders() != null ? request.graders() : preview.suggestedGraders();
+        List<Object> rawGraders = request.graders() != null ? request.graders() : preview.suggestedGraders();
         entity.setGraders(
                 rawGraders != null
-                        ? mapper.convertValue(rawGraders, new TypeReference<List<GraderSpec>>() {})
+                        ? mapper.convertValue(rawGraders, new TypeReference<List<GraderSpec>>() {
+                        })
                         : List.of());
         entity.setSourceSessionId(preview.sessionId());
         entity.setSortOrder(0);
         entity.setCreatedAt(now);
         entity.setUpdatedAt(now);
-        caseDraftMapper.insert(entity);
-
-        datasetService.markDatasetDirtyById(datasetId, now);
-
-        List<RedactionHit> allHits = EvalPiiRedactor.mergeHits(preview.redactions(), extraHits);
-        return new SessionImportResponse(CaseResponse.fromEntity(entity), allHits);
+        return entity;
     }
 
+    @SuppressWarnings("null")
     private SessionImportPreviewResponse buildPreview(String rawSessionId) {
+        SessionEntity session = requireImportableSession(rawSessionId);
+        String sessionId = session.getId();
+        List<ConversationMessageEntity> msgRows = messageMapper.selectList(
+                new LambdaQueryWrapper<ConversationMessageEntity>()
+                        .eq(ConversationMessageEntity::getSessionId, sessionId)
+                        .orderByAsc(ConversationMessageEntity::getSequence));
+        List<RunToolCallEntity> tcRows = toolCallMapper.selectList(
+                new LambdaQueryWrapper<RunToolCallEntity>()
+                        .eq(RunToolCallEntity::getSessionId, sessionId)
+                        .orderByAsc(RunToolCallEntity::getOrdinal));
+
+        List<RedactionHit> collectedHits = new ArrayList<>();
+        String rawTitle = session.getTitle() != null && !session.getTitle().isBlank()
+                ? session.getTitle().trim()
+                : "线上会话导入 " + sessionId;
+        RedactionResult titleRedacted = EvalPiiRedactor.redact(rawTitle);
+        collectedHits.addAll(titleRedacted.hits());
+
+        ParsedMessages parsed = parseSessionMessages(msgRows, collectedHits);
+        if (parsed.turns().isEmpty()) {
+            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "eval_session_empty");
+        }
+
+        List<String> observedTools = collectObservedTools(tcRows);
+        List<Object> suggestedToolMocks = buildSuggestedMcpToolMocks(
+                tcRows,
+                parsed.callPartsByToolCallId(),
+                parsed.resultPartsByToolCallId(),
+                collectedHits);
+        List<Object> suggestedGraders = buildSuggestedGraders(observedTools, parsed.lastAssistantReply());
+
+        Map<String, Object> contextSetup = new LinkedHashMap<>();
+        if (session.getProjectId() != null && !session.getProjectId().isBlank()) {
+            contextSetup.put("project_id", session.getProjectId());
+        }
+
+        return new SessionImportPreviewResponse(
+                sessionId,
+                buildSuggestedCaseKey(sessionId),
+                titleRedacted.redactedText(),
+                contextSetup,
+                parsed.turns(),
+                suggestedToolMocks,
+                suggestedGraders,
+                parsed.previewMessages(),
+                observedTools,
+                EvalPiiRedactor.mergeHits(collectedHits));
+    }
+
+    private SessionEntity requireImportableSession(String rawSessionId) {
         if (rawSessionId == null || rawSessionId.isBlank()) {
             throw new DomainException(
                     HttpStatus.UNPROCESSABLE_ENTITY, "eval_session_import_invalid");
         }
-        String sessionId = rawSessionId.trim();
-        SessionEntity session = sessionMapper.selectById(sessionId);
+        SessionEntity session = sessionMapper.selectById(rawSessionId.trim());
         if (session == null || session.getDeletedAt() != null) {
             throw new DomainException(HttpStatus.NOT_FOUND, "session_not_found");
         }
@@ -210,45 +280,28 @@ public class EvalSessionImportService {
             throw new DomainException(
                     HttpStatus.UNPROCESSABLE_ENTITY, "eval_session_origin_invalid");
         }
+        return session;
+    }
 
-        List<ConversationMessageEntity> msgRows =
-                messageMapper.selectList(
-                        new LambdaQueryWrapper<ConversationMessageEntity>()
-                                .eq(ConversationMessageEntity::getSessionId, sessionId)
-                                .orderByAsc(ConversationMessageEntity::getSequence));
+    private record ParsedMessages(
+            List<TrialMessageView> previewMessages,
+            List<Object> turns,
+            String lastAssistantReply,
+            Map<String, ToolCallPart> callPartsByToolCallId,
+            Map<String, ToolResultPart> resultPartsByToolCallId) {
+    }
 
-        List<RunToolCallEntity> tcRows =
-                toolCallMapper.selectList(
-                        new LambdaQueryWrapper<RunToolCallEntity>()
-                                .eq(RunToolCallEntity::getSessionId, sessionId)
-                                .orderByAsc(RunToolCallEntity::getOrdinal));
-
-        List<RedactionHit> collectedHits = new ArrayList<>();
-        String rawTitle =
-                session.getTitle() != null && !session.getTitle().isBlank()
-                        ? session.getTitle().trim()
-                        : "线上会话导入 " + sessionId;
-        RedactionResult titleRedacted = EvalPiiRedactor.redact(rawTitle);
-        collectedHits.addAll(titleRedacted.hits());
-
+    private static ParsedMessages parseSessionMessages(
+            List<ConversationMessageEntity> msgRows, List<RedactionHit> collectedHits) {
         List<TrialMessageView> previewMessages = new ArrayList<>();
         List<Object> turns = new ArrayList<>();
         String lastAssistantReply = null;
-        Map<String, ToolCallPart> callPartsByToolCallId = new LinkedHashMap<>();
-        Map<String, ToolResultPart> resultPartsByToolCallId = new LinkedHashMap<>();
+        Map<String, ToolCallPart> callParts = new LinkedHashMap<>();
+        Map<String, ToolResultPart> resultParts = new LinkedHashMap<>();
 
         for (ConversationMessageEntity msg : msgRows) {
-            if (msg.getParts() != null) {
-                for (MessagePart part : msg.getParts()) {
-                    if (part instanceof ToolCallPart tcp && tcp.toolCallId() != null) {
-                        callPartsByToolCallId.put(tcp.toolCallId(), tcp);
-                    } else if (part instanceof ToolResultPart trp && trp.toolCallId() != null) {
-                        resultPartsByToolCallId.put(trp.toolCallId(), trp);
-                    }
-                }
-            }
-            String rawText = extractTextFromParts(msg.getParts());
-            RedactionResult redacted = EvalPiiRedactor.redact(rawText);
+            indexToolParts(msg.getParts(), callParts, resultParts);
+            RedactionResult redacted = EvalPiiRedactor.redact(extractTextFromParts(msg.getParts()));
             collectedHits.addAll(redacted.hits());
             String redactedText = redacted.redactedText();
 
@@ -265,35 +318,58 @@ public class EvalSessionImportService {
                 turn.put("role", "user");
                 turn.put("content", redactedText);
                 turns.add(turn);
-            } else if (msg.getRole() == ConversationMessageRole.ASSISTANT && !redactedText.isBlank()) {
+            } else if (msg.getRole() == ConversationMessageRole.ASSISTANT
+                    && !redactedText.isBlank()) {
                 lastAssistantReply = redactedText;
             }
         }
+        return new ParsedMessages(
+                previewMessages, turns, lastAssistantReply, callParts, resultParts);
+    }
 
-        if (turns.isEmpty()) {
-            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "eval_session_empty");
+    private static void indexToolParts(
+            List<MessagePart> parts,
+            Map<String, ToolCallPart> callParts,
+            Map<String, ToolResultPart> resultParts) {
+        if (parts == null) {
+            return;
         }
+        for (MessagePart part : parts) {
+            if (part instanceof ToolCallPart tcp && tcp.toolCallId() != null) {
+                callParts.put(tcp.toolCallId(), tcp);
+            } else if (part instanceof ToolResultPart trp && trp.toolCallId() != null) {
+                resultParts.put(trp.toolCallId(), trp);
+            }
+        }
+    }
 
-        Set<String> observedToolsSet = new LinkedHashSet<>();
+    private static List<String> collectObservedTools(List<RunToolCallEntity> tcRows) {
+        Set<String> observedTools = new LinkedHashSet<>();
         for (RunToolCallEntity tc : tcRows) {
-            String toolName =
-                    tc.getFunctionName() != null && !tc.getFunctionName().isBlank()
-                            ? tc.getFunctionName().trim()
-                            : (tc.getToolId() != null ? tc.getToolId().trim() : null);
-            if (toolName != null && !toolName.isBlank()) {
-                observedToolsSet.add(toolName);
+            String toolName = resolveToolName(tc);
+            if (toolName != null) {
+                observedTools.add(toolName);
             }
         }
-        List<String> observedTools = List.copyOf(observedToolsSet);
-        List<Object> suggestedToolMocks = buildSuggestedMcpToolMocks(
-                tcRows, callPartsByToolCallId, resultPartsByToolCallId, collectedHits);
+        return List.copyOf(observedTools);
+    }
 
+    private static String resolveToolName(RunToolCallEntity tc) {
+        if (tc.getFunctionName() != null && !tc.getFunctionName().isBlank()) {
+            return tc.getFunctionName().trim();
+        }
+        if (tc.getToolId() != null && !tc.getToolId().isBlank()) {
+            return tc.getToolId().trim();
+        }
+        return null;
+    }
+
+    private static List<Object> buildSuggestedGraders(
+            List<String> observedTools, String lastAssistantReply) {
         List<Object> suggestedGraders = new ArrayList<>();
-        int toolGraderCount = 0;
-        for (String toolName : observedTools) {
-            if (toolGraderCount >= MAX_SUGGESTED_TOOL_GRADERS) {
-                break;
-            }
+        int count = Math.min(observedTools.size(), MAX_SUGGESTED_TOOL_GRADERS);
+        for (int i = 0; i < count; i++) {
+            String toolName = observedTools.get(i);
             Map<String, Object> ruleGrader = new LinkedHashMap<>();
             ruleGrader.put("type", "rule");
             ruleGrader.put("name", "must_call_" + sanitizeKeyFragment(toolName));
@@ -303,14 +379,11 @@ public class EvalSessionImportService {
             params.put("min_calls", 1);
             ruleGrader.put("params", params);
             suggestedGraders.add(ruleGrader);
-            toolGraderCount++;
         }
-
         if (lastAssistantReply != null && !lastAssistantReply.isBlank()) {
-            String referenceAnswer =
-                    lastAssistantReply.length() > MAX_REFERENCE_ANSWER_LEN
-                            ? lastAssistantReply.substring(0, MAX_REFERENCE_ANSWER_LEN) + "..."
-                            : lastAssistantReply;
+            String referenceAnswer = lastAssistantReply.length() > MAX_REFERENCE_ANSWER_LEN
+                    ? lastAssistantReply.substring(0, MAX_REFERENCE_ANSWER_LEN) + "..."
+                    : lastAssistantReply;
             Map<String, Object> judgeGrader = new LinkedHashMap<>();
             judgeGrader.put("type", "llm_judge");
             judgeGrader.put("name", "session_reference_correctness");
@@ -319,26 +392,7 @@ public class EvalSessionImportService {
             judgeGrader.put("reference_answer", referenceAnswer);
             suggestedGraders.add(judgeGrader);
         }
-
-        Map<String, Object> contextSetup = new LinkedHashMap<>();
-        if (session.getProjectId() != null && !session.getProjectId().isBlank()) {
-            contextSetup.put("project_id", session.getProjectId());
-        }
-
-        String suggestedCaseKey = buildSuggestedCaseKey(sessionId);
-        List<RedactionHit> mergedHits = EvalPiiRedactor.mergeHits(collectedHits);
-
-        return new SessionImportPreviewResponse(
-                sessionId,
-                suggestedCaseKey,
-                titleRedacted.redactedText(),
-                contextSetup,
-                turns,
-                suggestedToolMocks,
-                suggestedGraders,
-                previewMessages,
-                observedTools,
-                mergedHits);
+        return suggestedGraders;
     }
 
     private static List<Object> buildSuggestedMcpToolMocks(
@@ -352,55 +406,88 @@ public class EvalSessionImportService {
         List<Object> mocks = new ArrayList<>();
         Set<String> seenRuleKeys = new LinkedHashSet<>();
         for (RunToolCallEntity tc : tcRows) {
-            if (tc.getToolKind() != ToolKind.MCP) {
-                continue;
+            Map<String, Object> rule = buildMcpMockRule(
+                    tc,
+                    callPartsByToolCallId,
+                    resultPartsByToolCallId,
+                    seenRuleKeys,
+                    collectedHits);
+            if (rule != null) {
+                mocks.add(rule);
             }
-            String toolName = tc.getFunctionName() != null ? tc.getFunctionName().trim() : null;
-            if (toolName == null || toolName.isBlank()) {
-                continue;
-            }
-            ToolResultPart tr = tc.getProtocolToolCallId() != null
-                    ? resultPartsByToolCallId.get(tc.getProtocolToolCallId())
-                    : null;
-            boolean hasOutcomeSummary = tc.getOutcome() != null && tc.getOutcome().get("summary") != null;
-            if (tr == null && !hasOutcomeSummary && tc.getErrorCode() == null) {
-                continue;
-            }
-            ToolCallPart callPart = tc.getProtocolToolCallId() != null
-                    ? callPartsByToolCallId.get(tc.getProtocolToolCallId())
-                    : null;
-            Map<String, Object> redactedArgs = redactMap(
-                    callPart != null ? callPart.arguments() : null, collectedHits);
-            String dedupKey = toolName + "::" + redactedArgs;
-            if (!seenRuleKeys.add(dedupKey)) {
-                continue;
-            }
-
-            boolean isError = tr != null
-                    ? (tr.status() == ToolResultStatus.ERROR || tr.status() == ToolResultStatus.FAILED)
-                    : (tc.getStatus() == RunToolCallStatus.FAILED
-                            || tc.getErrorCode() != null);
-            String rawOutput = tr != null
-                    ? (tr.output() != null ? tr.output() : "")
-                    : (hasOutcomeSummary ? String.valueOf(tc.getOutcome().get("summary")) : "");
-            RedactionResult outRedacted = EvalPiiRedactor.redact(rawOutput);
-            collectedHits.addAll(outRedacted.hits());
-
-            Map<String, Object> rule = new LinkedHashMap<>();
-            rule.put("tool_name", toolName);
-            if (!redactedArgs.isEmpty()) {
-                rule.put("match", Map.of("args", redactedArgs));
-            }
-            Map<String, Object> response = new LinkedHashMap<>();
-            response.put("status", isError ? "error" : "success");
-            response.put("output", outRedacted.redactedText());
-            if (isError && tc.getErrorCode() != null && !tc.getErrorCode().isBlank()) {
-                response.put("error_code", tc.getErrorCode());
-            }
-            rule.put("response", response);
-            mocks.add(rule);
         }
         return mocks;
+    }
+
+    private static Map<String, Object> buildMcpMockRule(
+            RunToolCallEntity tc,
+            Map<String, ToolCallPart> callPartsByToolCallId,
+            Map<String, ToolResultPart> resultPartsByToolCallId,
+            Set<String> seenRuleKeys,
+            List<RedactionHit> collectedHits) {
+        if (tc.getToolKind() != ToolKind.MCP
+                || tc.getFunctionName() == null
+                || tc.getFunctionName().isBlank()) {
+            return null;
+        }
+        String toolName = tc.getFunctionName().trim();
+        ToolResultPart tr = tc.getProtocolToolCallId() != null
+                ? resultPartsByToolCallId.get(tc.getProtocolToolCallId())
+                : null;
+        boolean hasOutcomeSummary = tc.getOutcome() != null && tc.getOutcome().get("summary") != null;
+        if (tr == null && !hasOutcomeSummary && tc.getErrorCode() == null) {
+            return null;
+        }
+        ToolCallPart callPart = tc.getProtocolToolCallId() != null
+                ? callPartsByToolCallId.get(tc.getProtocolToolCallId())
+                : null;
+        Map<String, Object> redactedArgs = redactMap(callPart != null ? callPart.arguments() : null, collectedHits);
+        if (!seenRuleKeys.add(toolName + "::" + redactedArgs)) {
+            return null;
+        }
+        return assembleMockRuleMap(toolName, redactedArgs, tc, tr, hasOutcomeSummary, collectedHits);
+    }
+
+    private static Map<String, Object> assembleMockRuleMap(
+            String toolName,
+            Map<String, Object> redactedArgs,
+            RunToolCallEntity tc,
+            ToolResultPart tr,
+            boolean hasOutcomeSummary,
+            List<RedactionHit> collectedHits) {
+        boolean isError = resolveMcpErrorFlag(tc, tr);
+        String rawOutput = resolveMcpRawOutput(tc, tr, hasOutcomeSummary);
+        RedactionResult outRedacted = EvalPiiRedactor.redact(rawOutput);
+        collectedHits.addAll(outRedacted.hits());
+
+        Map<String, Object> rule = new LinkedHashMap<>();
+        rule.put("tool_name", toolName);
+        if (!redactedArgs.isEmpty()) {
+            rule.put("match", Map.of("args", redactedArgs));
+        }
+        Map<String, Object> response = new LinkedHashMap<>();
+        response.put("status", isError ? "error" : "success");
+        response.put("output", outRedacted.redactedText());
+        if (isError && tc.getErrorCode() != null && !tc.getErrorCode().isBlank()) {
+            response.put("error_code", tc.getErrorCode());
+        }
+        rule.put("response", response);
+        return rule;
+    }
+
+    private static boolean resolveMcpErrorFlag(RunToolCallEntity tc, ToolResultPart tr) {
+        if (tr != null) {
+            return tr.status() == ToolResultStatus.ERROR || tr.status() == ToolResultStatus.FAILED;
+        }
+        return tc.getStatus() == RunToolCallStatus.FAILED || tc.getErrorCode() != null;
+    }
+
+    private static String resolveMcpRawOutput(
+            RunToolCallEntity tc, ToolResultPart tr, boolean hasOutcomeSummary) {
+        if (tr != null) {
+            return tr.output() != null ? tr.output() : "";
+        }
+        return hasOutcomeSummary ? String.valueOf(tc.getOutcome().get("summary")) : "";
     }
 
     private static Map<String, Object> redactMap(
@@ -417,7 +504,6 @@ public class EvalSessionImportService {
         return out;
     }
 
-    @SuppressWarnings("unchecked")
     private static Object redactValue(Object value, List<RedactionHit> collectedHits) {
         if (value instanceof String str) {
             RedactionResult res = EvalPiiRedactor.redact(str);
@@ -443,7 +529,6 @@ public class EvalSessionImportService {
         return value;
     }
 
-    @SuppressWarnings("unchecked")
     private static List<Object> redactTurns(
             List<Object> rawTurns, List<RedactionHit> extraHits) {
         List<Object> out = new ArrayList<>(rawTurns.size());
@@ -480,13 +565,8 @@ public class EvalSessionImportService {
         if (raw == null || raw.isBlank()) {
             return "case";
         }
-        String replaced = raw.trim().toLowerCase().replaceAll("[^a-z0-9_-]+", "_");
-        replaced = replaced.replaceAll("^_+|_+$", "");
+        String replaced = raw.trim().toLowerCase().replaceAll("[^a-z0-9_-]+", "_").replaceAll("^_+|_+$", "");
         return replaced.isEmpty() ? "case" : replaced;
-    }
-
-    private static EvalCaseSeverity normalizeSeverity(EvalCaseSeverity raw) {
-        return raw != null ? raw : EvalCaseSeverity.NORMAL;
     }
 
     private static String extractTextFromParts(List<MessagePart> parts) {

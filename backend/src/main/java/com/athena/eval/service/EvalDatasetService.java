@@ -1,19 +1,5 @@
 package com.athena.eval.service;
 
-import java.security.MessageDigest;
-import java.time.Clock;
-import java.time.Instant;
-import java.util.ArrayList;
-import java.util.HexFormat;
-import java.util.List;
-import java.util.Set;
-import java.util.regex.Pattern;
-
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.http.HttpStatus;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
-
 import com.athena.common.Ids;
 import com.athena.config.JacksonConfig;
 import com.athena.eval.entity.EvalCaseDraftEntity;
@@ -33,12 +19,6 @@ import com.athena.eval.model.EvalCaseModels.ApprovalPolicy;
 import com.athena.eval.model.EvalCaseModels.ContextSetup;
 import com.athena.eval.model.EvalCaseModels.EvalCasePayload;
 import com.athena.eval.model.EvalCaseValidator;
-import com.athena.maintenance.service.SessionPurgeService;
-import com.athena.preference.entity.UserMemoryEntity;
-import com.athena.preference.mapper.UserMemoryMapper;
-import com.athena.session.entity.SessionEntity;
-import com.athena.session.enums.SessionOrigin;
-import com.athena.session.mapper.SessionMapper;
 import com.athena.eval.model.EvalModels.CaseCreateRequest;
 import com.athena.eval.model.EvalModels.CaseListResponse;
 import com.athena.eval.model.EvalModels.CaseResponse;
@@ -49,23 +29,26 @@ import com.athena.eval.model.EvalModels.DatasetPublishRequest;
 import com.athena.eval.model.EvalModels.DatasetResponse;
 import com.athena.eval.model.EvalModels.DatasetUpdateRequest;
 import com.athena.eval.model.EvalModels.DatasetVersionResponse;
+import com.athena.maintenance.service.SessionPurgeService;
+import com.athena.preference.entity.UserMemoryEntity;
+import com.athena.preference.mapper.UserMemoryMapper;
 import com.athena.security.model.AuthContext;
+import com.athena.session.entity.SessionEntity;
+import com.athena.session.enums.SessionOrigin;
+import com.athena.session.mapper.SessionMapper;
 import com.athena.web.DomainException;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.fasterxml.jackson.databind.MapperFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
-import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HexFormat;
-import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.regex.Pattern;
@@ -231,62 +214,68 @@ public class EvalDatasetService {
         datasetMapper.deleteById(datasetId);
     }
 
+    @SuppressWarnings("null")
     private void cleanupEvalArtifactsForDataset(String datasetId) {
-        List<EvalRunEntity> evalRuns =
-                evalRunMapper.selectList(
-                        new LambdaQueryWrapper<EvalRunEntity>()
-                                .select(EvalRunEntity::getId)
-                                .eq(EvalRunEntity::getDatasetId, datasetId));
-        if (evalRuns == null || evalRuns.isEmpty()) {
-            return;
-        }
-        List<String> evalRunIds =
-                evalRuns.stream().map(EvalRunEntity::getId).filter(Objects::nonNull).toList();
+        List<String> evalRunIds = loadDatasetRunIds(datasetId);
         if (evalRunIds.isEmpty()) {
             return;
         }
-
-        List<EvalTrialEntity> trials =
-                evalTrialMapper.selectList(
-                        new LambdaQueryWrapper<EvalTrialEntity>()
-                                .select(EvalTrialEntity::getId, EvalTrialEntity::getSessionId)
-                                .in(EvalTrialEntity::getEvalRunId, evalRunIds));
+        List<EvalTrialEntity> trials = evalTrialMapper.selectList(
+                new LambdaQueryWrapper<EvalTrialEntity>()
+                        .select(EvalTrialEntity::getId, EvalTrialEntity::getSessionId)
+                        .in(EvalTrialEntity::getEvalRunId, evalRunIds));
         if (trials == null || trials.isEmpty()) {
             return;
         }
-
-        List<String> trialIds =
-                trials.stream().map(EvalTrialEntity::getId).filter(Objects::nonNull).toList();
+        List<String> trialIds = trials.stream().map(EvalTrialEntity::getId).filter(Objects::nonNull).toList();
         if (!trialIds.isEmpty()) {
             userMemoryMapper.delete(
                     new LambdaQueryWrapper<UserMemoryEntity>()
                             .in(UserMemoryEntity::getEvalTrialId, trialIds));
         }
+        Set<String> sessionIds = collectTrialSessionIds(trials, trialIds);
+        if (!sessionIds.isEmpty()) {
+            sessionPurgeService.purgeSessionsByIds(List.copyOf(sessionIds));
+        }
+    }
 
+    @SuppressWarnings("null")
+    private List<String> loadDatasetRunIds(String datasetId) {
+        List<EvalRunEntity> evalRuns = evalRunMapper.selectList(
+                new LambdaQueryWrapper<EvalRunEntity>()
+                        .select(EvalRunEntity::getId)
+                        .eq(EvalRunEntity::getDatasetId, datasetId));
+        if (evalRuns == null || evalRuns.isEmpty()) {
+            return List.of();
+        }
+        return evalRuns.stream().map(EvalRunEntity::getId).filter(Objects::nonNull).toList();
+    }
+
+    @SuppressWarnings("null")
+    private Set<String> collectTrialSessionIds(
+            List<EvalTrialEntity> trials, List<String> trialIds) {
         Set<String> sessionIds = new LinkedHashSet<>();
         for (EvalTrialEntity trial : trials) {
             if (trial.getSessionId() != null && !trial.getSessionId().isBlank()) {
                 sessionIds.add(trial.getSessionId());
             }
         }
-        if (!trialIds.isEmpty()) {
-            List<SessionEntity> linkedSessions =
-                    sessionMapper.selectList(
-                            new LambdaQueryWrapper<SessionEntity>()
-                                    .select(SessionEntity::getId)
-                                    .eq(SessionEntity::getOrigin, SessionOrigin.EVAL)
-                                    .in(SessionEntity::getEvalTrialId, trialIds));
-            if (linkedSessions != null) {
-                for (SessionEntity s : linkedSessions) {
-                    if (s.getId() != null) {
-                        sessionIds.add(s.getId());
-                    }
+        if (trialIds.isEmpty()) {
+            return sessionIds;
+        }
+        List<SessionEntity> linkedSessions = sessionMapper.selectList(
+                new LambdaQueryWrapper<SessionEntity>()
+                        .select(SessionEntity::getId)
+                        .eq(SessionEntity::getOrigin, SessionOrigin.EVAL)
+                        .in(SessionEntity::getEvalTrialId, trialIds));
+        if (linkedSessions != null) {
+            for (SessionEntity s : linkedSessions) {
+                if (s.getId() != null) {
+                    sessionIds.add(s.getId());
                 }
             }
         }
-        if (!sessionIds.isEmpty()) {
-            sessionPurgeService.purgeSessionsByIds(List.copyOf(sessionIds));
-        }
+        return sessionIds;
     }
 
     @SuppressWarnings("null")
@@ -311,43 +300,18 @@ public class EvalDatasetService {
         if (request == null) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "eval_case_invalid");
         }
-        EvalCaseValidator.validateMetadata(request.caseKey(), request.title(), request.category(), null);
+        EvalCaseValidator.validateMetadata(
+                request.caseKey(), request.title(), request.category(), null);
         String caseKey = request.caseKey().trim();
-        Long dup = caseDraftMapper.selectCount(
-                new LambdaQueryWrapper<EvalCaseDraftEntity>()
-                        .eq(EvalCaseDraftEntity::getDatasetId, datasetId)
-                        .eq(EvalCaseDraftEntity::getCaseKey, caseKey));
-        if (dup != null && dup > 0) {
-            throw new DomainException(HttpStatus.CONFLICT, "eval_case_key_exists");
-        }
-        EvalCaseSeverity severity = normalizeSeverity(request.severity());
+        ensureCaseKeyUnique(datasetId, caseKey);
         EvalCaseValidator.validateContextSetup(request.contextSetup());
         EvalCaseValidator.validateTurns(request.turns());
         EvalCaseValidator.validateToolMocks(request.toolMocks());
         EvalCaseValidator.validateApprovalPolicy(request.approvalPolicy());
         EvalCaseValidator.validateGraders(request.graders());
-        Instant now = clock.instant();
 
-        EvalCaseDraftEntity entity = new EvalCaseDraftEntity();
-        entity.setId(Ids.newId("ecase"));
-        entity.setDatasetId(datasetId);
-        entity.setCaseKey(caseKey);
-        entity.setTitle(request.title().trim());
-        entity.setCategory(request.category() != null ? request.category().trim() : null);
-        entity.setSeverity(severity);
-        entity.setEnabled(request.enabled() != null ? request.enabled() : Boolean.TRUE);
-        entity.setContextSetup(
-                request.contextSetup() != null ? request.contextSetup() : ContextSetup.EMPTY);
-        entity.setTurns(request.turns() != null ? List.copyOf(request.turns()) : List.of());
-        entity.setToolMocks(
-                request.toolMocks() != null ? List.copyOf(request.toolMocks()) : List.of());
-        entity.setApprovalPolicy(
-                request.approvalPolicy() != null ? request.approvalPolicy() : ApprovalPolicy.EMPTY);
-        entity.setGraders(
-                request.graders() != null ? List.copyOf(request.graders()) : List.of());
-        entity.setSortOrder(request.sortOrder() != null ? request.sortOrder() : 0);
-        entity.setCreatedAt(now);
-        entity.setUpdatedAt(now);
+        Instant now = clock.instant();
+        EvalCaseDraftEntity entity = buildDraftEntity(datasetId, caseKey, request, now);
         caseDraftMapper.insert(entity);
 
         markDatasetDirty(dataset, now);
@@ -366,57 +330,9 @@ public class EvalDatasetService {
         if (request == null) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "eval_case_invalid");
         }
-        if (request.caseKey() != null && !request.caseKey().isBlank()) {
-            EvalCaseValidator.validateCaseKey(request.caseKey(), null);
-            String newKey = request.caseKey().trim();
-            if (!newKey.equals(entity.getCaseKey())) {
-                Long dup = caseDraftMapper.selectCount(
-                        new LambdaQueryWrapper<EvalCaseDraftEntity>()
-                                .eq(EvalCaseDraftEntity::getDatasetId, entity.getDatasetId())
-                                .eq(EvalCaseDraftEntity::getCaseKey, newKey));
-                if (dup != null && dup > 0) {
-                    throw new DomainException(HttpStatus.CONFLICT, "eval_case_key_exists");
-                }
-                entity.setCaseKey(newKey);
-            }
-        }
-        if (request.title() != null && !request.title().isBlank()) {
-            EvalCaseValidator.validateTitle(request.title(), null);
-            entity.setTitle(request.title().trim());
-        }
-        if (request.category() != null) {
-            EvalCaseValidator.validateCategory(request.category(), null);
-            entity.setCategory(request.category().trim());
-        }
-        if (request.severity() != null) {
-            entity.setSeverity(normalizeSeverity(request.severity()));
-        }
-        if (request.enabled() != null) {
-            entity.setEnabled(request.enabled());
-        }
-        if (request.contextSetup() != null) {
-            EvalCaseValidator.validateContextSetup(request.contextSetup());
-            entity.setContextSetup(request.contextSetup());
-        }
-        if (request.turns() != null) {
-            EvalCaseValidator.validateTurns(request.turns());
-            entity.setTurns(List.copyOf(request.turns()));
-        }
-        if (request.toolMocks() != null) {
-            EvalCaseValidator.validateToolMocks(request.toolMocks());
-            entity.setToolMocks(List.copyOf(request.toolMocks()));
-        }
-        if (request.approvalPolicy() != null) {
-            EvalCaseValidator.validateApprovalPolicy(request.approvalPolicy());
-            entity.setApprovalPolicy(request.approvalPolicy());
-        }
-        if (request.graders() != null) {
-            EvalCaseValidator.validateGraders(request.graders());
-            entity.setGraders(List.copyOf(request.graders()));
-        }
-        if (request.sortOrder() != null) {
-            entity.setSortOrder(request.sortOrder());
-        }
+        applyCaseMetadataUpdates(entity, request);
+        applyCasePayloadUpdates(entity, request);
+
         Instant now = clock.instant();
         entity.setUpdatedAt(now);
         caseDraftMapper.updateById(entity);
@@ -434,8 +350,7 @@ public class EvalDatasetService {
             throw new DomainException(HttpStatus.NOT_FOUND, "eval_case_not_found");
         }
         caseDraftMapper.deleteById(caseId);
-        EvalDatasetEntity dataset = requireDataset(entity.getDatasetId());
-        markDatasetDirty(dataset, clock.instant());
+        markDatasetDirty(requireDataset(entity.getDatasetId()), clock.instant());
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -459,19 +374,14 @@ public class EvalDatasetService {
         if (datasetVersionId != null && !datasetVersionId.isBlank()) {
             EvalDatasetVersionEntity version = versionMapper.selectById(datasetVersionId.trim());
             if (version == null || !datasetId.equals(version.getDatasetId())) {
-                throw new DomainException(
-                        HttpStatus.NOT_FOUND, "eval_dataset_version_not_found");
+                throw new DomainException(HttpStatus.NOT_FOUND, "eval_dataset_version_not_found");
             }
             return version;
         }
         if (versionNo != null) {
-            EvalDatasetVersionEntity version = versionMapper.selectOne(
-                    new LambdaQueryWrapper<EvalDatasetVersionEntity>()
-                            .eq(EvalDatasetVersionEntity::getDatasetId, datasetId)
-                            .eq(EvalDatasetVersionEntity::getVersionNo, versionNo));
+            EvalDatasetVersionEntity version = findVersionByNo(datasetId, versionNo);
             if (version == null) {
-                throw new DomainException(
-                        HttpStatus.NOT_FOUND, "eval_dataset_version_not_found");
+                throw new DomainException(HttpStatus.NOT_FOUND, "eval_dataset_version_not_found");
             }
             return version;
         }
@@ -480,16 +390,10 @@ public class EvalDatasetService {
                 || Boolean.TRUE.equals(dataset.getDraftDirty())) {
             return publishVersionInternal(actorId, datasetId, "自动发布评测运行快照");
         }
-        EvalDatasetVersionEntity latest = versionMapper.selectOne(
-                new LambdaQueryWrapper<EvalDatasetVersionEntity>()
-                        .eq(EvalDatasetVersionEntity::getDatasetId, datasetId)
-                        .eq(
-                                EvalDatasetVersionEntity::getVersionNo,
-                                dataset.getLatestVersionNo()));
-        if (latest == null) {
-            return publishVersionInternal(actorId, datasetId, "自动发布评测运行快照");
-        }
-        return latest;
+        EvalDatasetVersionEntity latest = findVersionByNo(datasetId, dataset.getLatestVersionNo());
+        return latest != null
+                ? latest
+                : publishVersionInternal(actorId, datasetId, "自动发布评测运行快照");
     }
 
     @SuppressWarnings("null")
@@ -517,26 +421,14 @@ public class EvalDatasetService {
         for (EvalCaseDraftEntity draft : enabledCases) {
             EvalCasePayload payload = EvalCasePayload.fromDraft(draft);
             payloadsForHash.add(payload);
-
-            EvalVersionCaseEntity vc = new EvalVersionCaseEntity();
-            vc.setId(Ids.newId("evc"));
-            vc.setDatasetVersionId(versionId);
-            vc.setDraftCaseId(draft.getId());
-            vc.setCaseKey(draft.getCaseKey());
-            vc.setTitle(draft.getTitle());
-            vc.setCategory(draft.getCategory());
-            vc.setSeverity(draft.getSeverity());
-            vc.setSortOrder(draft.getSortOrder() != null ? draft.getSortOrder() : 0);
-            vc.setPayload(payload);
-            frozenCases.add(vc);
+            frozenCases.add(buildFrozenCase(versionId, draft, payload));
         }
 
-        String snapshotHash = sha256Canonical(payloadsForHash);
         EvalDatasetVersionEntity version = new EvalDatasetVersionEntity();
         version.setId(versionId);
         version.setDatasetId(datasetId);
         version.setVersionNo(nextVersionNo);
-        version.setSnapshotSha256(snapshotHash);
+        version.setSnapshotSha256(sha256Canonical(payloadsForHash));
         version.setCaseCount(frozenCases.size());
         version.setChangelog(changelog);
         version.setCreatedBy(actorId);
@@ -567,8 +459,7 @@ public class EvalDatasetService {
     }
 
     public void markDatasetDirtyById(String datasetId, Instant now) {
-        EvalDatasetEntity dataset = requireDataset(datasetId);
-        markDatasetDirty(dataset, now);
+        markDatasetDirty(requireDataset(datasetId), now);
     }
 
     private void markDatasetDirty(EvalDatasetEntity dataset, Instant now) {
@@ -577,15 +468,118 @@ public class EvalDatasetService {
         datasetMapper.updateById(dataset);
     }
 
-    private static EvalCaseSeverity normalizeSeverity(EvalCaseSeverity raw) {
-        return raw != null ? raw : EvalCaseSeverity.NORMAL;
+    @SuppressWarnings("null")
+    private void ensureCaseKeyUnique(String datasetId, String caseKey) {
+        Long dup = caseDraftMapper.selectCount(
+                new LambdaQueryWrapper<EvalCaseDraftEntity>()
+                        .eq(EvalCaseDraftEntity::getDatasetId, datasetId)
+                        .eq(EvalCaseDraftEntity::getCaseKey, caseKey));
+        if (dup != null && dup > 0) {
+            throw new DomainException(HttpStatus.CONFLICT, "eval_case_key_exists");
+        }
+    }
+
+    private static EvalCaseDraftEntity buildDraftEntity(
+            String datasetId, String caseKey, CaseCreateRequest req, Instant now) {
+        EvalCaseDraftEntity entity = new EvalCaseDraftEntity();
+        entity.setId(Ids.newId("ecase"));
+        entity.setDatasetId(datasetId);
+        entity.setCaseKey(caseKey);
+        entity.setTitle(req.title().trim());
+        entity.setCategory(req.category() != null ? req.category().trim() : null);
+        entity.setSeverity(req.severity() != null ? req.severity() : EvalCaseSeverity.NORMAL);
+        entity.setEnabled(req.enabled() != null ? req.enabled() : Boolean.TRUE);
+        entity.setContextSetup(
+                req.contextSetup() != null ? req.contextSetup() : ContextSetup.EMPTY);
+        entity.setTurns(req.turns() != null ? List.copyOf(req.turns()) : List.of());
+        entity.setToolMocks(req.toolMocks() != null ? List.copyOf(req.toolMocks()) : List.of());
+        entity.setApprovalPolicy(
+                req.approvalPolicy() != null ? req.approvalPolicy() : ApprovalPolicy.EMPTY);
+        entity.setGraders(req.graders() != null ? List.copyOf(req.graders()) : List.of());
+        entity.setSortOrder(req.sortOrder() != null ? req.sortOrder() : 0);
+        entity.setCreatedAt(now);
+        entity.setUpdatedAt(now);
+        return entity;
+    }
+
+    private void applyCaseMetadataUpdates(EvalCaseDraftEntity entity, CaseUpdateRequest req) {
+        if (req.caseKey() != null && !req.caseKey().isBlank()) {
+            EvalCaseValidator.validateCaseKey(req.caseKey(), null);
+            String newKey = req.caseKey().trim();
+            if (!newKey.equals(entity.getCaseKey())) {
+                ensureCaseKeyUnique(entity.getDatasetId(), newKey);
+                entity.setCaseKey(newKey);
+            }
+        }
+        if (req.title() != null && !req.title().isBlank()) {
+            EvalCaseValidator.validateTitle(req.title(), null);
+            entity.setTitle(req.title().trim());
+        }
+        if (req.category() != null) {
+            EvalCaseValidator.validateCategory(req.category(), null);
+            entity.setCategory(req.category().trim());
+        }
+        if (req.severity() != null) {
+            entity.setSeverity(req.severity());
+        }
+        if (req.enabled() != null) {
+            entity.setEnabled(req.enabled());
+        }
+        if (req.sortOrder() != null) {
+            entity.setSortOrder(req.sortOrder());
+        }
+    }
+
+    private static void applyCasePayloadUpdates(EvalCaseDraftEntity entity, CaseUpdateRequest req) {
+        if (req.contextSetup() != null) {
+            EvalCaseValidator.validateContextSetup(req.contextSetup());
+            entity.setContextSetup(req.contextSetup());
+        }
+        if (req.turns() != null) {
+            EvalCaseValidator.validateTurns(req.turns());
+            entity.setTurns(List.copyOf(req.turns()));
+        }
+        if (req.toolMocks() != null) {
+            EvalCaseValidator.validateToolMocks(req.toolMocks());
+            entity.setToolMocks(List.copyOf(req.toolMocks()));
+        }
+        if (req.approvalPolicy() != null) {
+            EvalCaseValidator.validateApprovalPolicy(req.approvalPolicy());
+            entity.setApprovalPolicy(req.approvalPolicy());
+        }
+        if (req.graders() != null) {
+            EvalCaseValidator.validateGraders(req.graders());
+            entity.setGraders(List.copyOf(req.graders()));
+        }
+    }
+
+    @SuppressWarnings("null")
+    private EvalDatasetVersionEntity findVersionByNo(String datasetId, Integer versionNo) {
+        return versionMapper.selectOne(
+                new LambdaQueryWrapper<EvalDatasetVersionEntity>()
+                        .eq(EvalDatasetVersionEntity::getDatasetId, datasetId)
+                        .eq(EvalDatasetVersionEntity::getVersionNo, versionNo));
+    }
+
+    private static EvalVersionCaseEntity buildFrozenCase(
+            String versionId, EvalCaseDraftEntity draft, EvalCasePayload payload) {
+        EvalVersionCaseEntity vc = new EvalVersionCaseEntity();
+        vc.setId(Ids.newId("evc"));
+        vc.setDatasetVersionId(versionId);
+        vc.setDraftCaseId(draft.getId());
+        vc.setCaseKey(draft.getCaseKey());
+        vc.setTitle(draft.getTitle());
+        vc.setCategory(draft.getCategory());
+        vc.setSeverity(draft.getSeverity());
+        vc.setSortOrder(draft.getSortOrder() != null ? draft.getSortOrder() : 0);
+        vc.setPayload(payload);
+        return vc;
     }
 
     private static String sha256Canonical(Object data) {
         try {
             byte[] bytes = CANONICAL_MAPPER.writeValueAsBytes(data);
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            return HexFormat.of().formatHex(digest.digest(bytes));
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
         } catch (Exception ex) {
             throw new IllegalStateException("Failed to compute eval snapshot hash", ex);
         }

@@ -12,19 +12,19 @@
 
 | 维度 | 现状指标 | 门禁基线状态 |
 | :--- | :--- | :--- |
-| 模块与规模 | 26 个顶层业务/基础包；9 个文件超过 600 行（原 25 个，最高 1,607 行，仅余 `eval` 3 个与 `run` 6 个） | 已通过 `checkstyle.xml`（`FileLength ≤ 600`）冻结基线 |
-| 控制流与复杂度 | 最高花括号深度 9 层（`RunStreamService.java:237`，原 11 层 `OpenAiStreamingClient` 已拉平）；单方法最长 334 行（`RunExecutor.execute`）；Checkstyle 存量豁免 **18 个文件**（原 71 个，已清零 `config` 2 处、`cli` 1 处、`storage` 1 处、`systemprompt` 1 处、`session` 1 处、`security` 3 处、`auth` 1 处、`access` 2 处、`sandbox` 4 处、`subagent` 1 处、`file` 1 处、`memory` 2 处、`org` 1 处、`mcp` 3 处、`skill` 6 处、`llm` 3 处、`tool` 8 处、`knowledge` 12 处） | 已在 `backend/config/checkstyle/checkstyle-suppressions.xml` 精确冻结并收紧 |
+| 模块与规模 | 26 个顶层业务/基础包；**6 个文件**超过 600 行（原 25 个，最高 1,607 行，仅余 `run` 6 个） | 已通过 `checkstyle.xml`（`FileLength ≤ 600`）冻结基线 |
+| 控制流与复杂度 | 最高花括号深度 9 层（`RunStreamService.java:237`，原 11 层 `OpenAiStreamingClient` 已拉平）；单方法最长 334 行（`RunExecutor.execute`）；Checkstyle 存量豁免 **9 个文件**（原 71 个，仅余 `run` 9 处；已清零 `config` 2 处、`cli` 1 处、`storage` 1 处、`systemprompt` 1 处、`session` 1 处、`security` 3 处、`auth` 1 处、`access` 2 处、`sandbox` 4 处、`subagent` 1 处、`file` 1 处、`memory` 2 处、`org` 1 处、`mcp` 3 处、`skill` 6 处、`llm` 3 处、`tool` 8 处、`knowledge` 12 处、`eval` 9 处） | 已在 `backend/config/checkstyle/checkstyle-suppressions.xml` 精确冻结并收紧 |
 | 模块耦合与循环依赖 | **0 对双向包级循环依赖**（原 14 对全部清零），强连通分量（SCC）降至 **0 条循环依赖边**（原 120 条，全后端 26 个顶层模块达成严格 DAG） | 已通过 `ArchitectureGuardrailTest` + `legacy-cycle-edges-baseline.txt`（空基线）锁定 |
 | 接口与参数默认值 | 外部 Controller 合计 48 处 `@RequestParam(defaultValue=...)`；内部 Service/Client/Model 存在多处 `DEFAULT_*` 隐式默认值与未显式暴露的并发/缓存内存状态 | 待按模块逐步上移至外部边界并显式传参 |
 | 注释与静态约束 | 生产代码原含 **904 块 Javadoc**（已清理 `config` 28 块、`maintenance` 5 块、`cli` 3 块、`storage` 11 块、`common` 13 块）；已接入 Java Lint 与后端 CI | 已落地 `maven-checkstyle-plugin:3.6.0` + `archunit-junit5:1.3.0` + `.github/workflows/backend-ci.yml` |
-| 测试策略 | 共 165 个存量测试类，ArchUnit 字节码替身基线收紧至 **33 个类**（已清零 `config` 2 个、`maintenance` 2 个、`cli` 2 个、`storage` 1 个、`web` 1 个、`systemprompt` 2 个、`preference` 2 个、`message` 3 个、`session` 2 个、`project` 3 个、`security` 1 个、`auth` 4 个、`access` 2 个、`sandbox` 3 个、`subagent` 3 个、`file` 4 个、`memory` 3 个、`org` 3 个、`mcp` 3 个、`skill` 7 个、`llm` 5 个、`tool` 9 个、`knowledge` 20 个替身测试，含 `java.lang.reflect.Proxy` 检测），无后端文档驱动 E2E 套件 | 已通过 `TestStrategyGuardrailTest` + `legacy-mock-tests-baseline.txt` 冻结并收紧 |
+| 测试策略 | 共 165 个存量测试类，ArchUnit 字节码替身基线收紧至 **22 个类**（已清零 `config` 2 个、`maintenance` 2 个、`cli` 2 个、`storage` 1 个、`web` 1 个、`systemprompt` 2 个、`preference` 2 个、`message` 3 个、`session` 2 个、`project` 3 个、`security` 1 个、`auth` 4 个、`access` 2 个、`sandbox` 3 个、`subagent` 3 个、`file` 4 个、`memory` 3 个、`org` 3 个、`mcp` 3 个、`skill` 7 个、`llm` 5 个、`tool` 9 个、`knowledge` 20 个、`eval` 11 个替身测试，含 `java.lang.reflect.Proxy` 检测），无后端文档驱动 E2E 套件 | 已通过 `TestStrategyGuardrailTest` + `legacy-mock-tests-baseline.txt` 冻结并收紧 |
 
 ## 2. 全后端 26 个模块总览表
 
 | 模块 | 文件/行数 | 最大文件（行） | 最大嵌套（层） | 循环依赖对 | 注释占比 | 测试（Mock/总数） |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | `run` | 51 / 13,856 | `RunContextAssembler` (1607) | 9 | 无 | 4.1% | 21 / 27 |
-| `eval` | 58 / 8,483 | `EvalRunService` (778) | 8 | 无 | 2.8% | 11 / 18 |
+| `eval` 🚧 | 60 / 9,187 | `EvalSessionImportService` (587) | 7 | 无 | 2.6% | 0 / 18 |
 | `knowledge` ✅ | 45 / 8,756 | `KnowledgeSearchService` (590) | 6 | 无 | 6.2% | 0 / 24 |
 | `tool` ✅ | 24 / 5,792 | `BuiltinToolExecutor` (558) | 5 | 无 | 2.6% | 0 / 15 |
 | `llm` ✅ | 19 / 3,306 | `ModelProfileService` (528) | 5 | 无 | 4.9% | 0 / 6 |
@@ -62,11 +62,11 @@
 - **代码与静态约束（不符）**：164 块 Javadoc、570 行注释（4.1%），多为解释性流程与字段说明；存在无用导入（如 `SubagentRunCoordinator`）。
 - **测试策略（严重不符）**：27 个测试中 21 个使用 Mockito，仅 6 个无 Mock（均为纯模型/工具单测，无真实 PostgreSQL/Redis 集成测试）。
 
-#### 3.2 `eval`（58 文件 / 8,483 行）
-- **架构与控制流（不符）**：`EvalRunService`（778 行）、`EvalTrialRunner`（762 行）、`EvalReportService`（641 行）体量偏重；`EvalTrialRunner.executeTrialPhase`（行 154）达 176 行，`gradeTrialPhase`（行 510）嵌套达 8 层。对外依赖 14 个包，并与 `config` 形成循环依赖。
-- **接口与参数（基本符合）**：7 处 `defaultValue` 均集中在 `EvalAdminController`；无内部 `DEFAULT_*` 常量，`EvalWorkerScheduler` 隐藏 `running` 状态位。
-- **代码与静态约束（不符）**：75 块 Javadoc、234 行注释（2.8%）。
-- **测试策略（不符）**：18 个测试中 11 个使用 Mockito，7 个无 Mock。
+#### 3.2 `eval`（60 文件 / 9,187 行）— 🚧 核心整改完成，待补文档驱动 E2E（2026-12-14）
+- **架构与控制流（已符合）**：抽离包级协作者 `EvalRunSummarySupport`（442 行）、`EvalTrialContextSupport`（497 行）与 `EvalReportExportSupport`（372 行），将 `EvalRunService`（778 → 517 行）、`EvalTrialRunner`（762 → 565 行）与 `EvalReportService`（641 → 354 行）全部瘦身至 600 行以内（模块最大文件为 `EvalSessionImportService` 587 行，全局超 600 行文件 9 → 6，仅余 `run`）；拆平 `LlmJudgeGrader`、`RuleGraderEvaluator`、`EvalCaseValidator`、`EvalDatasetExchangeService`、`EvalDatasetService`、`EvalReportService`、`EvalRunService`、`EvalSessionImportService`、`EvalTrialRunner` 全部 9 个豁免文件至圈复杂度 ≤ 15，移除 `checkstyle-suppressions.xml` 中全部 9 条 `eval` 豁免（全局豁免 18 → 9，仅余 `run`），无循环依赖；同步修复 `EvalReportExportSupport.renderJUnitXml` 中 `<testsuite>` 属性多余引号缺陷及执行阶段轨迹汇总跨截止时间漏判超时的问题。
+- **接口与参数（已符合）**：将 `EvalTrialRunner` 与 `EvalWorkerScheduler` 的 `AthenaProperties` 全量注入收敛为最小配置切片 `EvalProperties`，在 `EvalWorkerScheduler` 显式暴露 `isRunning()`/`getConfig()` 状态查询方法；7 处 `defaultValue` 仅保留在 `EvalAdminController` 外部接口边界。
+- **代码与静态约束（按确认保留）**：按用户要求保留现有生产代码 Javadoc/注释，Checkstyle 0 违规。
+- **测试策略（集成测试已符合，待补文档驱动 E2E 套件）**：彻底移除 `EvalGraderEngineTest`、`EvalDatasetExchangeServiceTest`、`EvalHumanReviewTest`、`EvalMemoryIsolationTest`、`EvalReportServiceTest`、`EvalRunBudgetTest`、`EvalSessionImportServiceTest`、`EvalTrialRunnerAttachmentTest`、`EvalTrialRunnerSubagentTest`、`EvalTrialRunnerTwoPhaseTest` 与 `EvalWorkerSchedulerTest` 全部 11 个测试类的 Mockito 替身（叠加原有 7 个无替身单测，替身 0 / 18，全局基线 33 → 22）；新增 `EvalIntegrationTestSupport` 与 `EvalWorkerTestHelper`，基于真实 PostgreSQL 隔离 Schema + Flyway + MyBatis-Plus + Spring `@EnableTransactionManagement` + 真实 MinIO + 本地 JDK `HttpServer`（OpenAI Judge / Qdrant 哨兵）完整验证规则与 LLM Judge 评分、数据集 JSON/YAML 双向交换、人工复核一致性、评测记忆隔离与零 Qdrant 交互、JUnit XML/Markdown 报告与成本聚合、预算熔断、会话导入脱敏、附件克隆、子智能体驱动、执行超时判定与两阶段调度/数据库异常恢复/孤儿回收（全部 18 个测试类、56 个用例通过，0 失败、0 错误，支持 `-Dathena.it.require-postgres=true -Dathena.it.require-minio=true` 强制执行）。验收缺口：后端文档驱动 E2E 套件尚未建设与执行，因此暂不标为全部完成。
 
 #### 3.3 `knowledge`（45 文件 / 8,756 行）— ✅ 已完成（2026-12-14）
 - **架构与控制流（已符合）**：抽离包级协作者 `TikaDocumentExtractor`（426 行）、`KnowledgeDocumentPersistenceSupport`（382 行）与 `KnowledgeJobExecutor`（565 行），将 `DocumentParserService`（799 → 534 行）、`KnowledgeDocumentService`（737 → 447 行）与 `KnowledgeWorkerScheduler`（764 → 423 行）全部瘦身至 600 行以内（模块最大文件为 `KnowledgeSearchService` 590 行，全局超 600 行文件 12 → 9）；拆平 `QdrantClient`、`RemoteEmbeddingClient`、`RemoteOcrClient`、`RemoteRerankClient`、`KnowledgeController`、`ChineseTokenizer`、`TextChunker`、`KnowledgeReindexService`、`KnowledgeSearchService`、`KnowledgeService` 等全部 12 个豁免文件至圈复杂度 ≤ 15 且最大嵌套 ≤ 6 层，移除 `checkstyle-suppressions.xml` 中全部 12 条 `knowledge` 豁免（全局豁免 30 → 18），无循环依赖。

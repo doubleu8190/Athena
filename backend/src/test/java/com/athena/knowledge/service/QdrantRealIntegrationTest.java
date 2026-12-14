@@ -36,8 +36,6 @@ import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -91,7 +89,7 @@ class QdrantRealIntegrationTest {
                 .dataSource(ds)
                 .schemas(schema)
                 .defaultSchema(schema)
-                .target("4")
+                .locations("classpath:db/migration")
                 .load()
                 .migrate();
         var props = new AthenaProperties();
@@ -123,7 +121,7 @@ class QdrantRealIntegrationTest {
                         + " VALUES('kb','u1','Validation',now(),now())");
         for (int i = 0; i < cases.size(); i++) {
             String id = cases.get(i).path("id").asText();
-            seed(jdbc, id, "u1", texts.get(i), embedding.profileId(), vectors.get(i));
+            seed(jdbc, id, "u1", texts.get(i), embedding.profileId());
         }
         var rebuild = new KnowledgeReindexService(jdbc, qdrant, embedding, tokenizer);
         rebuild.rebuild(null, 4, System.out);
@@ -152,10 +150,8 @@ class QdrantRealIntegrationTest {
                     mapper.visibleVersions("u1", List.of("kb")).stream()
                             .map(KnowledgeChunkMapper.VisibleVersion::versionId)
                             .toList();
-            int oldHits = 0;
             int newHits = 0;
             int n = 0;
-            long oldNanos = 0;
             long newNanos = 0;
             List<Map<String, Object>> report = new ArrayList<>();
             for (var c : cases) {
@@ -164,34 +160,24 @@ class QdrantRealIntegrationTest {
                     var vec = embedding.embed(List.of(text)).get(0);
                     String keywords = tokenizer.buildQueryText(tokenizer.tokenize(text));
                     long start = System.nanoTime();
-                    var baseline = legacy(jdbc, keywords, vec);
-                    long oldTime = System.nanoTime() - start;
-                    start = System.nanoTime();
                     var results =
                             qdrant.query(versions, keywords, vec, embedding.profileId(), .35, 40);
                     long newTime = System.nanoTime() - start;
                     String expected = c.path("id").asText();
-                    boolean before = baseline.stream().limit(8).anyMatch(expected::equals);
                     boolean after =
                             results.stream().limit(8).anyMatch(p -> expected.equals(p.chunkId()));
-                    if (before) {
-                        oldHits++;
-                    }
                     if (after) {
                         newHits++;
                     }
                     n++;
-                    oldNanos += oldTime;
                     newNanos += newTime;
                     report.add(
                             Map.of(
                                     "query", text,
                                     "expected", expected,
-                                    "old_hit_at_8", before,
-                                    "new_hit_at_8", after,
-                                    "old_ms", oldTime / 1e6,
-                                    "new_ms", newTime / 1e6,
-                                    "new_rank",
+                                    "hit_at_8", after,
+                                    "latency_ms", newTime / 1e6,
+                                    "rank",
                                             java.util.stream.IntStream.range(0, results.size())
                                                     .filter(
                                                             i ->
@@ -216,13 +202,11 @@ class QdrantRealIntegrationTest {
                                             "label_source",
                                             "agent-authored fixtures; pending human review",
                                             "queries", n,
-                                            "old_recall_at_8", oldHits / (double) n,
-                                            "new_recall_at_8", newHits / (double) n,
-                                            "old_average_ms", oldNanos / 1e6 / n,
-                                            "new_average_ms", newNanos / 1e6 / n,
+                                            "recall_at_8", newHits / (double) n,
+                                            "average_ms", newNanos / 1e6 / n,
                                             "cases", report)));
             assertThat(n).isGreaterThanOrEqualTo(30);
-            assertThat(newHits).isGreaterThanOrEqualTo(oldHits);
+            assertThat(newHits / (double) n).isGreaterThanOrEqualTo(0.8);
             assertThat(
                             qdrant.query(
                                     versions,
@@ -233,8 +217,8 @@ class QdrantRealIntegrationTest {
                                     40))
                     .isEmpty();
 
-            seed(jdbc, "hidden", "u2", "HR-2026.01 私有内容", embedding.profileId(), vectors.get(0));
-            seed(jdbc, "incompatible", "u1", "模型不兼容内容", "old_profile", null);
+            seed(jdbc, "hidden", "u2", "HR-2026.01 私有内容", embedding.profileId());
+            seed(jdbc, "incompatible", "u1", "模型不兼容内容", "old_profile");
             rebuild.rebuild(null, 4, System.out);
             assertThat(mapper.visibleVersions("u1", List.of("kb")))
                     .noneMatch(v -> v.versionId().equals("v_hidden"));
@@ -309,13 +293,7 @@ class QdrantRealIntegrationTest {
             qdrant.delete("version_id", "v_hidden");
             qdrant.delete("version_id", "v_hidden");
 
-            Flyway.configure()
-                    .dataSource(ds)
-                    .schemas(schema)
-                    .defaultSchema(schema)
-                    .locations("classpath:db/migration")
-                    .load()
-                    .migrate();
+
             stages.save("leave", KnowledgeIndexService.json(vectors.get(0)), "Validation");
             assertThat(KnowledgeIndexService.vector(stages.load("v_leave").get(0).vector()))
                     .hasSize(1024);
@@ -603,7 +581,7 @@ class QdrantRealIntegrationTest {
     }
 
     private static void seed(
-            JdbcTemplate jdbc, String id, String owner, String text, String profile, float[] vector) {
+            JdbcTemplate jdbc, String id, String owner, String text, String profile) {
         jdbc.update(
                 "INSERT INTO knowledge_documents(id,owner_id,knowledge_base_id,title,"
                         + "active_version_id,created_at,updated_at)"
@@ -622,61 +600,13 @@ class QdrantRealIntegrationTest {
                 text,
                 id,
                 profile);
-        String search = new ChineseTokenizer().buildSearchDocumentText(text);
         jdbc.update(
                 "INSERT INTO knowledge_chunks(id,document_id,version_id,ordinal,content,locator,"
-                        + "token_count,search_document,embedding)"
-                        + " VALUES(?,?,?,0,?,'{\"kind\":\"text\"}',30,to_tsvector('simple',?),"
-                        + "CAST(? AS vector))",
+                        + "token_count)"
+                        + " VALUES(?,?,?,0,?,'{\"kind\":\"text\"}',30)",
                 id,
                 "d_" + id,
                 "v_" + id,
-                text,
-                search,
-                vector == null ? null : KnowledgeIndexService.json(vector));
-    }
-
-    private static List<String> legacy(JdbcTemplate jdbc, String keywords, float[] vector) {
-        Map<String, Double> scores = new LinkedHashMap<>();
-        String tsquery =
-                Arrays.stream(keywords.split("\\s+"))
-                        .filter(s -> !s.isBlank())
-                        .map(s -> "'" + s.replace("'", "''") + "'")
-                        .reduce((a, b) -> a + " | " + b)
-                        .orElse("");
-        if (!tsquery.isBlank()) {
-            add(
-                    scores,
-                    jdbc.queryForList(
-                            "SELECT id FROM knowledge_chunks WHERE search_document @@"
-                                    + " to_tsquery('simple',?) ORDER BY"
-                                    + " ts_rank_cd(search_document,to_tsquery('simple',?)) DESC"
-                                    + " LIMIT 40",
-                            String.class,
-                            tsquery,
-                            tsquery));
-        }
-        String literal = KnowledgeIndexService.json(vector);
-        add(
-                scores,
-                jdbc.queryForList(
-                        "SELECT id FROM knowledge_chunks WHERE (embedding <=> CAST(? AS vector))"
-                                + " <= .65 ORDER BY embedding <=> CAST(? AS vector) LIMIT 40",
-                        String.class,
-                        literal,
-                        literal));
-        return scores.entrySet().stream()
-                .sorted(
-                        Map.Entry.<String, Double>comparingByValue()
-                                .reversed()
-                                .thenComparing(Map.Entry.comparingByKey()))
-                .map(Map.Entry::getKey)
-                .toList();
-    }
-
-    private static void add(Map<String, Double> scores, List<String> ids) {
-        for (int i = 0; i < ids.size(); i++) {
-            scores.merge(ids.get(i), 1.0 / (61 + i), Double::sum);
-        }
+                text);
     }
 }

@@ -7,7 +7,6 @@ import com.athena.run.entity.RunEventEntity;
 import com.athena.run.enums.RunEventType;
 import com.athena.run.mapper.RunEventMapper;
 import com.athena.run.mapper.RunMapper;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
@@ -143,7 +142,6 @@ public class RunEventPublisher {
     private final RunMapper runMapper;
     private final RunEventMapper runEventMapper;
     private final StringRedisTemplate redisTemplate;
-    private final ObjectMapper objectMapper;
     private final Clock clock;
     private final long maxPayloadBytes;
     private final long terminalRetentionSeconds;
@@ -153,14 +151,12 @@ public class RunEventPublisher {
             RunMapper runMapper,
             RunEventMapper runEventMapper,
             ObjectProvider<StringRedisTemplate> redisTemplateProvider,
-            ObjectMapper objectMapper,
             Clock clock,
             AthenaProperties properties) {
         this(
                 runMapper,
                 runEventMapper,
                 redisTemplateProvider.getIfAvailable(),
-                objectMapper,
                 clock,
                 properties);
     }
@@ -169,22 +165,19 @@ public class RunEventPublisher {
             RunMapper runMapper,
             RunEventMapper runEventMapper,
             StringRedisTemplate redisTemplate,
-            ObjectMapper objectMapper,
             Clock clock) {
-        this(runMapper, runEventMapper, redisTemplate, objectMapper, clock, new AthenaProperties());
+        this(runMapper, runEventMapper, redisTemplate, clock, new AthenaProperties());
     }
 
     RunEventPublisher(
             RunMapper runMapper,
             RunEventMapper runEventMapper,
             StringRedisTemplate redisTemplate,
-            ObjectMapper objectMapper,
             Clock clock,
             AthenaProperties properties) {
         this.runMapper = runMapper;
         this.runEventMapper = runEventMapper;
         this.redisTemplate = redisTemplate;
-        this.objectMapper = objectMapper;
         this.clock = clock;
         RunStreamProperties streamProps = properties != null && properties.getRunStream() != null
                 ? properties.getRunStream()

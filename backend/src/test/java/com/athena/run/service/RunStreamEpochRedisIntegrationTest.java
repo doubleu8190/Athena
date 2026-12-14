@@ -4,7 +4,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 
 import com.athena.config.AthenaProperties;
-import com.athena.config.JacksonConfig;
 import com.athena.run.mapper.RunEventMapper;
 import com.athena.run.mapper.RunMapper;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
@@ -87,8 +86,7 @@ class RunStreamEpochRedisIntegrationTest {
         proxy.setProxyTargetClass(true);
         proxy.addAdvice(advice);
         registry = (RunStreamEpochRegistry) proxy.getProxy();
-        publisher = new RunEventPublisher(mapper, mock(RunEventMapper.class), redis,
-                JacksonConfig.sharedJsonMapper(), Clock.systemUTC());
+        publisher = new RunEventPublisher(mapper, mock(RunEventMapper.class), redis, Clock.systemUTC());
     }
 
     private String run(long epoch) {
@@ -219,7 +217,6 @@ class RunStreamEpochRedisIntegrationTest {
                         mock(RunMapper.class),
                         mock(RunEventMapper.class),
                         redis,
-                        JacksonConfig.sharedJsonMapper(),
                         Clock.systemUTC(),
                         smallCap);
         assertThat(registry.register(id, "worker-a", 1L)).isTrue();

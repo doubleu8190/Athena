@@ -117,6 +117,7 @@ final class OpenAiStreamSupport {
         return ChatCompletionMessageParam.ofAssistant(ab.build());
     }
 
+    @SuppressWarnings("unchecked")
     private static ChatCompletionMessageParam buildUserMessage(ChatMessage msg) {
         if (msg.content() instanceof List<?> parts) {
             return ChatCompletionMessageParam.ofUser(

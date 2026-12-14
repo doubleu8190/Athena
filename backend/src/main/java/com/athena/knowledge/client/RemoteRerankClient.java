@@ -229,6 +229,7 @@ public class RemoteRerankClient {
         }
     }
 
+    @SuppressWarnings("null")
     private static List<RerankItem> parseResponse(String rawBody, int docCount) {
         JsonNode itemsNode = extractResultsArray(rawBody);
         boolean[] seen = new boolean[docCount];

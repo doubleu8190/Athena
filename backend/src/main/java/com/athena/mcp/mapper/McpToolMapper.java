@@ -17,6 +17,7 @@ import com.athena.mcp.entity.McpToolEntity;
 @Mapper
 public interface McpToolMapper extends BaseMapper<McpToolEntity> {
 
+        @SuppressWarnings("null")
         default McpToolEntity selectByFunctionName(String functionName) {
                 return selectOne(Wrappers.<McpToolEntity>lambdaQuery()
                                 .eq(McpToolEntity::getFunctionName, functionName));

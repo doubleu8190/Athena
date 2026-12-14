@@ -466,6 +466,7 @@ public class SessionFileService {
         return entity;
     }
 
+    @SuppressWarnings("null")
     private void requireVisibleSession(String sessionId, String ownerId) {
         SessionEntity visible = sessionMapper.selectOne(
                 new LambdaQueryWrapper<SessionEntity>()
@@ -491,6 +492,7 @@ public class SessionFileService {
         }
     }
 
+    @SuppressWarnings("null")
     private SessionFileEntity loadCursorEntity(
             String sessionId, String ownerId, String afterFileId) {
         SessionFileEntity cursor = sessionFileMapper.selectOne(

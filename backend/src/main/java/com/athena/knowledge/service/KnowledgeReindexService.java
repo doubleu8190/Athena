@@ -156,6 +156,7 @@ public class KnowledgeReindexService {
         return vectors.size();
     }
 
+    @SuppressWarnings("null")
     private void writeBatchToQdrant(List<QdrantClient.IndexPoint> points, boolean keywordsOnly) {
         if (!keywordsOnly) {
             qdrant.upsert(points);

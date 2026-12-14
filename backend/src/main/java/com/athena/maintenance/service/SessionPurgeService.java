@@ -25,6 +25,7 @@ public class SessionPurgeService {
         this.objectStorageService = objectStorageService;
     }
 
+    @SuppressWarnings("null")
     @Transactional(rollbackFor = Exception.class)
     public int purgeSessionsByIds(List<String> sessionIds) {
         if (sessionIds == null || sessionIds.isEmpty()) {

@@ -12,7 +12,6 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import com.athena.config.JacksonConfig;
 import com.athena.run.entity.RunEventEntity;
 import com.athena.run.mapper.RunEventMapper;
 import com.athena.run.mapper.RunMapper;
@@ -47,7 +46,6 @@ class RunEventPublisherTest {
                 runMapper,
                 runEventMapper,
                 redisTemplate,
-                JacksonConfig.sharedJsonMapper(),
                 Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
@@ -95,7 +93,6 @@ class RunEventPublisherTest {
                 runMapper,
                 runEventMapper,
                 (StringRedisTemplate) null,
-                JacksonConfig.sharedJsonMapper(),
                 Clock.fixed(NOW, ZoneOffset.UTC));
         when(runMapper.incrementAndGetEventSequence("run_2", NOW)).thenReturn(null);
         RunEventEntity evt = noRedis.publish("run_2", "sess_1", RunEventType.RUN_STARTED, Map.of());

@@ -172,6 +172,7 @@ public class MemoryIndexService {
     /**
      * 在给定超时预算内执行混合检索；任一环节故障或超时返回 degraded=true，供上层回退到 Postgres 检索。
      */
+    @SuppressWarnings("null")
     public SearchCandidatesResult searchCandidates(
             String userId,
             String projectId,
@@ -248,6 +249,7 @@ public class MemoryIndexService {
         return orphanPointIds.size();
     }
 
+    @SuppressWarnings("null")
     private static Set<String> loadExistingMemoryIds(
             UserMemoryMapper memoryMapper, List<ScrolledMemoryPoint> points) {
         List<String> memoryIds = points.stream()

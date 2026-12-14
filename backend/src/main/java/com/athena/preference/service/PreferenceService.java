@@ -110,6 +110,7 @@ public class PreferenceService {
     /**
      * 读取供主 Run 注入模型上下文的个人偏好与显式记忆快照。
      */
+    @SuppressWarnings("null")
     public PreferenceContext getPreferenceContext(String userId) {
         UserWorkProfileEntity profile = profileMapper.selectById(userId);
         String customInstructions = profile != null && profile.getCustomInstructions() != null

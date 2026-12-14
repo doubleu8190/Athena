@@ -55,7 +55,6 @@ import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -980,6 +979,7 @@ public class RunService {
         return List.copyOf(seen);
     }
 
+    @SuppressWarnings("null")
     private RunSkillSnapshot buildSkillSnapshot(
             String ownerId, SessionEntity session, List<String> requestedSkillIds) {
         List<SkillEntity> visibleSkills = skillService.listEnabledSkillsForUser(ownerId);

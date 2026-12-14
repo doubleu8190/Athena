@@ -26,15 +26,14 @@ public class ExecutionMessageWriter {
     public ExecutionMessageWriter(
             ExecutionMessageMapper executionMessageMapper,
             TransactionTemplate transactionTemplate) {
-        this.executionMessageMapper =
-                Objects.requireNonNull(
-                        executionMessageMapper, "executionMessageMapper must not be null");
-        this.transactionTemplate =
-                Objects.requireNonNull(
-                        transactionTemplate, "transactionTemplate must not be null");
+        this.executionMessageMapper = Objects.requireNonNull(
+                executionMessageMapper, "executionMessageMapper must not be null");
+        this.transactionTemplate = Objects.requireNonNull(
+                transactionTemplate, "transactionTemplate must not be null");
     }
 
-    public record WrittenExecutionMessage(String id, long sequence) {}
+    public record WrittenExecutionMessage(String id, long sequence) {
+    }
 
     /**
      * 在事务级咨询锁下为会话分配唯一递增的 execution_messages.sequence 并落库，返回消息 ID 与分配序号。
@@ -98,7 +97,7 @@ public class ExecutionMessageWriter {
             String sourceMessageId,
             Instant now) {
         return writePartsWithSequence(
-                        id, sessionId, runId, role, parts, toolCallId, sourceMessageId, now)
+                id, sessionId, runId, role, parts, toolCallId, sourceMessageId, now)
                 .id();
     }
 
@@ -169,8 +168,7 @@ public class ExecutionMessageWriter {
         if (entity.getSessionId() != null) {
             executionMessageMapper.advisoryLockSessionExecutionSequence(
                     "exec_seq:" + entity.getSessionId());
-            long nextSeq =
-                    executionMessageMapper.selectMaxSequenceBySessionId(entity.getSessionId()) + 1L;
+            long nextSeq = executionMessageMapper.selectMaxSequenceBySessionId(entity.getSessionId()) + 1L;
             entity.setSequence(nextSeq);
         } else if (entity.getSequence() == null) {
             entity.setSequence(1L);

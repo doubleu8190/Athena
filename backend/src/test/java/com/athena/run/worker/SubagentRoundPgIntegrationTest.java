@@ -5,7 +5,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.athena.common.enums.SecretPurpose;
 import com.athena.config.AthenaProperties;
-import com.athena.config.JacksonConfig;
 import com.athena.llm.client.OpenAiStreamingClient.MergedToolCall;
 import com.athena.llm.client.OpenAiStreamingClient.StreamResult;
 import com.athena.llm.enums.TokenizerEncoding;
@@ -373,7 +372,7 @@ class SubagentRoundPgIntegrationTest {
             Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
             var events = new RunEventPublisher(
                     runs, sql.getMapper(RunEventMapper.class), context.getBeanProvider(StringRedisTemplate.class),
-                    JacksonConfig.sharedJsonMapper(), clock, properties);
+                    clock, properties);
             var inputs = sql.getMapper(RunInputRequestMapper.class);
             var coordinator = new SubagentRunCoordinator(
                     runs, calls, inputs, executions, messages,

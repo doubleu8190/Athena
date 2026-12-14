@@ -400,6 +400,7 @@ public class KnowledgeDocumentService {
         /**
          * 鉴权下载指定版本的原文或上传原件字节。
          */
+        @SuppressWarnings("null")
         public DownloadedSource downloadSource(
                         String ownerId, String baseId, String documentId, String versionId) {
                 String owner = KnowledgeService.requireText(ownerId, "owner_id_required");

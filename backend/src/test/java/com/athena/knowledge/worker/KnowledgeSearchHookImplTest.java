@@ -1,35 +1,23 @@
 package com.athena.knowledge.worker;
 
-import com.athena.knowledge.enums.ChunkLocatorKind;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
 
-import com.athena.knowledge.model.KnowledgeModels.ChunkLocator;
-import com.athena.knowledge.model.KnowledgeModels.SearchHit;
-import com.athena.knowledge.model.KnowledgeModels.SearchResult;
+import com.athena.access.enums.VisibilityScope;
+import com.athena.config.properties.QdrantProperties;
+import com.athena.knowledge.KnowledgeIntegrationTestSupport;
+import com.athena.knowledge.client.QdrantClient;
+import com.athena.knowledge.model.KnowledgeModels.KnowledgeBaseRequest;
+import com.athena.knowledge.model.KnowledgeModels.KnowledgeBaseResponse;
 import com.athena.knowledge.service.KnowledgeSearchService;
+import com.athena.security.enums.UserRole;
+import com.athena.tool.runtime.BuiltinToolExecutor.BuiltinExecutionContext;
 import com.athena.tool.runtime.RetrievalOptions;
 import com.athena.tool.runtime.ToolExecutionBridge.ToolExecutionResult;
-import com.athena.tool.runtime.BuiltinToolExecutor.BuiltinExecutionContext;
-import com.athena.web.DomainException;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.http.HttpStatus;
 
 class KnowledgeSearchHookImplTest {
-
-    private KnowledgeSearchService searchService;
-    private KnowledgeSearchHookImpl hook;
-
-    @BeforeEach
-    void setUp() {
-        searchService = mock(KnowledgeSearchService.class);
-        hook = new KnowledgeSearchHookImpl(searchService);
-    }
 
     private static BuiltinExecutionContext ctx(String ownerId, List<String> kbIds) {
         return new BuiltinExecutionContext(
@@ -37,62 +25,142 @@ class KnowledgeSearchHookImplTest {
     }
 
     @Test
-    void search_validatesContextQueryLimitAndExplicitEmptyBases() {
-        assertThat(hook.search(null, Map.of("query", "hi")).errorCode()).isEqualTo("tool_context_invalid");
-        assertThat(hook.search(ctx("  ", null), Map.of("query", "hi")).errorCode()).isEqualTo("tool_context_invalid");
-        assertThat(hook.search(ctx("u1", null), Map.of()).errorCode()).isEqualTo("tool_arguments_invalid");
-        assertThat(hook.search(ctx("u1", null), Map.of("query", "  ")).errorCode()).isEqualTo("tool_arguments_invalid");
-        assertThat(hook.search(ctx("u1", null), Map.of("query", "ok", "limit", 1.5)).errorCode()).isEqualTo("tool_arguments_invalid");
-        assertThat(hook.search(ctx("u1", null), Map.of("query", "ok", "limit", 0)).errorCode()).isEqualTo("tool_arguments_invalid");
-        assertThat(hook.search(ctx("u1", null), Map.of("query", "ok", "limit", 9)).errorCode()).isEqualTo("tool_arguments_invalid");
-        assertThat(hook.search(ctx("u1", List.of()), Map.of("query", "ok")).errorCode()).isEqualTo("knowledge_unavailable");
+    void search_validatesContextQueryLimitAndExplicitEmptyBases() throws Exception {
+        KnowledgeIntegrationTestSupport.withIsolatedPg(
+                "kb_hook_val",
+                env -> {
+                    KnowledgeSearchHookImpl hook = env.searchHook();
+                    assertThat(hook.search(null, Map.of("query", "hi")).errorCode())
+                            .isEqualTo("tool_context_invalid");
+                    assertThat(hook.search(ctx("  ", null), Map.of("query", "hi")).errorCode())
+                            .isEqualTo("tool_context_invalid");
+                    assertThat(hook.search(ctx("u1", null), Map.of()).errorCode())
+                            .isEqualTo("tool_arguments_invalid");
+                    assertThat(hook.search(ctx("u1", null), Map.of("query", "  ")).errorCode())
+                            .isEqualTo("tool_arguments_invalid");
+                    assertThat(
+                                    hook.search(ctx("u1", null), Map.of("query", "ok", "limit", 1.5))
+                                            .errorCode())
+                            .isEqualTo("tool_arguments_invalid");
+                    assertThat(
+                                    hook.search(ctx("u1", null), Map.of("query", "ok", "limit", 0))
+                                            .errorCode())
+                            .isEqualTo("tool_arguments_invalid");
+                    assertThat(
+                                    hook.search(ctx("u1", null), Map.of("query", "ok", "limit", 9))
+                                            .errorCode())
+                            .isEqualTo("tool_arguments_invalid");
+                    assertThat(hook.search(ctx("u1", List.of()), Map.of("query", "ok")).errorCode())
+                            .isEqualTo("knowledge_unavailable");
+                });
     }
 
     @Test
-    void search_handlesResolveErrorsAndEmptyResolution() {
-        org.mockito.Mockito.doThrow(new DomainException(HttpStatus.FORBIDDEN, "kb_forbidden"))
-                .when(searchService).resolveSearchableBaseIds("u1", "proj_1", null);
-        assertThat(hook.search(ctx("u1", null), Map.of("query", "ok")).errorCode()).isEqualTo("kb_forbidden");
+    void search_handlesEmptyResolutionAndScopeOverflow() throws Exception {
+        KnowledgeIntegrationTestSupport.withIsolatedPg(
+                "kb_hook_empty",
+                env -> {
+                    KnowledgeIntegrationTestSupport.seedUser(
+                            env.jdbc(), "u1", UserRole.MEMBER, env.clock().instant());
+                    KnowledgeSearchHookImpl hook = env.searchHook();
 
-        org.mockito.Mockito.doThrow(new RuntimeException("db error"))
-                .when(searchService).resolveSearchableBaseIds("u1", "proj_1", null);
-        assertThat(hook.search(ctx("u1", null), Map.of("query", "ok")).errorCode()).isEqualTo("knowledge_unavailable");
+                    // 无可读知识库 -> knowledge_unavailable
+                    assertThat(hook.search(ctx("u1", null), Map.of("query", "ok")).errorCode())
+                            .isEqualTo("knowledge_unavailable");
 
-        org.mockito.Mockito.doReturn(Optional.empty())
-                .when(searchService).resolveSearchableBaseIds("u1", "proj_1", null);
-        assertThat(hook.search(ctx("u1", null), Map.of("query", "ok")).errorCode()).isEqualTo("knowledge_unavailable");
+                    // 显式指定超过上限的知识库数量 -> knowledge_scope_unavailable (DomainException 透传)
+                    List<String> tooMany =
+                            java.util.stream.IntStream.range(0, 25)
+                                    .mapToObj(i -> "kb_" + i)
+                                    .toList();
+                    assertThat(hook.search(ctx("u1", tooMany), Map.of("query", "ok")).errorCode())
+                            .isEqualTo("knowledge_scope_unavailable");
+                });
     }
 
     @Test
     @SuppressWarnings("unchecked")
-    void search_returnsOkDegradedAndErrorOutcomes() {
-        when(searchService.resolveSearchableBaseIds("u1", "proj_1", List.of("kb_1")))
-                .thenReturn(Optional.of(List.of("kb_1")));
+    void search_returnsOkDegradedAndUnavailableOutcomes() throws Exception {
+        KnowledgeIntegrationTestSupport.withIsolatedPgAndQdrant(
+                "kb_hook_full",
+                false,
+                null,
+                env -> {
+                    KnowledgeIntegrationTestSupport.seedUser(
+                            env.jdbc(), "u1", UserRole.MEMBER, env.clock().instant());
+                    KnowledgeBaseResponse kb =
+                            env.knowledgeService()
+                                    .createBase(
+                                            "u1",
+                                            new KnowledgeBaseRequest(
+                                                    "HookKB",
+                                                    null,
+                                                    VisibilityScope.PERSONAL,
+                                                    null,
+                                                    null));
+                    KnowledgeIntegrationTestSupport.seedActiveDocumentWithChunk(
+                            env.jdbc(),
+                            kb.id(),
+                            "doc_1",
+                            "ver_1",
+                            "chk_1",
+                            "u1",
+                            "Guide",
+                            "how to deploy Athena service",
+                            0,
+                            "{\"kind\":\"text\"}",
+                            env.embeddingClient().profileId(),
+                            env.clock().instant());
+                    env.indexService()
+                            .indexVersion(
+                                    "ver_1", kb.id(), "Guide", env.embeddingClient().profileId());
 
-        SearchHit hit = new SearchHit(
-                "chk_1", "doc_1", "ver_1", "Guide", "Answer text",
-                List.of(new ChunkLocator(ChunkLocatorKind.TEXT)), List.of("semantic"), 0.9, 0, List.of("chk_1"), "kb_1");
-        when(searchService.search("u1", List.of("kb_1"), "how to deploy", 3, 2000, true))
-                .thenReturn(new SearchResult(List.of(hit), List.of("semantic"), List.of()));
+                    // 1. 正常双路检索
+                    ToolExecutionResult ok =
+                            env.searchHook()
+                                    .search(
+                                            ctx("u1", List.of(kb.id())),
+                                            Map.of("query", " how to deploy ", "limit", 3));
+                    assertThat(ok.success()).isTrue();
+                    assertThat(ok.outcome().get("code")).isEqualTo("knowledge_search_ok");
+                    assertThat((Map<String, Object>) ok.outcome().get("data"))
+                            .containsKeys(
+                                    "hits", "channels", "degraded_reasons", "searched_base_ids");
 
-        ToolExecutionResult ok = hook.search(ctx("u1", List.of("kb_1")), Map.of("query", " how to deploy ", "limit", 3));
-        assertThat(ok.success()).isTrue();
-        assertThat(ok.outcome().get("code")).isEqualTo("knowledge_search_ok");
-        assertThat((Map<String, Object>) ok.outcome().get("data"))
-                .containsKeys("hits", "channels", "degraded_reasons", "searched_base_ids");
+                    // 2. Embedding 不可用 -> 降级为纯关键词检索，返回 knowledge_degraded
+                    env.embeddingServer().setAlwaysFail(true, 503);
+                    try {
+                        ToolExecutionResult deg =
+                                env.searchHook()
+                                        .search(
+                                                ctx("u1", List.of(kb.id())),
+                                                Map.of("query", "deploy"));
+                        assertThat(deg.success()).isTrue();
+                        assertThat(deg.outcome().get("code")).isEqualTo("knowledge_degraded");
+                    } finally {
+                        env.embeddingServer().setAlwaysFail(false, 200);
+                    }
 
-        when(searchService.search("u1", List.of("kb_1"), "fallback", 5, 2000, true))
-                .thenReturn(new SearchResult(List.of(hit), List.of("lexical"), List.of("embedding_timeout")));
-        ToolExecutionResult deg = hook.search(ctx("u1", List.of("kb_1")), Map.of("query", "fallback"));
-        assertThat(deg.success()).isTrue();
-        assertThat(deg.outcome().get("code")).isEqualTo("knowledge_degraded");
-
-        when(searchService.search("u1", List.of("kb_1"), "err1", 5, 2000, true))
-                .thenThrow(new DomainException(HttpStatus.SERVICE_UNAVAILABLE, "search_down"));
-        assertThat(hook.search(ctx("u1", List.of("kb_1")), Map.of("query", "err1")).errorCode()).isEqualTo("search_down");
-
-        when(searchService.search("u1", List.of("kb_1"), "err2", 5, 2000, true))
-                .thenThrow(new RuntimeException("boom"));
-        assertThat(hook.search(ctx("u1", List.of("kb_1")), Map.of("query", "err2")).errorCode()).isEqualTo("knowledge_unavailable");
+                    // 3. Qdrant 不可达 -> DomainException("knowledge_search_unavailable")
+                    QdrantProperties brokenQdrantProps = new QdrantProperties();
+                    brokenQdrantProps.setUrl("http://localhost:1");
+                    brokenQdrantProps.setCollection(env.properties().getQdrant().getCollection());
+                    brokenQdrantProps.setTimeoutSeconds(1);
+                    QdrantClient brokenQdrant =
+                            new QdrantClient(
+                                    brokenQdrantProps,
+                                    env.properties().getEmbedding(),
+                                    env.okHttpClient());
+                    KnowledgeSearchService brokenSearch =
+                            env.searchServiceWith(brokenQdrant, null, null);
+                    KnowledgeSearchHookImpl brokenHook = new KnowledgeSearchHookImpl(brokenSearch);
+                    assertThat(
+                                    brokenHook
+                                            .search(
+                                                    ctx("u1", List.of(kb.id())),
+                                                    Map.of("query", "deploy"))
+                                            .errorCode())
+                            .isEqualTo("knowledge_search_unavailable");
+                });
     }
 }

@@ -90,6 +90,14 @@ public class ChineseTokenizer implements SearchTextTokenizer {
         if (tokens == null || tokens.isEmpty()) {
             return "";
         }
+        List<String> filtered = filterKeywordTokens(tokens);
+        if (filtered.isEmpty()) {
+            return "";
+        }
+        return String.join(" ", selectTopTokens(filtered));
+    }
+
+    private List<String> filterKeywordTokens(List<String> tokens) {
         List<String> filtered = new ArrayList<>();
         for (String token : tokens) {
             if (token == null) {
@@ -106,10 +114,10 @@ public class ChineseTokenizer implements SearchTextTokenizer {
                 }
             }
         }
-        if (filtered.isEmpty()) {
-            return "";
-        }
+        return filtered;
+    }
 
+    private List<String> selectTopTokens(List<String> filtered) {
         // 优先保留高区分度复合标识符（编号、版本号、日期、邮箱等），其余词元按原文顺序保留，不超过 MAX_KEYWORD_TOKENS 上限
         List<String> priority = new ArrayList<>();
         List<String> regular = new ArrayList<>();
@@ -125,19 +133,17 @@ public class ChineseTokenizer implements SearchTextTokenizer {
             }
         }
         List<String> selected = new ArrayList<>(MAX_KEYWORD_TOKENS);
-        for (String p : priority) {
-            if (selected.size() >= MAX_KEYWORD_TOKENS) {
-                break;
-            }
-            selected.add(p);
-        }
-        for (String r : regular) {
-            if (selected.size() >= MAX_KEYWORD_TOKENS) {
-                break;
-            }
-            selected.add(r);
-        }
+        appendUpToLimit(selected, priority);
+        appendUpToLimit(selected, regular);
+        return selected;
+    }
 
-        return String.join(" ", selected);
+    private static void appendUpToLimit(List<String> target, List<String> source) {
+        for (String item : source) {
+            if (target.size() >= MAX_KEYWORD_TOKENS) {
+                return;
+            }
+            target.add(item);
+        }
     }
 }

@@ -39,11 +39,7 @@ public class RemoteEmbeddingClient implements TextEmbeddingPort {
     private final OkHttpClient httpClient;
 
     @Autowired
-    public RemoteEmbeddingClient(AthenaProperties properties, OkHttpClient okHttpClient) {
-        this(properties.getEmbedding(), okHttpClient);
-    }
-
-    RemoteEmbeddingClient(EmbeddingProperties config, OkHttpClient okHttpClient) {
+    public RemoteEmbeddingClient(EmbeddingProperties config, OkHttpClient okHttpClient) {
         this.config = config;
         // 禁止自动跟随重定向，避免外部 Embedding 端点返回 3xx 导致凭据转发或 SSRF 风险
         this.httpClient = okHttpClient
@@ -51,6 +47,10 @@ public class RemoteEmbeddingClient implements TextEmbeddingPort {
                 .followRedirects(false)
                 .followSslRedirects(false)
                 .build();
+    }
+
+    public RemoteEmbeddingClient(AthenaProperties properties, OkHttpClient okHttpClient) {
+        this(properties.getEmbedding(), okHttpClient);
     }
 
     /**
@@ -172,8 +172,12 @@ public class RemoteEmbeddingClient implements TextEmbeddingPort {
                 .callTimeout(Duration.ofMillis(totalTimeoutMs))
                 .build();
 
-        String rawBody;
-        try (Response response = callClient.newCall(reqBuilder.build()).execute()) {
+        String rawBody = executeBatchRequest(callClient, reqBuilder.build());
+        return parseResponse(rawBody, batch.size());
+    }
+
+    private static String executeBatchRequest(OkHttpClient callClient, Request request) {
+        try (Response response = callClient.newCall(request).execute()) {
             int status = response.code();
             if (status == 429 || status >= 500) {
                 throw new EmbeddingException("embedding_upstream_error", true);
@@ -182,7 +186,7 @@ public class RemoteEmbeddingClient implements TextEmbeddingPort {
                 throw new EmbeddingException("embedding_upstream_rejected", false);
             }
             ResponseBody responseBody = response.body();
-            rawBody = responseBody != null ? responseBody.string() : "";
+            return responseBody != null ? responseBody.string() : "";
         } catch (EmbeddingException e) {
             throw e;
         } catch (IOException e) {
@@ -191,11 +195,26 @@ public class RemoteEmbeddingClient implements TextEmbeddingPort {
             }
             throw new EmbeddingException("embedding_upstream_unavailable", true);
         }
-
-        return parseResponse(rawBody, batch.size());
     }
 
     private List<float[]> parseResponse(String rawBody, int expectedCount) {
+        JsonNode data = extractDataArray(rawBody, expectedCount);
+        int expectedDims = getDimensions();
+        float[][] ordered = new float[expectedCount][];
+        for (int pos = 0; pos < expectedCount; pos++) {
+            parseVectorItem(data.get(pos), pos, expectedCount, expectedDims, ordered);
+        }
+        List<float[]> result = new ArrayList<>(expectedCount);
+        for (float[] v : ordered) {
+            if (v == null) {
+                throw new EmbeddingException("embedding_count_mismatch", false);
+            }
+            result.add(v);
+        }
+        return result;
+    }
+
+    private static JsonNode extractDataArray(String rawBody, int expectedCount) {
         JsonNode root;
         try {
             root = JSON_MAPPER.readTree(rawBody);
@@ -209,51 +228,45 @@ public class RemoteEmbeddingClient implements TextEmbeddingPort {
         if (data == null || !data.isArray() || data.size() != expectedCount) {
             throw new EmbeddingException("embedding_count_mismatch", false);
         }
+        return data;
+    }
 
-        int expectedDims = getDimensions();
-        float[][] ordered = new float[expectedCount][];
-        for (int pos = 0; pos < expectedCount; pos++) {
-            JsonNode item = data.get(pos);
-            if (item == null || !item.isObject()) {
-                throw new EmbeddingException("embedding_item_invalid", false);
-            }
-            int idx = item.has("index") && item.get("index").isInt() ? item.get("index").asInt() : pos;
-            if (idx < 0 || idx >= expectedCount || ordered[idx] != null) {
-                throw new EmbeddingException("embedding_index_invalid", false);
-            }
-            JsonNode vecNode = item.get("embedding");
-            if (vecNode == null || !vecNode.isArray() || vecNode.size() != expectedDims) {
-                throw new EmbeddingException("embedding_dimensions_mismatch", false);
-            }
-            float[] vector = new float[expectedDims];
-            boolean hasNonZero = false;
-            for (int d = 0; d < expectedDims; d++) {
-                JsonNode num = vecNode.get(d);
-                if (num == null || !num.isNumber()) {
-                    throw new EmbeddingException("embedding_vector_invalid", false);
-                }
-                float val = (float) num.asDouble();
-                if (!Float.isFinite(val)) {
-                    throw new EmbeddingException("embedding_vector_non_finite", false);
-                }
-                if (val != 0.0f) {
-                    hasNonZero = true;
-                }
-                vector[d] = val;
-            }
-            if (!hasNonZero) {
-                throw new EmbeddingException("embedding_vector_zero", false);
-            }
-            ordered[idx] = vector;
+    private static void parseVectorItem(
+            JsonNode item, int pos, int expectedCount, int expectedDims, float[][] ordered) {
+        if (item == null || !item.isObject()) {
+            throw new EmbeddingException("embedding_item_invalid", false);
         }
-        List<float[]> result = new ArrayList<>(expectedCount);
-        for (float[] v : ordered) {
-            if (v == null) {
-                throw new EmbeddingException("embedding_count_mismatch", false);
-            }
-            result.add(v);
+        int idx = item.has("index") && item.get("index").isInt() ? item.get("index").asInt() : pos;
+        if (idx < 0 || idx >= expectedCount || ordered[idx] != null) {
+            throw new EmbeddingException("embedding_index_invalid", false);
         }
-        return result;
+        ordered[idx] = parseFloatVector(item.get("embedding"), expectedDims);
+    }
+
+    private static float[] parseFloatVector(JsonNode vecNode, int expectedDims) {
+        if (vecNode == null || !vecNode.isArray() || vecNode.size() != expectedDims) {
+            throw new EmbeddingException("embedding_dimensions_mismatch", false);
+        }
+        float[] vector = new float[expectedDims];
+        boolean hasNonZero = false;
+        for (int d = 0; d < expectedDims; d++) {
+            JsonNode num = vecNode.get(d);
+            if (num == null || !num.isNumber()) {
+                throw new EmbeddingException("embedding_vector_invalid", false);
+            }
+            float val = (float) num.asDouble();
+            if (!Float.isFinite(val)) {
+                throw new EmbeddingException("embedding_vector_non_finite", false);
+            }
+            if (val != 0.0f) {
+                hasNonZero = true;
+            }
+            vector[d] = val;
+        }
+        if (!hasNonZero) {
+            throw new EmbeddingException("embedding_vector_zero", false);
+        }
+        return vector;
     }
 
 }

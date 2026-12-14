@@ -7,7 +7,6 @@ import com.athena.access.enums.VisibilityScope;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonSetter;
-import com.fasterxml.jackson.annotation.JsonValue;
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
 import com.fasterxml.jackson.databind.annotation.JsonNaming;
 import jakarta.validation.Valid;
@@ -29,14 +28,13 @@ import com.athena.knowledge.enums.TextBlockKind;
  */
 public final class KnowledgeModels {
 
-    private KnowledgeModels() {}
+    private KnowledgeModels() {
+    }
 
     public static final int MAX_PROJECT_KNOWLEDGE_BASES = 20;
     public static final int MAX_ORIGINAL_BYTES = 20 * 1024 * 1024;
     public static final int MAX_TEXT_LENGTH = 1_000_000;
     public static final int MAX_PAGE_SIZE = 100;
-    public static final int DEFAULT_CONTEXT_BUDGET = 4000;
-    public static final double DEFAULT_SEMANTIC_MIN_SCORE = 0.35;
 
     /**
      * 知识片段在原始资料中的定位信息。
@@ -67,11 +65,13 @@ public final class KnowledgeModels {
         }
 
         public static ChunkLocator textLine(int startLine, int endLine) {
-            return new ChunkLocator(ChunkLocatorKind.TEXT, null, startLine, endLine, null, null, null, null, null, null);
+            return new ChunkLocator(ChunkLocatorKind.TEXT, null, startLine, endLine, null, null, null, null, null,
+                    null);
         }
 
         public static ChunkLocator markdown(int startLine, int endLine, String heading) {
-            return new ChunkLocator(ChunkLocatorKind.MARKDOWN, null, startLine, endLine, heading, null, null, null, null, null);
+            return new ChunkLocator(ChunkLocatorKind.MARKDOWN, null, startLine, endLine, heading, null, null, null,
+                    null, null);
         }
 
         public static ChunkLocator pdfPage(int page) {
@@ -141,7 +141,8 @@ public final class KnowledgeModels {
      * 混合检索结果（命中片段、生效检索通道与降级原因）。
      */
     public record SearchResult(
-            List<SearchHit> hits, List<String> channels, List<String> degradedReasons) {}
+            List<SearchHit> hits, List<String> channels, List<String> degradedReasons) {
+    }
 
     /**
      * 可见性授权请求项。
@@ -291,10 +292,9 @@ public final class KnowledgeModels {
 
         public static KnowledgeBaseResponse fromEntity(
                 KnowledgeBaseEntity entity, List<VisibilityGrant> grants) {
-            List<VisibilityGrantResponse> grantList =
-                    grants == null
-                            ? List.of()
-                            : grants.stream().map(VisibilityGrantResponse::fromDomain).toList();
+            List<VisibilityGrantResponse> grantList = grants == null
+                    ? List.of()
+                    : grants.stream().map(VisibilityGrantResponse::fromDomain).toList();
             return new KnowledgeBaseResponse(
                     entity.getId(),
                     entity.getName(),
@@ -311,20 +311,23 @@ public final class KnowledgeModels {
      * 知识库分页列表响应。
      */
     public record KnowledgeBaseListResponse(
-            List<KnowledgeBaseResponse> items, int page, int pageSize) {}
+            List<KnowledgeBaseResponse> items, int page, int pageSize) {
+    }
 
     /**
      * 文本文档导入/替换请求。
      */
     public record KnowledgeTextRequest(
             @NotBlank @Size(min = 1, max = 255) String title,
-            @NotBlank @Size(min = 1, max = MAX_TEXT_LENGTH) String text) {}
+            @NotBlank @Size(min = 1, max = MAX_TEXT_LENGTH) String text) {
+    }
 
     /**
      * 文档标题更新请求。
      */
     public record KnowledgeDocumentPatchRequest(
-            @NotBlank @Size(min = 1, max = 255) String title) {}
+            @NotBlank @Size(min = 1, max = 255) String title) {
+    }
 
     /**
      * 文档版本响应 DTO。
@@ -385,13 +388,15 @@ public final class KnowledgeModels {
      * 文档分页列表响应。
      */
     public record KnowledgeDocumentListResponse(
-            List<KnowledgeDocumentResponse> items, int page, int pageSize) {}
+            List<KnowledgeDocumentResponse> items, int page, int pageSize) {
+    }
 
     /**
      * 文档异步导入受理响应（202 Accepted）。
      */
     public record KnowledgeImportResponse(
-            String documentId, String versionId, DocumentState status, String statusUrl) {}
+            String documentId, String versionId, DocumentState status, String statusUrl) {
+    }
 
     /**
      * 知识库检索请求。
@@ -419,12 +424,10 @@ public final class KnowledgeModels {
             List<String> channels) {
 
         public static KnowledgeSearchHit fromDomain(SearchHit hit) {
-            List<String> ids =
-                    hit.chunkIds() != null && !hit.chunkIds().isEmpty()
-                            ? hit.chunkIds()
-                            : List.of(hit.chunkId());
-            List<ChunkLocator> locators =
-                    hit.locators() == null ? List.of() : List.copyOf(hit.locators());
+            List<String> ids = hit.chunkIds() != null && !hit.chunkIds().isEmpty()
+                    ? hit.chunkIds()
+                    : List.of(hit.chunkId());
+            List<ChunkLocator> locators = hit.locators() == null ? List.of() : List.copyOf(hit.locators());
             return new KnowledgeSearchHit(
                     hit.chunkId(),
                     ids,
@@ -441,5 +444,6 @@ public final class KnowledgeModels {
      * 知识库检索响应 DTO。
      */
     public record KnowledgeSearchResponse(
-            List<KnowledgeSearchHit> hits, List<String> channels, List<String> degradedReasons) {}
+            List<KnowledgeSearchHit> hits, List<String> channels, List<String> degradedReasons) {
+    }
 }

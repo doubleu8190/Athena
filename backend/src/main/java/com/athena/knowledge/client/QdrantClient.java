@@ -2,6 +2,7 @@ package com.athena.knowledge.client;
 
 import com.athena.config.AthenaProperties;
 import com.athena.config.JacksonConfig;
+import com.athena.config.properties.EmbeddingProperties;
 import com.athena.config.properties.QdrantProperties;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -10,15 +11,20 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.RequestBody;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
-/** Qdrant 1.20 REST adapter. Only identifiers, index text and vectors leave the database. */
+/**
+ * Qdrant 1.20 REST adapter. Only identifiers, index text and vectors leave the
+ * database.
+ */
 @Component
 public class QdrantClient {
     private static final ObjectMapper JSON = JacksonConfig.sharedJsonMapper();
@@ -28,9 +34,11 @@ public class QdrantClient {
     private final int dimensions;
     private volatile boolean initialized;
 
-    public QdrantClient(AthenaProperties properties, OkHttpClient http) {
-        config = properties.getQdrant();
-        dimensions = properties.getEmbedding().getDimensions();
+    @Autowired
+    public QdrantClient(
+            QdrantProperties config, EmbeddingProperties embeddingConfig, OkHttpClient http) {
+        this.config = Objects.requireNonNull(config, "config");
+        this.dimensions = Objects.requireNonNull(embeddingConfig, "embeddingConfig").getDimensions();
         if (config.getUrl() == null
                 || config.getUrl().isBlank()
                 || !config.getCollection().matches("[A-Za-z0-9_-]+")
@@ -41,9 +49,25 @@ public class QdrantClient {
                 .callTimeout(config.getTimeoutSeconds(), TimeUnit.SECONDS).build();
     }
 
+    public QdrantClient(AthenaProperties properties, OkHttpClient http) {
+        this(properties.getQdrant(), properties.getEmbedding(), http);
+    }
+
+    public boolean isInitialized() {
+        return initialized;
+    }
+
+    public String getCollection() {
+        return config.getCollection();
+    }
+
     public record IndexPoint(String chunkId, String baseId, String documentId, String versionId,
-                             String profileId, String text, float[] vector) {}
-    public record RankedPoint(String chunkId, double score) {}
+            String profileId, String text, float[] vector) {
+    }
+
+    public record RankedPoint(String chunkId, double score) {
+    }
+
     public static class QdrantException extends RuntimeException {
         public QdrantException(String code) {
             super(code);
@@ -53,11 +77,15 @@ public class QdrantClient {
             super(code, cause);
         }
     }
+
     public static String pointId(String chunkId) {
         return UUID.nameUUIDFromBytes(("athena:knowledge:" + chunkId).getBytes(StandardCharsets.UTF_8)).toString();
     }
 
-    /** Explicitly creates indexes and validates an existing collection before accepting writes. */
+    /**
+     * Explicitly creates indexes and validates an existing collection before
+     * accepting writes.
+     */
     public synchronized void initialize() {
         if (initialized) {
             return;
@@ -108,41 +136,50 @@ public class QdrantClient {
         }
         initialize();
         for (int start = 0; start < points.size(); start += 64) {
-            List<Map<String, Object>> batch = new ArrayList<>();
-            for (IndexPoint p : points.subList(start, Math.min(start + 64, points.size()))) {
-                Map<String, Object> vector = new LinkedHashMap<>();
-                if (p.vector() != null) {
-                    if (p.vector().length != dimensions) {
-                        throw new QdrantException("qdrant_vector_dimensions_invalid");
-                    }
-                    for (float value : p.vector()) {
-                        if (!Float.isFinite(value)) {
-                            throw new QdrantException("qdrant_vector_invalid");
-                        }
-                    }
-                    vector.put("dense", p.vector());
-                }
-                batch.add(Map.of(
-                        "id",
-                        pointId(p.chunkId()),
-                        "vector",
-                        vector,
-                        "payload",
-                        Map.of(
-                                "chunk_id",
-                                p.chunkId(),
-                                "base_id",
-                                p.baseId(),
-                                "document_id",
-                                p.documentId(),
-                                "version_id",
-                                p.versionId(),
-                                "profile_id",
-                                p.profileId(),
-                                "index_text",
-                                p.text())));
+            List<IndexPoint> slice = points.subList(start, Math.min(start + 64, points.size()));
+            List<Map<String, Object>> batch = new ArrayList<>(slice.size());
+            for (IndexPoint point : slice) {
+                batch.add(toPointPayload(point));
             }
             completed(request("PUT", "/points?wait=true", Map.of("points", batch), false));
+        }
+    }
+
+    private Map<String, Object> toPointPayload(IndexPoint point) {
+        Map<String, Object> vector = new LinkedHashMap<>();
+        if (point.vector() != null) {
+            validateVector(point.vector());
+            vector.put("dense", point.vector());
+        }
+        return Map.of(
+                "id",
+                pointId(point.chunkId()),
+                "vector",
+                vector,
+                "payload",
+                Map.of(
+                        "chunk_id",
+                        point.chunkId(),
+                        "base_id",
+                        point.baseId(),
+                        "document_id",
+                        point.documentId(),
+                        "version_id",
+                        point.versionId(),
+                        "profile_id",
+                        point.profileId(),
+                        "index_text",
+                        point.text()));
+    }
+
+    private void validateVector(float[] values) {
+        if (values.length != dimensions) {
+            throw new QdrantException("qdrant_vector_dimensions_invalid");
+        }
+        for (float value : values) {
+            if (!Float.isFinite(value)) {
+                throw new QdrantException("qdrant_vector_invalid");
+            }
         }
     }
 
@@ -183,7 +220,8 @@ public class QdrantClient {
             semantic.put("filter", Map.of("must", List.of(scope,
                     Map.of("key", "profile_id", "match", Map.of("value", profileId)))));
             semantic.put("limit", branchLimit);
-            if (minScore > 0) semantic.put("score_threshold", minScore);
+            if (minScore > 0)
+                semantic.put("score_threshold", minScore);
             branches.add(semantic);
         }
         if (branches.isEmpty()) {
@@ -229,7 +267,10 @@ public class QdrantClient {
         }
     }
 
-    /** Updates only lexical text, retaining the dense vector and all other payload fields. */
+    /**
+     * Updates only lexical text, retaining the dense vector and all other payload
+     * fields.
+     */
     public void updateIndexText(String chunkId, String text) {
         completed(request(
                 "POST",
@@ -238,7 +279,10 @@ public class QdrantClient {
                 false));
     }
 
-    /** Batch-updates lexical text for existing points via Qdrant batch set_payload operations. */
+    /**
+     * Batch-updates lexical text for existing points via Qdrant batch set_payload
+     * operations.
+     */
     public void updateIndexTexts(Map<String, String> chunkTexts) {
         if (chunkTexts == null || chunkTexts.isEmpty()) {
             return;

@@ -1,12 +1,14 @@
 package com.athena.knowledge.pipeline;
 
 import com.athena.config.AthenaProperties;
+import com.athena.config.properties.OcrProperties;
 import com.athena.knowledge.enums.ChunkLocatorKind;
 import com.athena.knowledge.enums.TextBlockKind;
 import com.athena.knowledge.model.KnowledgeModels;
 import com.athena.knowledge.model.KnowledgeModels.ChunkLocator;
 import com.athena.knowledge.model.KnowledgeModels.ParsedDocument;
 import com.athena.knowledge.model.KnowledgeModels.TextBlock;
+import com.athena.knowledge.pipeline.TikaDocumentExtractor.TikaSaxExtractor;
 import com.athena.web.DomainException;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
@@ -19,14 +21,11 @@ import java.nio.charset.CharsetDecoder;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipInputStream;
 import javax.imageio.ImageIO;
 import org.apache.tika.metadata.Metadata;
 import org.apache.tika.metadata.TikaCoreProperties;
@@ -34,9 +33,9 @@ import org.apache.tika.parser.ParseContext;
 import org.apache.tika.parser.Parser;
 import org.apache.tika.parser.microsoft.ooxml.OOXMLParser;
 import org.apache.tika.parser.pdf.PDFParser;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
-import org.xml.sax.Attributes;
 import org.xml.sax.helpers.DefaultHandler;
 
 /**
@@ -57,30 +56,29 @@ public class DocumentParserService {
     private static final Pattern MD_HEADING = Pattern.compile("^(#{1,6})\\s+(.+?)(?:\\s+#+)?\\s*$");
     private static final Pattern MD_FENCE_OPEN = Pattern.compile("^\\s*(?:(`{3,})[^`]*|(~{3,}).*)$");
 
-    private static final Map<String, String> MEDIA_TYPES =
-            Map.ofEntries(
-                    Map.entry(".txt", "text/plain"),
-                    Map.entry(".md", "text/markdown"),
-                    Map.entry(".csv", "text/csv"),
-                    Map.entry(".json", "application/json"),
-                    Map.entry(".pdf", "application/pdf"),
-                    Map.entry(
-                            ".docx",
-                            "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
-                    Map.entry(
-                            ".xlsx",
-                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
-                    Map.entry(
-                            ".pptx",
-                            "application/vnd.openxmlformats-officedocument.presentationml.presentation"),
-                    Map.entry(".png", "image/png"),
-                    Map.entry(".jpg", "image/jpeg"),
-                    Map.entry(".jpeg", "image/jpeg"),
-                    Map.entry(".webp", "image/webp"),
-                    Map.entry(".gif", "image/gif"),
-                    Map.entry(".bmp", "image/bmp"),
-                    Map.entry(".tif", "image/tiff"),
-                    Map.entry(".tiff", "image/tiff"));
+    private static final Map<String, String> MEDIA_TYPES = Map.ofEntries(
+            Map.entry(".txt", "text/plain"),
+            Map.entry(".md", "text/markdown"),
+            Map.entry(".csv", "text/csv"),
+            Map.entry(".json", "application/json"),
+            Map.entry(".pdf", "application/pdf"),
+            Map.entry(
+                    ".docx",
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
+            Map.entry(
+                    ".xlsx",
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+            Map.entry(
+                    ".pptx",
+                    "application/vnd.openxmlformats-officedocument.presentationml.presentation"),
+            Map.entry(".png", "image/png"),
+            Map.entry(".jpg", "image/jpeg"),
+            Map.entry(".jpeg", "image/jpeg"),
+            Map.entry(".webp", "image/webp"),
+            Map.entry(".gif", "image/gif"),
+            Map.entry(".bmp", "image/bmp"),
+            Map.entry(".tif", "image/tiff"),
+            Map.entry(".tiff", "image/tiff"));
 
     private static final Parser TIKA_PDF_PARSER = new PDFParser();
     private static final Parser TIKA_OOXML_PARSER = new OOXMLParser();
@@ -105,9 +103,14 @@ public class DocumentParserService {
     private final OcrEngine ocrEngine;
     private final int minTextChars;
 
-    public DocumentParserService(OcrEngine ocrEngine, AthenaProperties properties) {
+    @Autowired
+    public DocumentParserService(OcrEngine ocrEngine, OcrProperties ocrProperties) {
         this.ocrEngine = ocrEngine;
-        this.minTextChars = Math.max(0, properties.getOcr().getMinTextChars());
+        this.minTextChars = Math.max(0, ocrProperties.getMinTextChars());
+    }
+
+    public DocumentParserService(OcrEngine ocrEngine, AthenaProperties properties) {
+        this(ocrEngine, properties.getOcr());
     }
 
     public String resolveMediaType(String filename) {
@@ -118,16 +121,7 @@ public class DocumentParserService {
         if (content == null || content.length == 0 || content.length > MAX_FILE_BYTES) {
             throw new DomainException(HttpStatus.PAYLOAD_TOO_LARGE, "knowledge_file_size_invalid");
         }
-        String ext = extractExtension(filename);
-        if (".doc".equals(ext) || ".xls".equals(ext) || ".ppt".equals(ext)) {
-            throw new DomainException(
-                    HttpStatus.UNSUPPORTED_MEDIA_TYPE, "knowledge_legacy_office_unsupported");
-        }
-        if (!MEDIA_TYPES.containsKey(ext)) {
-            throw new DomainException(
-                    HttpStatus.UNSUPPORTED_MEDIA_TYPE, "knowledge_file_type_unsupported");
-        }
-
+        String ext = requireSupportedExtension(filename);
         switch (ext) {
             case ".txt", ".md", ".csv", ".json" -> {
                 decodeUtf8(content);
@@ -137,9 +131,9 @@ public class DocumentParserService {
                 }
             }
             case ".pdf" -> validatePdf(content);
-            case ".docx", ".xlsx", ".pptx" -> validateOfficeArchive(content, ext);
+            case ".docx", ".xlsx", ".pptx" -> TikaDocumentExtractor.validateOfficeArchive(content, ext);
             case ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".tif", ".tiff" ->
-                    validateImage(content, ext);
+                validateImage(content, ext);
             default -> throw new DomainException(
                     HttpStatus.UNSUPPORTED_MEDIA_TYPE, "knowledge_file_type_unsupported");
         }
@@ -149,6 +143,22 @@ public class DocumentParserService {
         if (content == null || content.length == 0) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "knowledge_file_size_invalid");
         }
+        String ext = requireSupportedExtension(filename);
+        ParsedDocument doc = switch (ext) {
+            case ".txt", ".csv", ".json" -> parsePlainText(decodeUtf8(content), ext);
+            case ".md" -> parseMarkdown(decodeUtf8(content));
+            case ".pdf" -> parsePdfWithTika(filename, content);
+            case ".docx", ".xlsx", ".pptx" -> parseOfficeWithTika(ext, content);
+            case ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".tif", ".tiff" ->
+                parseImage(content, MEDIA_TYPES.get(ext));
+            default -> throw new DomainException(
+                    HttpStatus.UNSUPPORTED_MEDIA_TYPE, "knowledge_file_type_unsupported");
+        };
+        verifyExtractedCharLimit(doc);
+        return doc;
+    }
+
+    private static String requireSupportedExtension(String filename) {
         String ext = extractExtension(filename);
         if (".doc".equals(ext) || ".xls".equals(ext) || ".ppt".equals(ext)) {
             throw new DomainException(
@@ -158,19 +168,10 @@ public class DocumentParserService {
             throw new DomainException(
                     HttpStatus.UNSUPPORTED_MEDIA_TYPE, "knowledge_file_type_unsupported");
         }
+        return ext;
+    }
 
-        ParsedDocument doc =
-                switch (ext) {
-                    case ".txt", ".csv", ".json" -> parsePlainText(decodeUtf8(content), ext);
-                    case ".md" -> parseMarkdown(decodeUtf8(content));
-                    case ".pdf" -> parsePdfWithTika(filename, content);
-                    case ".docx", ".xlsx", ".pptx" -> parseOfficeWithTika(ext, content);
-                    case ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".tif", ".tiff" ->
-                            parseImage(content, MEDIA_TYPES.get(ext));
-                    default -> throw new DomainException(
-                            HttpStatus.UNSUPPORTED_MEDIA_TYPE, "knowledge_file_type_unsupported");
-                };
-
+    private static void verifyExtractedCharLimit(ParsedDocument doc) {
         long totalChars = 0;
         for (TextBlock b : doc.blocks()) {
             totalChars += b.text().length();
@@ -179,7 +180,6 @@ public class DocumentParserService {
                         HttpStatus.PAYLOAD_TOO_LARGE, "knowledge_extracted_text_limit");
             }
         }
-        return doc;
     }
 
     // ---------------- 文本与 Markdown ----------------
@@ -187,10 +187,9 @@ public class DocumentParserService {
     private ParsedDocument parsePlainText(String text, String ext) {
         List<TextBlock> blocks = new ArrayList<>();
         String[] lines = text.split("\\R", -1);
-        ChunkLocatorKind kind =
-                ".txt".equals(ext)
-                        ? ChunkLocatorKind.TEXT
-                        : ChunkLocatorKind.fromValue(ext.substring(1));
+        ChunkLocatorKind kind = ".txt".equals(ext)
+                ? ChunkLocatorKind.TEXT
+                : ChunkLocatorKind.fromValue(ext.substring(1));
         for (int i = 0; i < lines.length; i++) {
             String cleaned = cleanTocDotLeaders(lines[i]).stripTrailing();
             if (!cleaned.trim().isEmpty()) {
@@ -206,99 +205,105 @@ public class DocumentParserService {
 
     private ParsedDocument parseMarkdown(String text) {
         String[] lines = text.split("\\R", -1);
-        List<TextBlock> blocks = new ArrayList<>();
-        List<int[]> headingLevels = new ArrayList<>();
-        List<String> headingTitles = new ArrayList<>();
-        String currentHeading = null;
-
-        boolean inFence = false;
-        char fenceChar = 0;
-        int fenceLen = 0;
-        int fenceStartLine = 0;
-        List<String> fenceLines = new ArrayList<>();
-
+        MarkdownParseState state = new MarkdownParseState();
         for (int i = 0; i < lines.length; i++) {
-            String line = lines[i];
-            int lineNo = i + 1;
-            if (inFence) {
-                String trimmed = line.trim();
-                final char fc = fenceChar;
-                if (trimmed.length() >= fenceLen && trimmed.chars().allMatch(c -> c == fc)) {
-                    String codeText = String.join("\n", fenceLines).trim();
-                    if (!codeText.isEmpty()) {
-                        blocks.add(
-                                new TextBlock(
-                                        codeText,
-                                        new ChunkLocator(ChunkLocatorKind.MD, null, fenceStartLine, lineNo, currentHeading, null, null, null, null, null),
-                                        TextBlockKind.CODE));
-                    }
-                    inFence = false;
-                    fenceLines.clear();
-                } else {
-                    fenceLines.add(line);
-                }
-                continue;
-            }
+            state.consumeLine(lines[i], i + 1);
+        }
+        state.flushOpenFence(lines.length);
+        return new ParsedDocument(state.blocks);
+    }
 
+    private static final class MarkdownParseState {
+        final List<TextBlock> blocks = new ArrayList<>();
+        private final List<int[]> headingLevels = new ArrayList<>();
+        private final List<String> headingTitles = new ArrayList<>();
+        private final List<String> fenceLines = new ArrayList<>();
+        private String currentHeading;
+        private boolean inFence;
+        private char fenceChar;
+        private int fenceLen;
+        private int fenceStartLine;
+
+        void consumeLine(String line, int lineNo) {
+            if (inFence) {
+                consumeFenceLine(line, lineNo);
+                return;
+            }
             Matcher fenceMatcher = MD_FENCE_OPEN.matcher(line);
             if (fenceMatcher.matches()) {
-                String marker = fenceMatcher.group(1) != null ? fenceMatcher.group(1) : fenceMatcher.group(2);
-                inFence = true;
-                fenceChar = marker.charAt(0);
-                fenceLen = marker.length();
-                fenceStartLine = lineNo;
-                fenceLines.clear();
-                continue;
+                openFence(fenceMatcher, lineNo);
+                return;
             }
-
             Matcher headingMatcher = MD_HEADING.matcher(line);
             if (headingMatcher.matches()) {
-                int level = headingMatcher.group(1).length();
-                String title = headingMatcher.group(2).trim();
-                while (!headingLevels.isEmpty() && headingLevels.get(headingLevels.size() - 1)[0] >= level) {
-                    headingLevels.remove(headingLevels.size() - 1);
-                    headingTitles.remove(headingTitles.size() - 1);
-                }
-                headingLevels.add(new int[] {level});
-                headingTitles.add(title);
-                currentHeading = String.join(" > ", headingTitles);
-                blocks.add(
-                        new TextBlock(
-                                title,
-                                new ChunkLocator(ChunkLocatorKind.MD, null, lineNo, lineNo, currentHeading, null, null, null, null, null)));
-                continue;
+                consumeHeading(headingMatcher, lineNo);
+                return;
             }
-
             String cleaned = cleanTocDotLeaders(line).trim();
             if (!cleaned.isEmpty()) {
-                blocks.add(
-                        new TextBlock(
-                                cleaned,
-                                new ChunkLocator(ChunkLocatorKind.MD, null, lineNo, lineNo, currentHeading, null, null, null, null, null)));
+                blocks.add(new TextBlock(cleaned, mdLocator(lineNo, lineNo, currentHeading)));
             }
         }
-        if (inFence && !fenceLines.isEmpty()) {
+
+        private void consumeFenceLine(String line, int lineNo) {
+            String trimmed = line.trim();
+            final char fc = fenceChar;
+            if (trimmed.length() >= fenceLen && trimmed.chars().allMatch(c -> c == fc)) {
+                emitFenceBlock(lineNo);
+                inFence = false;
+                fenceLines.clear();
+            } else {
+                fenceLines.add(line);
+            }
+        }
+
+        private void openFence(Matcher fenceMatcher, int lineNo) {
+            String marker = fenceMatcher.group(1) != null ? fenceMatcher.group(1) : fenceMatcher.group(2);
+            inFence = true;
+            fenceChar = marker.charAt(0);
+            fenceLen = marker.length();
+            fenceStartLine = lineNo;
+            fenceLines.clear();
+        }
+
+        private void consumeHeading(Matcher headingMatcher, int lineNo) {
+            int level = headingMatcher.group(1).length();
+            String title = headingMatcher.group(2).trim();
+            while (!headingLevels.isEmpty() && headingLevels.get(headingLevels.size() - 1)[0] >= level) {
+                headingLevels.remove(headingLevels.size() - 1);
+                headingTitles.remove(headingTitles.size() - 1);
+            }
+            headingLevels.add(new int[] { level });
+            headingTitles.add(title);
+            currentHeading = String.join(" > ", headingTitles);
+            blocks.add(new TextBlock(title, mdLocator(lineNo, lineNo, currentHeading)));
+        }
+
+        void flushOpenFence(int totalLines) {
+            if (inFence && !fenceLines.isEmpty()) {
+                emitFenceBlock(totalLines);
+            }
+        }
+
+        private void emitFenceBlock(int endLine) {
             String codeText = String.join("\n", fenceLines).trim();
             if (!codeText.isEmpty()) {
                 blocks.add(
                         new TextBlock(
-                                codeText,
-                                new ChunkLocator(ChunkLocatorKind.MD, null, fenceStartLine, lines.length, currentHeading, null, null, null, null, null),
-                                TextBlockKind.CODE));
+                                codeText, mdLocator(fenceStartLine, endLine, currentHeading), TextBlockKind.CODE));
             }
         }
-        return new ParsedDocument(blocks);
+
+        private static ChunkLocator mdLocator(int startLine, int endLine, String heading) {
+            return new ChunkLocator(
+                    ChunkLocatorKind.MD, null, startLine, endLine, heading, null, null, null, null, null);
+        }
     }
 
     // ---------------- Apache Tika 统一解析 PDF & OOXML ----------------
 
     private void validatePdf(byte[] content) {
-        if (content.length < 5
-                || content[0] != '%'
-                || content[1] != 'P'
-                || content[2] != 'D'
-                || content[3] != 'F'
-                || content[4] != '-') {
+        if (!hasPdfHeader(content)) {
             throw new DomainException(
                     HttpStatus.UNPROCESSABLE_ENTITY, "knowledge_file_signature_invalid");
         }
@@ -321,6 +326,15 @@ public class DocumentParserService {
         }
     }
 
+    private static boolean hasPdfHeader(byte[] content) {
+        return content.length >= 5
+                && content[0] == '%'
+                && content[1] == 'P'
+                && content[2] == 'D'
+                && content[3] == 'F'
+                && content[4] == '-';
+    }
+
     private ParsedDocument parsePdfWithTika(String filename, byte[] content) {
         try {
             Metadata meta = new Metadata();
@@ -328,42 +342,14 @@ public class DocumentParserService {
             TikaSaxExtractor handler = new TikaSaxExtractor("pdf");
             TIKA_PDF_PARSER.parse(
                     new ByteArrayInputStream(content), handler, meta, new ParseContext());
-            int totalPages = handler.pageTexts.size();
-            if (totalPages > MAX_PDF_PAGES) {
+            List<String> rawPages = handler.pageTexts();
+            if (rawPages.size() > MAX_PDF_PAGES) {
                 throw new DomainException(
                         HttpStatus.UNPROCESSABLE_ENTITY, "knowledge_pdf_page_limit");
             }
-
-            List<Integer> sparsePages = new ArrayList<>();
-            for (int i = 0; i < totalPages; i++) {
-                if (handler.pageTexts.get(i).trim().length() < minTextChars) {
-                    sparsePages.add(i + 1);
-                }
-            }
-            Map<Integer, String> ocrPages = Map.of();
-            if (!sparsePages.isEmpty() && ocrEngine.isEnabled()) {
-                ocrPages = ocrEngine.recognizePdfPages(content, filename, sparsePages);
-            }
-
-            List<String> cleanedPages = stripRepeatedPdfEdges(handler.pageTexts);
-            List<TextBlock> blocks = new ArrayList<>();
-            for (int i = 0; i < totalPages; i++) {
-                int pageNo = i + 1;
-                String pageText = normalizeExtractedText(cleanedPages.get(i));
-                if (ocrPages.containsKey(pageNo)) {
-                    String ocrText = normalizeExtractedText(ocrPages.get(pageNo));
-                    if (!ocrText.isEmpty()) {
-                        pageText = ocrText;
-                    }
-                }
-                if (!pageText.isEmpty()) {
-                    blocks.add(
-                            new TextBlock(
-                                    pageText,
-                                    new ChunkLocator(ChunkLocatorKind.PDF, pageNo, null, null, null, null, null, null, null, null)));
-                }
-            }
-            return new ParsedDocument(blocks);
+            Map<Integer, String> ocrPages = runPdfOcrForSparsePages(filename, content, rawPages);
+            List<String> cleanedPages = TikaDocumentExtractor.stripRepeatedPdfEdges(rawPages);
+            return new ParsedDocument(buildPdfBlocks(cleanedPages, ocrPages));
         } catch (DomainException e) {
             throw e;
         } catch (Exception e) {
@@ -371,64 +357,43 @@ public class DocumentParserService {
         }
     }
 
-    private static List<String> stripRepeatedPdfEdges(List<String> pages) {
-        if (pages.size() < 2) {
-            return pages;
+    private Map<Integer, String> runPdfOcrForSparsePages(
+            String filename, byte[] content, List<String> rawPages) {
+        if (!ocrEngine.isEnabled()) {
+            return Map.of();
         }
-        Map<String, Integer> firstCounts = new HashMap<>();
-        Map<String, Integer> lastCounts = new HashMap<>();
-        List<String[]> splitPages = new ArrayList<>(pages.size());
-        for (String p : pages) {
-            String[] lines = p.split("\\R");
-            splitPages.add(lines);
-            String first = firstNonBlankLine(lines);
-            String last = lastNonBlankLine(lines);
-            if (first != null) firstCounts.merge(normalizeEdgeLine(first), 1, Integer::sum);
-            if (last != null) lastCounts.merge(normalizeEdgeLine(last), 1, Integer::sum);
-        }
-        int threshold = Math.max(2, (pages.size() + 1) / 2);
-        List<String> out = new ArrayList<>(pages.size());
-        for (String[] lines : splitPages) {
-            List<String> kept = new ArrayList<>(lines.length);
-            int firstIdx = indexOfFirstNonBlank(lines);
-            int lastIdx = indexOfLastNonBlank(lines);
-            for (int i = 0; i < lines.length; i++) {
-                String norm = normalizeEdgeLine(lines[i]);
-                if (i == firstIdx && firstCounts.getOrDefault(norm, 0) >= threshold) continue;
-                if (i == lastIdx && lastCounts.getOrDefault(norm, 0) >= threshold) continue;
-                kept.add(lines[i]);
+        List<Integer> sparsePages = new ArrayList<>();
+        for (int i = 0; i < rawPages.size(); i++) {
+            if (rawPages.get(i).trim().length() < minTextChars) {
+                sparsePages.add(i + 1);
             }
-            out.add(String.join("\n", kept));
         }
-        return out;
+        return sparsePages.isEmpty()
+                ? Map.of()
+                : ocrEngine.recognizePdfPages(content, filename, sparsePages);
     }
 
-    private static String normalizeEdgeLine(String s) {
-        return s == null ? "" : s.trim().replaceAll("\\d+", "#");
-    }
-
-    private static String firstNonBlankLine(String[] lines) {
-        int idx = indexOfFirstNonBlank(lines);
-        return idx >= 0 ? lines[idx].trim() : null;
-    }
-
-    private static String lastNonBlankLine(String[] lines) {
-        int idx = indexOfLastNonBlank(lines);
-        return idx >= 0 ? lines[idx].trim() : null;
-    }
-
-    private static int indexOfFirstNonBlank(String[] lines) {
-        for (int i = 0; i < lines.length; i++) {
-            if (!lines[i].trim().isEmpty()) return i;
+    private static List<TextBlock> buildPdfBlocks(
+            List<String> cleanedPages, Map<Integer, String> ocrPages) {
+        List<TextBlock> blocks = new ArrayList<>();
+        for (int i = 0; i < cleanedPages.size(); i++) {
+            int pageNo = i + 1;
+            String pageText = normalizeExtractedText(cleanedPages.get(i));
+            if (ocrPages.containsKey(pageNo)) {
+                String ocrText = normalizeExtractedText(ocrPages.get(pageNo));
+                if (!ocrText.isEmpty()) {
+                    pageText = ocrText;
+                }
+            }
+            if (!pageText.isEmpty()) {
+                blocks.add(
+                        new TextBlock(
+                                pageText,
+                                new ChunkLocator(
+                                        ChunkLocatorKind.PDF, pageNo, null, null, null, null, null, null, null, null)));
+            }
         }
-        return -1;
-    }
-
-    private static int indexOfLastNonBlank(String[] lines) {
-        for (int i = lines.length - 1; i >= 0; i--) {
-            if (!lines[i].trim().isEmpty()) return i;
-        }
-        return -1;
+        return blocks;
     }
 
     private ParsedDocument parseOfficeWithTika(String ext, byte[] content) {
@@ -439,7 +404,7 @@ public class DocumentParserService {
             TikaSaxExtractor handler = new TikaSaxExtractor(kind);
             TIKA_OOXML_PARSER.parse(
                     new ByteArrayInputStream(content), handler, meta, new ParseContext());
-            return new ParsedDocument(handler.blocks);
+            return new ParsedDocument(handler.blocks());
         } catch (DomainException e) {
             throw e;
         } catch (Exception e) {
@@ -448,252 +413,14 @@ public class DocumentParserService {
         }
     }
 
-    /**
-     * 轻量 SAX 内容提取器：将 Tika XHTML 事件映射为带页码/工作表/幻灯片/标题定位的 TextBlock。
-     */
-    private static final class TikaSaxExtractor extends DefaultHandler {
-        private final String kind;
-        private final List<TextBlock> blocks = new ArrayList<>();
-        private final List<String> pageTexts = new ArrayList<>();
-        private final StringBuilder currentText = new StringBuilder();
-        private final StringBuilder cellText = new StringBuilder();
-        private final List<String> currentRowCells = new ArrayList<>();
-        private String currentSheet;
-        private String currentHeading;
-        private int currentPage = 0;
-        private int currentSlide = 0;
-        private int sheetRowIndex = 0;
-        private boolean inPageDiv = false;
-        private boolean inSheetHeading = false;
-        private boolean inRow = false;
-        private boolean inCell = false;
-
-        TikaSaxExtractor(String kind) {
-            this.kind = kind;
-        }
-
-        @Override
-        public void startElement(String uri, String localName, String qName, Attributes attrs) {
-            String tag = qName.toLowerCase(Locale.ROOT);
-            String cls = attrs != null ? attrs.getValue("class") : null;
-            if ("pdf".equals(kind) && "div".equals(tag) && "page".equals(cls)) {
-                inPageDiv = true;
-                currentPage++;
-                currentText.setLength(0);
-            } else if ("pptx".equals(kind)) {
-                if ("div".equals(tag) && cls != null && cls.contains("slide-content")) {
-                    currentSlide++;
-                    currentText.setLength(0);
-                } else if ("tr".equals(tag)) {
-                    inRow = true;
-                    currentRowCells.clear();
-                } else if ("td".equals(tag) || "th".equals(tag)) {
-                    inCell = true;
-                    cellText.setLength(0);
-                }
-            } else if ("xlsx".equals(kind)) {
-                if ("h1".equals(tag)) {
-                    inSheetHeading = true;
-                    currentText.setLength(0);
-                } else if ("tr".equals(tag)) {
-                    inRow = true;
-                    sheetRowIndex++;
-                    currentRowCells.clear();
-                } else if ("td".equals(tag) || "th".equals(tag)) {
-                    inCell = true;
-                    cellText.setLength(0);
-                }
-            } else if ("docx".equals(kind)) {
-                if (tag.matches("h[1-6]") || "p".equals(tag)) {
-                    currentText.setLength(0);
-                } else if ("tr".equals(tag)) {
-                    inRow = true;
-                    currentRowCells.clear();
-                } else if ("td".equals(tag) || "th".equals(tag)) {
-                    inCell = true;
-                    cellText.setLength(0);
-                }
-            }
-        }
-
-        @Override
-        public void characters(char[] ch, int start, int length) {
-            if (inCell) {
-                cellText.append(ch, start, length);
-            } else if (inPageDiv || inSheetHeading || "docx".equals(kind) || ("pptx".equals(kind) && !inRow)) {
-                currentText.append(ch, start, length);
-            }
-        }
-
-        @Override
-        public void ignorableWhitespace(char[] ch, int start, int length) {
-            if (inPageDiv) {
-                currentText.append(ch, start, length);
-            }
-        }
-
-        @Override
-        public void endElement(String uri, String localName, String qName) {
-            String tag = qName.toLowerCase(Locale.ROOT);
-            if ("pdf".equals(kind) && "p".equals(tag) && inPageDiv) {
-                if (currentText.length() > 0 && currentText.charAt(currentText.length() - 1) != '\n') {
-                    currentText.append('\n');
-                }
-            } else if ("pdf".equals(kind) && "div".equals(tag) && inPageDiv) {
-                pageTexts.add(currentText.toString());
-                inPageDiv = false;
-                currentText.setLength(0);
-            } else if ("pptx".equals(kind)) {
-                if (("td".equals(tag) || "th".equals(tag)) && inCell) {
-                    currentRowCells.add(cellText.toString().trim());
-                    inCell = false;
-                    cellText.setLength(0);
-                } else if ("tr".equals(tag) && inRow) {
-                    String joined = String.join(" | ", currentRowCells).trim();
-                    if (!joined.replace("|", "").trim().isEmpty()) {
-                        blocks.add(
-                                new TextBlock(
-                                        joined,
-                                        new ChunkLocator(ChunkLocatorKind.PPTX, null, null, null, null, null, null, Math.max(1, currentSlide), null, null),
-                                        TextBlockKind.TABLE_ROW));
-                    }
-                    inRow = false;
-                } else if (!inRow && ("p".equals(tag) || "br".equals(tag) || "li".equals(tag))) {
-                    if (currentText.length() > 0 && currentText.charAt(currentText.length() - 1) != '\n') {
-                        currentText.append('\n');
-                    }
-                } else if ("div".equals(tag) && !inRow && currentText.length() > 0) {
-                    String text = normalizeExtractedText(currentText.toString());
-                    if (!text.isEmpty()) {
-                        blocks.add(
-                                new TextBlock(
-                                        text,
-                                        new ChunkLocator(ChunkLocatorKind.PPTX, null, null, null, null, null, null, Math.max(1, currentSlide), null, null)));
-                    }
-                    currentText.setLength(0);
-                }
-            } else if ("xlsx".equals(kind)) {
-                if ("h1".equals(tag) && inSheetHeading) {
-                    currentSheet = currentText.toString().trim();
-                    sheetRowIndex = 0;
-                    inSheetHeading = false;
-                    currentText.setLength(0);
-                } else if (("td".equals(tag) || "th".equals(tag)) && inCell) {
-                    currentRowCells.add(cellText.toString().trim());
-                    inCell = false;
-                    cellText.setLength(0);
-                } else if ("tr".equals(tag) && inRow) {
-                    String joined = String.join(" | ", currentRowCells).trim();
-                    if (!joined.replace("|", "").trim().isEmpty()) {
-                        blocks.add(
-                                new TextBlock(
-                                        joined,
-                                        new ChunkLocator(ChunkLocatorKind.XLSX, null, sheetRowIndex, sheetRowIndex, null, currentSheet, "R" + sheetRowIndex, null, null, null),
-                                        TextBlockKind.TABLE_ROW));
-                    }
-                    inRow = false;
-                }
-            } else if ("docx".equals(kind)) {
-                if (("td".equals(tag) || "th".equals(tag)) && inCell) {
-                    currentRowCells.add(cellText.toString().trim());
-                    inCell = false;
-                    cellText.setLength(0);
-                } else if ("tr".equals(tag) && inRow) {
-                    String joined = String.join(" | ", currentRowCells).trim();
-                    if (!joined.replace("|", "").trim().isEmpty()) {
-                        blocks.add(
-                                new TextBlock(
-                                        joined,
-                                        new ChunkLocator(ChunkLocatorKind.DOCX, null, null, null, currentHeading, null, null, null, null, null),
-                                        TextBlockKind.TABLE_ROW));
-                    }
-                    inRow = false;
-                } else if (tag.matches("h[1-6]")) {
-                    String h = normalizeExtractedText(currentText.toString());
-                    if (!h.isEmpty()) {
-                        currentHeading = h;
-                        blocks.add(
-                                new TextBlock(
-                                        h,
-                                        new ChunkLocator(ChunkLocatorKind.DOCX, null, null, null, currentHeading, null, null, null, null, null)));
-                    }
-                    currentText.setLength(0);
-                } else if ("p".equals(tag) && !inRow) {
-                    String p = normalizeExtractedText(currentText.toString());
-                    if (!p.isEmpty()) {
-                        blocks.add(
-                                new TextBlock(
-                                        p,
-                                        new ChunkLocator(ChunkLocatorKind.DOCX, null, null, null, currentHeading, null, null, null, null, null)));
-                    }
-                    currentText.setLength(0);
-                }
-            }
-        }
-    }
-
     // ---------------- 安全门禁与图片处理 ----------------
 
-    private void validateOfficeArchive(byte[] content, String ext) {
-        String requiredEntry =
-                switch (ext) {
-                    case ".docx" -> "word/document.xml";
-                    case ".xlsx" -> "xl/workbook.xml";
-                    case ".pptx" -> "ppt/presentation.xml";
-                    default -> throw new DomainException(
-                            HttpStatus.UNPROCESSABLE_ENTITY, "knowledge_file_signature_invalid");
-                };
-        boolean foundRequired = false;
-        long totalExpanded = 0;
-        int entryCount = 0;
-        byte[] buffer = new byte[8192];
-        try (ZipInputStream zis = new ZipInputStream(new ByteArrayInputStream(content))) {
-            ZipEntry entry;
-            while ((entry = zis.getNextEntry()) != null) {
-                entryCount++;
-                if (entryCount > MAX_OFFICE_ENTRIES) {
-                    throw new DomainException(
-                            HttpStatus.UNPROCESSABLE_ENTITY, "knowledge_archive_member_limit");
-                }
-                String name = entry.getName();
-                if (name == null || name.startsWith("/") || name.contains("..")) {
-                    throw new DomainException(
-                            HttpStatus.UNPROCESSABLE_ENTITY, "knowledge_office_archive_invalid");
-                }
-                String lower = name.toLowerCase(Locale.ROOT);
-                if (lower.equals("encryptedpackage") || lower.equals("encryptioninfo")) {
-                    throw new DomainException(
-                            HttpStatus.UNPROCESSABLE_ENTITY, "knowledge_archive_encrypted");
-                }
-                if (lower.endsWith("vbaproject.bin")) {
-                    throw new DomainException(
-                            HttpStatus.UNPROCESSABLE_ENTITY, "knowledge_office_macro_unsupported");
-                }
-                if (name.equals(requiredEntry)) {
-                    foundRequired = true;
-                }
-                int read;
-                while ((read = zis.read(buffer)) != -1) {
-                    totalExpanded += read;
-                    if (totalExpanded > MAX_OFFICE_EXPANDED_BYTES) {
-                        throw new DomainException(
-                                HttpStatus.PAYLOAD_TOO_LARGE, "knowledge_archive_expanded_limit");
-                    }
-                }
-            }
-        } catch (DomainException e) {
-            throw e;
-        } catch (IOException e) {
-            throw new DomainException(
-                    HttpStatus.UNPROCESSABLE_ENTITY, "knowledge_office_archive_invalid");
-        }
-        if (!foundRequired) {
-            throw new DomainException(
-                    HttpStatus.UNPROCESSABLE_ENTITY, "knowledge_file_signature_invalid");
-        }
+    private void validateImage(byte[] content, String ext) {
+        validateImageDimensions(content);
+        validateImageSignature(content, ext);
     }
 
-    private void validateImage(byte[] content, String ext) {
+    private void validateImageDimensions(byte[] content) {
         try (InputStream in = new ByteArrayInputStream(content)) {
             BufferedImage image = ImageIO.read(in);
             if (image == null) {
@@ -710,22 +437,31 @@ public class DocumentParserService {
         } catch (IOException e) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "knowledge_image_invalid");
         }
-        if (".png".equals(ext)
-                && (content.length < 4
-                        || (content[0] & 0xFF) != 0x89
-                        || content[1] != 'P'
-                        || content[2] != 'N'
-                        || content[3] != 'G')) {
+    }
+
+    private static void validateImageSignature(byte[] content, String ext) {
+        if (".png".equals(ext) && !hasPngHeader(content)) {
             throw new DomainException(
                     HttpStatus.UNPROCESSABLE_ENTITY, "knowledge_file_signature_invalid");
         }
-        if ((".jpg".equals(ext) || ".jpeg".equals(ext))
-                && (content.length < 2
-                        || (content[0] & 0xFF) != 0xFF
-                        || (content[1] & 0xFF) != 0xD8)) {
+        if ((".jpg".equals(ext) || ".jpeg".equals(ext)) && !hasJpegHeader(content)) {
             throw new DomainException(
                     HttpStatus.UNPROCESSABLE_ENTITY, "knowledge_file_signature_invalid");
         }
+    }
+
+    private static boolean hasPngHeader(byte[] content) {
+        return content.length >= 4
+                && (content[0] & 0xFF) == 0x89
+                && content[1] == 'P'
+                && content[2] == 'N'
+                && content[3] == 'G';
+    }
+
+    private static boolean hasJpegHeader(byte[] content) {
+        return content.length >= 2
+                && (content[0] & 0xFF) == 0xFF
+                && (content[1] & 0xFF) == 0xD8;
     }
 
     private ParsedDocument parseImage(byte[] content, String mediaType) {
@@ -741,19 +477,19 @@ public class DocumentParserService {
                 throw new DomainException(
                         HttpStatus.UNPROCESSABLE_ENTITY, "knowledge_image_invalid");
             }
-            String desc =
-                    String.format(
-                            Locale.ROOT,
-                            "[Image %s %dx%d]",
-                            mediaType,
-                            image.getWidth(),
-                            image.getHeight());
+            String desc = String.format(
+                    Locale.ROOT,
+                    "[Image %s %dx%d]",
+                    mediaType,
+                    image.getWidth(),
+                    image.getHeight());
             return new ParsedDocument(
                     List.of(
                             new TextBlock(
                                     desc,
                                     new ChunkLocator(
-                                            ChunkLocatorKind.IMAGE, null, null, null, null, null, null, null, null, null))));
+                                            ChunkLocatorKind.IMAGE,
+                                            null, null, null, null, null, null, null, null, null))));
         } catch (DomainException e) {
             throw e;
         } catch (IOException e) {
@@ -762,11 +498,10 @@ public class DocumentParserService {
     }
 
     private static String decodeUtf8(byte[] bytes) {
-        CharsetDecoder decoder =
-                StandardCharsets.UTF_8
-                        .newDecoder()
-                        .onMalformedInput(CodingErrorAction.REPORT)
-                        .onUnmappableCharacter(CodingErrorAction.REPORT);
+        CharsetDecoder decoder = StandardCharsets.UTF_8
+                .newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT);
         try {
             CharBuffer cb = decoder.decode(ByteBuffer.wrap(bytes));
             String s = cb.toString();
@@ -789,7 +524,7 @@ public class DocumentParserService {
         return line == null ? "" : TOC_DOT_LEADER.matcher(line).replaceAll(" ");
     }
 
-    private static String normalizeExtractedText(String raw) {
+    static String normalizeExtractedText(String raw) {
         if (raw == null || raw.isBlank()) {
             return "";
         }

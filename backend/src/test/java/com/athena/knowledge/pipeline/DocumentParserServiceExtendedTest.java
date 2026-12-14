@@ -4,9 +4,7 @@ import com.athena.knowledge.enums.TextBlockKind;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import static org.mockito.Mockito.mock;
-
-import com.athena.config.AthenaProperties;
+import com.athena.config.properties.OcrProperties;
 import com.athena.knowledge.model.KnowledgeModels.ChunkLocator;
 import com.athena.knowledge.model.KnowledgeModels.ParsedDocument;
 import com.athena.knowledge.model.KnowledgeModels.TextBlock;
@@ -35,9 +33,21 @@ import org.junit.jupiter.api.Test;
 
 class DocumentParserServiceExtendedTest {
 
+    private static final DocumentParserService.OcrEngine DISABLED_OCR =
+            new DocumentParserService.OcrEngine() {
+                @Override
+                public List<TextBlock> recognize(byte[] imageBytes, String mediaType) {
+                    return List.of();
+                }
+
+                @Override
+                public boolean isEnabled() {
+                    return false;
+                }
+            };
+
     private final DocumentParserService parser =
-            new DocumentParserService(
-                    mock(DocumentParserService.OcrEngine.class), new AthenaProperties());
+            new DocumentParserService(DISABLED_OCR, new OcrProperties());
 
     private static byte[] createPdfWithPages(List<String> pageLines) throws Exception {
         try (PDDocument doc = new PDDocument(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
@@ -166,7 +176,7 @@ class DocumentParserServiceExtendedTest {
         DocumentParserService withOcr =
                 new DocumentParserService(
                         (bytes, mime) -> List.of(new TextBlock("OCR text", ChunkLocator.ocr(null, "ocr_1"))),
-                        new AthenaProperties());
+                        new OcrProperties());
         ParsedDocument jpgDoc = withOcr.parse("pic.jpg", jpg);
         assertThat(jpgDoc.blocks().get(0).text()).isEqualTo("OCR text");
     }

@@ -38,19 +38,18 @@ public class RemoteOcrClient implements OcrEngine {
     private final OkHttpClient httpClient;
 
     @Autowired
-    public RemoteOcrClient(AthenaProperties properties, OkHttpClient okHttpClient) {
-        this(properties.getOcr(), okHttpClient);
-    }
-
-    RemoteOcrClient(OcrProperties config, OkHttpClient okHttpClient) {
+    public RemoteOcrClient(OcrProperties config, OkHttpClient okHttpClient) {
         this.config = config;
         // 禁止自动跟随重定向，防止凭据转发与 SSRF 风险
-        this.httpClient =
-                okHttpClient
-                        .newBuilder()
-                        .followRedirects(false)
-                        .followSslRedirects(false)
-                        .build();
+        this.httpClient = okHttpClient
+                .newBuilder()
+                .followRedirects(false)
+                .followSslRedirects(false)
+                .build();
+    }
+
+    public RemoteOcrClient(AthenaProperties properties, OkHttpClient okHttpClient) {
+        this(properties.getOcr(), okHttpClient);
     }
 
     @Override
@@ -64,12 +63,11 @@ public class RemoteOcrClient implements OcrEngine {
             return List.of();
         }
         String ext = extensionForMediaType(mediaType);
-        JsonNode payload =
-                postRecognize(
-                        "image" + ext,
-                        imageBytes,
-                        mediaType != null ? mediaType : "application/octet-stream",
-                        null);
+        JsonNode payload = postRecognize(
+                "image" + ext,
+                imageBytes,
+                mediaType != null ? mediaType : "application/octet-stream",
+                null);
         String text = payload.path("text").asText("").trim();
         if (text.isEmpty()) {
             return List.of();
@@ -84,17 +82,14 @@ public class RemoteOcrClient implements OcrEngine {
             return Map.of();
         }
         int batchSize = Math.max(1, config.getMaxPagesPerBatch());
-        String resolvedName =
-                filename != null && !filename.isBlank() ? filename : "document.pdf";
+        String resolvedName = filename != null && !filename.isBlank() ? filename : "document.pdf";
         Map<Integer, String> results = new LinkedHashMap<>();
 
         for (int start = 0; start < pages.size(); start += batchSize) {
             int end = Math.min(pages.size(), start + batchSize);
             List<Integer> batch = pages.subList(start, end);
-            String pagesSpec =
-                    batch.stream().map(String::valueOf).collect(Collectors.joining(","));
-            JsonNode payload =
-                    postRecognize(resolvedName, pdfBytes, "application/pdf", pagesSpec);
+            String pagesSpec = batch.stream().map(String::valueOf).collect(Collectors.joining(","));
+            JsonNode payload = postRecognize(resolvedName, pdfBytes, "application/pdf", pagesSpec);
             JsonNode pagesNode = payload.path("pages");
             if (pagesNode.isArray()) {
                 for (JsonNode item : pagesNode) {
@@ -114,32 +109,28 @@ public class RemoteOcrClient implements OcrEngine {
         String baseUrl = config.getBaseUrl().trim().replaceAll("/+$", "");
         String url = baseUrl + "/v1/ocr/recognize";
 
-        MultipartBody.Builder formBuilder =
-                new MultipartBody.Builder()
-                        .setType(MultipartBody.FORM)
-                        .addFormDataPart(
-                                "file",
-                                filename,
-                                RequestBody.create(content, MediaType.parse(mediaType)))
-                        .addFormDataPart("skip_text_pages", "false");
+        MultipartBody.Builder formBuilder = new MultipartBody.Builder()
+                .setType(MultipartBody.FORM)
+                .addFormDataPart(
+                        "file",
+                        filename,
+                        RequestBody.create(content, MediaType.parse(mediaType)))
+                .addFormDataPart("skip_text_pages", "false");
         if (pagesSpec != null && !pagesSpec.isBlank()) {
             formBuilder.addFormDataPart("pages", pagesSpec);
         }
 
-        Request.Builder reqBuilder =
-                new Request.Builder().url(url).post(formBuilder.build());
+        Request.Builder reqBuilder = new Request.Builder().url(url).post(formBuilder.build());
         if (config.getApiKey() != null && !config.getApiKey().isBlank()) {
             reqBuilder.header("Authorization", "Bearer " + config.getApiKey().trim());
         }
 
-        long timeoutMs =
-                Math.max(1000L, Math.round(config.getTimeoutSeconds() * 1000.0));
-        OkHttpClient callClient =
-                httpClient
-                        .newBuilder()
-                        .callTimeout(Duration.ofMillis(timeoutMs))
-                        .readTimeout(Duration.ofMillis(timeoutMs))
-                        .build();
+        long timeoutMs = Math.max(1000L, Math.round(config.getTimeoutSeconds() * 1000.0));
+        OkHttpClient callClient = httpClient
+                .newBuilder()
+                .callTimeout(Duration.ofMillis(timeoutMs))
+                .readTimeout(Duration.ofMillis(timeoutMs))
+                .build();
 
         try (Response response = callClient.newCall(reqBuilder.build()).execute()) {
             ResponseBody body = response.body();

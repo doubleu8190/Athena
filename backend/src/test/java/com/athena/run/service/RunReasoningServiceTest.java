@@ -2,114 +2,161 @@ package com.athena.run.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
 
-import com.athena.run.entity.RunEntity;
+import com.athena.run.RunIntegrationTestSupport;
+import com.athena.run.entity.RunEventEntity;
 import com.athena.run.enums.RunEventType;
 import com.athena.run.enums.RunStatus;
-import com.athena.run.mapper.RunMapper;
-import com.athena.run.mapper.RunReasoningMapper;
-import com.athena.run.mapper.RunReasoningMapper.RoundRow;
 import com.athena.run.service.RunReasoningService.ReasoningPage;
-import com.athena.session.entity.SessionEntity;
-import com.athena.session.mapper.SessionMapper;
+import com.athena.security.enums.UserRole;
 import com.athena.web.DomainException;
-import java.time.Clock;
 import java.time.Instant;
-import java.time.ZoneOffset;
 import java.util.List;
-import java.util.Map;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 class RunReasoningServiceTest {
 
-    private static final Instant NOW = Instant.parse("2026-12-05T10:00:00Z");
+    @Test
+    void saveRound_checksLeaseAndPublishesEventOnInsert() throws Exception {
+        RunIntegrationTestSupport.withIsolatedPg(
+                "run_reason_save",
+                ctx -> {
+                    Instant now = ctx.clock().instant();
+                    RunIntegrationTestSupport.seedUser(ctx.jdbc(), "usr_1", UserRole.MEMBER, now);
+                    RunIntegrationTestSupport.seedSession(ctx.jdbc(), "sess_1", "usr_1", null, now);
+                    RunIntegrationTestSupport.seedSession(ctx.jdbc(), "sess_2", "usr_1", null, now);
 
-    private RunMapper runMapper;
-    private RunReasoningMapper reasoningMapper;
-    private SessionMapper sessionMapper;
-    private RunEventPublisher eventPublisher;
-    private RunReasoningService service;
+                    RunIntegrationTestSupport.seedRun(
+                            ctx.transactionTemplate(),
+                            ctx.jdbc(),
+                            "run_1",
+                            "sess_1",
+                            "usr_1",
+                            RunStatus.RUNNING,
+                            0,
+                            null,
+                            "wrk_1",
+                            2L,
+                            now.plusSeconds(30),
+                            now);
+                    RunIntegrationTestSupport.seedRun(
+                            ctx.transactionTemplate(),
+                            ctx.jdbc(),
+                            "run_sub",
+                            "sess_1",
+                            "usr_1",
+                            RunStatus.RUNNING,
+                            1,
+                            "run_1",
+                            "wrk_1",
+                            2L,
+                            now.plusSeconds(30),
+                            now);
+                    RunIntegrationTestSupport.seedRun(
+                            ctx.transactionTemplate(),
+                            ctx.jdbc(),
+                            "run_exp",
+                            "sess_2",
+                            "usr_1",
+                            RunStatus.RUNNING,
+                            0,
+                            null,
+                            "wrk_1",
+                            2L,
+                            now.minusSeconds(1),
+                            now);
 
-    @BeforeEach
-    void setUp() {
-        runMapper = mock(RunMapper.class);
-        reasoningMapper = mock(RunReasoningMapper.class);
-        sessionMapper = mock(SessionMapper.class);
-        eventPublisher = mock(RunEventPublisher.class);
-        service = new RunReasoningService(
-                runMapper, reasoningMapper, sessionMapper, eventPublisher, Clock.fixed(NOW, ZoneOffset.UTC));
-    }
+                    assertThat(
+                                    ctx.reasoningService()
+                                            .saveRound("run_missing", "wrk_1", 2L, 1, "thinking"))
+                            .isFalse();
+                    assertThat(
+                                    ctx.reasoningService()
+                                            .saveRound("run_sub", "wrk_1", 2L, 1, "thinking"))
+                            .isFalse();
+                    assertThat(
+                                    ctx.reasoningService()
+                                            .saveRound("run_exp", "wrk_1", 2L, 1, "thinking"))
+                            .isFalse();
 
-    private static RunEntity runningMainRun() {
-        RunEntity r = new RunEntity();
-        r.setId("run_1");
-        r.setSessionId("sess_1");
-        r.setDepth(0);
-        r.setStatus(RunStatus.RUNNING);
-        r.setWorkerId("wrk_1");
-        r.setExecutionEpoch(2L);
-        r.setLeaseExpiresAt(NOW.plusSeconds(30));
-        return r;
+                    assertThat(
+                                    ctx.reasoningService()
+                                            .saveRound("run_1", "wrk_1", 2L, 1, "thought 1"))
+                            .isTrue();
+                    List<RunEventEntity> eventsAfterFirst =
+                            ctx.runEventMapper().listAfterSequence("run_1", "sess_1", 0L, 10);
+                    assertThat(eventsAfterFirst).hasSize(1);
+                    assertThat(eventsAfterFirst.get(0).getType())
+                            .isEqualTo(RunEventType.RUN_REASONING_ROUND_SAVED);
+                    assertThat(eventsAfterFirst.get(0).getPayload().get("round_no")).isEqualTo(1);
+
+                    // 同一 round_no 重复写入幂等忽略，不再新增事件
+                    assertThat(ctx.reasoningService().saveRound("run_1", "wrk_1", 2L, 1, "dup"))
+                            .isTrue();
+                    List<RunEventEntity> eventsAfterDup =
+                            ctx.runEventMapper().listAfterSequence("run_1", "sess_1", 0L, 10);
+                    assertThat(eventsAfterDup).hasSize(1);
+                });
     }
 
     @Test
-    void saveRound_checksLeaseAndPublishesEventOnInsert() {
-        when(runMapper.selectByIdForUpdate("run_missing")).thenReturn(null);
-        assertThat(service.saveRound("run_missing", "wrk_1", 2L, 1, "thinking")).isFalse();
+    void listRounds_validatesQueryAuthorizationAndPagination() throws Exception {
+        RunIntegrationTestSupport.withIsolatedPg(
+                "run_reason_list",
+                ctx -> {
+                    Instant now = ctx.clock().instant();
+                    RunIntegrationTestSupport.seedUser(ctx.jdbc(), "u1", UserRole.MEMBER, now);
+                    RunIntegrationTestSupport.seedUser(ctx.jdbc(), "u2", UserRole.MEMBER, now);
+                    RunIntegrationTestSupport.seedSession(ctx.jdbc(), "sess_1", "u1", null, now);
+                    RunIntegrationTestSupport.seedRun(
+                            ctx.transactionTemplate(),
+                            ctx.jdbc(),
+                            "run_1",
+                            "sess_1",
+                            "u1",
+                            RunStatus.RUNNING,
+                            0,
+                            null,
+                            "wrk_1",
+                            2L,
+                            now.plusSeconds(30),
+                            now);
 
-        RunEntity subRun = runningMainRun();
-        subRun.setDepth(1);
-        when(runMapper.selectByIdForUpdate("run_sub")).thenReturn(subRun);
-        assertThat(service.saveRound("run_sub", "wrk_1", 2L, 1, "thinking")).isFalse();
+                    assertThatThrownBy(
+                                    () ->
+                                            ctx.reasoningService()
+                                                    .listRounds("sess_1", "u1", "run_1", -1, 10))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("run_reasoning_query_invalid");
+                    assertThatThrownBy(
+                                    () ->
+                                            ctx.reasoningService()
+                                                    .listRounds("sess_1", "u1", "run_1", 0, 21))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("run_reasoning_query_invalid");
 
-        RunEntity expired = runningMainRun();
-        expired.setLeaseExpiresAt(NOW.minusSeconds(1));
-        when(runMapper.selectByIdForUpdate("run_exp")).thenReturn(expired);
-        assertThat(service.saveRound("run_exp", "wrk_1", 2L, 1, "thinking")).isFalse();
+                    assertThatThrownBy(
+                                    () ->
+                                            ctx.reasoningService()
+                                                    .listRounds("sess_1", "u2", "run_1", 0, 10))
+                            .isInstanceOf(DomainException.class)
+                            .hasMessage("run_not_found");
 
-        RunEntity valid = runningMainRun();
-        when(runMapper.selectByIdForUpdate("run_1")).thenReturn(valid);
-        when(reasoningMapper.insert("run_1", 1, "thought 1")).thenReturn(1);
-        assertThat(service.saveRound("run_1", "wrk_1", 2L, 1, "thought 1")).isTrue();
-        verify(eventPublisher).publish("run_1", "sess_1", RunEventType.RUN_REASONING_ROUND_SAVED, Map.of("round_no", 1));
+                    ctx.reasoningService().saveRound("run_1", "wrk_1", 2L, 1, "Step 1");
+                    ctx.reasoningService().saveRound("run_1", "wrk_1", 2L, 2, "Step 2");
 
-        when(reasoningMapper.insert("run_1", 2, "dup")).thenReturn(0);
-        assertThat(service.saveRound("run_1", "wrk_1", 2L, 2, "dup")).isTrue();
-        verify(eventPublisher, never()).publish(eq("run_1"), eq("sess_1"), eq(RunEventType.RUN_REASONING_ROUND_SAVED), eq(Map.of("round_no", 2)));
-    }
+                    ReasoningPage page1 =
+                            ctx.reasoningService().listRounds("sess_1", "u1", "run_1", 0, 1);
+                    assertThat(page1.items()).hasSize(1);
+                    assertThat(page1.items().get(0).roundNo()).isEqualTo(1);
+                    assertThat(page1.items().get(0).text()).isEqualTo("Step 1");
+                    assertThat(page1.nextAfterRound()).isEqualTo(1);
 
-    @Test
-    void listRounds_validatesQueryAuthorizationAndPagination() {
-        assertThatThrownBy(() -> service.listRounds("sess_1", "u1", "run_1", -1, 10))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("run_reasoning_query_invalid");
-        assertThatThrownBy(() -> service.listRounds("sess_1", "u1", "run_1", 0, 21))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("run_reasoning_query_invalid");
-
-        when(runMapper.selectByIdSessionOwner("run_1", "sess_1", "u1")).thenReturn(null);
-        assertThatThrownBy(() -> service.listRounds("sess_1", "u1", "run_1", 0, 10))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("run_not_found");
-
-        RunEntity run = runningMainRun();
-        SessionEntity session = new SessionEntity();
-        session.setId("sess_1");
-        session.setOwnerId("u1");
-        when(runMapper.selectByIdSessionOwner("run_1", "sess_1", "u1")).thenReturn(run);
-        when(sessionMapper.selectById("sess_1")).thenReturn(session);
-        when(reasoningMapper.listPage("run_1", 0, 10))
-                .thenReturn(List.of(new RoundRow(1, "Step 1", true)));
-
-        ReasoningPage page = service.listRounds("sess_1", "u1", "run_1", 0, 10);
-        assertThat(page.items()).hasSize(1);
-        assertThat(page.nextAfterRound()).isEqualTo(1);
+                    ReasoningPage page2 =
+                            ctx.reasoningService().listRounds("sess_1", "u1", "run_1", 1, 10);
+                    assertThat(page2.items()).hasSize(1);
+                    assertThat(page2.items().get(0).roundNo()).isEqualTo(2);
+                    assertThat(page2.nextAfterRound()).isNull();
+                });
     }
 }

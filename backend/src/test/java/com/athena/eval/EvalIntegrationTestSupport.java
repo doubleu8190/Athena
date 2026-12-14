@@ -13,6 +13,8 @@ import com.athena.config.properties.EvalProperties;
 import com.athena.config.properties.LlmProperties;
 import com.athena.config.properties.McpProperties;
 import com.athena.config.properties.QdrantProperties;
+import com.athena.config.properties.RunStreamProperties;
+import com.athena.config.properties.RunWorkerProperties;
 import com.athena.config.properties.SecurityProperties;
 import com.athena.config.properties.SkillProperties;
 import com.athena.config.properties.StorageProperties;
@@ -64,6 +66,7 @@ import com.athena.run.mapper.RunMapper;
 import com.athena.run.mapper.RunRequestMapper;
 import com.athena.run.mapper.RunSnapshotMapper;
 import com.athena.run.mapper.RunToolCallMapper;
+import com.athena.run.service.RunContextSnapshotStore;
 import com.athena.run.service.RunEventPublisher;
 import com.athena.run.service.RunService;
 import com.athena.run.service.RunSnapshotService;
@@ -526,13 +529,13 @@ public final class EvalIntegrationTestSupport {
                 RunEventMapper runEventMapper,
                 ObjectProvider<StringRedisTemplate> redisTemplateProvider,
                 Clock clock,
-                AthenaProperties properties) {
+                RunStreamProperties streamProperties) {
             return new RunEventPublisher(
                     runMapper,
                     runEventMapper,
                     redisTemplateProvider,
                     clock,
-                    properties);
+                    streamProperties);
         }
 
         @Bean
@@ -596,7 +599,9 @@ public final class EvalIntegrationTestSupport {
                 RunEventPublisher eventPublisher,
                 Clock clock,
                 TransactionTemplate transactionTemplate,
-                RunSnapshotService runSnapshotService) {
+                RunSnapshotService runSnapshotService,
+                ObjectProvider<RunContextSnapshotStore> snapshotStoreProvider,
+                ObjectProvider<RunWorkerProperties> workerPropsProvider) {
             return new SubagentRunCoordinator(
                     runMapper,
                     runToolCallMapper,
@@ -609,7 +614,9 @@ public final class EvalIntegrationTestSupport {
                     eventPublisher,
                     clock,
                     transactionTemplate,
-                    runSnapshotService);
+                    runSnapshotService,
+                    snapshotStoreProvider,
+                    workerPropsProvider);
         }
 
         @Bean
@@ -879,6 +886,8 @@ public final class EvalIntegrationTestSupport {
                 appCtx.registerBean(QdrantProperties.class, properties::getQdrant);
                 appCtx.registerBean(SecurityProperties.class, properties::getSecurity);
                 appCtx.registerBean(SkillProperties.class, properties::getSkill);
+                appCtx.registerBean(RunStreamProperties.class, properties::getRunStream);
+                appCtx.registerBean(RunWorkerProperties.class, properties.getWorkers()::getRun);
                 appCtx.registerBean(OkHttpClient.class, () -> okHttpClient);
                 appCtx.registerBean(ObjectStorageService.class, () -> objectStorageService);
                 registerMappers(appCtx, sqlSession);

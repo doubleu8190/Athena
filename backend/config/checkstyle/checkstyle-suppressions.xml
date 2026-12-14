@@ -4,20 +4,5 @@
         "https://checkstyle.org/dtds/suppressions_1_2.dtd">
 
 <suppressions>
-    <!-- eval 模块已清零 -->
-    <!-- knowledge 模块已清零 -->
-    <!-- llm 模块已清零 -->
-    <!-- mcp 模块已清零 -->
-    <!-- org 模块已清零 -->
-    <suppress checks="CyclomaticComplexity|FileLength|MethodLength|UnusedImports" files=".*src/main/java/com/athena/run/service/RunService\.java$"/>
-    <suppress checks="CyclomaticComplexity|FileLength|MethodLength" files=".*src/main/java/com/athena/run/service/RunStreamService\.java$"/>
-    <suppress checks="CyclomaticComplexity" files=".*src/main/java/com/athena/run/service/SessionHistoryRecallService\.java$"/>
-    <suppress checks="CyclomaticComplexity|UnusedImports" files=".*src/main/java/com/athena/run/service/SubagentProjectionService\.java$"/>
-    <suppress checks="CyclomaticComplexity|MethodLength|NestedIfDepth" files=".*src/main/java/com/athena/run/worker/MidRunContextCompactor\.java$"/>
-    <suppress checks="CyclomaticComplexity|FileLength|MethodLength" files=".*src/main/java/com/athena/run/worker/RunContextAssembler\.java$"/>
-    <suppress checks="CyclomaticComplexity|FileLength|MethodLength" files=".*src/main/java/com/athena/run/worker/RunExecutor\.java$"/>
-    <suppress checks="CyclomaticComplexity|FileLength|MethodLength|UnusedImports" files=".*src/main/java/com/athena/run/worker/SubagentRunCoordinator\.java$"/>
-    <suppress checks="CyclomaticComplexity|FileLength|MethodLength" files=".*src/main/java/com/athena/run/worker/ToolRoundCoordinator\.java$"/>
-    <!-- skill 模块已清零 -->
-    <!-- tool 模块已清零 -->
+    <!-- 全后端 26 个模块 Checkstyle 豁免已全部清零 -->
 </suppressions>

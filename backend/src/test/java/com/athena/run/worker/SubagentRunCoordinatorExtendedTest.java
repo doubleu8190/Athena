@@ -1,141 +1,293 @@
 package com.athena.run.worker;
 
-
+import static org.assertj.core.api.Assertions.assertThat;
 
 import com.athena.access.enums.VisibilityScope;
-import com.athena.llm.enums.TokenizerEncoding;
+import com.athena.llm.model.LlmModels.ModelProfileResponse;
+import com.athena.run.RunIntegrationTestSupport;
+import com.athena.run.entity.RunEntity;
+import com.athena.run.entity.RunEventEntity;
+import com.athena.run.entity.RunToolCallEntity;
 import com.athena.run.enums.RunEventType;
 import com.athena.run.enums.RunStatus;
 import com.athena.run.enums.RunToolCallStatus;
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
-
-import com.athena.access.service.AccessPolicyService;
-import com.athena.common.TestTransactionTemplates;
-import com.athena.llm.model.LlmModels.ModelSnapshot;
-import com.athena.llm.service.ModelProfileService;
-import com.athena.message.entity.ExecutionMessageEntity;
-import com.athena.message.mapper.ExecutionMessageMapper;
-import com.athena.message.model.MessagePart;
-import com.athena.message.service.ExecutionMessageWriter;
-import com.athena.run.entity.RunEntity;
-import com.athena.run.entity.RunToolCallEntity;
-import com.athena.run.mapper.RunInputRequestMapper;
-import com.athena.run.mapper.RunMapper;
-import com.athena.run.mapper.RunToolCallMapper;
+import com.athena.run.enums.ToolKind;
 import com.athena.run.model.RunModels;
-import com.athena.run.service.RunEventPublisher;
 import com.athena.run.worker.SubagentRunCoordinator.PendingSubagentDispatch;
 import com.athena.run.worker.SubagentRunCoordinator.PreparedSubagentDispatch;
+import com.athena.security.enums.UserRole;
+import com.athena.security.model.AuthContext;
 import com.athena.subagent.entity.SubagentEntity;
-import com.athena.subagent.mapper.SubagentMapper;
 import com.athena.subagent.model.SubagentModels;
-import com.athena.web.DomainException;
-import java.time.Clock;
 import java.time.Instant;
-import java.time.ZoneOffset;
 import java.util.List;
-import java.util.Map;
 import org.junit.jupiter.api.Test;
-import org.springframework.http.HttpStatus;
 
 class SubagentRunCoordinatorExtendedTest {
 
-    private static final Instant NOW = Instant.parse("2026-12-05T10:00:00Z");
+    private static final Instant NOW = RunIntegrationTestSupport.DEFAULT_NOW;
 
     @Test
-    void prepare_notify_cancelPending_andBackfillBranches() {
-        RunMapper runMapper = mock(RunMapper.class);
-        RunToolCallMapper tcMapper = mock(RunToolCallMapper.class);
-        RunInputRequestMapper inputMapper = mock(RunInputRequestMapper.class);
-        ExecutionMessageMapper execMapper = mock(ExecutionMessageMapper.class);
-        SubagentMapper subagentMapper = mock(SubagentMapper.class);
-        AccessPolicyService accessPolicy = mock(AccessPolicyService.class);
-        ModelProfileService modelService = mock(ModelProfileService.class);
-        RunEventPublisher publisher = mock(RunEventPublisher.class);
+    void prepareNotifyCancelPendingAndBackfillBranches() throws Exception {
+        RunIntegrationTestSupport.withIsolatedPg(
+                "run_sub_ext",
+                ctx -> {
+                    AuthContext admin =
+                            RunIntegrationTestSupport.seedUser(
+                                    ctx.jdbc(), "usr_admin", UserRole.SUPER_ADMIN, NOW);
+                    RunIntegrationTestSupport.seedUser(ctx.jdbc(), "usr_1", UserRole.MEMBER, NOW);
+                    RunIntegrationTestSupport.seedSession(
+                            ctx.jdbc(), "ses_1", "usr_1", "测试会话", NOW);
+                    ModelProfileResponse profile =
+                            RunIntegrationTestSupport.seedDefaultModelProfile(ctx, admin, "M1");
 
-        ExecutionMessageWriter writer = new ExecutionMessageWriter(execMapper, TestTransactionTemplates.passthrough());
-        SubagentRunCoordinator coordinator = new SubagentRunCoordinator(
-                runMapper, tcMapper, inputMapper, execMapper, writer,
-                subagentMapper, accessPolicy, modelService, publisher,
-                Clock.fixed(NOW, ZoneOffset.UTC), TestTransactionTemplates.passthrough(),
-                mock(com.athena.run.service.RunSnapshotService.class));
+                    SubagentRunCoordinator coordinator = ctx.subagentRunCoordinator();
 
-        // 1. prepareSubagentDispatch error branches
-        assertThat(coordinator.prepareSubagentDispatch(null, "{}").valid()).isFalse();
+                    // 1. prepareSubagentDispatch error branches
+                    assertThat(coordinator.prepareSubagentDispatch(null, "{}").valid()).isFalse();
 
-        RunEntity deepParent = new RunEntity();
-        deepParent.setDepth(SubagentModels.MAX_SUBAGENT_DEPTH);
-        assertThat(coordinator.prepareSubagentDispatch(deepParent, "{}").failure().errorCode())
-                .isEqualTo("subagent_max_depth_exceeded");
+                    RunEntity deepParent = new RunEntity();
+                    deepParent.setDepth(SubagentModels.MAX_SUBAGENT_DEPTH);
+                    assertThat(
+                                    coordinator
+                                            .prepareSubagentDispatch(deepParent, "{}")
+                                            .failure()
+                                            .errorCode())
+                            .isEqualTo("subagent_max_depth_exceeded");
 
-        RunEntity parent = new RunEntity();
-        parent.setId("run_p"); parent.setSessionId("ses_1"); parent.setOwnerId("usr_1");
-        parent.setDepth(0); parent.setModelProfileId("llmprof_1");
-        parent.setStatus(RunModels.STATUS_WAITING_FOR_SUBAGENTS);
+                    RunIntegrationTestSupport.seedRun(
+                            ctx.transactionTemplate(),
+                            ctx.jdbc(),
+                            "run_p",
+                            "ses_1",
+                            "usr_1",
+                            RunStatus.WAITING_FOR_SUBAGENTS,
+                            NOW);
+                    RunEntity parent = ctx.runMapper().selectById("run_p");
+                    parent.setModelProfileId("llmprof_missing");
 
-        assertThat(coordinator.prepareSubagentDispatch(parent, "{}").failure().errorCode())
-                .isEqualTo("subagent_dispatch_invalid");
+                    assertThat(
+                                    coordinator
+                                            .prepareSubagentDispatch(parent, "{}")
+                                            .failure()
+                                            .errorCode())
+                            .isEqualTo("subagent_dispatch_invalid");
 
-        when(subagentMapper.selectOne(any())).thenReturn(null);
-        assertThat(coordinator.prepareSubagentDispatch(parent, "{\"subagent_slug\":\"sa\",\"task\":\"do it\"}").failure().errorCode())
-                .isEqualTo("subagent_not_found");
+                    assertThat(
+                                    coordinator
+                                            .prepareSubagentDispatch(
+                                                    parent,
+                                                    "{\"subagent_slug\":\"sa\",\"task\":\"do it\"}")
+                                            .failure()
+                                            .errorCode())
+                            .isEqualTo("subagent_not_found");
 
-        SubagentEntity sa = new SubagentEntity();
-        sa.setId("sa_1"); sa.setSlug("researcher"); sa.setName("Researcher");
-        sa.setVisibilityScope(VisibilityScope.COMPANY);
-        sa.setAllowedToolIds(List.of("builtin_knowledge_search", "dispatch_subagents"));
-        when(subagentMapper.selectOne(any())).thenReturn(sa);
-        when(accessPolicy.canReadTarget(eq("usr_1"), any())).thenReturn(false);
-        assertThat(coordinator.prepareSubagentDispatch(parent, "{\"subagent_slug\":\"researcher\",\"task\":\"do it\"}").failure().errorCode())
-                .isEqualTo("subagent_not_found");
+                    // 其他部门可见子智能体对非该部门成员 usr_1 不可见 -> subagent_not_found
+                    ctx.jdbc()
+                            .update(
+                                    "INSERT INTO departments (id, external_id, name, path,"
+                                            + " created_at, updated_at) VALUES ('dept_other',"
+                                            + " 'ext_dept_other', 'Other Dept', '/dept_other', ?,"
+                                            + " ?)",
+                                    java.sql.Timestamp.from(NOW),
+                                    java.sql.Timestamp.from(NOW));
+                    SubagentEntity privateSa = new SubagentEntity();
+                    privateSa.setId("sa_priv");
+                    privateSa.setSlug("private_bot");
+                    privateSa.setName("Private Bot");
+                    privateSa.setDescription("desc private_bot");
+                    privateSa.setSystemPrompt("p");
+                    privateSa.setVisibilityScope(VisibilityScope.DEPARTMENT);
+                    privateSa.setOwnerDepartmentId("dept_other");
+                    privateSa.setEnabled(true);
+                    privateSa.setVersion(1);
+                    privateSa.setCreatedBy("usr_admin");
+                    privateSa.setCreatedAt(NOW);
+                    privateSa.setUpdatedAt(NOW);
+                    ctx.subagentMapper().insert(privateSa);
 
-        when(accessPolicy.canReadTarget(eq("usr_1"), any())).thenReturn(true);
-        when(modelService.buildModelSnapshot("llmprof_1"))
-                .thenThrow(new DomainException(HttpStatus.NOT_FOUND, "llm_model_profile_not_found"));
-        assertThat(coordinator.prepareSubagentDispatch(parent, "{\"subagent_slug\":\"researcher\",\"task\":\"do it\"}").failure().errorCode())
-                .isEqualTo("llm_model_profile_not_found");
+                    assertThat(
+                                    coordinator
+                                            .prepareSubagentDispatch(
+                                                    parent,
+                                                    "{\"subagent_slug\":\"private_bot\",\"task\":\"do"
+                                                            + " it\"}")
+                                            .failure()
+                                            .errorCode())
+                            .isEqualTo("subagent_not_found");
 
-        ModelSnapshot snap = new ModelSnapshot("llmprof_1", "M", "gpt-4o", "G", false, 1, 128000, TokenizerEncoding.O200K_BASE, true, true, true, 4096, 60, 300, 4, 0.7);
-        org.mockito.Mockito.doReturn(snap).when(modelService).buildModelSnapshot("llmprof_1");
-        PreparedSubagentDispatch ok = coordinator.prepareSubagentDispatch(parent, "{\"subagent_slug\":\"researcher\",\"task\":\"analyze data\"}");
-        assertThat(ok.valid()).isTrue();
-        assertThat(ok.allowedToolIds()).containsExactly("builtin_knowledge_search");
+                    // 公司可见子智能体，但父 Run 引用了不存在的模型配置 -> llm_model_profile_not_found
+                    SubagentEntity sa = new SubagentEntity();
+                    sa.setId("sa_1");
+                    sa.setSlug("researcher");
+                    sa.setName("Researcher");
+                    sa.setDescription("desc researcher");
+                    sa.setSystemPrompt("sys");
+                    sa.setVisibilityScope(VisibilityScope.COMPANY);
+                    sa.setAllowedToolIds(
+                            List.of("builtin_knowledge_search", "dispatch_subagents"));
+                    sa.setEnabled(true);
+                    sa.setVersion(1);
+                    sa.setCreatedBy("usr_admin");
+                    sa.setCreatedAt(NOW);
+                    sa.setUpdatedAt(NOW);
+                    ctx.subagentMapper().insert(sa);
 
-        // 2. notifyParentSubagentStatusChanged & cancelPendingDispatches
-        RunEntity sub = new RunEntity();
-        sub.setId("sub_1"); sub.setParentRunId("run_p"); sub.setSessionId("ses_1");
-        sub.setParentProtocolToolCallId("call_1"); sub.setSubagentSlug("researcher"); sub.setSubagentName("Researcher");
-        coordinator.notifyParentSubagentStatusChanged(sub, RunModels.STATUS_RUNNING);
-        verify(publisher).publish(eq("run_p"), eq("ses_1"), eq(RunEventType.SUBAGENT_STATUS_CHANGED), any());
+                    assertThat(
+                                    coordinator
+                                            .prepareSubagentDispatch(
+                                                    parent,
+                                                    "{\"subagent_slug\":\"researcher\",\"task\":\"do"
+                                                            + " it\"}")
+                                            .failure()
+                                            .errorCode())
+                            .isEqualTo("llm_model_profile_not_found");
 
-        RunToolCallEntity pendingCall = new RunToolCallEntity();
-        pendingCall.setId("tc_p"); pendingCall.setProtocolToolCallId("call_p"); pendingCall.setStatus(RunToolCallStatus.EXECUTING);
-        coordinator.cancelPendingDispatches(List.of(new PendingSubagentDispatch(pendingCall, ok, true)));
-        assertThat(pendingCall.getStatus()).isEqualTo(RunToolCallStatus.CANCELLED);
+                    // 修正为有效模型配置 -> 预检通过且自动剔除 dispatch_subagents
+                    parent.setModelProfileId(profile.id());
+                    PreparedSubagentDispatch ok =
+                            coordinator.prepareSubagentDispatch(
+                                    parent,
+                                    "{\"subagent_slug\":\"researcher\",\"task\":\"analyze data\"}");
+                    assertThat(ok.valid()).isTrue();
+                    assertThat(ok.allowedToolIds())
+                            .containsExactly("builtin_knowledge_search");
 
-        // 3. onSubRunTerminal backfill branches: timeout, max_llm_requests, cancelled, completed via last assistant message
-        when(runMapper.selectByIdForUpdate("run_p")).thenReturn(parent);
-        when(runMapper.countActiveChildrenByParentRunId("run_p")).thenReturn(1L);
+                    // 2. notifyParentSubagentStatusChanged & cancelPendingDispatches
+                    RunIntegrationTestSupport.seedRun(
+                            ctx.transactionTemplate(),
+                            ctx.jdbc(),
+                            "sub_1",
+                            "ses_1",
+                            "usr_1",
+                            RunStatus.RUNNING,
+                            1,
+                            "run_p",
+                            "wrk_1",
+                            1L,
+                            NOW.plusSeconds(60),
+                            NOW);
+                    ctx.jdbc()
+                            .update(
+                                    "UPDATE runs SET parent_protocol_tool_call_id = 'call_1',"
+                                            + " subagent_slug = 'researcher', subagent_name ="
+                                            + " 'Researcher' WHERE id = 'sub_1'");
+                    RunEntity sub = ctx.runMapper().selectById("sub_1");
+                    coordinator.notifyParentSubagentStatusChanged(sub, RunModels.STATUS_RUNNING);
 
-        record TerminalScenario(RunStatus status, String errorCode) {}
-        for (TerminalScenario scenario : List.of(
-                new TerminalScenario(RunModels.STATUS_FAILED, "run_execution_timeout"),
-                new TerminalScenario(RunModels.STATUS_FAILED, RunModels.ERROR_MAX_LLM_REQUESTS_EXCEEDED),
-                new TerminalScenario(RunModels.STATUS_FAILED, "other_err"),
-                new TerminalScenario(RunModels.STATUS_CANCELLED, "run_cancelled"),
-                new TerminalScenario(RunModels.STATUS_COMPLETED, null))) {
-            RunToolCallEntity pCall = new RunToolCallEntity();
-            pCall.setId("tc_1"); pCall.setProtocolToolCallId("call_1"); pCall.setStatus(RunToolCallStatus.EXECUTING);
-            when(tcMapper.selectByRunAndCallIdForUpdate("run_p", "ses_1", "call_1")).thenReturn(pCall);
-            ExecutionMessageEntity lastAsst = new ExecutionMessageEntity();
-            lastAsst.setParts(MessagePart.textParts("Final answer"));
-            when(execMapper.selectOne(any())).thenReturn(lastAsst);
-            coordinator.onSubRunTerminal(sub, scenario.status(), null, scenario.errorCode());
-        }
+                    List<RunEventEntity> events =
+                            ctx.runEventMapper().listAfterSequence("run_p", "ses_1", 0L, 10);
+                    assertThat(events)
+                            .anyMatch(
+                                    e ->
+                                            e.getType()
+                                                    == RunEventType.SUBAGENT_STATUS_CHANGED);
+
+                    RunIntegrationTestSupport.seedExecutionMessage(
+                            ctx.jdbc(),
+                            "emsg_p_call",
+                            "ses_1",
+                            "run_p",
+                            1L,
+                            "assistant",
+                            "[]",
+                            NOW);
+                    RunToolCallEntity pendingCall = new RunToolCallEntity();
+                    pendingCall.setId("tc_p");
+                    pendingCall.setRunId("run_p");
+                    pendingCall.setSessionId("ses_1");
+                    pendingCall.setProtocolToolCallId("call_p");
+                    pendingCall.setOrdinal(1L);
+                    pendingCall.setToolId(SubagentModels.DISPATCH_SUBAGENTS_TOOL_ID);
+                    pendingCall.setToolKind(ToolKind.BUILTIN);
+                    pendingCall.setFunctionName("dispatch_subagents");
+                    pendingCall.setExecutionEpoch(1L);
+                    pendingCall.setCallMessageId("emsg_p_call");
+                    pendingCall.setStatus(RunToolCallStatus.EXECUTING);
+                    pendingCall.setRequiresApproval(false);
+                    pendingCall.setRoundNo(0L);
+                    ctx.runToolCallMapper().insert(pendingCall);
+
+                    coordinator.cancelPendingDispatches(
+                            List.of(new PendingSubagentDispatch(pendingCall, ok, true)));
+                    assertThat(ctx.runToolCallMapper().selectById("tc_p").getStatus())
+                            .isEqualTo(RunToolCallStatus.CANCELLED);
+
+                    // 3. onSubRunTerminal backfill branches: timeout, max_llm_requests, other_err,
+                    // cancelled, completed via last assistant message
+                    RunIntegrationTestSupport.seedExecutionMessage(
+                            ctx.jdbc(),
+                            "emsg_sub_last",
+                            "ses_1",
+                            "sub_1",
+                            2L,
+                            "assistant",
+                            "[{\"type\":\"text\",\"text\":\"Final answer\"}]",
+                            NOW);
+
+                    record TerminalScenario(
+                            String callId,
+                            long ordinal,
+                            RunStatus status,
+                            String errorCode,
+                            RunToolCallStatus expectedCallStatus) {}
+                    List<TerminalScenario> scenarios =
+                            List.of(
+                                    new TerminalScenario(
+                                            "call_s1",
+                                            2L,
+                                            RunModels.STATUS_FAILED,
+                                            "run_execution_timeout",
+                                            RunToolCallStatus.FAILED),
+                                    new TerminalScenario(
+                                            "call_s2",
+                                            3L,
+                                            RunModels.STATUS_FAILED,
+                                            RunModels.ERROR_MAX_LLM_REQUESTS_EXCEEDED,
+                                            RunToolCallStatus.FAILED),
+                                    new TerminalScenario(
+                                            "call_s3",
+                                            4L,
+                                            RunModels.STATUS_FAILED,
+                                            "other_err",
+                                            RunToolCallStatus.FAILED),
+                                    new TerminalScenario(
+                                            "call_s4",
+                                            5L,
+                                            RunModels.STATUS_CANCELLED,
+                                            "run_cancelled",
+                                            RunToolCallStatus.CANCELLED),
+                                    new TerminalScenario(
+                                            "call_s5",
+                                            6L,
+                                            RunModels.STATUS_COMPLETED,
+                                            null,
+                                            RunToolCallStatus.COMPLETED));
+                    for (TerminalScenario s : scenarios) {
+                        RunToolCallEntity pCall = new RunToolCallEntity();
+                        pCall.setId("tc_" + s.callId());
+                        pCall.setRunId("run_p");
+                        pCall.setSessionId("ses_1");
+                        pCall.setProtocolToolCallId(s.callId());
+                        pCall.setOrdinal(s.ordinal());
+                        pCall.setToolId(SubagentModels.DISPATCH_SUBAGENTS_TOOL_ID);
+                        pCall.setToolKind(ToolKind.BUILTIN);
+                        pCall.setFunctionName("dispatch_subagents");
+                        pCall.setExecutionEpoch(1L);
+                        pCall.setCallMessageId("emsg_p_call");
+                        pCall.setStatus(RunToolCallStatus.EXECUTING);
+                        pCall.setRequiresApproval(false);
+                        pCall.setRoundNo(0L);
+                        ctx.runToolCallMapper().insert(pCall);
+
+                        sub.setParentProtocolToolCallId(s.callId());
+                        coordinator.onSubRunTerminal(sub, s.status(), null, s.errorCode());
+                        assertThat(
+                                        ctx.runToolCallMapper()
+                                                .selectById("tc_" + s.callId())
+                                                .getStatus())
+                                .isEqualTo(s.expectedCallStatus());
+                    }
+                });
     }
 }

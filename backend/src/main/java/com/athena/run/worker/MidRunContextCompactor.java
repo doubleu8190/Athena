@@ -1,6 +1,7 @@
 package com.athena.run.worker;
 
 import com.athena.common.PromptBoundarySanitizer;
+import com.athena.config.properties.LlmProperties;
 import com.athena.llm.client.OpenAiStreamingClient.ChatMessage;
 import com.athena.llm.client.TokenCounter;
 import com.athena.llm.entity.LlmCompressionPolicyVersionEntity;
@@ -29,7 +30,8 @@ public final class MidRunContextCompactor {
     static final int KEEP_RECENT_TOOL_ROUNDS = 2;
     private static final String CLEARED_PREFIX = "[旧工具输出已清理 | ";
 
-    private MidRunContextCompactor() {}
+    private MidRunContextCompactor() {
+    }
 
     /**
      * 工具返回入上下文前截断（Codex 风格）：超 4000 字符保留首 2500 + 尾 1000，附带 tool_call_id 供按需回查。
@@ -66,125 +68,207 @@ public final class MidRunContextCompactor {
             TokenCounter tokenCounter,
             RunContextAssembler contextAssembler,
             CompressionEventListener eventListener) {
+        compactIfNeeded(
+                run,
+                runtime,
+                policy,
+                null,
+                messages,
+                prefixEndIndex,
+                tools,
+                toolsTokens,
+                tokenCounter,
+                contextAssembler,
+                eventListener);
+    }
+
+    /**
+     * 在每轮 LLM 请求前评估并按需执行 Run 内 Microcompact -> Autocompact -> 统一兜底裁剪（支持注入
+     * LlmProperties 预算默认参数）。
+     */
+    public static void compactIfNeeded(
+            RunEntity run,
+            RuntimeModelProfile runtime,
+            LlmCompressionPolicyVersionEntity policy,
+            LlmProperties llmProperties,
+            List<ChatMessage> messages,
+            int prefixEndIndex,
+            List<Map<String, Object>> tools,
+            int toolsTokens,
+            TokenCounter tokenCounter,
+            RunContextAssembler contextAssembler,
+            CompressionEventListener eventListener) {
         if (run == null || runtime == null || messages == null || tokenCounter == null) {
             return;
         }
         String encoding = runtime.tokenizerEncoding() != null ? runtime.tokenizerEncoding().value() : "o200k_base";
-        BudgetSpec budget = ContextBudgetCalculator.computeBudget(runtime, policy);
-        int totalTokens = toolsTokens
-                + ContextBudgetCalculator.countChatMessagesTokens(messages, tokenCounter, encoding);
+        BudgetSpec budget = ContextBudgetCalculator.computeBudget(runtime, policy, llmProperties);
+        int totalTokens = countTotalTokens(messages, toolsTokens, tokenCounter, encoding);
         if (totalTokens <= budget.effectiveTriggerTokens()) {
             return;
         }
 
-        int safePrefixEnd = Math.max(0, Math.min(prefixEndIndex, messages.size()));
-        boolean hasRecallTool = hasGetToolCallResultTool(tools);
-        CompressionEventListener listener =
-                eventListener != null ? eventListener : CompressionEventListener.NOOP;
+        CompactionContext ctx = new CompactionContext(
+                run,
+                policy,
+                budget,
+                messages,
+                Math.max(0, Math.min(prefixEndIndex, messages.size())),
+                hasGetToolCallResultTool(tools),
+                toolsTokens,
+                tokenCounter,
+                encoding,
+                contextAssembler,
+                eventListener != null ? eventListener : CompressionEventListener.NOOP);
 
-        // Step 1: Microcompact（零 LLM 成本清理早于最近 2 轮的旧工具输出）
-        long t1Start = System.currentTimeMillis();
-        if (clearOldToolResults(messages, safePrefixEnd, KEEP_RECENT_TOOL_ROUNDS, hasRecallTool)) {
-            int afterT1 = toolsTokens
-                    + ContextBudgetCalculator.countChatMessagesTokens(messages, tokenCounter, encoding);
-            RunContextAssembler.logCompressionEvent(
-                    run,
-                    "mid_run",
-                    "micro_fold",
-                    totalTokens,
-                    afterT1,
-                    budget,
-                    Math.max(0L, System.currentTimeMillis() - t1Start),
-                    false,
-                    0,
-                    0);
-            totalTokens = afterT1;
-            if (totalTokens <= budget.effectiveTriggerTokens()) {
-                return;
-            }
+        totalTokens = runMicrocompactStep(ctx, totalTokens);
+        if (totalTokens <= budget.effectiveTriggerTokens()) {
+            return;
         }
 
-        // Step 2: Autocompact（整段替换为纯内存态结构化执行摘要）
-        boolean autocompactSucceeded = false;
-        if (policy != null && contextAssembler != null) {
-            List<ToolRoundSpan> rounds = findToolRounds(messages, safePrefixEnd);
-            if (rounds.size() > KEEP_RECENT_TOOL_ROUNDS) {
-                int keepStartIdx = rounds.get(rounds.size() - KEEP_RECENT_TOOL_ROUNDS).startIdx();
-                if (keepStartIdx > safePrefixEnd) {
-                    int tokensBeforeT2 = totalTokens;
-                    long t2Start = System.currentTimeMillis();
-                    listener.onCompressionStarted(
-                            "mid_run", "llm_summary", tokensBeforeT2, budget.effectiveTriggerTokens());
-
-                    List<ChatMessage> olderExec = new ArrayList<>(messages.subList(safePrefixEnd, keepStartIdx));
-                    String previousSummary = extractExistingRunSummary(olderExec);
-                    Optional<MidRunSummaryResult> summaryOpt = contextAssembler.summarizeMidRunTrajectory(
-                            run, policy, previousSummary, olderExec, budget.summaryBudgetTokens());
-                    if (summaryOpt.isPresent()) {
-                        MidRunSummaryResult res = summaryOpt.get();
-                        replaceRangeWithExecutionSummary(messages, safePrefixEnd, keepStartIdx, res.summaryText());
-                        autocompactSucceeded = true;
-
-                        totalTokens = toolsTokens
-                                + ContextBudgetCalculator.countChatMessagesTokens(messages, tokenCounter, encoding);
-                        long durationMs = Math.max(0L, System.currentTimeMillis() - t2Start);
-                        RunContextAssembler.logCompressionEvent(
-                                run,
-                                "mid_run",
-                                "llm_summary",
-                                tokensBeforeT2,
-                                totalTokens,
-                                budget,
-                                durationMs,
-                                false,
-                                res.promptTokens(),
-                                res.completionTokens());
-                        listener.onCompressionCompleted(
-                                "mid_run", "llm_summary", tokensBeforeT2, totalTokens, durationMs, false);
-                        if (totalTokens <= budget.effectiveTriggerTokens()) {
-                            return;
-                        }
-                    }
-                }
-            }
+        AutocompactOutcome outcome = runAutocompactStep(ctx, totalTokens);
+        if (outcome.succeeded() && outcome.totalTokens() <= budget.effectiveTriggerTokens()) {
+            return;
         }
 
-        // Step 3: 统一兜底（未配置策略或压缩失败且超 95% 硬上限时，按完整工具轮次丢弃最老执行轮次）
-        if (!autocompactSucceeded && totalTokens > budget.hardInputLimitTokens()) {
-            long fbStart = System.currentTimeMillis();
-            int tokensBeforeFb = totalTokens;
-            boolean droppedAny = false;
-            while (totalTokens > budget.hardInputLimitTokens()) {
-                List<ToolRoundSpan> rounds = findToolRounds(messages, safePrefixEnd);
-                if (rounds.size() <= 1) {
-                    break;
-                }
-                ToolRoundSpan oldest = rounds.get(0);
-                messages.subList(oldest.startIdx(), oldest.endExclusive()).clear();
-                droppedAny = true;
-                totalTokens = toolsTokens
-                        + ContextBudgetCalculator.countChatMessagesTokens(messages, tokenCounter, encoding);
+        if (!outcome.succeeded() && outcome.totalTokens() > budget.hardInputLimitTokens()) {
+            runDeterministicFallbackStep(ctx, outcome.totalTokens());
+        }
+    }
+
+    private static int runMicrocompactStep(CompactionContext ctx, int totalTokens) {
+        long startMs = System.currentTimeMillis();
+        boolean cleared = clearOldToolResults(
+                ctx.messages(), ctx.safePrefixEnd(), KEEP_RECENT_TOOL_ROUNDS, ctx.hasRecallTool());
+        if (!cleared) {
+            return totalTokens;
+        }
+        int afterTokens = countTotalTokens(ctx.messages(), ctx.toolsTokens(), ctx.tokenCounter(), ctx.encoding());
+        RunContextAssembler.logCompressionEvent(
+                ctx.run(),
+                "mid_run",
+                "micro_fold",
+                totalTokens,
+                afterTokens,
+                ctx.budget(),
+                Math.max(0L, System.currentTimeMillis() - startMs),
+                false,
+                0,
+                0);
+        return afterTokens;
+    }
+
+    private static AutocompactOutcome runAutocompactStep(CompactionContext ctx, int totalTokens) {
+        if (ctx.policy() == null || ctx.contextAssembler() == null) {
+            return new AutocompactOutcome(false, totalTokens);
+        }
+        List<ToolRoundSpan> rounds = findToolRounds(ctx.messages(), ctx.safePrefixEnd());
+        if (rounds.size() <= KEEP_RECENT_TOOL_ROUNDS) {
+            return new AutocompactOutcome(false, totalTokens);
+        }
+        int keepStartIdx = rounds.get(rounds.size() - KEEP_RECENT_TOOL_ROUNDS).startIdx();
+        if (keepStartIdx <= ctx.safePrefixEnd()) {
+            return new AutocompactOutcome(false, totalTokens);
+        }
+
+        long startMs = System.currentTimeMillis();
+        ctx.listener()
+                .onCompressionStarted(
+                        "mid_run", "llm_summary", totalTokens, ctx.budget().effectiveTriggerTokens());
+
+        List<ChatMessage> olderExec = new ArrayList<>(ctx.messages().subList(ctx.safePrefixEnd(), keepStartIdx));
+        String previousSummary = extractExistingRunSummary(olderExec);
+        Optional<MidRunSummaryResult> summaryOpt = ctx.contextAssembler()
+                .summarizeMidRunTrajectory(
+                        ctx.run(),
+                        ctx.policy(),
+                        previousSummary,
+                        olderExec,
+                        ctx.budget().summaryBudgetTokens());
+        if (summaryOpt.isEmpty()) {
+            return new AutocompactOutcome(false, totalTokens);
+        }
+
+        MidRunSummaryResult res = summaryOpt.get();
+        replaceRangeWithExecutionSummary(ctx.messages(), ctx.safePrefixEnd(), keepStartIdx, res.summaryText());
+        int afterTokens = countTotalTokens(ctx.messages(), ctx.toolsTokens(), ctx.tokenCounter(), ctx.encoding());
+        long durationMs = Math.max(0L, System.currentTimeMillis() - startMs);
+        RunContextAssembler.logCompressionEvent(
+                ctx.run(),
+                "mid_run",
+                "llm_summary",
+                totalTokens,
+                afterTokens,
+                ctx.budget(),
+                durationMs,
+                false,
+                res.promptTokens(),
+                res.completionTokens());
+        ctx.listener()
+                .onCompressionCompleted(
+                        "mid_run", "llm_summary", totalTokens, afterTokens, durationMs, false);
+        return new AutocompactOutcome(true, afterTokens);
+    }
+
+    private static void runDeterministicFallbackStep(CompactionContext ctx, int tokensBeforeFb) {
+        long startMs = System.currentTimeMillis();
+        int totalTokens = tokensBeforeFb;
+        boolean droppedAny = false;
+        while (totalTokens > ctx.budget().hardInputLimitTokens()) {
+            List<ToolRoundSpan> rounds = findToolRounds(ctx.messages(), ctx.safePrefixEnd());
+            if (rounds.size() <= 1) {
+                break;
             }
-            if (droppedAny) {
-                injectMidRunOmissionNotice(messages, safePrefixEnd, hasRecallTool);
-                totalTokens = toolsTokens
-                        + ContextBudgetCalculator.countChatMessagesTokens(messages, tokenCounter, encoding);
-                long durationMs = Math.max(0L, System.currentTimeMillis() - fbStart);
-                RunContextAssembler.logCompressionEvent(
-                        run,
-                        "mid_run",
-                        "deterministic_fallback",
-                        tokensBeforeFb,
-                        totalTokens,
-                        budget,
-                        durationMs,
-                        true,
-                        0,
-                        0);
-                listener.onCompressionCompleted(
+            ToolRoundSpan oldest = rounds.get(0);
+            ctx.messages().subList(oldest.startIdx(), oldest.endExclusive()).clear();
+            droppedAny = true;
+            totalTokens = countTotalTokens(ctx.messages(), ctx.toolsTokens(), ctx.tokenCounter(), ctx.encoding());
+        }
+        if (!droppedAny) {
+            return;
+        }
+        injectMidRunOmissionNotice(ctx.messages(), ctx.safePrefixEnd(), ctx.hasRecallTool());
+        totalTokens = countTotalTokens(ctx.messages(), ctx.toolsTokens(), ctx.tokenCounter(), ctx.encoding());
+        long durationMs = Math.max(0L, System.currentTimeMillis() - startMs);
+        RunContextAssembler.logCompressionEvent(
+                ctx.run(),
+                "mid_run",
+                "deterministic_fallback",
+                tokensBeforeFb,
+                totalTokens,
+                ctx.budget(),
+                durationMs,
+                true,
+                0,
+                0);
+        ctx.listener()
+                .onCompressionCompleted(
                         "mid_run", "deterministic_fallback", tokensBeforeFb, totalTokens, durationMs, true);
-            }
-        }
+    }
+
+    private static int countTotalTokens(
+            List<ChatMessage> messages,
+            int toolsTokens,
+            TokenCounter tokenCounter,
+            String encoding) {
+        return toolsTokens + ContextBudgetCalculator.countChatMessagesTokens(messages, tokenCounter, encoding);
+    }
+
+    private record CompactionContext(
+            RunEntity run,
+            LlmCompressionPolicyVersionEntity policy,
+            BudgetSpec budget,
+            List<ChatMessage> messages,
+            int safePrefixEnd,
+            boolean hasRecallTool,
+            int toolsTokens,
+            TokenCounter tokenCounter,
+            String encoding,
+            RunContextAssembler contextAssembler,
+            CompressionEventListener listener) {
+    }
+
+    private record AutocompactOutcome(boolean succeeded, int totalTokens) {
     }
 
     static boolean hasGetToolCallResultTool(List<Map<String, Object>> tools) {
@@ -192,22 +276,23 @@ public final class MidRunContextCompactor {
             return false;
         }
         for (Map<String, Object> tool : tools) {
-            if (tool == null) {
-                continue;
-            }
-            Object fnObj = tool.get("function");
-            if (fnObj instanceof Map<?, ?> fn) {
-                Object nameObj = fn.get("name");
-                if (nameObj instanceof String name) {
-                    String trimmed = name.trim();
-                    if ("get_tool_call_result".equals(trimmed)
-                            || "builtin_tool_call_result_get".equals(trimmed)) {
-                        return true;
-                    }
-                }
+            if (isRecallToolDefinition(tool)) {
+                return true;
             }
         }
         return false;
+    }
+
+    private static boolean isRecallToolDefinition(Map<String, Object> tool) {
+        if (tool == null || !(tool.get("function") instanceof Map<?, ?> fn)) {
+            return false;
+        }
+        if (!(fn.get("name") instanceof String name)) {
+            return false;
+        }
+        String trimmed = name.trim();
+        return "get_tool_call_result".equals(trimmed)
+                || "builtin_tool_call_result_get".equals(trimmed);
     }
 
     private static boolean clearOldToolResults(
@@ -251,7 +336,8 @@ public final class MidRunContextCompactor {
         return CLEARED_PREFIX + "tool_call_id=" + safeCallId + "]";
     }
 
-    record ToolRoundSpan(int startIdx, int endExclusive) {}
+    record ToolRoundSpan(int startIdx, int endExclusive) {
+    }
 
     static List<ToolRoundSpan> findToolRounds(List<ChatMessage> messages, int prefixEndIndex) {
         List<ToolRoundSpan> spans = new ArrayList<>();

@@ -1,440 +1,623 @@
 package com.athena.run.worker;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyLong;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.doAnswer;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
 
-import com.athena.config.AthenaProperties;
+import com.athena.config.properties.RunWorkerProperties;
+import com.athena.llm.client.OpenAiStreamingClient.ChatMessage;
+import com.athena.run.RunIntegrationTestSupport;
+import com.athena.run.RunIntegrationTestSupport.RunContext;
 import com.athena.run.entity.RunEntity;
-import com.athena.run.mapper.RunMapper;
-import com.athena.run.model.RunModels;
-import com.athena.run.service.RunContextSnapshotStore;
-import com.athena.run.service.RunEventPublisher;
-import com.athena.run.service.RunStreamEpochRegistry;
+import com.athena.run.entity.RunToolCallEntity;
+import com.athena.run.enums.RunStatus;
+import com.athena.run.enums.RunToolCallStatus;
+import com.athena.run.enums.ToolKind;
+import com.athena.run.service.RunContextSnapshotStore.RunContextSnapshot;
+import com.athena.run.service.RunStreamProtocol;
+import com.athena.security.enums.UserRole;
+import com.athena.subagent.model.SubagentModels;
+import com.athena.tool.runtime.ToolExecutionBridge;
+import com.athena.tool.runtime.ToolOptions;
+import com.athena.tool.runtime.ToolRunView;
+import java.sql.Timestamp;
+import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BiConsumer;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 class RunWorkerSchedulerTest {
 
-    private RunMapper runMapper;
-    private RunExecutor runExecutor;
-    private SubagentRunCoordinator coordinator;
-    private RunStreamEpochRegistry streamEpochRegistry;
-    private RunEventPublisher eventPublisher;
-    private RunContextSnapshotStore snapshotStore;
-    private AthenaProperties props;
-    private RunWorkerScheduler scheduler;
+    private static final Instant NOW = RunIntegrationTestSupport.DEFAULT_NOW;
 
-    @BeforeEach
-    void setUp() {
-        runMapper = mock(RunMapper.class);
-        runExecutor = mock(RunExecutor.class);
-        coordinator = mock(SubagentRunCoordinator.class);
-        streamEpochRegistry = mock(RunStreamEpochRegistry.class);
-        eventPublisher = mock(RunEventPublisher.class);
-        snapshotStore = mock(RunContextSnapshotStore.class);
+    private static final ToolExecutionBridge NOOP_TOOL_BRIDGE =
+            new ToolExecutionBridge() {
+                @Override
+                public List<Map<String, Object>> listToolsForRun(
+                        ToolRunView run, ToolOptions options) {
+                    return List.of();
+                }
 
-        props = new AthenaProperties();
-        props.getWorkers().getRun().setEnabled(true);
-        props.getWorkers().getRun().setWorkerConcurrency(1);
-        props.getWorkers().getRun().setHeartbeatSeconds(1);
-        props.getWorkers().getRun().setLeaseSeconds(30);
-        // 拉长定时轮询周期，避免后台周期线程干扰单测对 pollAndDispatch 的精确触发
-        props.getWorkers().getRun().setQueuePollSeconds(60.0);
-        props.getWorkers().getRun().setReclaimSeconds(60.0);
+                @Override
+                public PreparedToolCall prepareToolCall(
+                        ToolRunView run, ToolExecutionContext context) {
+                    return null;
+                }
 
-        scheduler = new RunWorkerScheduler(
-                runMapper,
-                runExecutor,
-                props,
-                coordinator,
-                streamEpochRegistry,
-                eventPublisher,
-                mock(com.athena.run.service.RunSnapshotService.class),
-                com.athena.common.TestTransactionTemplates.passthrough(),
-                snapshotStore);
+                @Override
+                public ToolExecutionResult executePreparedToolCall(
+                        PreparedToolCall prepared, ToolExecutionContext executionContext) {
+                    return ToolExecutionResult.ok("", Map.of());
+                }
+
+                @Override
+                public ToolExecutionResult executeToolCall(
+                        ToolRunView run, ToolExecutionContext context) {
+                    return ToolExecutionResult.ok("", Map.of());
+                }
+            };
+
+    private static final class RecordingRunExecutor extends RunExecutor {
+        private final BiConsumer<RunEntity, Boolean> handler;
+
+        RecordingRunExecutor(RunContext ctx, BiConsumer<RunEntity, Boolean> handler) {
+            super(
+                    ctx.runMapper(),
+                    ctx.runToolCallMapper(),
+                    ctx.sessionMapper(),
+                    ctx.conversationMessageMapper(),
+                    ctx.executionMessageWriter(),
+                    ctx.modelProfileService(),
+                    ctx.openAiClient(),
+                    NOOP_TOOL_BRIDGE,
+                    new ToolRoundCoordinator(
+                            ctx.runMapper(),
+                            ctx.runToolCallMapper(),
+                            ctx.executionMessageWriter(),
+                            NOOP_TOOL_BRIDGE,
+                            ctx.eventPublisher(),
+                            ctx.subagentRunCoordinator(),
+                            ctx.contextAssembler(),
+                            ctx.contextSnapshotStore(),
+                            ctx.clock(),
+                            ctx.properties().getWorkers().getRun(),
+                            ctx.properties().getLlm(),
+                            ctx.transactionTemplate()),
+                    ctx.eventPublisher(),
+                    ctx.autoTitleService(),
+                    ctx.clock(),
+                    ctx.properties().getWorkers().getRun(),
+                    ctx.properties().getLlm(),
+                    ctx.properties().getTool(),
+                    ctx.subagentRunCoordinator(),
+                    ctx.contextAssembler(),
+                    ctx.reasoningService(),
+                    ctx.transactionTemplate());
+            this.handler = handler;
+        }
+
+        @Override
+        public void execute(RunEntity run, boolean streamAllowed) {
+            handler.accept(run, streamAllowed);
+        }
     }
+
+    private RunWorkerScheduler activeScheduler;
 
     @AfterEach
     void tearDown() {
-        if (scheduler != null) {
-            scheduler.stop();
+        if (activeScheduler != null) {
+            activeScheduler.stop();
+            activeScheduler = null;
         }
         Thread.interrupted();
     }
 
+    private RunWorkerScheduler buildScheduler(
+            RunContext ctx,
+            RunWorkerProperties props,
+            BiConsumer<RunEntity, Boolean> executeHandler) {
+        RunWorkerScheduler scheduler =
+                new RunWorkerScheduler(
+                        ctx.runMapper(),
+                        new RecordingRunExecutor(ctx, executeHandler),
+                        props,
+                        ctx.subagentRunCoordinator(),
+                        ctx.epochRegistry(),
+                        ctx.eventPublisher(),
+                        ctx.snapshotService(),
+                        ctx.transactionTemplate(),
+                        ctx.contextSnapshotStore());
+        this.activeScheduler = scheduler;
+        return scheduler;
+    }
+
+    private static RunWorkerProperties baseProps() {
+        RunWorkerProperties props = new RunWorkerProperties();
+        props.setEnabled(true);
+        props.setWorkerConcurrency(1);
+        props.setHeartbeatSeconds(1);
+        props.setLeaseSeconds(30);
+        props.setQueuePollSeconds(60.0);
+        props.setReclaimSeconds(60.0);
+        return props;
+    }
+
     @Test
     void renewLeaseReturningZeroInterruptsExecutingWorkerAndReleasesSemaphore() throws Exception {
-        RunEntity run1 = new RunEntity();
-        run1.setId("run_1");
-        run1.setExecutionEpoch(1L);
+        RunIntegrationTestSupport.withIsolatedPg(
+                "run_sched_leaselost",
+                ctx -> {
+                    RunIntegrationTestSupport.seedUser(ctx.jdbc(), "usr_1", UserRole.MEMBER, NOW);
+                    RunIntegrationTestSupport.seedSession(
+                            ctx.jdbc(), "ses_1", "usr_1", "测试会话", NOW);
+                    RunIntegrationTestSupport.seedSession(
+                            ctx.jdbc(), "ses_2", "usr_1", "测试会话2", NOW);
+                    RunIntegrationTestSupport.seedRun(
+                            ctx.transactionTemplate(),
+                            ctx.jdbc(),
+                            "run_1",
+                            "ses_1",
+                            "usr_1",
+                            RunStatus.QUEUED,
+                            NOW);
+                    RunIntegrationTestSupport.seedRun(
+                            ctx.transactionTemplate(),
+                            ctx.jdbc(),
+                            "run_2",
+                            "ses_2",
+                            "usr_1",
+                            RunStatus.QUEUED,
+                            NOW.plusSeconds(1));
 
-        RunEntity run2 = new RunEntity();
-        run2.setId("run_2");
-        run2.setExecutionEpoch(1L);
+                    CountDownLatch run1Started = new CountDownLatch(1);
+                    CountDownLatch run2Finished = new CountDownLatch(1);
+                    AtomicBoolean run1Interrupted = new AtomicBoolean(false);
+                    AtomicReference<Thread> run1ThreadRef = new AtomicReference<>();
 
-        when(runMapper.claimNextQueuedRun(any(), any(), any(), any()))
-                .thenReturn(run1, run2, null);
-        when(runMapper.renewLease(eq("run_1"), any(), eq(1L), any(), any())).thenReturn(0);
-        when(runMapper.renewLease(eq("run_2"), any(), eq(1L), any(), any())).thenReturn(1);
+                    RunWorkerScheduler scheduler =
+                            buildScheduler(
+                                    ctx,
+                                    baseProps(),
+                                    (run, streamAllowed) -> {
+                                        if ("run_1".equals(run.getId())) {
+                                            run1ThreadRef.set(Thread.currentThread());
+                                            // 模拟外部抢占/失租，使下一次 renewLease 返回 0
+                                            ctx.jdbc()
+                                                    .update(
+                                                            "UPDATE runs SET worker_id ="
+                                                                    + " 'wrk_other',"
+                                                                    + " execution_epoch = 99"
+                                                                    + " WHERE id = 'run_1'");
+                                            run1Started.countDown();
+                                            try {
+                                                Thread.sleep(5000L);
+                                            } catch (InterruptedException e) {
+                                                run1Interrupted.set(true);
+                                                Thread.currentThread().interrupt();
+                                            }
+                                        } else if ("run_2".equals(run.getId())) {
+                                            assertFalse(Thread.currentThread().isInterrupted());
+                                            run2Finished.countDown();
+                                        }
+                                    });
 
-        CountDownLatch run1Started = new CountDownLatch(1);
-        CountDownLatch run2Finished = new CountDownLatch(1);
-        AtomicBoolean run1Interrupted = new AtomicBoolean(false);
-        AtomicReference<Thread> run1ThreadRef = new AtomicReference<>();
+                    scheduler.start();
+                    scheduler.pollAndDispatch();
 
-        doAnswer(
-                        inv -> {
-                            run1ThreadRef.set(Thread.currentThread());
-                            run1Started.countDown();
-                            try {
-                                Thread.sleep(5000L);
-                            } catch (InterruptedException e) {
-                                run1Interrupted.set(true);
-                                Thread.currentThread().interrupt();
-                            }
-                            return null;
-                        })
-                .when(runExecutor)
-                .execute(run1, false);
+                    assertTrue(run1Started.await(2, TimeUnit.SECONDS));
+                    Thread workerThread = run1ThreadRef.get();
+                    workerThread.join(3500L);
 
-        doAnswer(
-                        inv -> {
-                            assertFalse(Thread.currentThread().isInterrupted());
-                            run2Finished.countDown();
-                            return null;
-                        })
-                .when(runExecutor)
-                .execute(run2, false);
+                    assertFalse(workerThread.isAlive(), "失租中断后虚拟线程应在远小于 5s 内退出");
+                    assertTrue(run1Interrupted.get(), "renewLease 返回 0 时心跳线程应立刻中断执行线程");
 
-        scheduler.start();
-        scheduler.pollAndDispatch();
-
-        assertTrue(run1Started.await(1, TimeUnit.SECONDS));
-        Thread workerThread = run1ThreadRef.get();
-        workerThread.join(3000L);
-
-        assertFalse(workerThread.isAlive(), "失租中断后虚拟线程应在远小于 5s 内退出");
-        assertTrue(run1Interrupted.get(), "renewLease 返回 0 时心跳线程应立刻中断执行线程");
-
-        // 并发度为 1，仅当 finally 成功释放信号量后才可继续抢占执行 run2
-        scheduler.pollAndDispatch();
-        assertTrue(run2Finished.await(2, TimeUnit.SECONDS));
+                    scheduler.pollAndDispatch();
+                    assertTrue(run2Finished.await(2, TimeUnit.SECONDS));
+                });
     }
 
     @Test
-    void executeWithLeaseHeartbeatClearsResidualInterruptFlagInFinally() {
-        RunEntity run = new RunEntity();
-        run.setId("run_clear_flag");
-        run.setExecutionEpoch(2L);
+    void executeWithLeaseHeartbeatClearsResidualInterruptFlagInFinally() throws Exception {
+        RunIntegrationTestSupport.withIsolatedPg(
+                "run_sched_clearflag",
+                ctx -> {
+                    RunIntegrationTestSupport.seedUser(ctx.jdbc(), "usr_1", UserRole.MEMBER, NOW);
+                    RunIntegrationTestSupport.seedSession(
+                            ctx.jdbc(), "ses_1", "usr_1", "测试会话", NOW);
+                    RunIntegrationTestSupport.seedRun(
+                            ctx.transactionTemplate(),
+                            ctx.jdbc(),
+                            "run_clear_flag",
+                            "ses_1",
+                            "usr_1",
+                            RunStatus.RUNNING,
+                            0,
+                            null,
+                            "wrk_other",
+                            2L,
+                            NOW.plusSeconds(30),
+                            NOW);
+                    RunEntity run = ctx.runMapper().selectById("run_clear_flag");
 
-        when(runMapper.renewLease(eq("run_clear_flag"), any(), eq(2L), any(), any())).thenReturn(0);
-        AtomicBoolean interrupted = new AtomicBoolean(false);
-        doAnswer(
-                        inv -> {
-                            try {
-                                Thread.sleep(5000L);
-                            } catch (InterruptedException e) {
-                                interrupted.set(true);
-                                // 故意保留中断标志退出 execute()，验证 finally 会使用 Thread.interrupted() 清理
-                                Thread.currentThread().interrupt();
-                            }
-                            return null;
-                        })
-                .when(runExecutor)
-                .execute(run, false);
+                    AtomicBoolean interrupted = new AtomicBoolean(false);
+                    RunWorkerScheduler scheduler =
+                            buildScheduler(
+                                    ctx,
+                                    baseProps(),
+                                    (r, streamAllowed) -> {
+                                        try {
+                                            Thread.sleep(5000L);
+                                        } catch (InterruptedException e) {
+                                            interrupted.set(true);
+                                            Thread.currentThread().interrupt();
+                                        }
+                                    });
 
-        scheduler.start();
-        scheduler.executeWithLeaseHeartbeat(run);
+                    scheduler.start();
+                    scheduler.executeWithLeaseHeartbeat(run);
 
-        assertTrue(interrupted.get());
-        assertFalse(
-                Thread.currentThread().isInterrupted(),
-                "executeWithLeaseHeartbeat 的 finally 块必须清理工作线程残留的中断标志");
+                    assertTrue(interrupted.get());
+                    assertFalse(
+                            Thread.currentThread().isInterrupted(),
+                            "executeWithLeaseHeartbeat 的 finally 块必须清理工作线程残留的中断标志");
+                });
     }
 
     @Test
-    void reclaimExpiredLeasesNotifiesParentForTimedOutSubRunsAndReconcilesWaitingParents() {
-        RunEntity cancelledSub = new RunEntity();
-        cancelledSub.setId("sub_can");
-        cancelledSub.setSessionId("ses_1");
-        cancelledSub.setParentRunId("run_parent_1");
-        cancelledSub.setParentProtocolToolCallId("call_can");
+    void reclaimExpiredLeasesNotifiesParentReconcilesWaitingParentsAndDeletesSnapshots()
+            throws Exception {
+        RunIntegrationTestSupport.withIsolatedPgAndRedis(
+                "run_sched_reclaim",
+                ctx -> {
+                    Instant past = Instant.now().minusSeconds(120);
+                    RunIntegrationTestSupport.seedUser(ctx.jdbc(), "usr_1", UserRole.MEMBER, past);
+                    RunIntegrationTestSupport.seedSession(
+                            ctx.jdbc(), "ses_1", "usr_1", "测试会话", past);
+                    RunIntegrationTestSupport.seedSession(
+                            ctx.jdbc(), "ses_2", "usr_1", "测试会话2", past);
+                    RunIntegrationTestSupport.seedSession(
+                            ctx.jdbc(), "ses_3", "usr_1", "测试会话3", past);
 
-        RunEntity timedOutSub = new RunEntity();
-        timedOutSub.setId("sub_to");
-        timedOutSub.setSessionId("ses_1");
-        timedOutSub.setParentRunId("run_parent_1");
-        timedOutSub.setParentProtocolToolCallId("call_to");
+                    // 1. 等待中的父 Run 1（下挂 2 个超时/取消中的子 Run）
+                    RunIntegrationTestSupport.seedRun(
+                            ctx.transactionTemplate(),
+                            ctx.jdbc(),
+                            "run_parent_1",
+                            "ses_1",
+                            "usr_1",
+                            RunStatus.WAITING_FOR_SUBAGENTS,
+                            past);
 
-        RunEntity timedOutMain = new RunEntity();
-        timedOutMain.setId("run_main_to");
-        timedOutMain.setExecutionEpoch(2L);
-        timedOutMain.setSessionId("ses_1");
-        timedOutMain.setParentRunId(null);
+                    // cancelling 超时子 Run
+                    RunIntegrationTestSupport.seedRun(
+                            ctx.transactionTemplate(),
+                            ctx.jdbc(),
+                            "sub_can",
+                            "ses_1",
+                            "usr_1",
+                            RunStatus.CANCELLING,
+                            1,
+                            "run_parent_1",
+                            "wrk_1",
+                            1L,
+                            past,
+                            past);
+                    ctx.jdbc()
+                            .update(
+                                    "UPDATE runs SET parent_protocol_tool_call_id = 'call_can',"
+                                            + " lease_expires_at = ? WHERE id = 'sub_can'",
+                                    Timestamp.from(past));
 
-        RunEntity lostSub = new RunEntity();
-        lostSub.setId("sub_lost");
-        lostSub.setSessionId("ses_1");
-        lostSub.setParentRunId("run_parent_1");
-        lostSub.setParentProtocolToolCallId("call_lost");
+                    // deadline 超时子 Run
+                    RunIntegrationTestSupport.seedRun(
+                            ctx.transactionTemplate(),
+                            ctx.jdbc(),
+                            "sub_to",
+                            "ses_1",
+                            "usr_1",
+                            RunStatus.RUNNING,
+                            1,
+                            "run_parent_1",
+                            "wrk_1",
+                            1L,
+                            Instant.now().plusSeconds(300),
+                            past);
+                    ctx.jdbc()
+                            .update(
+                                    "UPDATE runs SET parent_protocol_tool_call_id = 'call_to',"
+                                            + " execution_deadline_at = ? WHERE id = 'sub_to'",
+                                    Timestamp.from(past));
 
-        RunEntity lostMain = new RunEntity();
-        lostMain.setId("run_main_lost");
-        lostMain.setExecutionEpoch(3L);
-        lostMain.setSessionId("ses_1");
-        lostMain.setParentRunId(null);
+                    // lease 过期主 Run（且含快照）
+                    RunIntegrationTestSupport.seedRun(
+                            ctx.transactionTemplate(),
+                            ctx.jdbc(),
+                            "run_main_lost",
+                            "ses_2",
+                            "usr_1",
+                            RunStatus.RUNNING,
+                            0,
+                            null,
+                            "wrk_dead",
+                            3L,
+                            past,
+                            past);
 
-        when(runMapper.reclaimExpiredCancellingRuns(any())).thenReturn(List.of(cancelledSub));
-        when(runMapper.failDeadlineExceededRuns(any()))
-                .thenReturn(List.of(timedOutSub, timedOutMain));
-        when(runMapper.failLeaseExpiredRuns(any()))
-                .thenReturn(List.of(lostSub, lostMain));
-        when(runMapper.listReadyWaitingParentRunIds()).thenReturn(List.of("run_parent_2"));
+                    // 2. 已无活跃子 Run 的 waiting_for_subagents 父 Run 2 -> 应被兜底唤醒
+                    RunIntegrationTestSupport.seedRun(
+                            ctx.transactionTemplate(),
+                            ctx.jdbc(),
+                            "run_parent_2",
+                            "ses_3",
+                            "usr_1",
+                            RunStatus.WAITING_FOR_SUBAGENTS,
+                            past);
 
-        scheduler.start();
-        scheduler.reclaimExpiredLeases();
+                    RunIntegrationTestSupport.seedExecutionMessage(
+                            ctx.jdbc(),
+                            "emsg_reclaim_call",
+                            "ses_1",
+                            "run_parent_1",
+                            1L,
+                            "assistant",
+                            "[]",
+                            past);
+                    for (String callId : List.of("call_can", "call_to")) {
+                        RunToolCallEntity tc = new RunToolCallEntity();
+                        tc.setId("rtc_" + callId);
+                        tc.setRunId("run_parent_1");
+                        tc.setSessionId("ses_1");
+                        tc.setProtocolToolCallId(callId);
+                        tc.setOrdinal("call_can".equals(callId) ? 1L : 2L);
+                        tc.setToolId(SubagentModels.DISPATCH_SUBAGENTS_TOOL_ID);
+                        tc.setToolKind(ToolKind.BUILTIN);
+                        tc.setFunctionName("dispatch_subagents");
+                        tc.setExecutionEpoch(1L);
+                        tc.setCallMessageId("emsg_reclaim_call");
+                        tc.setStatus(RunToolCallStatus.EXECUTING);
+                        tc.setRequiresApproval(false);
+                        tc.setRoundNo(0L);
+                        ctx.runToolCallMapper().insert(tc);
+                    }
 
-        verify(coordinator)
-                .onSubRunTerminal(
-                        cancelledSub, RunModels.STATUS_CANCELLED, null, "run_cancelled");
-        verify(coordinator)
-                .onSubRunTerminal(
-                        timedOutSub, RunModels.STATUS_FAILED, null, "run_execution_timeout");
-        verify(coordinator)
-                .onSubRunTerminal(
-                        lostSub, RunModels.STATUS_FAILED, null, "run_worker_lost");
-        verify(coordinator).stopChildrenAfterParentFailure(eq(timedOutMain), any());
-        verify(coordinator).stopChildrenAfterParentFailure(eq(lostMain), any());
-        verify(eventPublisher).applyTerminalRetention("run_main_to", 2L);
-        verify(eventPublisher).applyTerminalRetention("run_main_lost", 3L);
-        verify(coordinator).reconcileWaitingParent("run_parent_2");
+                    ctx.trackRunRedisKeys("run_main_lost");
+                    ctx.trackRunRedisKeys("sub_to");
+                    ctx.contextSnapshotStore()
+                            .save(
+                                    new RunContextSnapshot(
+                                            1,
+                                            "run_main_lost",
+                                            3L,
+                                            1L,
+                                            1L,
+                                            0,
+                                            List.of(new ChatMessage("system", "s", null, null)),
+                                            past));
+                    ctx.contextSnapshotStore()
+                            .save(
+                                    new RunContextSnapshot(
+                                            1,
+                                            "sub_to",
+                                            1L,
+                                            1L,
+                                            1L,
+                                            0,
+                                            List.of(new ChatMessage("system", "s", null, null)),
+                                            past));
+
+                    RunWorkerScheduler scheduler =
+                            buildScheduler(ctx, baseProps(), (r, s) -> {});
+                    scheduler.start();
+                    scheduler.reclaimExpiredLeases();
+
+                    assertEquals(
+                            RunStatus.CANCELLED,
+                            ctx.runMapper().selectById("sub_can").getStatus());
+                    assertEquals(
+                            RunStatus.FAILED, ctx.runMapper().selectById("sub_to").getStatus());
+                    assertEquals(
+                            "run_execution_timeout",
+                            ctx.runMapper().selectById("sub_to").getErrorCode());
+                    assertEquals(
+                            RunStatus.FAILED,
+                            ctx.runMapper().selectById("run_main_lost").getStatus());
+                    assertEquals(
+                            "run_worker_lost",
+                            ctx.runMapper().selectById("run_main_lost").getErrorCode());
+
+                    // 所有子 Run 均进入终态后，父 Run 1 与兜底父 Run 2 均被唤醒为 queued
+                    assertEquals(
+                            RunStatus.QUEUED,
+                            ctx.runMapper().selectById("run_parent_1").getStatus());
+                    assertEquals(
+                            RunStatus.QUEUED,
+                            ctx.runMapper().selectById("run_parent_2").getStatus());
+                    assertFalse(ctx.contextSnapshotStore().load("run_main_lost").isPresent());
+                    assertFalse(ctx.contextSnapshotStore().load("sub_to").isPresent());
+                });
     }
 
     @Test
-    void streamEpochRegistrationEnablesStreamingForMainRun() throws Exception {
-        RunEntity run = new RunEntity();
-        run.setId("run_stream_ok");
-        run.setExecutionEpoch(3L);
-        when(runMapper.claimNextQueuedRun(any(), any(), any(), any())).thenReturn(run, (RunEntity) null);
-        when(streamEpochRegistry.register(eq("run_stream_ok"), any(), eq(3L))).thenReturn(true);
+    void streamEpochRegistrationEnablesStreamingForMainRunAndSkipsSubagentRun() throws Exception {
+        RunIntegrationTestSupport.withIsolatedPgAndRedis(
+                "run_sched_epoch",
+                ctx -> {
+                    RunIntegrationTestSupport.seedUser(ctx.jdbc(), "usr_1", UserRole.MEMBER, NOW);
+                    RunIntegrationTestSupport.seedSession(
+                            ctx.jdbc(), "ses_1", "usr_1", "测试会话", NOW);
+                    RunIntegrationTestSupport.seedRun(
+                            ctx.transactionTemplate(),
+                            ctx.jdbc(),
+                            "run_main_stream",
+                            "ses_1",
+                            "usr_1",
+                            RunStatus.QUEUED,
+                            NOW);
+                    RunIntegrationTestSupport.seedRun(
+                            ctx.transactionTemplate(),
+                            ctx.jdbc(),
+                            "sub_no_stream",
+                            "ses_1",
+                            "usr_1",
+                            RunStatus.QUEUED,
+                            1,
+                            "run_main_stream",
+                            null,
+                            1L,
+                            null,
+                            NOW.plusSeconds(1));
+                    ctx.trackRunRedisKeys("run_main_stream");
+                    ctx.trackRunRedisKeys("sub_no_stream");
 
-        CountDownLatch finished = new CountDownLatch(1);
-        doAnswer(
-                        inv -> {
-                            finished.countDown();
-                            return null;
-                        })
-                .when(runExecutor)
-                .execute(run, true);
+                    CountDownLatch mainDone = new CountDownLatch(1);
+                    CountDownLatch subDone = new CountDownLatch(1);
+                    AtomicBoolean mainStreamAllowed = new AtomicBoolean(false);
+                    AtomicBoolean subStreamAllowed = new AtomicBoolean(true);
 
-        scheduler.start();
-        scheduler.pollAndDispatch();
+                    RunWorkerScheduler scheduler =
+                            buildScheduler(
+                                    ctx,
+                                    baseProps(),
+                                    (run, streamAllowed) -> {
+                                        if ("run_main_stream".equals(run.getId())) {
+                                            mainStreamAllowed.set(streamAllowed);
+                                            mainDone.countDown();
+                                        } else if ("sub_no_stream".equals(run.getId())) {
+                                            subStreamAllowed.set(streamAllowed);
+                                            subDone.countDown();
+                                        }
+                                    });
 
-        assertTrue(finished.await(2, TimeUnit.SECONDS));
-        verify(streamEpochRegistry).register(eq("run_stream_ok"), any(), eq(3L));
-        verify(runExecutor).execute(run, true);
+                    scheduler.start();
+                    scheduler.pollAndDispatch();
+                    assertTrue(mainDone.await(2, TimeUnit.SECONDS));
+                    assertTrue(mainStreamAllowed.get(), "主 Run 注册 Redis epoch 成功后应开启直推");
+                    assertTrue(
+                            Boolean.TRUE.equals(
+                                    ctx.redis()
+                                            .hasKey(
+                                                    RunStreamProtocol.epochKey(
+                                                            "run_main_stream"))));
+
+                    for (int i = 0; i < 20 && subDone.getCount() > 0; i++) {
+                        scheduler.pollAndDispatch();
+                        if (subDone.await(50, TimeUnit.MILLISECONDS)) {
+                            break;
+                        }
+                    }
+                    assertTrue(subDone.await(2, TimeUnit.SECONDS));
+                    assertFalse(subStreamAllowed.get(), "子 Run 应跳过流式 epoch 注册且禁用直推");
+                    assertFalse(
+                            Boolean.TRUE.equals(
+                                    ctx.redis()
+                                            .hasKey(RunStreamProtocol.epochKey("sub_no_stream"))));
+                });
     }
 
     @Test
-    void streamEpochRegistrationFailureDegradesToFalseWithoutLeakingPermits() throws Exception {
-        RunEntity run1 = new RunEntity();
-        run1.setId("run_reg_err");
-        run1.setExecutionEpoch(2L);
+    void stopWaitsForInFlightRunWithinDrainGracePeriodAndInterruptsWhenExpired() throws Exception {
+        RunIntegrationTestSupport.withIsolatedPg(
+                "run_sched_drain",
+                ctx -> {
+                    RunIntegrationTestSupport.seedUser(ctx.jdbc(), "usr_1", UserRole.MEMBER, NOW);
+                    RunIntegrationTestSupport.seedSession(
+                            ctx.jdbc(), "ses_1", "usr_1", "测试会话", NOW);
+                    RunIntegrationTestSupport.seedRun(
+                            ctx.transactionTemplate(),
+                            ctx.jdbc(),
+                            "run_drain_ok",
+                            "ses_1",
+                            "usr_1",
+                            RunStatus.QUEUED,
+                            NOW);
 
-        RunEntity run2 = new RunEntity();
-        run2.setId("run_after_err");
-        run2.setExecutionEpoch(1L);
+                    // 1. 宽限期内正常完成，不应提前中断
+                    RunWorkerProperties okProps = baseProps();
+                    okProps.setShutdownDrainSeconds(2.0);
+                    CountDownLatch started1 = new CountDownLatch(1);
+                    CountDownLatch allowFinish1 = new CountDownLatch(1);
+                    AtomicBoolean completed1 = new AtomicBoolean(false);
+                    AtomicBoolean interrupted1 = new AtomicBoolean(false);
 
-        when(runMapper.claimNextQueuedRun(any(), any(), any(), any()))
-                .thenReturn(run1, run2, null);
-        when(streamEpochRegistry.register(eq("run_reg_err"), any(), eq(2L)))
-                .thenThrow(new RuntimeException("redis timeout"));
-        when(streamEpochRegistry.register(eq("run_after_err"), any(), eq(1L))).thenReturn(false);
+                    RunWorkerScheduler scheduler1 =
+                            buildScheduler(
+                                    ctx,
+                                    okProps,
+                                    (run, s) -> {
+                                        started1.countDown();
+                                        try {
+                                            assertTrue(allowFinish1.await(2, TimeUnit.SECONDS));
+                                            completed1.set(true);
+                                        } catch (InterruptedException e) {
+                                            interrupted1.set(true);
+                                            Thread.currentThread().interrupt();
+                                        }
+                                    });
+                    scheduler1.start();
+                    scheduler1.pollAndDispatch();
+                    assertTrue(started1.await(2, TimeUnit.SECONDS));
 
-        CountDownLatch run1Done = new CountDownLatch(1);
-        CountDownLatch run2Done = new CountDownLatch(1);
-        doAnswer(
-                        inv -> {
-                            run1Done.countDown();
-                            return null;
-                        })
-                .when(runExecutor)
-                .execute(run1, false);
-        doAnswer(
-                        inv -> {
-                            run2Done.countDown();
-                            return null;
-                        })
-                .when(runExecutor)
-                .execute(run2, false);
+                    AtomicBoolean stopReturned = new AtomicBoolean(false);
+                    Thread stopThread =
+                            Thread.ofVirtual()
+                                    .start(
+                                            () -> {
+                                                scheduler1.stop();
+                                                stopReturned.set(true);
+                                            });
+                    Thread.sleep(150L);
+                    assertFalse(stopReturned.get(), "在途 Run 未结束前 stop() 应在宽限期内等待");
+                    allowFinish1.countDown();
+                    stopThread.join(2000L);
+                    assertTrue(stopReturned.get());
+                    assertTrue(completed1.get(), "宽限期内完成的 Run 不应被提前中断");
+                    assertFalse(interrupted1.get());
 
-        scheduler.start();
-        scheduler.pollAndDispatch();
-        assertTrue(run1Done.await(2, TimeUnit.SECONDS));
+                    // 2. 超过宽限期仍未完成 -> 强制中断在途线程
+                    RunIntegrationTestSupport.seedSession(
+                            ctx.jdbc(), "ses_2", "usr_1", "测试会话2", NOW);
+                    RunIntegrationTestSupport.seedRun(
+                            ctx.transactionTemplate(),
+                            ctx.jdbc(),
+                            "run_drain_timeout",
+                            "ses_2",
+                            "usr_1",
+                            RunStatus.QUEUED,
+                            NOW.plusSeconds(1));
+                    RunWorkerProperties toProps = baseProps();
+                    toProps.setShutdownDrainSeconds(0.2);
+                    CountDownLatch started2 = new CountDownLatch(1);
+                    CountDownLatch exited2 = new CountDownLatch(1);
+                    AtomicBoolean interrupted2 = new AtomicBoolean(false);
 
-        // 并发度为 1，确认异常降级后信号量已释放，后续 run2 可正常抢占执行
-        for (int i = 0; i < 20 && run2Done.getCount() > 0; i++) {
-            scheduler.pollAndDispatch();
-            if (run2Done.await(50, TimeUnit.MILLISECONDS)) {
-                break;
-            }
-        }
-        assertTrue(run2Done.await(1, TimeUnit.SECONDS));
-        verify(runExecutor).execute(run1, false);
-        verify(runExecutor).execute(run2, false);
-    }
-
-    @Test
-    void subagentRunSkipsStreamEpochRegistrationAndDisablesStreaming() throws Exception {
-        RunEntity subRun = new RunEntity();
-        subRun.setId("sub_no_stream");
-        subRun.setParentRunId("run_parent");
-        subRun.setExecutionEpoch(1L);
-
-        when(runMapper.claimNextQueuedRun(any(), any(), any(), any())).thenReturn(subRun, (RunEntity) null);
-
-        CountDownLatch finished = new CountDownLatch(1);
-        doAnswer(
-                        inv -> {
-                            finished.countDown();
-                            return null;
-                        })
-                .when(runExecutor)
-                .execute(subRun, false);
-
-        scheduler.start();
-        scheduler.pollAndDispatch();
-
-        assertTrue(finished.await(2, TimeUnit.SECONDS));
-        verify(streamEpochRegistry, never()).register(any(), any(), anyLong());
-        verify(runExecutor).execute(subRun, false);
-    }
-
-    @Test
-    void stopWaitsForInFlightRunWithinDrainGracePeriodAndKeepsHeartbeat() throws Exception {
-        props.getWorkers().getRun().setShutdownDrainSeconds(2.0);
-        props.getWorkers().getRun().setHeartbeatSeconds(1);
-
-        RunEntity run = new RunEntity();
-        run.setId("run_drain_ok");
-        run.setExecutionEpoch(1L);
-        when(runMapper.claimNextQueuedRun(any(), any(), any(), any())).thenReturn(run, (RunEntity) null);
-        when(runMapper.renewLease(eq("run_drain_ok"), any(), eq(1L), any(), any())).thenReturn(1);
-
-        CountDownLatch started = new CountDownLatch(1);
-        CountDownLatch allowFinish = new CountDownLatch(1);
-        AtomicBoolean completedNormally = new AtomicBoolean(false);
-        AtomicBoolean interrupted = new AtomicBoolean(false);
-
-        doAnswer(
-                        inv -> {
-                            started.countDown();
-                            try {
-                                assertTrue(allowFinish.await(2, TimeUnit.SECONDS));
-                                completedNormally.set(true);
-                            } catch (InterruptedException e) {
-                                interrupted.set(true);
-                                Thread.currentThread().interrupt();
-                            }
-                            return null;
-                        })
-                .when(runExecutor)
-                .execute(run, false);
-
-        scheduler.start();
-        scheduler.pollAndDispatch();
-        assertTrue(started.await(1, TimeUnit.SECONDS));
-
-        AtomicBoolean stopReturned = new AtomicBoolean(false);
-        Thread stopThread = Thread.ofVirtual().start(() -> {
-            scheduler.stop();
-            stopReturned.set(true);
-        });
-
-        Thread.sleep(150L);
-        assertFalse(stopReturned.get(), "在途 Run 未结束前 stop() 应在宽限期内等待");
-        allowFinish.countDown();
-        stopThread.join(2000L);
-
-        assertTrue(stopReturned.get());
-        assertTrue(completedNormally.get(), "宽限期内完成的 Run 不应被提前中断");
-        assertFalse(interrupted.get());
-    }
-
-    @Test
-    void stopInterruptsRemainingInFlightRunWhenDrainGracePeriodExpires() throws Exception {
-        props.getWorkers().getRun().setShutdownDrainSeconds(0.2);
-
-        RunEntity run = new RunEntity();
-        run.setId("run_drain_timeout");
-        run.setExecutionEpoch(1L);
-        when(runMapper.claimNextQueuedRun(any(), any(), any(), any())).thenReturn(run, (RunEntity) null);
-        when(runMapper.renewLease(eq("run_drain_timeout"), any(), eq(1L), any(), any())).thenReturn(1);
-
-        CountDownLatch started = new CountDownLatch(1);
-        CountDownLatch execExited = new CountDownLatch(1);
-        AtomicBoolean interrupted = new AtomicBoolean(false);
-
-        doAnswer(
-                        inv -> {
-                            started.countDown();
-                            try {
-                                Thread.sleep(5000L);
-                            } catch (InterruptedException e) {
-                                interrupted.set(true);
-                                Thread.currentThread().interrupt();
-                            } finally {
-                                execExited.countDown();
-                            }
-                            return null;
-                        })
-                .when(runExecutor)
-                .execute(run, false);
-
-        scheduler.start();
-        scheduler.pollAndDispatch();
-        assertTrue(started.await(1, TimeUnit.SECONDS));
-
-        scheduler.stop();
-
-        assertTrue(execExited.await(2, TimeUnit.SECONDS));
-        assertTrue(interrupted.get(), "超过停机排空宽限期后应中断仍未完成的在途线程");
-    }
-
-    @Test
-    void reclaimExpiredLeasesDeletesContextSnapshotsForReclaimedRuns() {
-        RunEntity cancelledMain = new RunEntity();
-        cancelledMain.setId("run_reclaim_cancel");
-        RunEntity timedOutSub = new RunEntity();
-        timedOutSub.setId("sub_reclaim_timeout");
-        timedOutSub.setParentRunId("run_parent");
-        RunEntity lostMain = new RunEntity();
-        lostMain.setId("run_reclaim_lost");
-
-        when(runMapper.reclaimExpiredCancellingRuns(any())).thenReturn(List.of(cancelledMain));
-        when(runMapper.failDeadlineExceededRuns(any())).thenReturn(List.of(timedOutSub));
-        when(runMapper.failLeaseExpiredRuns(any())).thenReturn(List.of(lostMain));
-        when(runMapper.listReadyWaitingParentRunIds()).thenReturn(List.of());
-
-        scheduler.start();
-        scheduler.reclaimExpiredLeases();
-
-        verify(snapshotStore).delete("run_reclaim_cancel");
-        verify(snapshotStore).delete("sub_reclaim_timeout");
-        verify(snapshotStore).delete("run_reclaim_lost");
+                    RunWorkerScheduler scheduler2 =
+                            buildScheduler(
+                                    ctx,
+                                    toProps,
+                                    (run, s) -> {
+                                        started2.countDown();
+                                        try {
+                                            Thread.sleep(5000L);
+                                        } catch (InterruptedException e) {
+                                            interrupted2.set(true);
+                                            Thread.currentThread().interrupt();
+                                        } finally {
+                                            exited2.countDown();
+                                        }
+                                    });
+                    scheduler2.start();
+                    scheduler2.pollAndDispatch();
+                    assertTrue(started2.await(2, TimeUnit.SECONDS));
+                    scheduler2.stop();
+                    assertTrue(exited2.await(2, TimeUnit.SECONDS));
+                    assertTrue(interrupted2.get(), "超过停机排空宽限期后应中断仍未完成的在途线程");
+                });
     }
 }

@@ -1,7 +1,6 @@
 package com.athena.run.worker;
 
 import com.athena.common.Ids;
-import com.athena.config.AthenaProperties;
 import com.athena.config.properties.RunWorkerProperties;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
@@ -61,7 +60,7 @@ public class RunWorkerScheduler {
     public RunWorkerScheduler(
             RunMapper runMapper,
             RunExecutor runExecutor,
-            AthenaProperties properties,
+            RunWorkerProperties runWorkerProperties,
             SubagentRunCoordinator subagentRunCoordinator,
             RunStreamEpochRegistry streamEpochRegistry,
             RunEventPublisher eventPublisher,
@@ -70,7 +69,7 @@ public class RunWorkerScheduler {
         this(
                 runMapper,
                 runExecutor,
-                properties,
+                runWorkerProperties,
                 subagentRunCoordinator,
                 streamEpochRegistry,
                 eventPublisher,
@@ -83,7 +82,7 @@ public class RunWorkerScheduler {
     public RunWorkerScheduler(
             RunMapper runMapper,
             RunExecutor runExecutor,
-            AthenaProperties properties,
+            RunWorkerProperties runWorkerProperties,
             SubagentRunCoordinator subagentRunCoordinator,
             RunStreamEpochRegistry streamEpochRegistry,
             RunEventPublisher eventPublisher,
@@ -93,7 +92,7 @@ public class RunWorkerScheduler {
         this(
                 runMapper,
                 runExecutor,
-                properties,
+                runWorkerProperties,
                 subagentRunCoordinator,
                 streamEpochRegistry,
                 eventPublisher,
@@ -105,7 +104,7 @@ public class RunWorkerScheduler {
     public RunWorkerScheduler(
             RunMapper runMapper,
             RunExecutor runExecutor,
-            AthenaProperties properties,
+            RunWorkerProperties runWorkerProperties,
             SubagentRunCoordinator subagentRunCoordinator,
             RunStreamEpochRegistry streamEpochRegistry,
             RunEventPublisher eventPublisher,
@@ -114,7 +113,7 @@ public class RunWorkerScheduler {
             RunContextSnapshotStore snapshotStore) {
         this.runMapper = runMapper;
         this.runExecutor = runExecutor;
-        this.props = properties.getWorkers().getRun();
+        this.props = runWorkerProperties != null ? runWorkerProperties : new RunWorkerProperties();
         this.subagentRunCoordinator = subagentRunCoordinator;
         this.streamEpochRegistry = streamEpochRegistry;
         this.eventPublisher = eventPublisher;
@@ -124,6 +123,36 @@ public class RunWorkerScheduler {
         this.workerId = Ids.newId("wrk");
         int concurrency = Math.max(1, this.props.getWorkerConcurrency());
         this.concurrencyLimiter = new Semaphore(concurrency);
+    }
+
+    public boolean isAccepting() {
+        return accepting.get();
+    }
+
+    public boolean isHeartbeatRunning() {
+        return heartbeatRunning.get();
+    }
+
+    public int getActiveExecThreadCount() {
+        synchronized (drainMonitor) {
+            return activeExecThreads.size();
+        }
+    }
+
+    public int getActiveHeartbeatThreadCount() {
+        synchronized (drainMonitor) {
+            return activeHeartbeatThreads.size();
+        }
+    }
+
+    public int getInFlightCount() {
+        synchronized (drainMonitor) {
+            return inFlightCount;
+        }
+    }
+
+    public RunWorkerProperties getConfig() {
+        return props;
     }
 
     @PostConstruct
@@ -145,6 +174,7 @@ public class RunWorkerScheduler {
                 props.getWorkerConcurrency());
     }
 
+    @SuppressWarnings("null")
     @PreDestroy
     public void stop() {
         synchronized (drainMonitor) {

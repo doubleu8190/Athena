@@ -372,28 +372,32 @@ class SubagentRoundPgIntegrationTest {
             Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
             var events = new RunEventPublisher(
                     runs, sql.getMapper(RunEventMapper.class), context.getBeanProvider(StringRedisTemplate.class),
-                    clock, properties);
+                    clock, properties.getRunStream());
             var inputs = sql.getMapper(RunInputRequestMapper.class);
             var coordinator = new SubagentRunCoordinator(
                     runs, calls, inputs, executions, messages,
-                    null, null, null, events, clock, transactions, snapshots);
+                    null, null, null, events, clock, transactions, snapshots,
+                    null, properties.getWorkers().getRun());
             var service = new RunService(
                     null, runs, null, null, inputs, calls, null, messages, null, null, events, clock,
                     null, new SubagentProjectionService(runs, calls, inputs, null, null, snapshots),
                     coordinator, null, null, snapshots);
             var modelProfiles = new ModelProfileService(sql.getMapper(LlmModelProfileVersionMapper.class),
-                    null, null, null, null, null, properties, clock);
+                    null, null, null, null, null, properties.getMcp(), properties.getLlm(), clock);
             var bridge = new AthenaToolExecutionBridge(List.of(new RecordingTool(jdbc)), new RunEntityToolRunResolver(runs, snapshots));
             var contexts = new RunContextAssembler(
                     null, null, executions, calls, null, null, null, modelProfiles,
-                    null, null, clock, null, null, null, null);
+                    null, null, clock, null, null, null, null, null, properties.getLlm());
             var tools = new ToolRoundCoordinator(
-                    runs, calls, messages, bridge, events, coordinator, contexts, clock, properties, transactions);
+                    runs, calls, messages, bridge, events, coordinator, contexts,
+                    (com.athena.run.service.RunContextSnapshotStore) null,
+                    clock, properties.getWorkers().getRun(), properties.getLlm(), transactions);
             var executor = new RunExecutor(
                     runs, calls, sql.getMapper(SessionMapper.class), null, messages, modelProfiles, null,
-                    bridge, tools, events, null, clock, properties, coordinator, contexts, null, transactions);
+                    bridge, tools, events, null, clock, properties.getWorkers().getRun(),
+                    properties.getLlm(), properties.getTool(), coordinator, contexts, null, transactions);
             var scheduler = new RunWorkerScheduler(
-                    runs, executor, properties, coordinator, null, events, snapshots, transactions);
+                    runs, executor, properties.getWorkers().getRun(), coordinator, null, events, snapshots, transactions);
             scenario.run(new Fixture(
                     jdbc, runs, calls, messages, coordinator, tools, service, transactions, executor, scheduler));
         } finally {

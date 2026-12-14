@@ -1,37 +1,42 @@
 package com.athena.run.worker;
 
-import com.athena.message.enums.ConversationMessageStatus;
-import com.athena.message.enums.ConversationMessageRole;
-import com.athena.run.enums.RunEventType;
-import com.athena.run.enums.RunStatus;
-import com.athena.common.Ids;
-import com.athena.config.AthenaProperties;
-import com.athena.llm.model.LlmModels.RuntimeModelProfile;
-import com.athena.llm.service.ModelProfileService;
+import com.athena.config.properties.LlmProperties;
+import com.athena.config.properties.RunWorkerProperties;
+import com.athena.config.properties.ToolProperties;
 import com.athena.llm.client.OpenAiStreamingClient;
 import com.athena.llm.client.OpenAiStreamingClient.ChatCompletionRequest;
 import com.athena.llm.client.OpenAiStreamingClient.ChatMessage;
 import com.athena.llm.client.OpenAiStreamingClient.LlmClientException;
 import com.athena.llm.client.OpenAiStreamingClient.StreamListener;
 import com.athena.llm.client.OpenAiStreamingClient.StreamResult;
-import com.athena.llm.client.OpenAiStreamingClient.UsageInfo;
 import com.athena.llm.entity.LlmCompressionPolicyVersionEntity;
-import com.athena.message.entity.ConversationMessageEntity;
+import com.athena.llm.model.LlmModels.RuntimeModelProfile;
+import com.athena.llm.service.ModelProfileService;
 import com.athena.message.mapper.ConversationMessageMapper;
-import com.athena.message.model.MessageModels;
-import com.athena.message.model.MessagePart;
 import com.athena.message.service.ExecutionMessageWriter;
+import com.athena.run.entity.RunEntity;
+import com.athena.run.entity.RunToolCallEntity;
+import com.athena.run.enums.RunEventType;
+import com.athena.run.mapper.RunMapper;
+import com.athena.run.mapper.RunToolCallMapper;
+import com.athena.run.model.RunModels;
+import com.athena.run.service.AutoTitleService;
+import com.athena.run.service.RunEventPublisher;
+import com.athena.run.service.RunReasoningService;
+import com.athena.run.worker.RunContextAssembler.AssembledContext;
+import com.athena.run.worker.RunContextAssembler.CompressionEventListener;
+import com.athena.run.worker.RunFinalizationSupport.UsageAccumulator;
 import com.athena.run.worker.SubagentRunCoordinator.FinalizeDispatchOutcome;
 import com.athena.run.worker.SubagentRunCoordinator.FinalizeDispatchStatus;
 import com.athena.run.worker.ToolRoundCoordinator.ToolRoundOutcome;
+import com.athena.session.entity.SessionEntity;
+import com.athena.session.mapper.SessionMapper;
 import com.athena.tool.runtime.ToolExecutionBridge;
 import com.athena.tool.runtime.ToolOptions;
 import com.athena.tool.runtime.ToolRetryPolicy;
-import com.athena.session.entity.SessionEntity;
-import com.athena.session.mapper.SessionMapper;
+import com.athena.web.DomainException;
 import java.time.Clock;
 import java.time.Duration;
-import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -40,19 +45,6 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
-import com.athena.run.entity.RunEntity;
-import com.athena.run.entity.RunToolCallEntity;
-import com.athena.run.mapper.RunMapper;
-import com.athena.run.mapper.RunToolCallMapper;
-import com.athena.run.model.RunModels;
-import com.athena.run.model.RunSnapshotModels.RunUsage;
-import com.athena.run.service.AutoTitleService;
-import com.athena.run.service.RunContextSnapshotStore;
-import com.athena.run.service.RunEventPublisher;
-import com.athena.run.service.RunReasoningService;
-import com.athena.run.worker.RunContextAssembler.AssembledContext;
-import com.athena.run.worker.RunContextAssembler.CompressionEventListener;
-import com.athena.web.DomainException;
 
 /**
  * Run 单次异步执行引擎：组装系统提示词、上下文预算检查与压缩、OpenAI 流式推流、工具桥接及结果落库。
@@ -65,21 +57,19 @@ public class RunExecutor {
     private final RunMapper runMapper;
     private final RunToolCallMapper runToolCallMapper;
     private final SessionMapper sessionMapper;
-    private final ConversationMessageMapper conversationMessageMapper;
-    private final ExecutionMessageWriter executionMessageWriter;
     private final ModelProfileService modelProfileService;
     private final OpenAiStreamingClient llmClient;
     private final ToolExecutionBridge toolBridge;
     private final ToolRoundCoordinator toolRoundCoordinator;
     private final RunEventPublisher eventPublisher;
-    private final AutoTitleService autoTitleService;
     private final Clock clock;
     private final Duration cancelPollInterval;
+    private final LlmProperties llmProperties;
     private final SubagentRunCoordinator subagentRunCoordinator;
     private final RunContextAssembler contextAssembler;
     private final RunReasoningService reasoningService;
     private final ToolRetryPolicy toolRetryPolicy;
-    private final TransactionTemplate transactionTemplate;
+    private final RunFinalizationSupport finalizationSupport;
 
     @Autowired
     public RunExecutor(
@@ -95,7 +85,9 @@ public class RunExecutor {
             RunEventPublisher eventPublisher,
             AutoTitleService autoTitleService,
             Clock clock,
-            AthenaProperties properties,
+            RunWorkerProperties runWorkerProperties,
+            LlmProperties llmProperties,
+            ToolProperties toolProperties,
             SubagentRunCoordinator subagentRunCoordinator,
             RunContextAssembler contextAssembler,
             RunReasoningService reasoningService,
@@ -103,31 +95,30 @@ public class RunExecutor {
         this.runMapper = runMapper;
         this.runToolCallMapper = runToolCallMapper;
         this.sessionMapper = sessionMapper;
-        this.conversationMessageMapper = conversationMessageMapper;
-        this.executionMessageWriter = executionMessageWriter;
         this.modelProfileService = modelProfileService;
         this.llmClient = llmClient;
         this.toolBridge = toolBridge;
         this.toolRoundCoordinator = toolRoundCoordinator;
         this.eventPublisher = eventPublisher;
-        this.autoTitleService = autoTitleService;
         this.clock = clock;
-        this.cancelPollInterval = resolveCancelPollInterval(properties);
+        this.llmProperties = llmProperties != null ? llmProperties : new LlmProperties();
+        this.cancelPollInterval = resolveCancelPollInterval(runWorkerProperties, this.llmProperties);
         this.subagentRunCoordinator = subagentRunCoordinator;
         this.contextAssembler = contextAssembler;
         this.reasoningService = reasoningService;
-        this.toolRetryPolicy = ToolRetryPolicy.from(properties);
-        this.transactionTemplate = transactionTemplate;
+        this.toolRetryPolicy = ToolRetryPolicy.from(toolProperties);
+        this.finalizationSupport = new RunFinalizationSupport(
+                runMapper, sessionMapper, conversationMessageMapper, executionMessageWriter,
+                eventPublisher, autoTitleService, clock, subagentRunCoordinator,
+                contextAssembler, transactionTemplate);
     }
 
-    private static Duration resolveCancelPollInterval(AthenaProperties properties) {
-        if (properties == null
-                || properties.getWorkers() == null
-                || properties.getWorkers().getRun() == null) {
-            return (properties != null ? properties.getLlm() : new com.athena.config.properties.LlmProperties())
-                    .resolveCancelPollInterval();
+    private static Duration resolveCancelPollInterval(
+            RunWorkerProperties runWorkerProperties, LlmProperties llmProperties) {
+        if (runWorkerProperties != null) {
+            return runWorkerProperties.resolveCancelPollInterval();
         }
-        return properties.getWorkers().getRun().resolveCancelPollInterval();
+        return (llmProperties != null ? llmProperties : new LlmProperties()).resolveCancelPollInterval();
     }
 
     /**
@@ -147,98 +138,28 @@ public class RunExecutor {
 
     @SuppressWarnings("null")
     public void execute(RunEntity run, boolean streamAllowed, RunExecutionOptions options) {
-        String runId = run.getId();
-        String sessionId = run.getSessionId();
-        boolean subagentRun = isSubagentRun(run);
-        String workerId = run.getWorkerId();
-        long epoch = run.getExecutionEpoch() != null ? run.getExecutionEpoch() : 1L;
-        long usedRounds = resolveUsedRounds(run);
-        UsageAccumulator usage = UsageAccumulator.fromRun(run, usedRounds);
-        boolean llmCallInFlight = false;
-        final long[] deltaSequence = { 0L };
-        final boolean[] streamOpen = { !subagentRun && streamAllowed };
+        ExecutionState state = ExecutionState.create(run, streamAllowed);
         try {
             eventPublisher.publish(
-                    runId,
-                    sessionId,
+                    state.runId,
+                    state.sessionId,
                     RunEventType.RUN_STARTED,
-                    Map.of(
-                            "run_id",
-                            runId,
-                            "execution_epoch",
-                            epoch));
+                    Map.of("run_id", state.runId, "execution_epoch", state.epoch));
 
-            if (isRunOrParentCancelled(run)) {
-                markCancelled(run);
+            if (!checkEntryGuards(run, state)) {
                 return;
             }
-            int maxRounds = resolveMaxRounds(run);
-            int remainingRounds = (int) Math.max(0L, maxRounds - usedRounds);
-            if (remainingRounds <= 0) {
-                log.warn(
-                        "run_max_llm_requests_exceeded_on_resume run_id={} used={} max={}",
-                        runId,
-                        usedRounds,
-                        maxRounds);
-                markFailed(run, RunModels.ERROR_MAX_LLM_REQUESTS_EXCEEDED);
+            RuntimeModelProfile modelProfile = modelProfileService.resolveRuntimeCredentials(run.getModelProfileId());
+            SessionEntity session = state.subagentRun ? null : sessionMapper.selectById(state.sessionId);
+
+            if (!recoverPendingStateBeforeLoop(run, state, options.tools())) {
                 return;
-            }
-            if (subagentRun) {
-                subagentRunCoordinator.notifyParentSubagentStatusChanged(run, RunModels.STATUS_RUNNING);
-            }
-
-            var modelOptions = options.model();
-            ToolOptions toolOptions = options.tools();
-            RuntimeModelProfile modelProfile = modelProfileService
-                    .resolveRuntimeCredentials(run.getModelProfileId());
-            SessionEntity session = subagentRun ? null : sessionMapper.selectById(sessionId);
-
-            if (epoch > 1L) {
-                subagentRunCoordinator.recoverInterruptedTools(run, epoch);
-            }
-
-            List<RunToolCallEntity> approvedPending = runToolCallMapper.selectApprovedCalls(runId);
-            if (!approvedPending.isEmpty()) {
-                ToolRoundOutcome approvedOutcome = toolRoundCoordinator.executeApprovedTools(run, approvedPending,
-                        toolOptions);
-                if (approvedOutcome == ToolRoundOutcome.CANCELLED) {
-                    markCancelled(run);
-                    return;
-                }
-                if (approvedOutcome == ToolRoundOutcome.WAITING_FOR_SUBAGENTS
-                        || approvedOutcome == ToolRoundOutcome.LEASE_LOST) {
-                    return;
-                }
-            }
-
-            // Worker 崩溃恢复兜底：若存在已前置派发但尚未收敛的 executing 子智能体委派或活跃子 Run，先执行汇合判定
-            List<RunToolCallEntity> executingDispatches = runToolCallMapper.selectExecutingDispatchCalls(runId);
-            boolean hasExecutingDispatches = executingDispatches != null && !executingDispatches.isEmpty();
-            if (hasExecutingDispatches || runMapper.countActiveChildrenByParentRunId(runId) > 0L) {
-                List<String> executingCallIds = hasExecutingDispatches
-                        ? executingDispatches.stream()
-                                .map(RunToolCallEntity::getProtocolToolCallId)
-                                .filter(Objects::nonNull)
-                                .toList()
-                        : List.of();
-                FinalizeDispatchOutcome recoveryOutcome = subagentRunCoordinator.suspendParentOrCollectCompleted(
-                        run, epoch, executingCallIds, List.of());
-                if (recoveryOutcome == null
-                        || recoveryOutcome.status() == FinalizeDispatchStatus.LEASE_LOST_OR_CANCELLED) {
-                    if (isRunOrParentCancelled(run)) {
-                        subagentRunCoordinator.cascadeCancelChildren(run, clock.instant());
-                        markCancelled(run);
-                    }
-                    return;
-                }
-                if (recoveryOutcome.status() == FinalizeDispatchStatus.SUSPENDED) {
-                    return;
-                }
             }
 
             List<Map<String, Object>> tools = toolBridge.listToolsForRun(RunEntityToolRunResolver.from(run),
-                    toolOptions);
-            CompressionEventListener compressionListener = buildCompressionEventListener(run, subagentRun);
+                    options.tools());
+            CompressionEventListener compressionListener = finalizationSupport.buildCompressionEventListener(run,
+                    state.subagentRun);
             boolean hasRecallTool = MidRunContextCompactor.hasGetToolCallResultTool(tools);
 
             // 优先复用挂起前缓存的上下文快照并增量拼接，未命中时回退全量构建
@@ -250,8 +171,6 @@ public class RunExecutor {
                     tools,
                     compressionListener,
                     hasRecallTool);
-            List<ChatMessage> messages = assembled.messages();
-            int executionPrefixEndIndex = assembled.executionPrefixEndIndex();
             int toolsTokens = ContextBudgetCalculator.countToolsTokens(
                     tools, contextAssembler.getTokenCounter(), modelProfile.tokenizerEncoding().value());
             LlmCompressionPolicyVersionEntity compressionPolicy = contextAssembler.getModelProfileService() != null
@@ -260,240 +179,348 @@ public class RunExecutor {
                     : null;
             ToolFailureCircuitBreaker circuitBreaker = ToolFailureCircuitBreaker.from(toolRetryPolicy);
 
-            String finalAnswerText = "";
-            boolean completedWithAnswer = false;
-            for (int i = 0; i < remainingRounds; i++) {
-                int round = (int) usedRounds;
-                if (isRunOrParentCancelled(run)) {
-                    flushUsageIfDirtySafely(run, workerId, epoch, usage);
-                    markCancelled(run);
-                    return;
-                }
-
-                // 高水位检查并按需执行 Run 内 Microcompact -> Autocompact -> 统一兜底
-                MidRunContextCompactor.compactIfNeeded(
-                        run,
-                        modelProfile,
-                        compressionPolicy,
-                        messages,
-                        executionPrefixEndIndex,
-                        tools,
-                        toolsTokens,
-                        contextAssembler.getTokenCounter(),
-                        contextAssembler,
-                        compressionListener);
-
-                // 带 worker_id + execution_epoch 条件的局部 UPDATE，防止并发取消被覆盖或租约丢失后脑裂脏写
-                int updatedCount = runMapper.incrementLlmRequestCountIfOwner(
-                        runId, workerId, epoch, clock.instant());
-                if (updatedCount == 0) {
-                    log.warn(
-                            "run_lease_lost_or_cancelled_before_llm run_id={} worker_id={} epoch={}",
-                            runId,
-                            workerId,
-                            epoch);
-                    return;
-                }
-                usedRounds++;
-                run.setLlmRequestCount(usedRounds);
-
-                // 拆分单块空闲超时（requestTimeoutSeconds）与总超时（受 executionTimeoutSeconds 与任务剩余截止时间封顶）
-                int readTimeoutSec = Math.max(1, modelProfile.requestTimeoutSeconds());
-                int totalTimeoutSec = resolveStreamTotalTimeoutSeconds(run, modelProfile);
-                Boolean parallelToolCalls = tools != null && !tools.isEmpty()
-                        && modelProfile.supportsParallelToolCalls()
-                                ? Boolean.TRUE
-                                : null;
-                ChatCompletionRequest req = new ChatCompletionRequest(
-                        messages,
-                        tools,
-                        tools != null && !tools.isEmpty() ? "auto" : null,
-                        modelOptions.maxTokens() != null ? modelOptions.maxTokens() : modelProfile.maxOutputTokens(),
-                        modelOptions.temperature() != null ? modelOptions.temperature() : modelProfile.temperature(),
-                        readTimeoutSec,
-                        totalTimeoutSec,
-                        modelOptions.topP(),
-                        modelOptions.reasoningEffort(),
-                        parallelToolCalls);
-
-                StreamListener listener = subagentRun || !streamAllowed
-                        ? new StreamListener() {
-                        }
-                        : new StreamListener() {
-                            @Override
-                            public void onContentDelta(String delta) {
-                                if (!streamOpen[0] || delta == null || delta.isEmpty()) {
-                                    return;
-                                }
-                                long seq = ++deltaSequence[0];
-                                if (!eventPublisher.publishEphemeral(
-                                        runId, epoch, round + 1, seq, "text_delta", delta)) {
-                                    streamOpen[0] = false;
-                                }
-                            }
-
-                            @Override
-                            public void onReasoningDelta(String delta) {
-                                if (!streamOpen[0] || delta == null || delta.isEmpty()) {
-                                    return;
-                                }
-                                long seq = ++deltaSequence[0];
-                                if (!eventPublisher.publishEphemeral(
-                                        runId,
-                                        epoch,
-                                        round + 1,
-                                        seq,
-                                        "reasoning_delta",
-                                        delta)) {
-                                    streamOpen[0] = false;
-                                }
-                            }
-                        };
-
-                llmCallInFlight = true;
-                StreamResult result = llmClient.stream(
-                        modelProfile,
-                        req,
-                        listener,
-                        () -> isRunOrParentCancelled(run),
-                        cancelPollInterval);
-                llmCallInFlight = false;
-
-                usage.record(result.usage());
-                run.setUsage(usage.toRunUsage());
-
-                // 在任何工具调用、挂起或终态之前保存已结束的主 Run 思考轮次。
-                if (!subagentRun && result.reasoningContent() != null
-                        && !result.reasoningContent().isBlank()
-                        && !reasoningService.saveRound(runId, workerId, epoch, round + 1, result.reasoningContent())) {
-                    if (isRunOrParentCancelled(run)) {
-                        flushUsageIfDirtySafely(run, workerId, epoch, usage);
-                        markCancelled(run);
-                    }
-                    return;
-                }
-
-                if (result.toolCalls() == null || result.toolCalls().isEmpty()) {
-                    finalAnswerText = result.content() != null ? result.content() : "";
-                    completedWithAnswer = true;
-                    break;
-                }
-
-                // 非终态轮次（工具调用/挂起/触及上限）立即持久化累计用量，避免挂起或异常后丢失前段消耗
-                if (!persistUsageCheckpoint(run, workerId, epoch, usage)) {
-                    return;
-                }
-
-                if (usedRounds >= maxRounds) {
-                    log.warn(
-                            "run_max_llm_requests_exceeded run_id={} used={} max={}",
-                            runId,
-                            usedRounds,
-                            maxRounds);
-                    markFailed(run, RunModels.ERROR_MAX_LLM_REQUESTS_EXCEEDED);
-                    return;
-                }
-
-                if (!options.allowToolBatch().test(result.toolCalls().size())) {
-                    markFailed(run, "run_max_tool_calls_exceeded");
-                    return;
-                }
-
-                // 处理工具调用轮次
-                ToolRoundOutcome roundOutcome = toolRoundCoordinator.executeRound(
-                        run, result, messages, round, toolOptions, circuitBreaker, hasRecallTool,
-                        executionPrefixEndIndex);
-                if (roundOutcome == ToolRoundOutcome.WAITING_FOR_APPROVAL
-                        || roundOutcome == ToolRoundOutcome.WAITING_FOR_SUBAGENTS
-                        || roundOutcome == ToolRoundOutcome.LEASE_LOST) {
-                    return;
-                }
-                if (roundOutcome == ToolRoundOutcome.CANCELLED) {
-                    markCancelled(run);
-                    return;
-                }
-            }
-
-            if (isRunOrParentCancelled(run)) {
-                flushUsageIfDirtySafely(run, workerId, epoch, usage);
-                markCancelled(run);
+            LoopContext loopCtx = new LoopContext(
+                    run,
+                    modelProfile,
+                    compressionPolicy,
+                    assembled.messages(),
+                    assembled.executionPrefixEndIndex(),
+                    tools,
+                    toolsTokens,
+                    hasRecallTool,
+                    compressionListener,
+                    circuitBreaker,
+                    options);
+            LoopOutcome outcome = runLlmRounds(loopCtx, state);
+            if (outcome.aborted()) {
                 return;
             }
-            if (!completedWithAnswer) {
+            if (finalizationSupport.isRunOrParentCancelled(run)) {
+                finalizationSupport.flushUsageIfDirtySafely(run, state.workerId, state.epoch, state.usage);
+                finalizationSupport.markCancelled(run);
+                return;
+            }
+            if (!outcome.completedWithAnswer()) {
                 log.warn(
                         "run_max_llm_requests_exceeded run_id={} used={} max={}",
-                        runId,
-                        usedRounds,
-                        maxRounds);
-                flushUsageIfDirtySafely(run, workerId, epoch, usage);
-                markFailed(run, RunModels.ERROR_MAX_LLM_REQUESTS_EXCEEDED);
+                        state.runId,
+                        state.usedRounds,
+                        state.maxRounds);
+                finalizationSupport.flushUsageIfDirtySafely(run, state.workerId, state.epoch, state.usage);
+                finalizationSupport.markFailed(run, RunModels.ERROR_MAX_LLM_REQUESTS_EXCEEDED);
                 return;
             }
 
             // 落库助手最终回复到 conversation_messages（仅主 Run）与 execution_messages
-            completeRunWithAnswer(run, session, finalAnswerText, usage);
-
+            finalizationSupport.completeRunWithAnswer(run, session, outcome.finalAnswerText(), state.usage);
         } catch (LlmClientException e) {
-            if ("llm_interrupted".equals(e.getErrorCode())) {
-                // 在访问 DB 与 Redis 发布取消事件前必须先清除线程中断标志，避免 Lettuce/JDBC 触发二次中断异常而误走 markFailed
-                Thread.interrupted();
-                if (isRunOrParentCancelled(run)) {
-                    log.info("run_llm_cancelled_after_interrupt run_id={}", runId);
-                    if (llmCallInFlight) {
-                        usage.markIncompleteIfRecorded();
-                    }
-                    flushUsageIfDirtySafely(run, workerId, epoch, usage);
-                    markCancelled(run);
-                } else {
-                    // 非取消场景的中断（如心跳发现租约丢失并主动中断工作线程）：直接退出，严禁 markFailed 覆盖新 owner
-                    log.warn(
-                            "run_llm_interrupted_abort run_id={} worker_id={} epoch={}",
-                            runId,
-                            workerId,
-                            epoch);
-                }
-                return;
-            }
-            if (llmCallInFlight) {
-                usage.markIncompleteIfRecorded();
-            }
-            flushUsageIfDirtySafely(run, workerId, epoch, usage);
-            if ("llm_cancelled".equals(e.getErrorCode())) {
-                // 流中命中取消请求：按 owner 条件落库 cancelled 终态
-                log.info("run_llm_cancelled run_id={} code={}", runId, e.getErrorCode());
-                markCancelled(run);
-                return;
-            }
-            log.warn("run_llm_failed run_id={} code={}", runId, e.getErrorCode());
-            markFailed(run, e.getErrorCode());
+            handleLlmClientException(run, state, e);
         } catch (DomainException de) {
-            if (llmCallInFlight) {
-                usage.markIncompleteIfRecorded();
-            }
-            flushUsageIfDirtySafely(run, workerId, epoch, usage);
-            log.warn("run_domain_failed run_id={} code={}", runId, de.getCode());
-            markFailed(run, de.getCode());
+            flushAfterException(run, state);
+            log.warn("run_domain_failed run_id={} code={}", state.runId, de.getCode());
+            finalizationSupport.markFailed(run, de.getCode());
         } catch (Exception e) {
-            if (llmCallInFlight) {
-                usage.markIncompleteIfRecorded();
-            }
-            flushUsageIfDirtySafely(run, workerId, epoch, usage);
-            log.error("run_execution_unexpected_error run_id={}", runId, e);
-            markFailed(run, "run_execution_failed");
+            flushAfterException(run, state);
+            log.error("run_execution_unexpected_error run_id={}", state.runId, e);
+            finalizationSupport.markFailed(run, "run_execution_failed");
         }
     }
 
-    private boolean isRunOrParentCancelled(RunEntity run) {
-        if (isCancellingOrCancelled(run.getId())) {
-            return true;
-        }
-        if (!isSubagentRun(run) || run.getParentRunId() == null) {
+    private boolean checkEntryGuards(RunEntity run, ExecutionState state) {
+        if (finalizationSupport.isRunOrParentCancelled(run)) {
+            finalizationSupport.markCancelled(run);
             return false;
         }
-        RunStatus parentStatus = runMapper.selectStatusById(run.getParentRunId());
-        return parentStatus == RunStatus.FAILED
-                || parentStatus == RunStatus.CANCELLING
-                || parentStatus == RunStatus.CANCELLED;
+        if (state.remainingRounds <= 0) {
+            log.warn(
+                    "run_max_llm_requests_exceeded_on_resume run_id={} used={} max={}",
+                    state.runId,
+                    state.usedRounds,
+                    state.maxRounds);
+            finalizationSupport.markFailed(run, RunModels.ERROR_MAX_LLM_REQUESTS_EXCEEDED);
+            return false;
+        }
+        if (state.subagentRun) {
+            subagentRunCoordinator.notifyParentSubagentStatusChanged(run, RunModels.STATUS_RUNNING);
+        }
+        return true;
+    }
+
+    @SuppressWarnings("null")
+    private boolean recoverPendingStateBeforeLoop(
+            RunEntity run, ExecutionState state, ToolOptions toolOptions) {
+        if (state.epoch > 1L) {
+            subagentRunCoordinator.recoverInterruptedTools(run, state.epoch);
+        }
+
+        List<RunToolCallEntity> approvedPending = runToolCallMapper.selectApprovedCalls(state.runId);
+        if (!approvedPending.isEmpty()) {
+            ToolRoundOutcome approvedOutcome = toolRoundCoordinator.executeApprovedTools(run, approvedPending,
+                    toolOptions);
+            if (approvedOutcome == ToolRoundOutcome.CANCELLED) {
+                finalizationSupport.markCancelled(run);
+                return false;
+            }
+            if (approvedOutcome == ToolRoundOutcome.WAITING_FOR_SUBAGENTS
+                    || approvedOutcome == ToolRoundOutcome.LEASE_LOST) {
+                return false;
+            }
+        }
+
+        // Worker 崩溃恢复兜底：若存在已前置派发但尚未收敛的 executing 子智能体委派或活跃子 Run，先执行汇合判定
+        List<RunToolCallEntity> executingDispatches = runToolCallMapper.selectExecutingDispatchCalls(state.runId);
+        boolean hasExecutingDispatches = executingDispatches != null && !executingDispatches.isEmpty();
+        if (!hasExecutingDispatches && runMapper.countActiveChildrenByParentRunId(state.runId) <= 0L) {
+            return true;
+        }
+        List<String> executingCallIds = hasExecutingDispatches
+                ? executingDispatches.stream()
+                        .map(RunToolCallEntity::getProtocolToolCallId)
+                        .filter(Objects::nonNull)
+                        .toList()
+                : List.of();
+        FinalizeDispatchOutcome recoveryOutcome = subagentRunCoordinator.suspendParentOrCollectCompleted(
+                run, state.epoch, executingCallIds, List.of());
+        if (recoveryOutcome == null
+                || recoveryOutcome.status() == FinalizeDispatchStatus.LEASE_LOST_OR_CANCELLED) {
+            if (finalizationSupport.isRunOrParentCancelled(run)) {
+                subagentRunCoordinator.cascadeCancelChildren(run, clock.instant());
+                finalizationSupport.markCancelled(run);
+            }
+            return false;
+        }
+        return recoveryOutcome.status() != FinalizeDispatchStatus.SUSPENDED;
+    }
+
+    private LoopOutcome runLlmRounds(LoopContext ctx, ExecutionState state) {
+        for (int i = 0; i < state.remainingRounds; i++) {
+            int round = (int) state.usedRounds;
+            if (finalizationSupport.isRunOrParentCancelled(ctx.run)) {
+                finalizationSupport.flushUsageIfDirtySafely(
+                        ctx.run, state.workerId, state.epoch, state.usage);
+                finalizationSupport.markCancelled(ctx.run);
+                return LoopOutcome.abortedOutcome();
+            }
+
+            // 高水位检查并按需执行 Run 内 Microcompact -> Autocompact -> 统一兜底
+            MidRunContextCompactor.compactIfNeeded(
+                    ctx.run,
+                    ctx.modelProfile,
+                    ctx.compressionPolicy,
+                    llmProperties,
+                    ctx.messages,
+                    ctx.executionPrefixEndIndex,
+                    ctx.tools,
+                    ctx.toolsTokens,
+                    contextAssembler.getTokenCounter(),
+                    contextAssembler,
+                    ctx.compressionListener);
+
+            // 带 worker_id + execution_epoch 条件的局部 UPDATE，防止并发取消被覆盖或租约丢失后脑裂脏写
+            int updatedCount = runMapper.incrementLlmRequestCountIfOwner(
+                    state.runId, state.workerId, state.epoch, clock.instant());
+            if (updatedCount == 0) {
+                log.warn(
+                        "run_lease_lost_or_cancelled_before_llm run_id={} worker_id={} epoch={}",
+                        state.runId,
+                        state.workerId,
+                        state.epoch);
+                return LoopOutcome.abortedOutcome();
+            }
+            state.usedRounds++;
+            ctx.run.setLlmRequestCount(state.usedRounds);
+
+            StreamResult result = streamLlmRound(ctx, state, round);
+            state.usage.record(result.usage());
+            ctx.run.setUsage(state.usage.toRunUsage());
+
+            // 在任何工具调用、挂起或终态之前保存已结束的主 Run 思考轮次。
+            if (!saveReasoningIfPresent(ctx.run, state, round, result.reasoningContent())) {
+                return LoopOutcome.abortedOutcome();
+            }
+            if (result.toolCalls() == null || result.toolCalls().isEmpty()) {
+                return LoopOutcome.answered(result.content() != null ? result.content() : "");
+            }
+
+            if (!handleToolCallsAfterLlmRound(ctx, state, round, result)) {
+                return LoopOutcome.abortedOutcome();
+            }
+        }
+        return LoopOutcome.exhausted();
+    }
+
+    private StreamResult streamLlmRound(LoopContext ctx, ExecutionState state, int round) {
+        var modelOptions = ctx.options.model();
+        int readTimeoutSec = Math.max(1, ctx.modelProfile.requestTimeoutSeconds());
+        int totalTimeoutSec = resolveStreamTotalTimeoutSeconds(ctx.run, ctx.modelProfile);
+        boolean hasTools = ctx.tools != null && !ctx.tools.isEmpty();
+        Boolean parallelToolCalls = hasTools && ctx.modelProfile.supportsParallelToolCalls()
+                ? Boolean.TRUE
+                : null;
+        ChatCompletionRequest req = new ChatCompletionRequest(
+                ctx.messages,
+                ctx.tools,
+                hasTools ? "auto" : null,
+                modelOptions.maxTokens() != null
+                        ? modelOptions.maxTokens()
+                        : ctx.modelProfile.maxOutputTokens(),
+                modelOptions.temperature() != null
+                        ? modelOptions.temperature()
+                        : ctx.modelProfile.temperature(),
+                readTimeoutSec,
+                totalTimeoutSec,
+                modelOptions.topP(),
+                modelOptions.reasoningEffort(),
+                parallelToolCalls);
+
+        StreamListener listener = buildStreamListener(state, round);
+        state.llmCallInFlight = true;
+        StreamResult result = llmClient.stream(
+                ctx.modelProfile,
+                req,
+                listener,
+                () -> finalizationSupport.isRunOrParentCancelled(ctx.run),
+                cancelPollInterval);
+        state.llmCallInFlight = false;
+        return result;
+    }
+
+    private StreamListener buildStreamListener(ExecutionState state, int round) {
+        if (state.subagentRun || !state.streamAllowed) {
+            return new StreamListener() {
+            };
+        }
+        return new StreamListener() {
+            @Override
+            public void onContentDelta(String delta) {
+                if (!state.streamOpen || delta == null || delta.isEmpty()) {
+                    return;
+                }
+                long seq = ++state.deltaSequence;
+                if (!eventPublisher.publishEphemeral(
+                        state.runId, state.epoch, round + 1, seq, "text_delta", delta)) {
+                    state.streamOpen = false;
+                }
+            }
+
+            @Override
+            public void onReasoningDelta(String delta) {
+                if (!state.streamOpen || delta == null || delta.isEmpty()) {
+                    return;
+                }
+                long seq = ++state.deltaSequence;
+                if (!eventPublisher.publishEphemeral(
+                        state.runId, state.epoch, round + 1, seq, "reasoning_delta", delta)) {
+                    state.streamOpen = false;
+                }
+            }
+        };
+    }
+
+    private boolean saveReasoningIfPresent(
+            RunEntity run, ExecutionState state, int round, String reasoningContent) {
+        if (state.subagentRun || reasoningContent == null || reasoningContent.isBlank()) {
+            return true;
+        }
+        if (reasoningService.saveRound(state.runId, state.workerId, state.epoch, round + 1, reasoningContent)) {
+            return true;
+        }
+        if (finalizationSupport.isRunOrParentCancelled(run)) {
+            finalizationSupport.flushUsageIfDirtySafely(run, state.workerId, state.epoch, state.usage);
+            finalizationSupport.markCancelled(run);
+        }
+        return false;
+    }
+
+    private boolean handleToolCallsAfterLlmRound(
+            LoopContext ctx, ExecutionState state, int round, StreamResult result) {
+        // 非终态轮次（工具调用/挂起/触及上限）立即持久化累计用量，避免挂起或异常后丢失前段消耗
+        if (!finalizationSupport.persistUsageCheckpoint(
+                ctx.run, state.workerId, state.epoch, state.usage)) {
+            return false;
+        }
+        if (state.usedRounds >= state.maxRounds) {
+            log.warn(
+                    "run_max_llm_requests_exceeded run_id={} used={} max={}",
+                    state.runId,
+                    state.usedRounds,
+                    state.maxRounds);
+            finalizationSupport.markFailed(ctx.run, RunModels.ERROR_MAX_LLM_REQUESTS_EXCEEDED);
+            return false;
+        }
+        if (!ctx.options.allowToolBatch().test(result.toolCalls().size())) {
+            finalizationSupport.markFailed(ctx.run, "run_max_tool_calls_exceeded");
+            return false;
+        }
+
+        ToolRoundOutcome roundOutcome = toolRoundCoordinator.executeRound(
+                ctx.run,
+                result,
+                ctx.messages,
+                round,
+                ctx.options.tools(),
+                ctx.circuitBreaker,
+                ctx.hasRecallTool,
+                ctx.executionPrefixEndIndex);
+        if (roundOutcome == ToolRoundOutcome.WAITING_FOR_APPROVAL
+                || roundOutcome == ToolRoundOutcome.WAITING_FOR_SUBAGENTS
+                || roundOutcome == ToolRoundOutcome.LEASE_LOST) {
+            return false;
+        }
+        if (roundOutcome == ToolRoundOutcome.CANCELLED) {
+            finalizationSupport.markCancelled(ctx.run);
+            return false;
+        }
+        return true;
+    }
+
+    private void handleLlmClientException(
+            RunEntity run, ExecutionState state, LlmClientException e) {
+        if ("llm_interrupted".equals(e.getErrorCode())) {
+            // 在访问 DB 与 Redis 发布取消事件前必须先清除线程中断标志，避免 Lettuce/JDBC 触发二次中断异常而误走 markFailed
+            Thread.interrupted();
+            if (finalizationSupport.isRunOrParentCancelled(run)) {
+                log.info("run_llm_cancelled_after_interrupt run_id={}", state.runId);
+                flushAfterException(run, state);
+                finalizationSupport.markCancelled(run);
+            } else {
+                // 非取消场景的中断（如心跳发现租约丢失并主动中断工作线程）：直接退出，严禁 markFailed 覆盖新 owner
+                log.warn(
+                        "run_llm_interrupted_abort run_id={} worker_id={} epoch={}",
+                        state.runId,
+                        state.workerId,
+                        state.epoch);
+            }
+            return;
+        }
+        flushAfterException(run, state);
+        if ("llm_cancelled".equals(e.getErrorCode())) {
+            // 流中命中取消请求：按 owner 条件落库 cancelled 终态
+            log.info("run_llm_cancelled run_id={} code={}", state.runId, e.getErrorCode());
+            finalizationSupport.markCancelled(run);
+            return;
+        }
+        log.warn("run_llm_failed run_id={} code={}", state.runId, e.getErrorCode());
+        finalizationSupport.markFailed(run, e.getErrorCode());
+    }
+
+    private void flushAfterException(RunEntity run, ExecutionState state) {
+        if (state.llmCallInFlight) {
+            state.usage.markIncompleteIfRecorded();
+            state.llmCallInFlight = false;
+        }
+        finalizationSupport.flushUsageIfDirtySafely(run, state.workerId, state.epoch, state.usage);
+    }
+
+    private int resolveStreamTotalTimeoutSeconds(RunEntity run, RuntimeModelProfile runtime) {
+        int profileCap = Math.max(
+                1, Math.max(runtime.requestTimeoutSeconds(), runtime.executionTimeoutSeconds()));
+        if (run.getExecutionDeadlineAt() == null) {
+            return profileCap;
+        }
+        long remainingSec = Duration.between(clock.instant(), run.getExecutionDeadlineAt()).getSeconds();
+        long boundedRemaining = Math.max(1L, remainingSec);
+        return (int) Math.min((long) profileCap, boundedRemaining);
     }
 
     private static int resolveMaxRounds(RunEntity run) {
@@ -508,335 +535,66 @@ public class RunExecutor {
         return run.getLlmRequestCount() != null ? Math.max(0L, run.getLlmRequestCount()) : 0L;
     }
 
-    private static boolean isSubagentRun(RunEntity run) {
-        return run != null && run.getDepth() != null && run.getDepth() > 0;
-    }
+    private static final class ExecutionState {
+        final String runId;
+        final String sessionId;
+        final boolean subagentRun;
+        final String workerId;
+        final long epoch;
+        final int maxRounds;
+        final int remainingRounds;
+        final UsageAccumulator usage;
+        final boolean streamAllowed;
+        long usedRounds;
+        boolean llmCallInFlight;
+        long deltaSequence;
+        boolean streamOpen;
 
-    private boolean persistUsageCheckpoint(
-            RunEntity run, String workerId, long epoch, UsageAccumulator usage) {
-        RunUsage runUsage = usage.toRunUsage();
-        run.setUsage(runUsage);
-        int updated = runMapper.updateUsageIfOwner(
-                run.getId(), workerId, epoch, runUsage, clock.instant());
-        if (updated == 0) {
-            log.warn(
-                    "run_lease_lost_after_llm run_id={} worker_id={} epoch={}",
-                    run.getId(),
-                    workerId,
-                    epoch);
-            return false;
+        private ExecutionState(
+                RunEntity run, long usedRounds, int maxRounds, boolean streamAllowed) {
+            this.runId = run.getId();
+            this.sessionId = run.getSessionId();
+            this.subagentRun = RunFinalizationSupport.isSubagentRun(run);
+            this.workerId = run.getWorkerId();
+            this.epoch = run.getExecutionEpoch() != null ? run.getExecutionEpoch() : 1L;
+            this.usedRounds = usedRounds;
+            this.maxRounds = maxRounds;
+            this.remainingRounds = (int) Math.max(0L, maxRounds - usedRounds);
+            this.usage = UsageAccumulator.fromRun(run, usedRounds);
+            this.streamAllowed = streamAllowed;
+            this.streamOpen = !this.subagentRun && streamAllowed;
         }
-        usage.markPersisted();
-        return true;
-    }
 
-    private void flushUsageIfDirtySafely(
-            RunEntity run, String workerId, long epoch, UsageAccumulator usage) {
-        if (usage == null || !usage.isDirty()) {
-            return;
-        }
-        try {
-            persistUsageCheckpoint(run, workerId, epoch, usage);
-        } catch (Exception e) {
-            log.warn(
-                    "run_usage_flush_failed run_id={} err={}",
-                    run.getId(),
-                    e.getMessage());
+        static ExecutionState create(RunEntity run, boolean streamAllowed) {
+            return new ExecutionState(run, resolveUsedRounds(run), resolveMaxRounds(run), streamAllowed);
         }
     }
 
-    private static final class UsageAccumulator {
-
-        private long inputTokens;
-        private long outputTokens;
-        private boolean complete;
-        private boolean hasRecordedUsage;
-        private boolean dirty;
-
-        private UsageAccumulator(
-                long inputTokens,
-                long outputTokens,
-                boolean complete,
-                boolean hasRecordedUsage) {
-            this.inputTokens = inputTokens;
-            this.outputTokens = outputTokens;
-            this.complete = complete;
-            this.hasRecordedUsage = hasRecordedUsage;
-            this.dirty = false;
-        }
-
-        static UsageAccumulator fromRun(RunEntity run, long usedRounds) {
-            RunUsage persisted = run != null ? run.getUsage() : null;
-            if (persisted == null || persisted.isEmpty()) {
-                return new UsageAccumulator(0L, 0L, usedRounds == 0L, false);
-            }
-            boolean hasNumbers = persisted.inputTokens() != null && persisted.outputTokens() != null;
-            long input = persisted.inputTokens() != null ? Math.max(0L, persisted.inputTokens()) : 0L;
-            long output = persisted.outputTokens() != null ? Math.max(0L, persisted.outputTokens()) : 0L;
-            boolean complete = hasNumbers && Boolean.TRUE.equals(persisted.complete());
-            return new UsageAccumulator(input, output, complete, true);
-        }
-
-        void record(UsageInfo usage) {
-            if (usage != null && usage.isComplete()) {
-                inputTokens += Math.max(0L, usage.inputTokens());
-                outputTokens += Math.max(0L, usage.outputTokens());
-            } else {
-                complete = false;
-            }
-            hasRecordedUsage = true;
-            dirty = true;
-        }
-
-        void markIncompleteIfRecorded() {
-            if (hasRecordedUsage && complete) {
-                complete = false;
-                dirty = true;
-            }
-        }
-
-        boolean isDirty() {
-            return dirty;
-        }
-
-        void markPersisted() {
-            dirty = false;
-        }
-
-        RunUsage toRunUsage() {
-            return RunUsage.of(inputTokens, outputTokens, complete);
-        }
-    }
-
-    private void completeRunWithAnswer(
+    private record LoopContext(
             RunEntity run,
-            SessionEntity session,
-            String answerText,
-            UsageAccumulator usage) {
-        Instant now = clock.instant();
-        String runId = run.getId();
-        String sessionId = run.getSessionId();
-        boolean subagentRun = isSubagentRun(run);
-        List<MessagePart> parts = MessagePart.textParts(answerText);
-
-        String assistantMsgId = subagentRun ? null : Ids.newId("msg");
-        long epoch = run.getExecutionEpoch() != null ? run.getExecutionEpoch() : 1L;
-        RunUsage runUsage = usage.toRunUsage();
-        boolean completed = Boolean.TRUE.equals(transactionTemplate.execute(transaction -> {
-            SessionEntity lockedSession = assistantMsgId == null
-                    ? null
-                    : sessionMapper.selectActiveByIdAndOwnerForUpdate(sessionId, run.getOwnerId());
-            int updated = runMapper.markCompletedIfOwner(
-                    runId, run.getWorkerId(), epoch, assistantMsgId, runUsage, clock.instant());
-            if (updated == 0) {
-                return false;
-            }
-            if (assistantMsgId != null) {
-                long nextConvSeq = (lockedSession != null && lockedSession.getLastMessageSequence() != null
-                        ? lockedSession.getLastMessageSequence()
-                        : 0L)
-                        + 1L;
-                if (lockedSession != null) {
-                    lockedSession.setLastMessageSequence(nextConvSeq);
-                    lockedSession.setUpdatedAt(now);
-                    sessionMapper.updateById(lockedSession);
-                }
-
-                ConversationMessageEntity convMsg = new ConversationMessageEntity();
-                convMsg.setId(assistantMsgId);
-                convMsg.setSessionId(sessionId);
-                convMsg.setRole(ConversationMessageRole.ASSISTANT);
-                convMsg.setStatus(ConversationMessageStatus.COMPLETED);
-                convMsg.setSequence(nextConvSeq);
-                convMsg.setParts(parts);
-                convMsg.setReplyToMessageId(run.getTriggerMessageId());
-                convMsg.setRunId(runId);
-                convMsg.setContextTurnId(run.getTriggerMessageId());
-                convMsg.setCreatedAt(now);
-                convMsg.setCompletedAt(now);
-                convMsg.setMetadata(Map.of());
-                conversationMessageMapper.insert(convMsg);
-            }
-
-            executionMessageWriter.writeParts(
-                    null, sessionId, runId, "assistant", parts, null, assistantMsgId, now);
-
-            return true;
-        }));
-        if (!completed) {
-            log.warn(
-                    "run_lease_lost_or_cancelled_before_complete run_id={} worker_id={} epoch={}",
-                    runId,
-                    run.getWorkerId(),
-                    epoch);
-            return;
-        }
-        run.setUsage(runUsage);
-        usage.markPersisted();
-        deleteContextSnapshotSafely(runId);
-
-        Map<String, Object> completedPayload = assistantMsgId != null
-                ? Map.of(
-                        "run_id",
-                        runId,
-                        "status",
-                        RunModels.STATUS_COMPLETED,
-                        "response_message_id",
-                        assistantMsgId)
-                : Map.of("run_id", runId, "status", RunModels.STATUS_COMPLETED);
-        eventPublisher.publish(runId, sessionId, RunEventType.RUN_COMPLETED, completedPayload);
-
-        if (subagentRun) {
-            subagentRunCoordinator.onSubRunTerminal(
-                    run, RunModels.STATUS_COMPLETED, answerText, null);
-            return;
-        }
-        eventPublisher.applyTerminalRetention(runId);
-
-        // 仅主 Run 且会话标题为空时触发异步自动标题生成
-        if (session != null && session.getTitle() == null) {
-            ConversationMessageEntity triggerMsg = conversationMessageMapper.selectById(run.getTriggerMessageId());
-            if (triggerMsg != null) {
-                String userText = MessageModels.extractText(triggerMsg.getParts());
-                autoTitleService.scheduleAutoTitleIfEmpty(
-                        run.getOwnerId(), sessionId, run.getModelProfileId(), userText);
-            }
-        }
+            RuntimeModelProfile modelProfile,
+            LlmCompressionPolicyVersionEntity compressionPolicy,
+            List<ChatMessage> messages,
+            int executionPrefixEndIndex,
+            List<Map<String, Object>> tools,
+            int toolsTokens,
+            boolean hasRecallTool,
+            CompressionEventListener compressionListener,
+            ToolFailureCircuitBreaker circuitBreaker,
+            RunExecutionOptions options) {
     }
 
-    private void markCancelled(RunEntity run) {
-        Instant now = clock.instant();
-        long epoch = run.getExecutionEpoch() != null ? run.getExecutionEpoch() : 1L;
-        int updated = runMapper.markCancelledIfOwner(run.getId(), run.getWorkerId(), epoch, now);
-        if (updated == 0) {
-            log.warn(
-                    "run_lease_lost_before_cancel run_id={} worker_id={} epoch={}",
-                    run.getId(),
-                    run.getWorkerId(),
-                    epoch);
-            return;
+    private record LoopOutcome(boolean aborted, boolean completedWithAnswer, String finalAnswerText) {
+        static LoopOutcome abortedOutcome() {
+            return new LoopOutcome(true, false, "");
         }
-        deleteContextSnapshotSafely(run.getId());
-        eventPublisher.publish(
-                run.getId(),
-                run.getSessionId(),
-                RunEventType.RUN_CANCELLED,
-                Map.of("run_id", run.getId(), "status", RunModels.STATUS_CANCELLED));
-        if (isSubagentRun(run)) {
-            subagentRunCoordinator.onSubRunTerminal(
-                    run, RunModels.STATUS_CANCELLED, null, "run_cancelled");
-        } else {
-            eventPublisher.applyTerminalRetention(run.getId());
+
+        static LoopOutcome answered(String text) {
+            return new LoopOutcome(false, true, text);
         }
-    }
 
-    private void markFailed(RunEntity run, String errorCode) {
-        Instant now = clock.instant();
-        String safeCode = errorCode != null ? errorCode : "run_execution_failed";
-        long epoch = run.getExecutionEpoch() != null ? run.getExecutionEpoch() : 1L;
-        boolean marked = Boolean.TRUE.equals(transactionTemplate.execute(status -> {
-            int updated = runMapper.markFailedIfOwner(
-                    run.getId(), run.getWorkerId(), epoch, safeCode, now);
-            if (updated > 0 && !isSubagentRun(run)) {
-                subagentRunCoordinator.stopChildrenAfterParentFailure(run, now);
-            }
-            return updated > 0;
-        }));
-        if (!marked) {
-            log.warn(
-                    "run_lease_lost_before_fail run_id={} worker_id={} epoch={}",
-                    run.getId(),
-                    run.getWorkerId(),
-                    epoch);
-            return;
-        }
-        deleteContextSnapshotSafely(run.getId());
-        eventPublisher.publish(
-                run.getId(),
-                run.getSessionId(),
-                RunEventType.RUN_FAILED,
-                Map.of(
-                        "run_id",
-                        run.getId(),
-                        "status",
-                        RunModels.STATUS_FAILED,
-                        "error_code",
-                        safeCode));
-        if (isSubagentRun(run)) {
-            subagentRunCoordinator.onSubRunTerminal(run, RunModels.STATUS_FAILED, null, safeCode);
-        } else {
-            eventPublisher.applyTerminalRetention(run.getId());
-        }
-    }
-
-    private int resolveStreamTotalTimeoutSeconds(RunEntity run, RuntimeModelProfile runtime) {
-        int profileCap = Math.max(
-                1,
-                Math.max(
-                        runtime.requestTimeoutSeconds(),
-                        runtime.executionTimeoutSeconds()));
-        if (run.getExecutionDeadlineAt() == null) {
-            return profileCap;
-        }
-        long remainingSec = Duration.between(clock.instant(), run.getExecutionDeadlineAt()).getSeconds();
-        long boundedRemaining = Math.max(1L, remainingSec);
-        return (int) Math.min((long) profileCap, boundedRemaining);
-    }
-
-    private boolean isCancellingOrCancelled(String runId) {
-        RunStatus status = runMapper.selectStatusById(runId);
-        return RunModels.STATUS_CANCELLING.equals(status)
-                || RunModels.STATUS_CANCELLED.equals(status);
-    }
-
-    private CompressionEventListener buildCompressionEventListener(RunEntity run, boolean subagentRun) {
-        if (subagentRun) {
-            return CompressionEventListener.NOOP;
-        }
-        String runId = run.getId();
-        String sessionId = run.getSessionId();
-        return new CompressionEventListener() {
-            @Override
-            public void onCompressionStarted(
-                    String scope, String tier, int tokensBefore, int effectiveTrigger) {
-                eventPublisher.publish(
-                        runId,
-                        sessionId,
-                        RunEventType.CONTEXT_COMPRESSION_STARTED,
-                        Map.of(
-                                "scope", scope,
-                                "tier", tier,
-                                "tokens_before", tokensBefore,
-                                "effective_trigger", effectiveTrigger));
-            }
-
-            @Override
-            public void onCompressionCompleted(
-                    String scope,
-                    String tier,
-                    int tokensBefore,
-                    int tokensAfter,
-                    long durationMs,
-                    boolean fallbackUsed) {
-                eventPublisher.publish(
-                        runId,
-                        sessionId,
-                        RunEventType.CONTEXT_COMPRESSION_COMPLETED,
-                        Map.of(
-                                "scope", scope,
-                                "tier", tier,
-                                "tokens_before", tokensBefore,
-                                "tokens_after", tokensAfter,
-                                "duration_ms", durationMs,
-                                "fallback_used", fallbackUsed));
-            }
-        };
-    }
-
-    private void deleteContextSnapshotSafely(String runId) {
-        RunContextSnapshotStore store = contextAssembler.getSnapshotStore();
-        if (store != null) {
-            store.delete(runId);
+        static LoopOutcome exhausted() {
+            return new LoopOutcome(false, false, "");
         }
     }
 }

@@ -1,7 +1,6 @@
 package com.athena.run.service;
 
 import com.athena.common.Ids;
-import com.athena.config.AthenaProperties;
 import com.athena.config.properties.RunStreamProperties;
 import com.athena.run.entity.RunEntity;
 import com.athena.run.enums.RunStatus;
@@ -25,7 +24,6 @@ import org.springframework.transaction.annotation.Transactional;
 public class RunStreamEpochRegistry {
 
     public static final Duration KEY_RETENTION = Duration.ofDays(7);
-    public static final long DEFAULT_MAX_PAYLOAD_BYTES = 16L * 1024L * 1024L;
 
     /**
      * KEYS: [1]=epochKey, [2]=metaKey, [3]=streamKey
@@ -89,29 +87,37 @@ public class RunStreamEpochRegistry {
             RunMapper runMapper,
             ObjectProvider<StringRedisTemplate> redisTemplateProvider,
             Clock clock,
-            AthenaProperties properties) {
+            RunStreamProperties streamProps) {
         this(
                 runMapper,
                 redisTemplateProvider.getIfAvailable(),
                 clock,
-                properties);
+                streamProps);
     }
 
     RunStreamEpochRegistry(RunMapper runMapper, StringRedisTemplate redisTemplate, Clock clock) {
-        this(runMapper, redisTemplate, clock, new AthenaProperties());
+        this(runMapper, redisTemplate, clock, new RunStreamProperties());
     }
 
-    RunStreamEpochRegistry(
+    public RunStreamEpochRegistry(
             RunMapper runMapper,
             StringRedisTemplate redisTemplate,
             Clock clock,
-            AthenaProperties properties) {
+            RunStreamProperties streamProps) {
         this.runMapper = runMapper;
         this.redisTemplate = redisTemplate;
         this.clock = clock;
-        RunStreamProperties streamProps = properties.getRunStream();
-        this.epochRetention = Duration.ofDays(Math.max(1, streamProps.getEpochRetentionDays()));
-        this.maxPayloadBytes = Math.max(1024L, streamProps.getMaxPayloadBytesPerRun());
+        RunStreamProperties effective = streamProps != null ? streamProps : new RunStreamProperties();
+        this.epochRetention = Duration.ofDays(Math.max(1, effective.getEpochRetentionDays()));
+        this.maxPayloadBytes = Math.max(1024L, effective.getMaxPayloadBytesPerRun());
+    }
+
+    public Duration getEpochRetention() {
+        return epochRetention;
+    }
+
+    public long getMaxPayloadBytes() {
+        return maxPayloadBytes;
     }
 
     public static String keyForRun(String runId) {

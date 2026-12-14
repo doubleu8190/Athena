@@ -1,8 +1,7 @@
 package com.athena.run.service;
 
-import com.athena.config.AthenaProperties;
-import com.athena.config.properties.RunWorkerProperties;
 import com.athena.config.JacksonConfig;
+import com.athena.config.properties.RunWorkerProperties;
 import com.athena.llm.client.OpenAiStreamingClient.ChatMessage;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -34,8 +33,6 @@ public class RunContextSnapshotStore {
     public static final String KEY_PREFIX = "athena:run:ctx:";
     static final String FIELD_EPOCH = "epoch";
     static final String FIELD_PAYLOAD = "payload";
-    static final Duration DEFAULT_TTL = Duration.ofHours(24);
-    static final int DEFAULT_MAX_BYTES = 2 * 1024 * 1024;
     private static final ObjectMapper JSON_MAPPER = JacksonConfig.sharedJsonMapper();
 
     private static final DefaultRedisScript<Long> SAVE_WITH_EPOCH_GUARD_SCRIPT = new DefaultRedisScript<>(
@@ -59,21 +56,22 @@ public class RunContextSnapshotStore {
     public RunContextSnapshotStore(
             ObjectProvider<StringRedisTemplate> redisTemplateProvider,
             Clock clock,
-            ObjectProvider<AthenaProperties> propertiesProvider) {
+            ObjectProvider<RunWorkerProperties> propertiesProvider) {
         this(
                 redisTemplateProvider != null ? redisTemplateProvider.getIfAvailable() : null,
                 clock,
                 resolveProperties(propertiesProvider));
     }
 
-    private RunContextSnapshotStore(
+    public RunContextSnapshotStore(
             StringRedisTemplate redisTemplate, Clock clock, RunWorkerProperties props) {
         this(
                 redisTemplate,
                 clock,
-                props.isContextCacheEnabled(),
-                Duration.ofSeconds(Math.max(1, props.getContextCacheTtlSeconds())),
-                props.getContextCacheMaxBytes());
+                (props != null ? props : new RunWorkerProperties()).isContextCacheEnabled(),
+                Duration.ofSeconds(
+                        Math.max(1, (props != null ? props : new RunWorkerProperties()).getContextCacheTtlSeconds())),
+                (props != null ? props : new RunWorkerProperties()).getContextCacheMaxBytes());
     }
 
     public RunContextSnapshotStore(
@@ -82,20 +80,32 @@ public class RunContextSnapshotStore {
             boolean enabled,
             Duration ttl,
             int maxBytes) {
+        RunWorkerProperties defaults = new RunWorkerProperties();
         this.redisTemplate = redisTemplate;
         this.clock = clock != null ? clock : Clock.systemUTC();
         this.enabled = enabled;
-        this.ttl = ttl != null && !ttl.isNegative() && !ttl.isZero() ? ttl : DEFAULT_TTL;
+        this.ttl = ttl != null && !ttl.isNegative() && !ttl.isZero()
+                ? ttl
+                : Duration.ofSeconds(defaults.getContextCacheTtlSeconds());
         this.maxBytes = Math.max(1, maxBytes);
     }
 
     private static RunWorkerProperties resolveProperties(
-            ObjectProvider<AthenaProperties> propertiesProvider) {
-        AthenaProperties props = propertiesProvider != null ? propertiesProvider.getIfAvailable() : null;
-        if (props != null && props.getWorkers() != null && props.getWorkers().getRun() != null) {
-            return props.getWorkers().getRun();
-        }
-        return new RunWorkerProperties();
+            ObjectProvider<RunWorkerProperties> propertiesProvider) {
+        RunWorkerProperties props = propertiesProvider != null ? propertiesProvider.getIfAvailable() : null;
+        return props != null ? props : new RunWorkerProperties();
+    }
+
+    public boolean isEnabled() {
+        return enabled;
+    }
+
+    public Duration getTtl() {
+        return ttl;
+    }
+
+    public int getMaxBytes() {
+        return maxBytes;
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)

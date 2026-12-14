@@ -17,6 +17,8 @@ public class RunWorkerProperties {
     private boolean contextCacheEnabled = true;
     private int contextCacheTtlSeconds = 86400;
     private int contextCacheMaxBytes = 2 * 1024 * 1024;
+    private int subagentDefaultMaxLlmRequests = 8;
+    private int subagentDefaultTimeoutSeconds = 120;
 
     public boolean isEnabled() {
         return enabled;
@@ -128,6 +130,22 @@ public class RunWorkerProperties {
 
     public void setContextCacheMaxBytes(int contextCacheMaxBytes) {
         this.contextCacheMaxBytes = Math.max(1024, contextCacheMaxBytes);
+    }
+
+    public int getSubagentDefaultMaxLlmRequests() {
+        return subagentDefaultMaxLlmRequests;
+    }
+
+    public void setSubagentDefaultMaxLlmRequests(int subagentDefaultMaxLlmRequests) {
+        this.subagentDefaultMaxLlmRequests = Math.max(1, subagentDefaultMaxLlmRequests);
+    }
+
+    public int getSubagentDefaultTimeoutSeconds() {
+        return subagentDefaultTimeoutSeconds;
+    }
+
+    public void setSubagentDefaultTimeoutSeconds(int subagentDefaultTimeoutSeconds) {
+        this.subagentDefaultTimeoutSeconds = Math.max(1, subagentDefaultTimeoutSeconds);
     }
 
     // 保底 50ms 避免高频率空转查询数据库

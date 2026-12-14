@@ -1,7 +1,6 @@
 package com.athena.run.service;
 
 import com.athena.common.Ids;
-import com.athena.config.AthenaProperties;
 import com.athena.config.properties.RunStreamProperties;
 import com.athena.run.entity.RunEventEntity;
 import com.athena.run.enums.RunEventType;
@@ -152,13 +151,13 @@ public class RunEventPublisher {
             RunEventMapper runEventMapper,
             ObjectProvider<StringRedisTemplate> redisTemplateProvider,
             Clock clock,
-            AthenaProperties properties) {
+            RunStreamProperties streamProps) {
         this(
                 runMapper,
                 runEventMapper,
                 redisTemplateProvider.getIfAvailable(),
                 clock,
-                properties);
+                streamProps);
     }
 
     RunEventPublisher(
@@ -166,24 +165,30 @@ public class RunEventPublisher {
             RunEventMapper runEventMapper,
             StringRedisTemplate redisTemplate,
             Clock clock) {
-        this(runMapper, runEventMapper, redisTemplate, clock, new AthenaProperties());
+        this(runMapper, runEventMapper, redisTemplate, clock, new RunStreamProperties());
     }
 
-    RunEventPublisher(
+    public RunEventPublisher(
             RunMapper runMapper,
             RunEventMapper runEventMapper,
             StringRedisTemplate redisTemplate,
             Clock clock,
-            AthenaProperties properties) {
+            RunStreamProperties streamProps) {
         this.runMapper = runMapper;
         this.runEventMapper = runEventMapper;
         this.redisTemplate = redisTemplate;
         this.clock = clock;
-        RunStreamProperties streamProps = properties != null && properties.getRunStream() != null
-                ? properties.getRunStream()
-                : new RunStreamProperties();
-        this.maxPayloadBytes = Math.max(1024L, streamProps.getMaxPayloadBytesPerRun());
-        this.terminalRetentionSeconds = Math.max(60L, (long) streamProps.getTerminalRetentionHours() * 3600L);
+        RunStreamProperties effective = streamProps != null ? streamProps : new RunStreamProperties();
+        this.maxPayloadBytes = Math.max(1024L, effective.getMaxPayloadBytesPerRun());
+        this.terminalRetentionSeconds = Math.max(60L, (long) effective.getTerminalRetentionHours() * 3600L);
+    }
+
+    public long getMaxPayloadBytes() {
+        return maxPayloadBytes;
+    }
+
+    public long getTerminalRetentionSeconds() {
+        return terminalRetentionSeconds;
     }
 
     /**

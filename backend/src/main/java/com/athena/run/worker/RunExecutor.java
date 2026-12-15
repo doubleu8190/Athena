@@ -136,7 +136,6 @@ public class RunExecutor {
         execute(run, streamAllowed, RunExecutionOptions.DEFAULT);
     }
 
-    @SuppressWarnings("null")
     public void execute(RunEntity run, boolean streamAllowed, RunExecutionOptions options) {
         ExecutionState state = ExecutionState.create(run, streamAllowed);
         try {

@@ -1,5 +1,18 @@
 package com.athena.run.worker;
 
+import java.time.Clock;
+import java.time.Duration;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionTemplate;
+
 import com.athena.config.properties.LlmProperties;
 import com.athena.config.properties.RunWorkerProperties;
 import com.athena.config.properties.ToolProperties;
@@ -29,22 +42,13 @@ import com.athena.run.worker.RunFinalizationSupport.UsageAccumulator;
 import com.athena.run.worker.SubagentRunCoordinator.FinalizeDispatchOutcome;
 import com.athena.run.worker.SubagentRunCoordinator.FinalizeDispatchStatus;
 import com.athena.run.worker.ToolRoundCoordinator.ToolRoundOutcome;
+import com.athena.run.worker.compression.CompressionModels.MidRunCompressionState;
 import com.athena.session.entity.SessionEntity;
 import com.athena.session.mapper.SessionMapper;
 import com.athena.tool.runtime.ToolExecutionBridge;
 import com.athena.tool.runtime.ToolOptions;
 import com.athena.tool.runtime.ToolRetryPolicy;
 import com.athena.web.DomainException;
-import java.time.Clock;
-import java.time.Duration;
-import java.util.List;
-import java.util.Map;
-import java.util.Objects;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Component;
-import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Run 单次异步执行引擎：组装系统提示词、上下文预算检查与压缩、OpenAI 流式推流、工具桥接及结果落库。
@@ -163,13 +167,10 @@ public class RunExecutor {
 
             // 优先复用挂起前缓存的上下文快照并增量拼接，未命中时回退全量构建
             AssembledContext assembled = contextAssembler.assembleInitialContext(
-                    run,
-                    modelProfile,
-                    session,
-                    options.prompts(),
-                    tools,
-                    compressionListener,
-                    hasRecallTool);
+                    run, modelProfile, session, options.prompts(), tools, compressionListener, hasRecallTool);
+            state.midRunState = assembled.midRunState() != null
+                    ? assembled.midRunState()
+                    : MidRunCompressionState.empty();
             int toolsTokens = ContextBudgetCalculator.countToolsTokens(
                     tools, contextAssembler.getTokenCounter(), modelProfile.tokenizerEncoding().value());
             LlmCompressionPolicyVersionEntity compressionPolicy = contextAssembler.getModelProfileService() != null
@@ -177,19 +178,9 @@ public class RunExecutor {
                             .getCompressionPolicyEntity(run.getCompressionPolicyVersionId())
                     : null;
             ToolFailureCircuitBreaker circuitBreaker = ToolFailureCircuitBreaker.from(toolRetryPolicy);
-
             LoopContext loopCtx = new LoopContext(
-                    run,
-                    modelProfile,
-                    compressionPolicy,
-                    assembled.messages(),
-                    assembled.executionPrefixEndIndex(),
-                    tools,
-                    toolsTokens,
-                    hasRecallTool,
-                    compressionListener,
-                    circuitBreaker,
-                    options);
+                    run, modelProfile, compressionPolicy, assembled.messages(), assembled.executionPrefixEndIndex(),
+                    tools, toolsTokens, hasRecallTool, compressionListener, circuitBreaker, options);
             LoopOutcome outcome = runLlmRounds(loopCtx, state);
             if (outcome.aborted()) {
                 return;
@@ -245,13 +236,8 @@ public class RunExecutor {
         return true;
     }
 
-    @SuppressWarnings("null")
     private boolean recoverPendingStateBeforeLoop(
             RunEntity run, ExecutionState state, ToolOptions toolOptions) {
-        if (state.epoch > 1L) {
-            subagentRunCoordinator.recoverInterruptedTools(run, state.epoch);
-        }
-
         List<RunToolCallEntity> approvedPending = runToolCallMapper.selectApprovedCalls(state.runId);
         if (!approvedPending.isEmpty()) {
             ToolRoundOutcome approvedOutcome = toolRoundCoordinator.executeApprovedTools(run, approvedPending,
@@ -302,18 +288,10 @@ public class RunExecutor {
             }
 
             // 高水位检查并按需执行 Run 内 Microcompact -> Autocompact -> 统一兜底
-            MidRunContextCompactor.compactIfNeeded(
-                    ctx.run,
-                    ctx.modelProfile,
-                    ctx.compressionPolicy,
-                    llmProperties,
-                    ctx.messages,
-                    ctx.executionPrefixEndIndex,
-                    ctx.tools,
-                    ctx.toolsTokens,
-                    contextAssembler.getTokenCounter(),
-                    contextAssembler,
-                    ctx.compressionListener);
+            state.midRunState = MidRunContextCompactor.compactIfNeeded(
+                    ctx.run, ctx.modelProfile, ctx.compressionPolicy, llmProperties, ctx.messages,
+                    ctx.executionPrefixEndIndex, ctx.tools, ctx.toolsTokens, contextAssembler.getTokenCounter(),
+                    contextAssembler, ctx.compressionListener, state.midRunState, state.rawToolOutputs);
 
             // 带 worker_id + execution_epoch 条件的局部 UPDATE，防止并发取消被覆盖或租约丢失后脑裂脏写
             int updatedCount = runMapper.incrementLlmRequestCountIfOwner(
@@ -453,14 +431,8 @@ public class RunExecutor {
         }
 
         ToolRoundOutcome roundOutcome = toolRoundCoordinator.executeRound(
-                ctx.run,
-                result,
-                ctx.messages,
-                round,
-                ctx.options.tools(),
-                ctx.circuitBreaker,
-                ctx.hasRecallTool,
-                ctx.executionPrefixEndIndex);
+                ctx.run, result, ctx.messages, round, ctx.options.tools(), ctx.circuitBreaker,
+                ctx.hasRecallTool, ctx.executionPrefixEndIndex, state.midRunState, state.rawToolOutputs);
         if (roundOutcome == ToolRoundOutcome.WAITING_FOR_APPROVAL
                 || roundOutcome == ToolRoundOutcome.WAITING_FOR_SUBAGENTS
                 || roundOutcome == ToolRoundOutcome.LEASE_LOST) {
@@ -544,6 +516,8 @@ public class RunExecutor {
         final int remainingRounds;
         final UsageAccumulator usage;
         final boolean streamAllowed;
+        final Map<String, String> rawToolOutputs = new HashMap<>();
+        MidRunCompressionState midRunState = MidRunCompressionState.empty();
         long usedRounds;
         boolean llmCallInFlight;
         long deltaSequence;

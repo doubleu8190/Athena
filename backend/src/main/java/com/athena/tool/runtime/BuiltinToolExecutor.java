@@ -427,17 +427,21 @@ public class BuiltinToolExecutor {
                     toolProperties.effectiveHistorySearchDefaultLimit(),
                     1,
                     toolProperties.effectiveHistorySearchMaxLimit());
+            Long startSeq = parseOptionalPositiveLong(arguments.get("start_seq"));
+            Long endSeq = parseOptionalPositiveLong(arguments.get("end_seq"));
             Map<String, Object> data = sessionHistoryRecallPort.search(
                     context.chatSessionId(),
                     context.ownerId(),
                     rawQuery instanceof String q ? q : null,
                     rawScope instanceof String s ? s : "all",
-                    limit);
+                    limit,
+                    startSeq,
+                    endSeq);
             return okResult("session_history_searched", "已检索当前会话历史记录。", data);
         } catch (DomainException e) {
             return ToolExecutionResult.error(e.getCode(), sessionHistoryErrorMessage(e.getCode()));
         } catch (IllegalArgumentException e) {
-            return ToolExecutionResult.error("session_history_limit_invalid", "检索数量限制参数不合法。");
+            return ToolExecutionResult.error("session_history_limit_invalid", "检索数量限制或序号范围参数不合法。");
         } catch (Exception e) {
             return ToolExecutionResult.error("session_history_unavailable", "会话历史回查暂时不可用。");
         }
@@ -445,25 +449,14 @@ public class BuiltinToolExecutor {
 
     private ToolExecutionResult executeGetToolCallResult(
             BuiltinExecutionContext context, Map<String, Object> arguments) {
-        if (context.chatSessionId() == null || context.chatSessionId().isBlank()) {
-            return ToolExecutionResult.error("session_history_unavailable", "当前会话上下文不可用。");
+        ToolExecutionResult validationErr = validateGetToolCallResultArgs(context, arguments);
+        if (validationErr != null) {
+            return validationErr;
         }
-        Object rawToolCallId = arguments.get("tool_call_id");
-        if (!(rawToolCallId instanceof String toolCallId) || toolCallId.isBlank()) {
-            return ToolExecutionResult.error("tool_call_id_invalid", "tool_call_id 不能为空。");
-        }
-        Object rawIncludeArgs = arguments.get("include_arguments");
-        if (rawIncludeArgs != null && !(rawIncludeArgs instanceof Boolean)) {
-            return ToolExecutionResult.error(
-                    "tool_call_arguments_invalid", "include_arguments 必须是布尔值。");
-        }
-        Object rawPart = arguments.get("part");
-        if (rawPart != null && !(rawPart instanceof String)) {
-            return ToolExecutionResult.error(
-                    "tool_call_part_invalid", "part 参数仅支持 result 或 arguments。");
-        }
-        boolean includeArguments = rawIncludeArgs instanceof Boolean b ? b : true;
-        String part = rawPart instanceof String p ? p : "result";
+        String toolCallId = (String) arguments.get("tool_call_id");
+        boolean includeArguments = arguments.get("include_arguments") instanceof Boolean b ? b : true;
+        String part = arguments.get("part") instanceof String p ? p : "result";
+        String query = arguments.get("query") instanceof String q ? q : null;
         try {
             int offset = parseNonNegativeInt(arguments.get("offset"), 0);
             int length = parseBoundedInt(
@@ -472,13 +465,8 @@ public class BuiltinToolExecutor {
                     1,
                     toolProperties.effectiveToolCallResultMaxLength());
             Map<String, Object> data = sessionHistoryRecallPort.getToolCallResult(
-                    context.chatSessionId(),
-                    context.ownerId(),
-                    toolCallId,
-                    part,
-                    includeArguments,
-                    offset,
-                    length);
+                    context.chatSessionId(), context.ownerId(), toolCallId,
+                    part, includeArguments, offset, length, query);
             return okResult("tool_call_result_loaded", "已读取历史工具调用原值。", data);
         } catch (DomainException e) {
             return ToolExecutionResult.error(e.getCode(), sessionHistoryErrorMessage(e.getCode()));
@@ -489,10 +477,48 @@ public class BuiltinToolExecutor {
         }
     }
 
+    private static ToolExecutionResult validateGetToolCallResultArgs(
+            BuiltinExecutionContext context, Map<String, Object> arguments) {
+        if (context.chatSessionId() == null || context.chatSessionId().isBlank()) {
+            return ToolExecutionResult.error("session_history_unavailable", "当前会话上下文不可用。");
+        }
+        if (!(arguments.get("tool_call_id") instanceof String toolCallId) || toolCallId.isBlank()) {
+            return ToolExecutionResult.error("tool_call_id_invalid", "tool_call_id 不能为空。");
+        }
+        Object rawIncludeArgs = arguments.get("include_arguments");
+        if (rawIncludeArgs != null && !(rawIncludeArgs instanceof Boolean)) {
+            return ToolExecutionResult.error("tool_call_arguments_invalid", "include_arguments 必须是布尔值。");
+        }
+        Object rawPart = arguments.get("part");
+        if (rawPart != null && !(rawPart instanceof String)) {
+            return ToolExecutionResult.error("tool_call_part_invalid", "part 参数仅支持 result 或 arguments。");
+        }
+        Object rawQuery = arguments.get("query");
+        if (rawQuery != null && !(rawQuery instanceof String)) {
+            return ToolExecutionResult.error("tool_call_query_invalid", "query 必须是字符串。");
+        }
+        return null;
+    }
+
+    private static Long parseOptionalPositiveLong(Object raw) {
+        if (raw == null) {
+            return null;
+        }
+        if (!(raw instanceof Number num) || raw instanceof Double || raw instanceof Float) {
+            throw new IllegalArgumentException("invalid_long");
+        }
+        long val = num.longValue();
+        if (val < 1L) {
+            throw new IllegalArgumentException("non_positive_long");
+        }
+        return val;
+    }
+
     private static String sessionHistoryErrorMessage(String code) {
         return switch (code) {
             case "session_history_not_found" -> "当前会话不存在或无权访问。";
             case "session_history_scope_invalid" -> "scope 参数仅支持 all、tool_calls 或 messages。";
+            case "session_history_seq_range_invalid" -> "start_seq 不能大于 end_seq，请检查序号范围参数。";
             case "tool_call_not_found" -> "当前会话中未找到指定的工具调用记录。";
             case "tool_call_part_invalid" -> "part 参数仅支持 result 或 arguments。";
             case "tool_call_offset_invalid" -> "读取偏移量超出结果总长度或参数不合法。";

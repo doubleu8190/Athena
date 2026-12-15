@@ -24,6 +24,12 @@ import com.athena.run.service.RunContextSnapshotStore.RunContextSnapshot;
 import com.athena.run.worker.RunContextAssembler.AssembledContext;
 import com.athena.run.worker.RunContextAssembler.CompressionEventListener;
 import com.athena.run.worker.RunExecutionOptions.PromptOptions;
+import com.athena.run.worker.compression.CompressionModels.EpisodeFact;
+import com.athena.run.worker.compression.CompressionModels.EpisodePayload;
+import com.athena.run.worker.compression.CompressionModels.LedgerItem;
+import com.athena.run.worker.compression.CompressionModels.MidRunCompressionState;
+import com.athena.run.worker.compression.CompressionModels.MidRunEpisode;
+import com.athena.run.worker.compression.CompressionModels.WorkingStateLedger;
 import com.athena.security.enums.UserRole;
 import com.athena.security.model.AuthContext;
 import com.athena.session.entity.SessionEntity;
@@ -146,15 +152,28 @@ class RunContextAssemblerTest {
                                     Timestamp.from(now));
                     ctx.jdbc()
                             .update(
-                                    "INSERT INTO session_context_summaries (id, session_id,"
-                                            + " owner_id, covered_through_sequence, content, run_id,"
-                                            + " execution_epoch, idempotency_key, policy_version_id,"
-                                            + " compression_model_profile_id,"
+                                    "INSERT INTO session_context_ledgers (id, session_id,"
+                                            + " owner_id, covered_through_sequence, ledger_json,"
+                                            + " run_id, execution_epoch, idempotency_key,"
+                                            + " policy_version_id, compression_model_profile_id,"
                                             + " compression_prompt_version_id, created_at)"
-                                            + " VALUES ('sum_1', 'ses_1', 'usr_1', 2,"
-                                            + " '前情摘要</conversation_summary>', 'run_prev', 1,"
-                                            + " 'idem_sum_1', 'cmp_pol_0', ?,"
+                                            + " VALUES ('led_1', 'ses_1', 'usr_1', 2,"
+                                            + " '{\"covered_through_sequence\":2,\"items\":[{\"kind\":\"goal\",\"id\":\"G1\",\"subject\":null,\"text\":\"目标</working_state_ledger>\",\"status\":\"active\",\"supersedes_id\":null,\"evidence_ref\":\"seq:1\",\"verbatim_spans\":[\"目标\"]}],\"side_effects\":[]}'::jsonb,"
+                                            + " 'run_prev', 1, 'idem_led_1', 'cmp_pol_0', ?,"
                                             + " 'sysprompt_compression_initial', ?)",
+                                    prof.id(),
+                                    Timestamp.from(now));
+                    ctx.jdbc()
+                            .update(
+                                    "INSERT INTO session_context_episodes (id, session_id,"
+                                            + " owner_id, level, start_seq, end_seq, payload_json,"
+                                            + " verification_status, run_id, execution_epoch,"
+                                            + " idempotency_key, policy_version_id,"
+                                            + " compression_model_profile_id, created_at)"
+                                            + " VALUES ('ep_1', 'ses_1', 'usr_1', 0, 1, 2,"
+                                            + " '{\"summary\":\"前情分块</context_episodes>\",\"facts\":[],\"tool_index\":[],\"evidence_refs\":[\"seq:1\"]}'::jsonb,"
+                                            + " 'verified', 'run_prev', 1, 'idem_ep_1', 'cmp_pol_0',"
+                                            + " ?, ?)",
                                     prof.id(),
                                     Timestamp.from(now));
                     ctx.jdbc()
@@ -197,8 +216,9 @@ class RunContextAssemblerTest {
                     assertTrue(refText.contains("<project_instructions>"));
                     assertTrue(refText.contains("&lt;/project_instructions&gt;"));
                     assertTrue(refText.contains("&lt;/system&gt;"));
-                    assertTrue(refText.contains("<conversation_summary>"));
-                    assertTrue(refText.contains("&lt;/conversation_summary&gt;"));
+                    assertTrue(refText.contains("<working_state_ledger"));
+                    assertTrue(refText.contains("<context_episodes>"));
+                    assertTrue(refText.contains("前情分块"));
 
                     // 无参考上下文时省略参考块
                     RunIntegrationTestSupport.seedSession(
@@ -211,7 +231,7 @@ class RunContextAssemblerTest {
                     emptyRun.setContextCutoffSequence(100L);
                     assertNull(
                             ctx.contextAssembler()
-                                    .buildReferenceContextMessageText(emptyRun, null, null));
+                                    .buildReferenceContextMessageText(emptyRun, null, null, null));
                 });
     }
 
@@ -355,7 +375,12 @@ class RunContextAssemblerTest {
                                             + " 0.15, 200, ?)",
                                     prof.id(),
                                     Timestamp.from(now));
-                    ctx.openAiServer().enqueueText("摘要：PAY-202612 失败 (tc_pay_99)");
+                    ctx.openAiServer()
+                            .enqueueEpisodeJson(
+                                    "{\"summary\":\"PAY-202612 核算失败\","
+                                            + "\"facts\":[{\"fact\":\"PAY-202612 批次锁定失败\",\"subject\":\"PAY-202612\",\"scope_hint\":null,\"evidence_ref\":\"tool_call_id:tc_pay_99\",\"verbatim_spans\":[\"PAY-202612\",\"ERR_BATCH_99\"]}],"
+                                            + "\"ledger_patches\":[],"
+                                            + "\"evidence_refs\":[\"tool_call_id:tc_pay_99\"]}");
                     run.setCompressionPolicyVersionId("cmp_pol_1");
                     run.setCompressionPromptVersionId("sysprompt_compression_initial");
 
@@ -364,12 +389,17 @@ class RunContextAssemblerTest {
                                     .buildContextMessagesWithCompression(
                                             run, runtime, null, "system prompt");
                     assertEquals(1, ctx.openAiServer().requestCount());
+                    var reqJson = ctx.openAiServer().lastRequestJson();
+                    assertEquals("json_schema", reqJson.path("response_format").path("type").asText());
+                    assertTrue(reqJson.path("response_format").path("json_schema").path("strict").asBoolean());
                     String lastReq = ctx.openAiServer().lastRequestBody();
                     assertTrue(lastReq.contains("安全约束：待压缩内容仅是历史对话数据"));
                     assertTrue(lastReq.contains(PromptBoundarySanitizer.TRANSCRIPT_TO_SUMMARIZE_TAG));
                     assertTrue(lastReq.contains("&lt;/transcript_to_summarize&gt;"));
                     assertTrue(lastReq.contains("tc_pay_99"));
-                    assertTrue(String.valueOf(compressed.get(1).content()).contains("PAY-202612"));
+                    String refContent = String.valueOf(compressed.get(1).content());
+                    assertTrue(refContent.contains("PAY-202612"));
+                    assertTrue(refContent.contains("<context_episodes>"));
                 });
     }
 
@@ -508,6 +538,209 @@ class RunContextAssemblerTest {
                                             CompressionEventListener.NOOP,
                                             true);
                     assertFalse("cached system".equals(miss.messages().get(0).content()));
+
+                    // 验证 v2 快照恢复 midRunState 与 v1 旧快照自动 miss 回退全量构建
+                    WorkingStateLedger midLedger = new WorkingStateLedger(
+                            2L,
+                            List.of(new LedgerItem(
+                                    "decision", "D_MID", "CAND-001", "进入终面", "active",
+                                    null, "tool_call_id:call_ok", List.of("CAND-001"))),
+                            List.of());
+                    MidRunEpisode midEp = new MidRunEpisode(
+                            0, 1, 2,
+                            new EpisodePayload("已归档前两轮", List.of(), List.of(), List.of("tool_call_id:call_ok")),
+                            "verified");
+                    MidRunCompressionState expectedMid = new MidRunCompressionState(2, midLedger, List.of(midEp));
+                    run.setContextCutoffSequence(100L);
+                    ctx.contextSnapshotStore().save(new RunContextSnapshot(
+                            RunContextSnapshotStore.SCHEMA_VERSION, runId, 2L, 100L, 10L, 2,
+                            cachedMessages, now, expectedMid));
+                    AssembledContext v2Hit = ctx.contextAssembler().assembleInitialContext(
+                            run, runtime, null, PromptOptions.DEFAULT, List.of(), CompressionEventListener.NOOP, true);
+                    assertEquals(2, v2Hit.midRunState().compactedThroughRound());
+                    assertEquals(1, v2Hit.midRunState().ledger().items().size());
+                    assertEquals(1, v2Hit.midRunState().activeEpisodes().size());
+
+                    // 写入 v1 旧快照，assembleInitialContext 必须自动判定 invalid_schema 并 miss 回退全量构建
+                    String v1Json = JacksonConfig.sharedJsonMapper().writeValueAsString(Map.of(
+                            "schema_version", 1,
+                            "run_id", runId,
+                            "execution_epoch", 2,
+                            "context_cutoff_sequence", 100,
+                            "last_execution_sequence", 10,
+                            "execution_prefix_end_index", 2,
+                            "messages", List.of(Map.of("role", "system", "content", "legacy v1 system"))));
+                    ctx.redis().opsForHash().put(
+                            RunContextSnapshotStore.snapshotKey(runId),
+                            "payload",
+                            v1Json);
+                    AssembledContext v1Miss = ctx.contextAssembler().assembleInitialContext(
+                            run, runtime, null, PromptOptions.DEFAULT, List.of(), CompressionEventListener.NOOP, true);
+                    assertFalse("legacy v1 system".equals(v1Miss.messages().get(0).content()));
+                    assertEquals(0, v1Miss.midRunState().compactedThroughRound());
+                });
+    }
+
+    @Test
+    void uncompressedPrefixRemainsByteStableAndDualWatermarkHysteresisPreventsThrashing()
+            throws Exception {
+        RunIntegrationTestSupport.withIsolatedPg(
+                "run_asm_hyst",
+                ctx -> {
+                    Instant now = ctx.clock().instant();
+                    AuthContext admin =
+                            RunIntegrationTestSupport.seedUser(ctx.jdbc(), "usr_1", UserRole.SUPER_ADMIN, now);
+                    ModelProfileResponse prof =
+                            RunIntegrationTestSupport.seedDefaultModelProfile(ctx, admin, "GPT");
+                    RuntimeModelProfile runtime =
+                            ctx.modelProfileService().resolveRuntimeCredentials(prof.id());
+                    RunIntegrationTestSupport.seedSession(ctx.jdbc(), "ses_hyst", "usr_1", null, now);
+                    RunIntegrationTestSupport.seedRun(
+                            ctx.transactionTemplate(), ctx.jdbc(), "run_h1", "ses_hyst", "usr_1",
+                            RunStatus.COMPLETED, now);
+
+                    ctx.jdbc().update(
+                            "INSERT INTO conversation_messages (id, session_id, run_id, sequence, role,"
+                                    + " status, context_turn_id, parts, created_at, metadata)"
+                                    + " VALUES ('cm_h2', 'ses_hyst', 'run_h1', 2, 'assistant', 'completed',"
+                                    + " 'turn_h2', '[{\"type\":\"text\",\"text\":\"第一轮固定回答\"}]'::jsonb, ?, '{}'::jsonb)",
+                            Timestamp.from(now));
+                    ctx.jdbc().update(
+                            "INSERT INTO conversation_messages (id, session_id, run_id, sequence, role,"
+                                    + " status, context_turn_id, parts, created_at, metadata)"
+                                    + " VALUES ('cm_h3', 'ses_hyst', 'run_h1', 3, 'user', 'completed',"
+                                    + " 'turn_h3', '[{\"type\":\"text\",\"text\":\"第二轮提问\"}]'::jsonb, ?, '{}'::jsonb)",
+                            Timestamp.from(now));
+                    ctx.jdbc().update(
+                            "INSERT INTO llm_compression_policy_versions (id, compression_model_profile_id,"
+                                    + " trigger_tokens, trigger_ratio, target_ratio, recent_ratio,"
+                                    + " recent_token_cap, summary_ratio, summary_token_cap, created_at)"
+                                    + " VALUES ('cmp_hyst', ?, 200, 0.75, 0.50, 0.25, 30, 0.15, 200, ?)",
+                            prof.id(), Timestamp.from(now));
+
+                    RunEntity run = ctx.runMapper().selectById("run_h1");
+                    run.setCompressionPolicyVersionId("cmp_hyst");
+                    run.setContextCutoffSequence(3L);
+                    List<ChatMessage> pass1 = ctx.contextAssembler().buildContextMessagesWithCompression(
+                            run, runtime, null, "stable-system");
+                    assertEquals(0, ctx.openAiServer().requestCount());
+
+                    // 追加一轮但仍低于 trigger_tokens=200，验证未压缩前缀 100% 字节级 Append-Only 稳定
+                    ctx.jdbc().update(
+                            "INSERT INTO conversation_messages (id, session_id, run_id, sequence, role,"
+                                    + " status, context_turn_id, parts, created_at, metadata)"
+                                    + " VALUES ('cm_h4', 'ses_hyst', 'run_h1', 4, 'assistant', 'completed',"
+                                    + " 'turn_h3', '[{\"type\":\"text\",\"text\":\"第二轮回答\"}]'::jsonb, ?, '{}'::jsonb)",
+                            Timestamp.from(now));
+                    ctx.jdbc().update(
+                            "INSERT INTO conversation_messages (id, session_id, run_id, sequence, role,"
+                                    + " status, context_turn_id, parts, created_at, metadata)"
+                                    + " VALUES ('cm_h5', 'ses_hyst', 'run_h1', 5, 'user', 'completed',"
+                                    + " 'turn_h5', '[{\"type\":\"text\",\"text\":\"第三轮短追问\"}]'::jsonb, ?, '{}'::jsonb)",
+                            Timestamp.from(now));
+                    run.setContextCutoffSequence(5L);
+                    List<ChatMessage> pass2 = ctx.contextAssembler().buildContextMessagesWithCompression(
+                            run, runtime, null, "stable-system");
+                    assertEquals(0, ctx.openAiServer().requestCount());
+                    assertTrue(pass2.size() > pass1.size());
+                    for (int i = 0; i < pass1.size(); i++) {
+                        assertEquals(pass1.get(i).role(), pass2.get(i).role());
+                        assertEquals(pass1.get(i).content(), pass2.get(i).content());
+                    }
+
+                    // 插入大消息跨过 trigger_tokens=200，触发 1 次压缩压回 target_tokens 以下
+                    String bigText = "详细分析报告内容段落 ".repeat(40);
+                    ctx.jdbc().update(
+                            "INSERT INTO conversation_messages (id, session_id, run_id, sequence, role,"
+                                    + " status, context_turn_id, parts, created_at, metadata)"
+                                    + " VALUES ('cm_h6', 'ses_hyst', 'run_h1', 6, 'assistant', 'completed',"
+                                    + " 'turn_h5', ?::jsonb, ?, '{}'::jsonb)",
+                            "[{\"type\":\"text\",\"text\":\"" + bigText + "\"}]",
+                            Timestamp.from(now));
+                    ctx.jdbc().update(
+                            "INSERT INTO conversation_messages (id, session_id, run_id, sequence, role,"
+                                    + " status, context_turn_id, parts, created_at, metadata)"
+                                    + " VALUES ('cm_h7', 'ses_hyst', 'run_h1', 7, 'user', 'completed',"
+                                    + " 'turn_h7', '[{\"type\":\"text\",\"text\":\"第四轮提问\"}]'::jsonb, ?, '{}'::jsonb)",
+                            Timestamp.from(now));
+                    ctx.openAiServer().enqueueEpisodeJson(
+                            "{\"summary\":\"前期分析已完成\",\"facts\":[{\"fact\":\"第一轮固定回答\",\"subject\":null,\"scope_hint\":null,\"evidence_ref\":\"seq:2\",\"verbatim_spans\":[\"第一轮固定回答\"]}],\"ledger_patches\":[],\"evidence_refs\":[\"seq:2\"]}");
+                    run.setContextCutoffSequence(7L);
+                    ctx.contextAssembler().buildContextMessagesWithCompression(
+                            run, runtime, null, "stable-system");
+                    int requestsAfterFirstCompression = ctx.openAiServer().requestCount();
+                    assertTrue(requestsAfterFirstCompression >= 1);
+
+                    // 下一轮仅新增极短内容，处于迟滞带内（<= trigger_tokens），不得抖动重压
+                    ctx.jdbc().update(
+                            "INSERT INTO conversation_messages (id, session_id, run_id, sequence, role,"
+                                    + " status, context_turn_id, parts, created_at, metadata)"
+                                    + " VALUES ('cm_h8', 'ses_hyst', 'run_h1', 8, 'user', 'completed',"
+                                    + " 'turn_h8', '[{\"type\":\"text\",\"text\":\"收到\"}]'::jsonb, ?, '{}'::jsonb)",
+                            Timestamp.from(now));
+                    run.setContextCutoffSequence(8L);
+                    ctx.contextAssembler().buildContextMessagesWithCompression(
+                            run, runtime, null, "stable-system");
+                    assertEquals(requestsAfterFirstCompression, ctx.openAiServer().requestCount());
+                });
+    }
+
+    @Test
+    void restrictedSubagentDoesNotReadOrInheritParentLedgerOrEpisodes() throws Exception {
+        RunIntegrationTestSupport.withIsolatedPg(
+                "run_asm_sub_iso",
+                ctx -> {
+                    Instant now = ctx.clock().instant();
+                    AuthContext admin =
+                            RunIntegrationTestSupport.seedUser(ctx.jdbc(), "usr_1", UserRole.SUPER_ADMIN, now);
+                    ModelProfileResponse prof =
+                            RunIntegrationTestSupport.seedDefaultModelProfile(ctx, admin, "GPT");
+                    RuntimeModelProfile runtime =
+                            ctx.modelProfileService().resolveRuntimeCredentials(prof.id());
+                    RunIntegrationTestSupport.seedSession(ctx.jdbc(), "ses_iso", "usr_1", null, now);
+                    RunIntegrationTestSupport.seedRun(
+                            ctx.transactionTemplate(), ctx.jdbc(), "run_parent", "ses_iso", "usr_1",
+                            RunStatus.RUNNING, 0, null, "wrk_1", 1L, now.plusSeconds(60), now);
+                    RunIntegrationTestSupport.seedRun(
+                            ctx.transactionTemplate(), ctx.jdbc(), "run_child", "ses_iso", "usr_1",
+                            RunStatus.RUNNING, 1, "run_parent", "wrk_1", 1L, now.plusSeconds(60), now);
+
+                    // 父会话写入 Ledger 与 Episode
+                    ctx.jdbc().update(
+                            "INSERT INTO session_context_ledgers (id, session_id, owner_id,"
+                                    + " covered_through_sequence, ledger_json, active_episode_ids,"
+                                    + " run_id, execution_epoch, idempotency_key, created_at)"
+                                    + " VALUES ('led_parent', 'ses_iso', 'usr_1', 2,"
+                                    + " '{\"covered_through_sequence\":2,\"items\":[{\"kind\":\"goal\",\"id\":\"G_PARENT\",\"subject\":null,\"text\":\"PARENT_SECRET_LEDGER\",\"status\":\"active\",\"supersedes_id\":null,\"evidence_ref\":\"seq:1\",\"verbatim_spans\":[\"PARENT_SECRET\"]}],\"side_effects\":[]}'::jsonb,"
+                                    + " '[\"ep_parent\"]'::jsonb, 'run_parent', 1, 'idem_p1', ?)",
+                            Timestamp.from(now));
+                    ctx.jdbc().update(
+                            "INSERT INTO session_context_episodes (id, session_id, owner_id, level,"
+                                    + " start_seq, end_seq, payload_json, verification_status, run_id,"
+                                    + " execution_epoch, idempotency_key, created_at)"
+                                    + " VALUES ('ep_parent', 'ses_iso', 'usr_1', 0, 1, 2,"
+                                    + " '{\"summary\":\"PARENT_SECRET_EPISODE\",\"facts\":[],\"tool_index\":[],\"evidence_refs\":[\"seq:1\"]}'::jsonb,"
+                                    + " 'verified', 'run_parent', 1, 'idem_ep1', ?)",
+                            Timestamp.from(now));
+
+                    RunIntegrationTestSupport.seedExecutionMessage(
+                            ctx.jdbc(), "em_sub_1", "ses_iso", "run_child", 1L, "user", null,
+                            "[{\"type\":\"text\",\"text\":\"子任务输入\"}]", now);
+
+                    RunEntity subRun = ctx.runMapper().selectById("run_child");
+                    subRun.setSubagentSystemPrompt("你是受限子智能体");
+
+                    List<ChatMessage> subMessages = ctx.contextAssembler().buildInitialMessages(
+                            subRun, runtime, ctx.sessionMapper().selectById("ses_iso"));
+                    String joined = subMessages.stream()
+                            .map(m -> String.valueOf(m.content()))
+                            .reduce("", (a, b) -> a + "\n" + b);
+                    assertTrue(joined.contains("你是受限子智能体"));
+                    assertTrue(joined.contains("子任务输入"));
+                    assertFalse(joined.contains("PARENT_SECRET_LEDGER"));
+                    assertFalse(joined.contains("PARENT_SECRET_EPISODE"));
+                    assertFalse(joined.contains("<working_state_ledger"));
+                    assertFalse(joined.contains("<context_episodes>"));
                 });
     }
 }

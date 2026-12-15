@@ -3,6 +3,7 @@ package com.athena.run.service;
 import com.athena.config.JacksonConfig;
 import com.athena.config.properties.RunWorkerProperties;
 import com.athena.llm.client.OpenAiStreamingClient.ChatMessage;
+import com.athena.run.worker.compression.CompressionModels.MidRunCompressionState;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
@@ -22,14 +23,14 @@ import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Service;
 
 /**
- * Run 挂起上下文快照存储（Redis）：在 Run 进入 waiting 状态释放租约前保存内存消息快照与水位线，
- * 恢复时复用并仅增量加载挂起后新增执行消息；无 Redis 或发生异常时静默降级。
+ * Run 挂起上下文快照存储（Redis v2）：在 Run 进入 waiting 状态释放租约前保存内存消息快照、水位线及 Run 内压缩态，
+ * 恢复时复用并仅增量加载挂起后新增执行消息；读取到 v1 旧快照或发生异常时自动 miss 回退重建。
  */
 @Service
 public class RunContextSnapshotStore {
 
     private static final Logger log = LoggerFactory.getLogger(RunContextSnapshotStore.class);
-    public static final int SCHEMA_VERSION = 1;
+    public static final int SCHEMA_VERSION = 2;
     public static final String KEY_PREFIX = "athena:run:ctx:";
     static final String FIELD_EPOCH = "epoch";
     static final String FIELD_PAYLOAD = "payload";
@@ -118,7 +119,22 @@ public class RunContextSnapshotStore {
             long lastExecutionSequence,
             int executionPrefixEndIndex,
             List<ChatMessage> messages,
-            Instant createdAt) {
+            Instant createdAt,
+            MidRunCompressionState midRunState) {
+
+        public RunContextSnapshot(
+                int schemaVersion,
+                String runId,
+                long executionEpoch,
+                Long contextCutoffSequence,
+                long lastExecutionSequence,
+                int executionPrefixEndIndex,
+                List<ChatMessage> messages,
+                Instant createdAt) {
+            this(
+                    schemaVersion, runId, executionEpoch, contextCutoffSequence,
+                    lastExecutionSequence, executionPrefixEndIndex, messages, createdAt, null);
+        }
     }
 
     public static String snapshotKey(String runId) {
@@ -146,15 +162,14 @@ public class RunContextSnapshotStore {
                     candidate.lastExecutionSequence(),
                     candidate.executionPrefixEndIndex(),
                     candidate.messages(),
-                    candidate.createdAt() != null ? candidate.createdAt() : clock.instant());
+                    candidate.createdAt() != null ? candidate.createdAt() : clock.instant(),
+                    candidate.midRunState());
             String json = JSON_MAPPER.writeValueAsString(toStore);
             int byteSize = json.getBytes(StandardCharsets.UTF_8).length;
             if (byteSize > maxBytes) {
                 log.warn(
                         "run_context_snapshot_skipped_oversize run_id={} bytes={} max_bytes={}",
-                        candidate.runId(),
-                        byteSize,
-                        maxBytes);
+                        candidate.runId(), byteSize, maxBytes);
                 json = "";
             }
             Long written = redisTemplate.execute(
@@ -166,14 +181,10 @@ public class RunContextSnapshotStore {
             if (!json.isEmpty() && Long.valueOf(0L).equals(written)) {
                 log.debug(
                         "run_context_snapshot_stale_epoch_skipped run_id={} epoch={}",
-                        candidate.runId(),
-                        candidate.executionEpoch());
+                        candidate.runId(), candidate.executionEpoch());
             }
         } catch (Exception e) {
-            log.warn(
-                    "run_context_snapshot_save_failed run_id={} err={}",
-                    candidate.runId(),
-                    e.getMessage());
+            log.warn("run_context_snapshot_save_failed run_id={} err={}", candidate.runId(), e.getMessage());
         }
     }
 

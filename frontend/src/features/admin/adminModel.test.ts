@@ -117,6 +117,7 @@ describe("管理表单纯校验", () => {
       recent_token_cap: "0",
       summary_ratio: "0.5",
       summary_token_cap: "8192.5",
+      target_ratio: "0.8",
       trigger_ratio: "1.2",
       trigger_tokens: "262144",
     };
@@ -140,7 +141,14 @@ describe("管理表单纯校验", () => {
     values.summary_ratio = "0.1";
     values.summary_token_cap = "8192";
     values.trigger_ratio = "0.75";
+    values.target_ratio = "0.8";
     values.trigger_tokens = "262144";
+    expect(
+      validateCompressionPolicyForm(values, [enabled, disabled]).errors
+        .target_ratio,
+    ).toContain("小于触发比例");
+
+    values.target_ratio = "0.55";
     expect(
       validateCompressionPolicyForm(values, [enabled, disabled])
         .input,
@@ -150,6 +158,7 @@ describe("管理表单纯校验", () => {
       recent_token_cap: 32768,
       summary_ratio: 0.1,
       summary_token_cap: 8192,
+      target_ratio: 0.55,
       trigger_ratio: 0.75,
       trigger_tokens: 262144,
     });

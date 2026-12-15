@@ -97,6 +97,10 @@ public class OpenAiStreamingClient {
         }
     }
 
+    public record ResponseFormatJsonSchema(
+            String name, Map<String, Object> schema, boolean strict) {
+    }
+
     public record ChatCompletionRequest(
             List<ChatMessage> messages,
             List<Map<String, Object>> tools,
@@ -107,7 +111,33 @@ public class OpenAiStreamingClient {
             Integer totalTimeoutSeconds,
             Double topP,
             ReasoningEffort reasoningEffort,
-            Boolean parallelToolCalls) {
+            Boolean parallelToolCalls,
+            ResponseFormatJsonSchema responseFormat) {
+
+        public ChatCompletionRequest(
+                List<ChatMessage> messages,
+                List<Map<String, Object>> tools,
+                String toolChoice,
+                Integer maxTokens,
+                Double temperature,
+                Integer timeoutSeconds,
+                Integer totalTimeoutSeconds,
+                Double topP,
+                ReasoningEffort reasoningEffort,
+                Boolean parallelToolCalls) {
+            this(
+                    messages,
+                    tools,
+                    toolChoice,
+                    maxTokens,
+                    temperature,
+                    timeoutSeconds,
+                    totalTimeoutSeconds,
+                    topP,
+                    reasoningEffort,
+                    parallelToolCalls,
+                    null);
+        }
 
         public ChatCompletionRequest(
                 List<ChatMessage> messages,
@@ -129,6 +159,7 @@ public class OpenAiStreamingClient {
                     totalTimeoutSeconds,
                     topP,
                     reasoningEffort,
+                    null,
                     null);
         }
 
@@ -148,6 +179,7 @@ public class OpenAiStreamingClient {
                     temperature,
                     timeoutSeconds,
                     totalTimeoutSeconds,
+                    null,
                     null,
                     null,
                     null);

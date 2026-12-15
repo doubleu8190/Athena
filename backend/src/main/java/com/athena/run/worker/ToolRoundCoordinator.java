@@ -2,6 +2,7 @@ package com.athena.run.worker;
 
 import com.athena.config.properties.LlmProperties;
 import com.athena.config.properties.RunWorkerProperties;
+import com.athena.file.service.SessionFileService;
 import com.athena.llm.client.OpenAiStreamingClient.ChatMessage;
 import com.athena.llm.client.OpenAiStreamingClient.MergedToolCall;
 import com.athena.llm.client.OpenAiStreamingClient.StreamResult;
@@ -22,6 +23,8 @@ import com.athena.run.worker.SubagentRunCoordinator.PreDispatchStatus;
 import com.athena.run.worker.SubagentRunCoordinator.RejectedDispatchMessage;
 import com.athena.run.worker.ToolBatchExecutionSupport.BatchExecutionResult;
 import com.athena.run.worker.ToolBatchExecutionSupport.RunnableToolTask;
+import com.athena.run.worker.compression.CompressionModels.MidRunCompressionState;
+import com.athena.sandbox.SandboxToolExecutor;
 import com.athena.tool.runtime.ToolExecutionBridge;
 import com.athena.tool.runtime.ToolExecutionBridge.PreparedToolCall;
 import com.athena.tool.runtime.ToolExecutionBridge.ToolExecutionContext;
@@ -66,6 +69,7 @@ public class ToolRoundCoordinator {
     private final ToolResultPersistenceSupport persistenceSupport;
     private final ToolBatchExecutionSupport batchExecutionSupport;
     private final ToolRoundSubagentSupport subagentSupport;
+    private final int maxToolResultContextChars;
 
     @Autowired
     public ToolRoundCoordinator(
@@ -80,12 +84,16 @@ public class ToolRoundCoordinator {
             Clock clock,
             RunWorkerProperties runWorkerProperties,
             LlmProperties llmProperties,
-            TransactionTemplate transactionTemplate) {
+            TransactionTemplate transactionTemplate,
+            ObjectProvider<SessionFileService> sessionFileServiceProvider,
+            ObjectProvider<SandboxToolExecutor> sandboxToolExecutorProvider) {
         this(
                 runMapper, runToolCallMapper, executionMessageWriter, toolBridge, eventPublisher,
                 subagentRunCoordinator, contextAssembler,
                 snapshotStoreProvider != null ? snapshotStoreProvider.getIfAvailable() : null,
-                clock, runWorkerProperties, llmProperties, transactionTemplate);
+                clock, runWorkerProperties, llmProperties, transactionTemplate,
+                sessionFileServiceProvider != null ? sessionFileServiceProvider.getIfAvailable() : null,
+                sandboxToolExecutorProvider != null ? sandboxToolExecutorProvider.getIfAvailable() : null);
     }
 
     public ToolRoundCoordinator(
@@ -101,6 +109,27 @@ public class ToolRoundCoordinator {
             RunWorkerProperties runWorkerProperties,
             LlmProperties llmProperties,
             TransactionTemplate transactionTemplate) {
+        this(
+                runMapper, runToolCallMapper, executionMessageWriter, toolBridge, eventPublisher,
+                subagentRunCoordinator, contextAssembler, snapshotStore,
+                clock, runWorkerProperties, llmProperties, transactionTemplate, null, null);
+    }
+
+    public ToolRoundCoordinator(
+            RunMapper runMapper,
+            RunToolCallMapper runToolCallMapper,
+            ExecutionMessageWriter executionMessageWriter,
+            ToolExecutionBridge toolBridge,
+            RunEventPublisher eventPublisher,
+            SubagentRunCoordinator subagentRunCoordinator,
+            RunContextAssembler contextAssembler,
+            RunContextSnapshotStore snapshotStore,
+            Clock clock,
+            RunWorkerProperties runWorkerProperties,
+            LlmProperties llmProperties,
+            TransactionTemplate transactionTemplate,
+            SessionFileService sessionFileService,
+            SandboxToolExecutor sandboxToolExecutor) {
         this.runMapper = runMapper;
         this.runToolCallMapper = runToolCallMapper;
         this.executionMessageWriter = executionMessageWriter;
@@ -111,9 +140,14 @@ public class ToolRoundCoordinator {
         this.transactionTemplate = transactionTemplate;
         Duration cancelPollInterval = resolveCancelPollInterval(runWorkerProperties, llmProperties);
         int toolConcurrency = resolveToolConcurrency(runWorkerProperties);
+        this.maxToolResultContextChars = llmProperties != null
+                ? llmProperties.getMaxToolResultContextChars()
+                : MidRunContextCompactor.MAX_TOOL_RESULT_CONTEXT_CHARS;
         this.persistenceSupport = new ToolResultPersistenceSupport(
                 runMapper, runToolCallMapper, executionMessageWriter, eventPublisher,
-                subagentRunCoordinator, snapshotStore, clock, transactionTemplate);
+                subagentRunCoordinator, snapshotStore, clock, transactionTemplate,
+                this.maxToolResultContextChars, sessionFileService,
+                sandboxToolExecutor != null ? sandboxToolExecutor::isAvailable : () -> false);
         this.batchExecutionSupport = new ToolBatchExecutionSupport(
                 runMapper, runToolCallMapper, toolBridge, eventPublisher, this.persistenceSupport,
                 clock, transactionTemplate, cancelPollInterval, toolConcurrency);
@@ -151,6 +185,22 @@ public class ToolRoundCoordinator {
             ToolFailureCircuitBreaker circuitBreaker,
             boolean hasRecallTool,
             int executionPrefixEndIndex) {
+        return executeRound(
+                run, result, messages, round, options, circuitBreaker, hasRecallTool,
+                executionPrefixEndIndex, null, null);
+    }
+
+    public ToolRoundOutcome executeRound(
+            RunEntity run,
+            StreamResult result,
+            List<ChatMessage> messages,
+            int round,
+            ToolOptions options,
+            ToolFailureCircuitBreaker circuitBreaker,
+            boolean hasRecallTool,
+            int executionPrefixEndIndex,
+            MidRunCompressionState midRunState,
+            Map<String, String> rawToolOutputs) {
         long epoch = run.getExecutionEpoch() != null ? run.getExecutionEpoch() : 1L;
         Instant now = clock.instant();
 
@@ -173,13 +223,14 @@ public class ToolRoundCoordinator {
 
         if (!staging.pendingApprovals.isEmpty()) {
             persistenceSupport.saveWaitingContextSnapshot(
-                    run, epoch, staging.callMsgSeq, executionPrefixEndIndex, messages);
+                    run, epoch, staging.callMsgSeq, executionPrefixEndIndex, messages, midRunState);
             return persistenceSupport.suspendForToolApproval(
                     run, epoch, staging.pendingApprovals, staging.runnableTasks, staging.pendingSubagentDispatches);
         }
 
         return dispatchAndExecuteRound(
-                run, messages, options, circuitBreaker, hasRecallTool, executionPrefixEndIndex, staging);
+                run, messages, options, circuitBreaker, hasRecallTool,
+                executionPrefixEndIndex, midRunState, rawToolOutputs, staging);
     }
 
     public ToolRoundOutcome executeApprovedTools(
@@ -382,6 +433,8 @@ public class ToolRoundCoordinator {
             ToolFailureCircuitBreaker circuitBreaker,
             boolean hasRecallTool,
             int executionPrefixEndIndex,
+            MidRunCompressionState midRunState,
+            Map<String, String> rawToolOutputs,
             RoundStaging staging) {
         PreDispatchOutcome preDispatch = subagentSupport.dispatchPendingSubagents(
                 run, staging.epoch, staging.pendingSubagentDispatches,
@@ -414,12 +467,14 @@ public class ToolRoundCoordinator {
             return batchAbort;
         }
 
-        applyBatchResultsToSlots(tasksToRun, batchResult, circuitBreaker, hasRecallTool, staging.slotMessages);
+        applyBatchResultsToSlots(
+                run, tasksToRun, batchResult, circuitBreaker, hasRecallTool,
+                rawToolOutputs, staging.slotMessages);
 
         if (hasDispatchedSubagents) {
             ToolRoundOutcome finalizeAbort = subagentSupport.finalizeRoundSubagents(
                     run, staging.epoch, staging.callMsgSeq, executionPrefixEndIndex, messages,
-                    preDispatch, staging.slotMessages, staging.subagentSlotByToolCallId);
+                    preDispatch, staging.slotMessages, staging.subagentSlotByToolCallId, midRunState);
             if (finalizeAbort != null) {
                 return finalizeAbort;
             }
@@ -433,11 +488,13 @@ public class ToolRoundCoordinator {
         return ToolRoundOutcome.CONTINUE;
     }
 
-    private static void applyBatchResultsToSlots(
+    private void applyBatchResultsToSlots(
+            RunEntity run,
             List<RunnableToolTask> tasks,
             BatchExecutionResult batchResult,
             ToolFailureCircuitBreaker circuitBreaker,
             boolean hasRecallTool,
+            Map<String, String> rawToolOutputs,
             ChatMessage[] slotMessages) {
         for (RunnableToolTask task : tasks) {
             ToolExecutionResult toolRes = batchResult.resultsBySlot().get(task.slotIndex());
@@ -449,10 +506,14 @@ public class ToolRoundCoordinator {
             } else {
                 circuitBreaker.recordFailure(task.functionName(), task.argumentsJson());
             }
+            String callId = task.entity().getProtocolToolCallId();
+            if (rawToolOutputs != null && callId != null && toolRes.outputText() != null) {
+                rawToolOutputs.put(callId, toolRes.outputText());
+            }
             slotMessages[task.slotIndex()] = ChatMessage.ofToolResult(
-                    task.entity().getProtocolToolCallId(),
-                    MidRunContextCompactor.truncateToolResultForContext(
-                            task.entity().getProtocolToolCallId(), toolRes.outputText(), hasRecallTool));
+                    callId,
+                    persistenceSupport.formatToolResultForContext(
+                            run, task.entity(), toolRes.outputText(), hasRecallTool));
         }
     }
 

@@ -187,6 +187,8 @@ final class LlmModelValidator {
             throw invalidCompressionPolicy();
         }
         if (!isValidRatio(req.triggerRatio())
+                || !isValidRatio(req.targetRatio())
+                || req.targetRatio() >= req.triggerRatio()
                 || !isValidRatio(req.recentRatio())
                 || !isValidRatio(req.summaryRatio())
                 || req.recentRatio() + req.summaryRatio() >= 1.0) {

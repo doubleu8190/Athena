@@ -25,7 +25,6 @@ import com.athena.run.mapper.RunInputRequestMapper;
 import com.athena.run.mapper.RunMapper;
 import com.athena.run.mapper.RunSnapshotMapper;
 import com.athena.run.mapper.RunToolCallMapper;
-import com.athena.run.model.RunSnapshotModels.RunUsage;
 import com.athena.run.service.RunEventPublisher;
 import com.athena.run.service.RunService;
 import com.athena.run.service.SubagentProjectionService;
@@ -73,90 +72,6 @@ import org.springframework.transaction.support.TransactionTemplate;
 class SubagentRoundPgIntegrationTest {
 
     private static final Instant NOW = Instant.parse("2026-12-12T00:00:00Z");
-
-    @Test
-    void reclaimedWorkerExecutesDeferredToolAndJoinsChildWithoutReplayingInterruptedTool() throws Exception {
-        withDatabase(fixture -> {
-            PreDispatchOutcome dispatched = dispatch(fixture);
-            assertThat(fixture.runs().selectStatusById("parent")).isEqualTo(RunStatus.RUNNING);
-            assertThat(fixture.calls().selectApprovedCalls("parent"))
-                    .extracting(RunToolCallEntity::getProtocolToolCallId)
-                    .containsExactly("deferred", "interrupted");
-            fixture.jdbc().update("""
-                    UPDATE run_tool_calls SET status = 'executing' WHERE id = 'interrupted'
-                    """);
-
-            fixture.jdbc().update("""
-                    UPDATE runs SET status = 'queued', worker_id = NULL, lease_expires_at = NULL, queued_at = ?
-                    WHERE id = 'parent'
-                    """, java.sql.Timestamp.from(NOW.plusSeconds(2)));
-            RunEntity child = fixture.runs().claimNextQueuedRun(
-                    "worker_child", NOW.plusSeconds(2), NOW.plusSeconds(40), NOW.plusSeconds(60));
-            assertThat(child.getId()).isEqualTo(dispatched.subRunIds().getFirst());
-            RunEntity resumed = fixture.runs().claimNextQueuedRun(
-                    "worker_new", NOW.plusSeconds(2), NOW.plusSeconds(40), NOW.plusSeconds(60));
-            assertThat(resumed.getId()).isEqualTo("parent");
-            assertThat(resumed.getExecutionEpoch()).isEqualTo(2L);
-            assertThat(fixture.runs().lockActiveLeaseOwner("parent", "worker_old", 1L)).isNull();
-
-            fixture.executor().execute(resumed);
-            assertThat(fixture.runs().selectStatusById("parent")).isEqualTo(RunStatus.WAITING_FOR_SUBAGENTS);
-            assertThat(fixture.calls().selectById("interrupted").getStatus())
-                    .isEqualTo(RunToolCallStatus.UNKNOWN);
-            assertThat(fixture.jdbc().queryForList("SELECT call_id FROM tool_effects", String.class))
-                    .containsExactly("deferred");
-            assertThat(fixture.calls().selectById("deferred").getStatus())
-                    .isEqualTo(RunToolCallStatus.COMPLETED);
-
-            assertThat(fixture.runs().markCompletedIfOwner(
-                    child.getId(), "worker_child", 1L, null, RunUsage.EMPTY, NOW.plusSeconds(3)))
-                    .isEqualTo(1);
-            fixture.coordinator().onSubRunTerminal(child, RunStatus.COMPLETED, "子任务完成", null);
-
-            assertThat(fixture.runs().selectStatusById("parent")).isEqualTo(RunStatus.QUEUED);
-            assertThat(fixture.jdbc().queryForList("""
-                    SELECT protocol_tool_call_id FROM execution_messages
-                    WHERE run_id = 'parent' AND role = 'tool'
-                    """, String.class)).containsExactlyInAnyOrder("dispatch", "deferred", "interrupted");
-        });
-    }
-
-    @Test
-    void reclaimedWorkerPairsCallsFromMessageCommittedBeforeDispatch() throws Exception {
-        withDatabase(fixture -> {
-            fixture.runs().claimNextQueuedRun("worker_old", NOW, NOW.plusSeconds(1), NOW.plusSeconds(60));
-            String callMessage = fixture.messages().writeParts(
-                    null, "session", "parent", ExecutionMessageRole.ASSISTANT,
-                    List.of(MessagePart.toolCalls(List.of(
-                            OpenAiToolCall.function("dispatch", "dispatch_subagents", "{}"),
-                            OpenAiToolCall.function("deferred", "record_effect", "{}")))),
-                    null, null, NOW);
-            assertThat(fixture.calls().listProtocolToolCallIds("parent")).isEmpty();
-            fixture.jdbc().update("""
-                    UPDATE runs SET status = 'queued', worker_id = NULL, lease_expires_at = NULL, queued_at = ?
-                    WHERE id = 'parent'
-                    """, java.sql.Timestamp.from(NOW.plusSeconds(2)));
-            RunEntity resumed = fixture.runs().claimNextQueuedRun(
-                    "worker_new", NOW.plusSeconds(2), NOW.plusSeconds(30), NOW.plusSeconds(60));
-
-            fixture.coordinator().recoverInterruptedTools(resumed, 2L);
-            fixture.coordinator().recoverInterruptedTools(resumed, 2L);
-
-            assertThat(fixture.calls().listAfterOrdinal("parent", "session", 0L, 10)).hasSize(2)
-                    .allSatisfy(call -> {
-                        assertThat(call.getCallMessageId()).isEqualTo(callMessage);
-                        assertThat(call.getStatus()).isEqualTo(RunToolCallStatus.FAILED);
-                        assertThat(call.getErrorCode()).isEqualTo("tool_execution_not_started");
-                        assertThat(call.getResultMessageId()).isNotBlank();
-                    });
-            assertThat(fixture.jdbc().queryForList("""
-                    SELECT protocol_tool_call_id FROM execution_messages
-                    WHERE run_id = 'parent' AND role = 'tool'
-                    """, String.class)).containsExactlyInAnyOrder("dispatch", "deferred");
-            assertThat(fixture.runs().countByParentRunId("parent")).isZero();
-            assertThat(fixture.jdbc().queryForList("SELECT call_id FROM tool_effects", String.class)).isEmpty();
-        });
-    }
 
     @Test
     void timeoutRollsBackAndCanRetryWhenChildCleanupFails() throws Exception {
@@ -386,8 +301,8 @@ class SubagentRoundPgIntegrationTest {
                     null, null, null, null, null, properties.getMcp(), properties.getLlm(), clock);
             var bridge = new AthenaToolExecutionBridge(List.of(new RecordingTool(jdbc)), new RunEntityToolRunResolver(runs, snapshots));
             var contexts = new RunContextAssembler(
-                    null, null, executions, calls, null, null, null, modelProfiles,
-                    null, null, clock, null, null, null, null, null, properties.getLlm());
+                    null, null, executions, calls, null, null, null, null, modelProfiles,
+                    null, null, clock, null, null, null, null, null, properties.getLlm(), transactions);
             var tools = new ToolRoundCoordinator(
                     runs, calls, messages, bridge, events, coordinator, contexts,
                     (com.athena.run.service.RunContextSnapshotStore) null,

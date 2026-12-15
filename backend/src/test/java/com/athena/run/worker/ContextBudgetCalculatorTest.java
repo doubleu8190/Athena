@@ -42,6 +42,7 @@ class ContextBudgetCalculatorTest {
         LlmCompressionPolicyVersionEntity policy = new LlmCompressionPolicyVersionEntity();
         policy.setTriggerTokens(48_000L);
         policy.setTriggerRatio(0.75);
+        policy.setTargetRatio(0.55);
         policy.setRecentRatio(0.25);
         policy.setRecentTokenCap(20_000L);
         policy.setSummaryRatio(0.08);
@@ -51,6 +52,7 @@ class ContextBudgetCalculatorTest {
         BudgetSpec small = ContextBudgetCalculator.computeBudget(profile(32_768, 4_096), policy);
         assertEquals(28_672, small.usableInputWindow());
         assertEquals(21_504, small.effectiveTriggerTokens());
+        assertEquals((int) Math.floor(28_672 * 0.55), small.effectiveTargetTokens());
         assertEquals((int) Math.floor(28_672 * 0.95), small.hardInputLimitTokens());
         assertEquals((int) Math.floor(21_504 * 0.25), small.recentBudgetTokens());
         assertEquals((int) Math.floor(21_504 * 0.08), small.summaryBudgetTokens());
@@ -59,6 +61,7 @@ class ContextBudgetCalculatorTest {
         BudgetSpec large = ContextBudgetCalculator.computeBudget(profile(200_000, 8_000), policy);
         assertEquals(192_000, large.usableInputWindow());
         assertEquals(48_000, large.effectiveTriggerTokens());
+        assertEquals((int) Math.floor(48_000 * (0.55 / 0.75)), large.effectiveTargetTokens());
         assertEquals(12_000, large.recentBudgetTokens());
         assertEquals(3_840, large.summaryBudgetTokens());
     }
@@ -69,6 +72,7 @@ class ContextBudgetCalculatorTest {
         assertEquals(8_000, spec.usableInputWindow());
         assertEquals(7_600, spec.hardInputLimitTokens());
         assertEquals(7_600, spec.effectiveTriggerTokens());
+        assertEquals(7_600, spec.effectiveTargetTokens());
         assertEquals(0, spec.recentBudgetTokens());
         assertEquals(0, spec.summaryBudgetTokens());
     }

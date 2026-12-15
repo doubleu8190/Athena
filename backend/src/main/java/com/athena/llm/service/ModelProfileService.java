@@ -394,6 +394,7 @@ public class ModelProfileService {
         version.setCompressionModelProfileId(profile.getId());
         version.setTriggerTokens(req.triggerTokens());
         version.setTriggerRatio(req.triggerRatio());
+        version.setTargetRatio(req.targetRatio());
         version.setRecentRatio(req.recentRatio());
         version.setRecentTokenCap(req.recentTokenCap());
         version.setSummaryRatio(req.summaryRatio());

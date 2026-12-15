@@ -28,6 +28,7 @@ public final class ContextBudgetCalculator {
     public record BudgetSpec(
             int usableInputWindow,
             int effectiveTriggerTokens,
+            int effectiveTargetTokens,
             int hardInputLimitTokens,
             int recentBudgetTokens,
             int summaryBudgetTokens) {
@@ -55,7 +56,7 @@ public final class ContextBudgetCalculator {
     }
 
     /**
-     * 计算有效触发阈值、硬上限与近期原文/摘要预算。
+     * 计算有效触发阈值、目标回落水位、硬上限与近期原文/摘要预算。
      */
     public static BudgetSpec computeBudget(
             RuntimeModelProfile runtime, LlmCompressionPolicyVersionEntity policy) {
@@ -70,7 +71,12 @@ public final class ContextBudgetCalculator {
         int hardInputLimitTokens = Math.max(1, (int) Math.floor(usableInputWindow * HARD_INPUT_LIMIT_RATIO));
         if (policy == null) {
             return new BudgetSpec(
-                    usableInputWindow, hardInputLimitTokens, hardInputLimitTokens, 0, 0);
+                    usableInputWindow,
+                    hardInputLimitTokens,
+                    hardInputLimitTokens,
+                    hardInputLimitTokens,
+                    0,
+                    0);
         }
         LlmProperties effectiveDefaults = defaults != null ? defaults : new LlmProperties();
 
@@ -82,6 +88,17 @@ public final class ContextBudgetCalculator {
                 : effectiveDefaults.getDefaultTriggerTokens();
         int ratioTrigger = Math.max(1, (int) Math.floor(usableInputWindow * triggerRatio));
         int effectiveTriggerTokens = (int) Math.min(policyTrigger, ratioTrigger);
+
+        double targetRatio = policy.getTargetRatio() != null
+                ? policy.getTargetRatio()
+                : Math.min(effectiveDefaults.getDefaultTargetRatio(), triggerRatio * 0.75);
+        int scaledTriggerTarget = (int) Math.floor(effectiveTriggerTokens * (targetRatio / triggerRatio));
+        int ratioWindowTarget = (int) Math.floor(usableInputWindow * targetRatio);
+        int effectiveTargetTokens = Math.max(
+                1,
+                Math.min(
+                        Math.min(scaledTriggerTarget, ratioWindowTarget),
+                        Math.max(1, effectiveTriggerTokens - 1)));
 
         double recentRatio = policy.getRecentRatio() != null
                 ? policy.getRecentRatio()
@@ -110,6 +127,7 @@ public final class ContextBudgetCalculator {
         return new BudgetSpec(
                 usableInputWindow,
                 effectiveTriggerTokens,
+                effectiveTargetTokens,
                 hardInputLimitTokens,
                 recentBudgetTokens,
                 summaryBudgetTokens);

@@ -315,16 +315,6 @@ public class SubagentRunCoordinator {
                 batch.subRunIds(), batch.dispatchedToolCallIds(), batch.overflowMessages());
     }
 
-    public void recoverInterruptedTools(RunEntity run, long executionEpoch) {
-        inTransactionVoid(() -> {
-            RunEntity locked = runMapper.selectByIdForUpdate(run.getId());
-            if (!isActiveLeaseOwner(locked, run.getWorkerId(), executionEpoch)) {
-                return;
-            }
-            lifecycleSupport.recoverInterruptedToolsInTx(run, executionEpoch, clock.instant());
-        });
-    }
-
     /**
      * 两阶段派发之阶段二：在普通工具批处理完成后锁定父 Run 并检查活跃子 Run 数量。
      */

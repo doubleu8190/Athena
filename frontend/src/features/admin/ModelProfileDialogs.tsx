@@ -1112,6 +1112,26 @@ export function CompressionPolicyDialog({
           </label>
           <label
             className={FIELD_CLASS}
+            htmlFor={`${formId}-target-ratio`}
+          >
+            <span>目标回落比例</span>
+            <input
+              aria-invalid={Boolean(errors.target_ratio)}
+              className={FIELD_INPUT_CLASS}
+              disabled={mutation.isPending}
+              id={`${formId}-target-ratio`}
+              max={0.998}
+              min={0.001}
+              onChange={(event) =>
+                update("target_ratio", event.target.value)
+              }
+              step="0.01"
+              type="number"
+              value={values.target_ratio}
+            />
+          </label>
+          <label
+            className={FIELD_CLASS}
             htmlFor={`${formId}-recent-ratio`}
           >
             <span>近期原文比例</span>
@@ -1190,9 +1210,9 @@ export function CompressionPolicyDialog({
           </label>
         </div>
         <p className="text-xs leading-[1.65] text-text-tertiary">
-          触发 Token 与两个上限必须为正整数；三个比例都必须大于 0
-          且小于 1，且近期与摘要比例之和必须小于 1。有效触发阈值 =
-          min(触发 Token, 模型可用输入窗口 × 触发比例)。
+          触发 Token 与两个上限必须为正整数；比例均需大于 0 且小于 1，
+          目标回落比例必须小于触发比例，近期与摘要比例之和必须小于 1。
+          有效触发阈值 = min(触发 Token, 模型可用输入窗口 × 触发比例)。
         </p>
         <p className="text-xs leading-[1.65] text-text-tertiary">
           派生近期原文预算：{formatTokenCount(derivedBudgets.recent)}
@@ -1203,6 +1223,7 @@ export function CompressionPolicyDialog({
           error={
             errors.trigger_tokens ??
             errors.trigger_ratio ??
+            errors.target_ratio ??
             errors.recent_ratio ??
             errors.recent_token_cap ??
             errors.summary_ratio ??

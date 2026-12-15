@@ -541,6 +541,10 @@ export function AdminModelsPage() {
                 <dd>{formatRatio(policy.data.trigger_ratio ?? null)}</dd>
               </div>
               <div>
+                <dt>目标回落比例</dt>
+                <dd>{formatRatio(policy.data.target_ratio ?? null)}</dd>
+              </div>
+              <div>
                 <dt>近期比例</dt>
                 <dd>{formatRatio(policy.data.recent_ratio)}</dd>
               </div>

@@ -3,10 +3,7 @@ package com.athena.run.worker;
 import com.athena.common.Ids;
 import com.athena.config.properties.LlmProperties;
 import com.athena.llm.client.OpenAiStreamingClient;
-import com.athena.llm.client.OpenAiStreamingClient.ChatCompletionRequest;
 import com.athena.llm.client.OpenAiStreamingClient.ChatMessage;
-import com.athena.llm.client.OpenAiStreamingClient.CompleteResult;
-import com.athena.llm.client.OpenAiStreamingClient.LlmClientException;
 import com.athena.llm.client.TokenCounter;
 import com.athena.llm.entity.LlmCompressionPolicyVersionEntity;
 import com.athena.llm.enums.TokenizerEncoding;
@@ -21,48 +18,45 @@ import com.athena.message.mapper.ExecutionMessageMapper;
 import com.athena.project.entity.ProjectEntity;
 import com.athena.run.entity.RunEntity;
 import com.athena.run.entity.RunToolCallEntity;
-import com.athena.run.entity.SessionContextSummaryEntity;
+import com.athena.run.entity.SessionContextEpisodeEntity;
+import com.athena.run.entity.SessionContextLedgerEntity;
 import com.athena.run.mapper.RunToolCallMapper;
-import com.athena.run.mapper.SessionContextSummaryMapper;
+import com.athena.run.mapper.SessionContextEpisodeMapper;
+import com.athena.run.mapper.SessionContextLedgerMapper;
 import com.athena.run.worker.ContextBudgetCalculator.BudgetSpec;
 import com.athena.run.worker.RunContextAssembler.CompressionEventListener;
-import com.athena.run.worker.RunContextAssembler.MidRunSummaryResult;
 import com.athena.run.worker.RunExecutionOptions.PromptOptions;
+import com.athena.run.worker.compression.CompressionModels;
+import com.athena.run.worker.compression.CompressionModels.EpisodePayload;
+import com.athena.run.worker.compression.CompressionModels.WorkingStateLedger;
+import com.athena.run.worker.compression.ContextEpisodeEngine;
+import com.athena.run.worker.compression.ContextEpisodeEngine.CompressionBatchResult;
+import com.athena.run.worker.compression.ContextEpisodeEngine.CompressionStats;
+import com.athena.run.worker.compression.ContextEpisodeEngine.FoldOutcome;
+import com.athena.run.worker.compression.ContextEpisodeEngine.TurnSlice;
+import com.athena.run.worker.compression.ToolOutputIngressSupport;
 import com.athena.session.entity.SessionEntity;
-import com.athena.systemprompt.entity.SystemPromptVersionEntity;
-import com.athena.systemprompt.enums.SystemPromptKind;
-import com.athena.systemprompt.mapper.SystemPromptVersionMapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import java.time.Clock;
+import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * Run 历史对话压缩与执行态摘要辅助组件，负责跨轮历史压缩、确定性裁剪降级与 Run 内 Tier 2 摘要生成。
+ * Run 跨轮次上下文压缩与 Append-Only 四段装配辅助组件：
+ * 基于 Ledger + L0/L1 Episodes 双表、recentBudgetTokens 原文保留、双水位迟滞与 4 级硬上限守卫。
  */
 final class RunContextCompressionSupport {
 
-    private static final Logger log = LoggerFactory.getLogger(RunContextCompressionSupport.class);
-
-    private record CompressionAttemptOutcome(
-            SessionContextSummaryEntity summary, int promptTokens, int completionTokens) {
-    }
-
-    private record HistoryState(
-            SessionContextSummaryEntity latestSummary,
-            List<ConversationMessageEntity> history,
-            String referenceContextText,
-            int totalTokens,
-            boolean compressedByLlm) {
-    }
+    private static final String OFFLOADED_EPISODE_PREFIX = "[已卸载正文 | ";
 
     private final ConversationMessageMapper conversationMessageMapper;
-    private final SessionContextSummaryMapper summaryMapper;
-    private final SystemPromptVersionMapper systemPromptVersionMapper;
+    private final SessionContextLedgerMapper ledgerMapper;
+    private final SessionContextEpisodeMapper episodeMapper;
     private final ModelProfileService modelProfileService;
     private final TokenCounter tokenCounter;
     private final OpenAiStreamingClient llmClient;
@@ -71,23 +65,25 @@ final class RunContextCompressionSupport {
     private final RunPromptContextSupport promptSupport;
     private final RunContextTranscriptSupport transcriptSupport;
     private final LlmProperties llmProperties;
+    private final TransactionTemplate transactionTemplate;
 
     RunContextCompressionSupport(
             ConversationMessageMapper conversationMessageMapper,
             ExecutionMessageMapper executionMessageMapper,
             RunToolCallMapper runToolCallMapper,
-            SessionContextSummaryMapper summaryMapper,
-            SystemPromptVersionMapper systemPromptVersionMapper,
+            SessionContextLedgerMapper ledgerMapper,
+            SessionContextEpisodeMapper episodeMapper,
             ModelProfileService modelProfileService,
             TokenCounter tokenCounter,
             OpenAiStreamingClient llmClient,
             Clock clock,
             MemoryService memoryService,
             RunPromptContextSupport promptSupport,
-            LlmProperties llmProperties) {
+            LlmProperties llmProperties,
+            TransactionTemplate transactionTemplate) {
         this.conversationMessageMapper = conversationMessageMapper;
-        this.summaryMapper = summaryMapper;
-        this.systemPromptVersionMapper = systemPromptVersionMapper;
+        this.ledgerMapper = ledgerMapper;
+        this.episodeMapper = episodeMapper;
         this.modelProfileService = modelProfileService;
         this.tokenCounter = tokenCounter;
         this.llmClient = llmClient;
@@ -95,7 +91,8 @@ final class RunContextCompressionSupport {
         this.memoryService = memoryService;
         this.promptSupport = promptSupport;
         this.transcriptSupport = new RunContextTranscriptSupport(executionMessageMapper, runToolCallMapper);
-        this.llmProperties = llmProperties;
+        this.llmProperties = llmProperties != null ? llmProperties : new LlmProperties();
+        this.transactionTemplate = transactionTemplate;
     }
 
     List<ChatMessage> buildContextMessagesWithCompression(
@@ -107,21 +104,18 @@ final class RunContextCompressionSupport {
             List<Map<String, Object>> tools,
             CompressionEventListener eventListener) {
         String sessionId = run.getSessionId();
-        SessionContextSummaryEntity latestSummary = summaryMapper.selectLatestBySessionId(sessionId);
-        long afterSeq = latestSummary != null && latestSummary.getCoveredThroughSequence() != null
-                ? latestSummary.getCoveredThroughSequence()
+        SessionContextLedgerEntity latestLedgerEntity = ledgerMapper.selectLatestBySessionId(sessionId);
+        WorkingStateLedger ledger = latestLedgerEntity != null
+                ? CompressionModels.fromLedgerJson(latestLedgerEntity.getLedgerJson())
+                : WorkingStateLedger.empty();
+        List<SessionContextEpisodeEntity> activeEpisodes = loadActiveEpisodes(sessionId, latestLedgerEntity);
+        long afterSeq = latestLedgerEntity != null && latestLedgerEntity.getCoveredThroughSequence() != null
+                ? latestLedgerEntity.getCoveredThroughSequence()
                 : 0L;
 
         List<ConversationMessageEntity> history = loadMainHistory(sessionId, afterSeq, run.getContextCutoffSequence());
         ProjectEntity activeProject = promptSupport.resolveActiveProject(session);
-        String latestUserQuery = RunPromptContextSupport.extractLatestUserQuery(history);
-        MemoryService.MemoryPromptSections memorySections = loadMemorySections(run, activeProject, latestUserQuery);
-
-        String pinnedMemoryContext = memorySections.pinnedSection();
-        String dynamicRecalledText = RunPromptContextSupport.buildDynamicRecalledMemoryMessageText(
-                memorySections.recalledSection());
-        String referenceContextText = promptSupport.buildReferenceContextMessageText(
-                run, session, latestSummary, pinnedMemoryContext, options, null);
+        String pinnedMemoryContext = loadPinnedMemorySection(run, activeProject);
         Map<String, List<RunToolCallEntity>> callsByRunId = transcriptSupport.loadToolCallsByRunId(history);
 
         String encoding = resolveEncoding(runtime);
@@ -129,20 +123,308 @@ final class RunContextCompressionSupport {
         LlmCompressionPolicyVersionEntity policy = modelProfileService
                 .getCompressionPolicyEntity(run.getCompressionPolicyVersionId());
         BudgetSpec budget = ContextBudgetCalculator.computeBudget(runtime, policy, llmProperties);
-        int totalTokens = countContextTokens(
-                systemPrompt, referenceContextText, dynamicRecalledText, history, callsByRunId, toolsTokens, encoding);
         CompressionEventListener listener = eventListener != null ? eventListener : CompressionEventListener.NOOP;
 
-        HistoryState state = new HistoryState(latestSummary, history, referenceContextText, totalTokens, false);
-        state = applyLlmCompressionIfNeeded(
-                run, session, systemPrompt, options, pinnedMemoryContext, dynamicRecalledText,
-                callsByRunId, toolsTokens, encoding, policy, budget, listener, state);
-        state = applyDeterministicFallbackIfNeeded(
-                run, session, systemPrompt, options, pinnedMemoryContext, dynamicRecalledText,
-                callsByRunId, toolsTokens, encoding, budget, listener, state);
+        WorkingState working = new WorkingState(
+                latestLedgerEntity, ledger, new ArrayList<>(activeEpisodes),
+                partitionIntoTurns(history), new HashMap<>(), null);
+        working.referenceText = renderRef(run, session, working, pinnedMemoryContext, options);
+        int totalTokens = countContextTokens(systemPrompt, working, callsByRunId, toolsTokens, encoding);
 
-        return assembleMainChatMessages(
-                systemPrompt, state.referenceContextText(), dynamicRecalledText, state.history(), callsByRunId);
+        if (policy != null && working.turns.size() > 1 && totalTokens > budget.effectiveTriggerTokens()) {
+            totalTokens = compressToTargetLevel(
+                    run, session, systemPrompt, options, pinnedMemoryContext, callsByRunId,
+                    toolsTokens, encoding, policy, budget, listener, working, totalTokens);
+        }
+
+        if (totalTokens > budget.hardInputLimitTokens()) {
+            applyHardLimitGuard(
+                    run, session, systemPrompt, options, pinnedMemoryContext, callsByRunId,
+                    toolsTokens, encoding, policy, budget, listener, working, totalTokens);
+        }
+
+        return assembleAppendOnlyMessages(systemPrompt, working, callsByRunId);
+    }
+
+    private int compressToTargetLevel(
+            RunEntity run,
+            SessionEntity session,
+            String systemPrompt,
+            PromptOptions options,
+            String pinnedMemoryContext,
+            Map<String, List<RunToolCallEntity>> callsByRunId,
+            int toolsTokens,
+            String encoding,
+            LlmCompressionPolicyVersionEntity policy,
+            BudgetSpec budget,
+            CompressionEventListener listener,
+            WorkingState working,
+            int tokensBefore) {
+        long startMs = System.currentTimeMillis();
+        listener.onCompressionStarted("cross_turn", "episode_v2", tokensBefore, budget.effectiveTriggerTokens());
+
+        RuntimeModelProfile compProfile = modelProfileService.resolveRuntimeCredentials(
+                policy.getCompressionModelProfileId());
+        int keepStartTurnIdx = computeRecentKeepStartTurnIndex(working.turns, callsByRunId, budget.recentBudgetTokens(), encoding);
+        if (keepStartTurnIdx <= 0) {
+            keepStartTurnIdx = Math.max(1, working.turns.size() - 1);
+        }
+
+        List<SessionContextEpisodeEntity> newlyCreated = new ArrayList<>();
+        List<String> foldedChildIds = new ArrayList<>();
+        Map<String, String> foldedIntoByChild = new HashMap<>();
+        CompressionStats stats = CompressionStats.empty();
+        Instant now = clock.instant();
+
+        int currentTokens = tokensBefore;
+        while (currentTokens > budget.effectiveTargetTokens() && working.turns.size() > 1) {
+            int slideCount = Math.max(1, Math.min(keepStartTurnIdx, working.turns.size() - 1));
+            List<List<ConversationMessageEntity>> toSlide = new ArrayList<>(working.turns.subList(0, slideCount));
+            List<TurnSlice> slices = transcriptSupport.buildTurnSlices(toSlide, callsByRunId, tokenCounter, encoding);
+
+            CompressionBatchResult batchRes = ContextEpisodeEngine.compressCrossTurn(
+                    run.getSessionId(), run.getOwnerId(), run.getId(),
+                    working.ledger, slices, compProfile, llmProperties, tokenCounter, llmClient, now);
+            working.ledger = batchRes.updatedLedger();
+            working.activeEpisodes.addAll(batchRes.createdEpisodes());
+            newlyCreated.addAll(batchRes.createdEpisodes());
+            stats = stats.merge(batchRes.stats());
+
+            working.turns = new ArrayList<>(working.turns.subList(slideCount, working.turns.size()));
+            keepStartTurnIdx = 1;
+
+            Optional<FoldOutcome> foldOpt = ContextEpisodeEngine.foldOldestEpisodesIfNeeded(
+                    run.getSessionId(), run.getOwnerId(), run.getId(),
+                    working.activeEpisodes, budget.summaryBudgetTokens(), false,
+                    compProfile, llmProperties, tokenCounter, llmClient, now);
+            if (foldOpt.isPresent()) {
+                applyFoldToWorking(working, foldOpt.get(), newlyCreated, foldedChildIds, foldedIntoByChild);
+                stats = stats.merge(foldOpt.get().stats());
+            }
+
+            working.referenceText = renderRef(run, session, working, pinnedMemoryContext, options);
+            currentTokens = countContextTokens(systemPrompt, working, callsByRunId, toolsTokens, encoding);
+        }
+
+        if (!newlyCreated.isEmpty()) {
+            SessionContextLedgerEntity savedLedger = commitCompressionTransaction(
+                    run, policy, working, newlyCreated, foldedChildIds, foldedIntoByChild, encoding, now);
+            working.latestLedgerEntity = savedLedger;
+        }
+
+        long durationMs = Math.max(0L, System.currentTimeMillis() - startMs);
+        boolean fallbackUsed = stats.extractiveFallbackCount() > 0;
+        RunContextAssembler.logCompressionEvent(
+                run, "cross_turn", "episode_v2", tokensBefore, currentTokens,
+                budget, durationMs, fallbackUsed,
+                stats.compPromptTokens(), stats.compCompletionTokens(), stats, 0);
+        listener.onCompressionCompleted("cross_turn", "episode_v2", tokensBefore, currentTokens, durationMs, fallbackUsed);
+        return currentTokens;
+    }
+
+    private void applyHardLimitGuard(
+            RunEntity run,
+            SessionEntity session,
+            String systemPrompt,
+            PromptOptions options,
+            String pinnedMemoryContext,
+            Map<String, List<RunToolCallEntity>> callsByRunId,
+            int toolsTokens,
+            String encoding,
+            LlmCompressionPolicyVersionEntity policy,
+            BudgetSpec budget,
+            CompressionEventListener listener,
+            WorkingState working,
+            int tokensBefore) {
+        long startMs = System.currentTimeMillis();
+        RuntimeModelProfile compProfile = policy != null
+                ? modelProfileService.resolveRuntimeCredentials(policy.getCompressionModelProfileId())
+                : null;
+        CompressionStats[] guardStats = {CompressionStats.empty()};
+
+        int guardLevel = ContextEpisodeEngine.enforceHardLimitGuard(
+                () -> countContextTokens(systemPrompt, working, callsByRunId, toolsTokens, encoding),
+                budget.hardInputLimitTokens(),
+                () -> {
+                    if (compProfile == null) {
+                        return false;
+                    }
+                    Optional<FoldOutcome> fold = ContextEpisodeEngine.foldOldestEpisodesIfNeeded(
+                            run.getSessionId(), run.getOwnerId(), run.getId(),
+                            working.activeEpisodes, budget.summaryBudgetTokens(), true,
+                            compProfile, llmProperties, tokenCounter, llmClient, clock.instant());
+                    if (fold.isEmpty()) {
+                        return false;
+                    }
+                    List<SessionContextEpisodeEntity> created = new ArrayList<>();
+                    List<String> foldedIds = new ArrayList<>();
+                    Map<String, String> foldedMap = new HashMap<>();
+                    applyFoldToWorking(working, fold.get(), created, foldedIds, foldedMap);
+                    working.latestLedgerEntity = commitCompressionTransaction(
+                            run, policy, working, created, foldedIds, foldedMap, encoding, clock.instant());
+                    guardStats[0] = guardStats[0].merge(fold.get().stats());
+                    working.referenceText = renderRef(run, session, working, pinnedMemoryContext, options);
+                    return true;
+                },
+                () -> {
+                    if (working.turns.size() <= 1) {
+                        return false;
+                    }
+                    working.turns.remove(0);
+                    working.omissionNotice = RunContextAssembler.HISTORY_FALLBACK_OMISSION_NOTICE;
+                    working.referenceText = renderRef(run, session, working, pinnedMemoryContext, options);
+                    return true;
+                },
+                () -> offloadOldestEpisodeBody(run, session, pinnedMemoryContext, options, working),
+                () -> truncateLargestKeptMessage(working, callsByRunId));
+
+        int tokensAfter = countContextTokens(systemPrompt, working, callsByRunId, toolsTokens, encoding);
+        long durationMs = Math.max(0L, System.currentTimeMillis() - startMs);
+        RunContextAssembler.logCompressionEvent(
+                run, "cross_turn", "hard_limit_guard", tokensBefore, tokensAfter,
+                budget, durationMs, true,
+                guardStats[0].compPromptTokens(), guardStats[0].compCompletionTokens(),
+                guardStats[0], guardLevel);
+        listener.onCompressionCompleted("cross_turn", "hard_limit_guard", tokensBefore, tokensAfter, durationMs, true);
+    }
+
+    private boolean offloadOldestEpisodeBody(
+            RunEntity run, SessionEntity session, String pinnedMemory, PromptOptions options, WorkingState working) {
+        for (int i = 0; i < working.activeEpisodes.size(); i++) {
+            SessionContextEpisodeEntity ep = working.activeEpisodes.get(i);
+            EpisodePayload payload = CompressionModels.fromEpisodePayloadJson(ep.getPayloadJson());
+            if (payload.summary().startsWith(OFFLOADED_EPISODE_PREFIX)) {
+                continue;
+            }
+            if (!payload.facts().isEmpty() || payload.summary().length() > 80) {
+                String stubSummary = OFFLOADED_EPISODE_PREFIX + "id:" + ep.getId() + " | seq:" + ep.getStartSeq() + ".." + ep.getEndSeq()
+                        + " | 如需回查请调用 search_session_history(start_seq=" + ep.getStartSeq() + ", end_seq=" + ep.getEndSeq() + ")]";
+                SessionContextEpisodeEntity stub = new SessionContextEpisodeEntity();
+                stub.setId(ep.getId());
+                stub.setLevel(ep.getLevel());
+                stub.setStartSeq(ep.getStartSeq());
+                stub.setEndSeq(ep.getEndSeq());
+                stub.setChildEpisodeIds(ep.getChildEpisodeIds());
+                stub.setPayloadJson(CompressionModels.toJsonNode(
+                        new EpisodePayload(stubSummary, List.of(), payload.toolIndex(), payload.evidenceRefs())));
+                working.activeEpisodes.set(i, stub);
+                working.referenceText = renderRef(run, session, working, pinnedMemory, options);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean truncateLargestKeptMessage(
+            WorkingState working, Map<String, List<RunToolCallEntity>> callsByRunId) {
+        ConversationMessageEntity largest = null;
+        int maxLen = 400;
+        for (List<ConversationMessageEntity> turn : working.turns) {
+            for (ConversationMessageEntity msg : turn) {
+                String text = working.truncatedOverrides.getOrDefault(
+                        msg.getId(), RunContextTranscriptSupport.formatHistoryMessageText(msg, callsByRunId));
+                if (text.length() > maxLen) {
+                    maxLen = text.length();
+                    largest = msg;
+                }
+            }
+        }
+        if (largest == null) {
+            return false;
+        }
+        String current = working.truncatedOverrides.getOrDefault(
+                largest.getId(), RunContextTranscriptSupport.formatHistoryMessageText(largest, callsByRunId));
+        int nextLimit = Math.max(200, current.length() / 2);
+        working.truncatedOverrides.put(
+                largest.getId(), ToolOutputIngressSupport.truncateForContext(null, current, nextLimit, true));
+        return true;
+    }
+
+    private void applyFoldToWorking(
+            WorkingState working,
+            FoldOutcome fold,
+            List<SessionContextEpisodeEntity> newlyCreated,
+            List<String> foldedChildIds,
+            Map<String, String> foldedIntoByChild) {
+        SessionContextEpisodeEntity l1 = fold.foldedEpisode();
+        newlyCreated.add(l1);
+        for (String cid : fold.foldedChildIds()) {
+            foldedChildIds.add(cid);
+            foldedIntoByChild.put(cid, l1.getId());
+        }
+        int insertIdx = -1;
+        for (int i = 0; i < working.activeEpisodes.size(); i++) {
+            if (fold.foldedChildIds().contains(working.activeEpisodes.get(i).getId())) {
+                insertIdx = i;
+                break;
+            }
+        }
+        working.activeEpisodes.removeIf(ep -> fold.foldedChildIds().contains(ep.getId()));
+        if (insertIdx < 0 || insertIdx > working.activeEpisodes.size()) {
+            insertIdx = working.activeEpisodes.size();
+        }
+        working.activeEpisodes.add(insertIdx, l1);
+    }
+
+    /** 短事务原子提交：写入新 L0/L1 分块、更新旧 L0 折叠血缘并写入新 Ledger 版本（事务内零 LLM HTTP 调用）。 */
+    private SessionContextLedgerEntity commitCompressionTransaction(
+            RunEntity run,
+            LlmCompressionPolicyVersionEntity policy,
+            WorkingState working,
+            List<SessionContextEpisodeEntity> newlyCreated,
+            List<String> foldedChildIds,
+            Map<String, String> foldedIntoByChild,
+            String encoding,
+            Instant now) {
+        List<String> activeIds = working.activeEpisodes.stream().map(SessionContextEpisodeEntity::getId).toList();
+        SessionContextLedgerEntity ledgerEntity = new SessionContextLedgerEntity();
+        ledgerEntity.setId(Ids.newId("ctxldg"));
+        ledgerEntity.setSessionId(run.getSessionId());
+        ledgerEntity.setOwnerId(run.getOwnerId());
+        ledgerEntity.setCoveredThroughSequence(Math.max(1L, working.ledger.coveredThroughSequence()));
+        ledgerEntity.setParentLedgerId(working.latestLedgerEntity != null ? working.latestLedgerEntity.getId() : null);
+        ledgerEntity.setLedgerJson(CompressionModels.toJsonNode(working.ledger));
+        ledgerEntity.setActiveEpisodeIds(activeIds);
+        ledgerEntity.setTokenCount(Math.max(0, tokenCounter.countTokens(ledgerEntity.getLedgerJson().toString(), encoding)));
+        ledgerEntity.setRunId(run.getId());
+        ledgerEntity.setIdempotencyKey(Ids.newId("cmpop"));
+        ledgerEntity.setPolicyVersionId(policy.getId());
+        ledgerEntity.setCreatedAt(now);
+
+        Runnable writeOp = () -> {
+            for (SessionContextEpisodeEntity ep : newlyCreated) {
+                episodeMapper.insert(ep);
+            }
+            if (!foldedChildIds.isEmpty()) {
+                Map<String, List<String>> childrenByParent = new HashMap<>();
+                for (String cid : foldedChildIds) {
+                    String pid = foldedIntoByChild.get(cid);
+                    if (pid != null) {
+                        childrenByParent.computeIfAbsent(pid, k -> new ArrayList<>()).add(cid);
+                    }
+                }
+                for (Map.Entry<String, List<String>> e : childrenByParent.entrySet()) {
+                    episodeMapper.markFoldedInto(run.getSessionId(), e.getValue(), e.getKey());
+                }
+            }
+            ledgerMapper.insert(ledgerEntity);
+        };
+        if (transactionTemplate != null) {
+            transactionTemplate.executeWithoutResult(status -> writeOp.run());
+        } else {
+            writeOp.run();
+        }
+        return ledgerEntity;
+    }
+
+    private List<SessionContextEpisodeEntity> loadActiveEpisodes(
+            String sessionId, SessionContextLedgerEntity latestLedger) {
+        if (latestLedger == null || latestLedger.getActiveEpisodeIds() == null || latestLedger.getActiveEpisodeIds().isEmpty()) {
+            return List.of();
+        }
+        List<SessionContextEpisodeEntity> rows = episodeMapper.selectBySessionAndIds(
+                sessionId, latestLedger.getActiveEpisodeIds());
+        return rows != null ? rows : List.of();
     }
 
     @SuppressWarnings("null")
@@ -157,16 +439,128 @@ final class RunContextCompressionSupport {
                         .orderByAsc(ConversationMessageEntity::getSequence));
     }
 
-    private MemoryService.MemoryPromptSections loadMemorySections(
-            RunEntity run, ProjectEntity activeProject, String latestUserQuery) {
+    /** 仅加载冻结基线 `<user_pinned_memories>`，取消瞬态 `<user_recalled_memories>` 自动注入。 */
+    private String loadPinnedMemorySection(RunEntity run, ProjectEntity activeProject) {
         if (run.getOwnerId() == null) {
-            return MemoryService.MemoryPromptSections.empty();
+            return null;
         }
-        return memoryService.buildMemoryPromptSections(
+        MemoryService.MemoryPromptSections sections = memoryService.buildMemoryPromptSections(
                 run.getOwnerId(),
                 activeProject != null ? activeProject.getId() : null,
-                latestUserQuery,
+                null,
                 run.getEvalTrialId());
+        return sections != null ? sections.pinnedSection() : null;
+    }
+
+    private String renderRef(
+            RunEntity run, SessionEntity session, WorkingState working, String pinnedMemory, PromptOptions options) {
+        return promptSupport.buildReferenceContextMessageText(
+                run, session, working.ledger, working.activeEpisodes, pinnedMemory, options, working.omissionNotice);
+    }
+
+    /** 按严格 4 段 Append-Only 顺序组装主对话消息：system -> 静态参考上下文 + ACK -> 近期完整轮次 -> 最新 user 提问。 */
+    private List<ChatMessage> assembleAppendOnlyMessages(
+            String systemPrompt, WorkingState working, Map<String, List<RunToolCallEntity>> callsByRunId) {
+        List<ChatMessage> result = new ArrayList<>();
+        if (systemPrompt != null && !systemPrompt.isBlank()) {
+            result.add(ChatMessage.ofText("system", systemPrompt));
+        }
+        List<ConversationMessageEntity> flat = flattenTurns(working.turns);
+        if (working.referenceText != null && !working.referenceText.isBlank()) {
+            result.add(ChatMessage.ofText("user", working.referenceText));
+            if (needsReferenceContextAck(flat)) {
+                result.add(ChatMessage.ofText("assistant", RunContextAssembler.REFERENCE_CONTEXT_ACK));
+            }
+        }
+        for (ConversationMessageEntity m : flat) {
+            String text = working.truncatedOverrides.getOrDefault(
+                    m.getId(), RunContextTranscriptSupport.formatHistoryMessageText(m, callsByRunId));
+            result.add(ChatMessage.ofText(m.getRole() != null ? m.getRole().value() : null, text));
+        }
+        return result;
+    }
+
+    private int countContextTokens(
+            String systemPrompt,
+            WorkingState working,
+            Map<String, List<RunToolCallEntity>> callsByRunId,
+            int toolsTokens,
+            String encoding) {
+        int total = toolsTokens + tokenCounter.countTokens(systemPrompt, encoding);
+        List<ConversationMessageEntity> flat = flattenTurns(working.turns);
+        if (working.referenceText != null && !working.referenceText.isBlank()) {
+            total += tokenCounter.countMessageTokens("user", working.referenceText, encoding);
+            if (needsReferenceContextAck(flat)) {
+                total += tokenCounter.countMessageTokens("assistant", RunContextAssembler.REFERENCE_CONTEXT_ACK, encoding);
+            }
+        }
+        for (ConversationMessageEntity m : flat) {
+            String text = working.truncatedOverrides.getOrDefault(
+                    m.getId(), RunContextTranscriptSupport.formatHistoryMessageText(m, callsByRunId));
+            total += tokenCounter.countMessageTokens(m.getRole() != null ? m.getRole().value() : null, text, encoding);
+        }
+        return total;
+    }
+
+    /** 从倒数第二轮向前按 recentBudgetTokens 保留完整轮次，无条件保留最新 1 轮。 */
+    private int computeRecentKeepStartTurnIndex(
+            List<List<ConversationMessageEntity>> turns,
+            Map<String, List<RunToolCallEntity>> callsByRunId,
+            int recentBudgetTokens,
+            String encoding) {
+        if (turns.size() <= 1) {
+            return 0;
+        }
+        int used = 0;
+        int keepStart = turns.size() - 1;
+        for (int i = turns.size() - 2; i >= 0; i--) {
+            int turnTokens = countTurnTokens(turns.get(i), callsByRunId, encoding);
+            if (used + turnTokens > recentBudgetTokens) {
+                break;
+            }
+            used += turnTokens;
+            keepStart = i;
+        }
+        return keepStart;
+    }
+
+    private int countTurnTokens(
+            List<ConversationMessageEntity> turn, Map<String, List<RunToolCallEntity>> callsByRunId, String encoding) {
+        int sum = 0;
+        for (ConversationMessageEntity m : turn) {
+            sum += tokenCounter.countMessageTokens(
+                    m.getRole() != null ? m.getRole().value() : null,
+                    RunContextTranscriptSupport.formatHistoryMessageText(m, callsByRunId),
+                    encoding);
+        }
+        return sum;
+    }
+
+    private static List<List<ConversationMessageEntity>> partitionIntoTurns(List<ConversationMessageEntity> history) {
+        List<List<ConversationMessageEntity>> turns = new ArrayList<>();
+        if (history == null || history.isEmpty()) {
+            return turns;
+        }
+        List<ConversationMessageEntity> current = new ArrayList<>();
+        for (ConversationMessageEntity msg : history) {
+            if (msg.getRole() == ConversationMessageRole.USER && !current.isEmpty()) {
+                turns.add(current);
+                current = new ArrayList<>();
+            }
+            current.add(msg);
+        }
+        if (!current.isEmpty()) {
+            turns.add(current);
+        }
+        return turns;
+    }
+
+    private static List<ConversationMessageEntity> flattenTurns(List<List<ConversationMessageEntity>> turns) {
+        List<ConversationMessageEntity> out = new ArrayList<>();
+        for (List<ConversationMessageEntity> t : turns) {
+            out.addAll(t);
+        }
+        return out;
     }
 
     private static String resolveEncoding(RuntimeModelProfile runtime) {
@@ -175,373 +569,32 @@ final class RunContextCompressionSupport {
                 : TokenizerEncoding.O200K_BASE.value();
     }
 
-    private HistoryState applyLlmCompressionIfNeeded(
-            RunEntity run,
-            SessionEntity session,
-            String systemPrompt,
-            PromptOptions options,
-            String pinnedMemoryContext,
-            String dynamicRecalledText,
-            Map<String, List<RunToolCallEntity>> callsByRunId,
-            int toolsTokens,
-            String encoding,
-            LlmCompressionPolicyVersionEntity policy,
-            BudgetSpec budget,
-            CompressionEventListener listener,
-            HistoryState state) {
-        if (policy == null
-                || state.history().size() <= 1
-                || state.totalTokens() <= budget.effectiveTriggerTokens()) {
-            return state;
-        }
-        int splitIdx = findLatestUserIndex(state.history());
-        if (splitIdx <= 0 || splitIdx >= state.history().size()) {
-            return state;
-        }
-        long startMs = System.currentTimeMillis();
-        listener.onCompressionStarted(
-                "cross_turn", "llm_summary", state.totalTokens(), budget.effectiveTriggerTokens());
-        CompressionAttemptOutcome outcome = tryCompressHistory(
-                run, policy, budget, state.latestSummary(), state.history(), splitIdx, callsByRunId);
-        if (outcome == null || outcome.summary() == null) {
-            return state;
-        }
-        SessionContextSummaryEntity newSummary = outcome.summary();
-        long newCutoff = newSummary.getCoveredThroughSequence();
-        List<ConversationMessageEntity> trimmedHistory = state.history().stream()
-                .filter(m -> m.getSequence() > newCutoff)
-                .toList();
-        String newRefText = promptSupport.buildReferenceContextMessageText(
-                run, session, newSummary, pinnedMemoryContext, options, null);
-        int tokensAfter = countContextTokens(
-                systemPrompt, newRefText, dynamicRecalledText, trimmedHistory, callsByRunId, toolsTokens, encoding);
-        long durationMs = Math.max(0L, System.currentTimeMillis() - startMs);
-        RunContextAssembler.logCompressionEvent(
-                run, "cross_turn", "llm_summary", state.totalTokens(), tokensAfter,
-                budget, durationMs, false, outcome.promptTokens(), outcome.completionTokens());
-        listener.onCompressionCompleted(
-                "cross_turn", "llm_summary", state.totalTokens(), tokensAfter, durationMs, false);
-        return new HistoryState(newSummary, trimmedHistory, newRefText, tokensAfter, true);
-    }
-
-    private HistoryState applyDeterministicFallbackIfNeeded(
-            RunEntity run,
-            SessionEntity session,
-            String systemPrompt,
-            PromptOptions options,
-            String pinnedMemoryContext,
-            String dynamicRecalledText,
-            Map<String, List<RunToolCallEntity>> callsByRunId,
-            int toolsTokens,
-            String encoding,
-            BudgetSpec budget,
-            CompressionEventListener listener,
-            HistoryState state) {
-        if (state.compressedByLlm()
-                || state.totalTokens() <= budget.hardInputLimitTokens()
-                || state.history().size() <= 1) {
-            return state;
-        }
-        long startMs = System.currentTimeMillis();
-        int tokensBefore = state.totalTokens();
-        int latestUserIdx = findLatestUserIndex(state.history());
-        int minKeepIdx = latestUserIdx >= 0 ? latestUserIdx : state.history().size() - 1;
-        List<ConversationMessageEntity> pruned = new ArrayList<>(state.history());
-        String candidateRefText = promptSupport.buildReferenceContextMessageText(
-                run, session, state.latestSummary(), pinnedMemoryContext, options,
-                RunContextAssembler.HISTORY_FALLBACK_OMISSION_NOTICE);
-        boolean droppedAny = false;
-        int totalTokens = tokensBefore;
-        while (pruned.size() > 1) {
-            int currentTokens = countContextTokens(
-                    systemPrompt, candidateRefText, dynamicRecalledText, pruned, callsByRunId, toolsTokens, encoding);
-            if (currentTokens <= budget.hardInputLimitTokens()) {
-                totalTokens = currentTokens;
-                break;
-            }
-            int dropCount = findNextUserTurnDropCount(pruned, minKeepIdx);
-            if (dropCount <= 0) {
-                totalTokens = currentTokens;
-                break;
-            }
-            pruned = new ArrayList<>(pruned.subList(dropCount, pruned.size()));
-            minKeepIdx = Math.max(0, minKeepIdx - dropCount);
-            droppedAny = true;
-            totalTokens = countContextTokens(
-                    systemPrompt, candidateRefText, dynamicRecalledText, pruned, callsByRunId, toolsTokens, encoding);
-        }
-        if (!droppedAny) {
-            return state;
-        }
-        long durationMs = Math.max(0L, System.currentTimeMillis() - startMs);
-        RunContextAssembler.logCompressionEvent(
-                run, "cross_turn", "deterministic_fallback", tokensBefore, totalTokens,
-                budget, durationMs, true, 0, 0);
-        listener.onCompressionCompleted(
-                "cross_turn", "deterministic_fallback", tokensBefore, totalTokens, durationMs, true);
-        return new HistoryState(state.latestSummary(), pruned, candidateRefText, totalTokens, false);
-    }
-
-    private List<ChatMessage> assembleMainChatMessages(
-            String systemPrompt,
-            String referenceContextText,
-            String dynamicRecalledText,
-            List<ConversationMessageEntity> history,
-            Map<String, List<RunToolCallEntity>> callsByRunId) {
-        List<ChatMessage> result = new ArrayList<>();
-        if (systemPrompt != null && !systemPrompt.isBlank()) {
-            result.add(ChatMessage.ofText("system", systemPrompt));
-        }
-        if (referenceContextText != null && !referenceContextText.isBlank()) {
-            result.add(ChatMessage.ofText("user", referenceContextText));
-            if (needsReferenceContextAck(history)) {
-                result.add(ChatMessage.ofText("assistant", RunContextAssembler.REFERENCE_CONTEXT_ACK));
-            }
-        }
-        int latestUserIdx = dynamicRecalledText != null ? findLatestUserIndex(history) : -1;
-        for (int i = 0; i < history.size(); i++) {
-            if (i == latestUserIdx && dynamicRecalledText != null) {
-                result.add(ChatMessage.ofText("user", dynamicRecalledText));
-                result.add(ChatMessage.ofText("assistant", RunContextAssembler.REFERENCE_CONTEXT_ACK));
-            }
-            ConversationMessageEntity m = history.get(i);
-            result.add(ChatMessage.ofText(
-                    m.getRole() != null ? m.getRole().value() : null,
-                    RunContextTranscriptSupport.formatHistoryMessageText(m, callsByRunId)));
-        }
-        return result;
-    }
-
-    private int countContextTokens(
-            String systemPrompt,
-            String referenceContextText,
-            String dynamicRecalledText,
-            List<ConversationMessageEntity> history,
-            Map<String, List<RunToolCallEntity>> callsByRunId,
-            int toolsTokens,
-            String encoding) {
-        int totalTokens = toolsTokens + tokenCounter.countTokens(systemPrompt, encoding);
-        if (referenceContextText != null && !referenceContextText.isBlank()) {
-            totalTokens += tokenCounter.countMessageTokens("user", referenceContextText, encoding);
-            if (needsReferenceContextAck(history)) {
-                totalTokens += tokenCounter.countMessageTokens(
-                        "assistant", RunContextAssembler.REFERENCE_CONTEXT_ACK, encoding);
-            }
-        }
-        if (dynamicRecalledText != null && !dynamicRecalledText.isBlank()) {
-            totalTokens += tokenCounter.countMessageTokens("user", dynamicRecalledText, encoding);
-            totalTokens += tokenCounter.countMessageTokens(
-                    "assistant", RunContextAssembler.REFERENCE_CONTEXT_ACK, encoding);
-        }
-        for (ConversationMessageEntity m : history) {
-            totalTokens += tokenCounter.countMessageTokens(
-                    m.getRole() != null ? m.getRole().value() : null,
-                    RunContextTranscriptSupport.formatHistoryMessageText(m, callsByRunId),
-                    encoding);
-        }
-        return totalTokens;
-    }
-
-    private CompressionAttemptOutcome tryCompressHistory(
-            RunEntity run,
-            LlmCompressionPolicyVersionEntity policy,
-            BudgetSpec budget,
-            SessionContextSummaryEntity parentSummary,
-            List<ConversationMessageEntity> history,
-            int splitIdx,
-            Map<String, List<RunToolCallEntity>> callsByRunId) {
-        try {
-            List<ConversationMessageEntity> toCompress = history.subList(0, splitIdx);
-            long coveredSeq = toCompress.get(toCompress.size() - 1).getSequence();
-            RuntimeModelProfile compRuntime = modelProfileService.resolveRuntimeCredentials(
-                    policy.getCompressionModelProfileId());
-            int targetSummaryTokens = resolveTargetSummaryTokens(budget.summaryBudgetTokens(), compRuntime);
-            String sysText = buildCompressionSystemText(
-                    run.getCompressionPromptVersionId(),
-                    "请将以下历史对话压缩为简洁准确的状态摘要，保留关键事实、决策与待办。",
-                    targetSummaryTokens);
-            String wrappedTranscript = transcriptSupport.buildHistoryCompressionTranscript(
-                    parentSummary, toCompress, callsByRunId);
-            if (exceedsCompressionWindow(compRuntime, sysText, wrappedTranscript, run.getId(), "context_compression")) {
-                return null;
-            }
-            CompleteResult compResult = invokeCompressionModel(compRuntime, sysText, wrappedTranscript,
-                    targetSummaryTokens);
-            if (compResult.content() == null || compResult.content().isBlank()) {
-                return null;
-            }
-            SessionContextSummaryEntity summary = persistSummary(
-                    run, policy, parentSummary, coveredSeq, compResult.content().strip());
-            return new CompressionAttemptOutcome(
-                    summary, extractInputTokens(compResult), extractOutputTokens(compResult));
-        } catch (LlmClientException lce) {
-            if ("llm_interrupted".equals(lce.getErrorCode()) || Thread.currentThread().isInterrupted()) {
-                throw lce;
-            }
-            log.warn("context_compression_failed run_id={} err={}", run.getId(), lce.getMessage());
-            return null;
-        } catch (Exception e) {
-            if (Thread.currentThread().isInterrupted()) {
-                throw new LlmClientException("llm_interrupted", 0, "Context compression interrupted", e);
-            }
-            log.warn("context_compression_failed run_id={} err={}", run.getId(), e.getMessage());
-            return null;
-        }
-    }
-
-    Optional<MidRunSummaryResult> summarizeMidRunTrajectory(
-            RunEntity run,
-            LlmCompressionPolicyVersionEntity policy,
-            String previousSummary,
-            List<ChatMessage> toSummarize,
-            int summaryBudget) {
-        if (run == null || policy == null || toSummarize == null || toSummarize.isEmpty()) {
-            return Optional.empty();
-        }
-        try {
-            RuntimeModelProfile compRuntime = modelProfileService.resolveRuntimeCredentials(
-                    policy.getCompressionModelProfileId());
-            int targetSummaryTokens = resolveTargetSummaryTokens(summaryBudget, compRuntime);
-            String sysText = buildCompressionSystemText(
-                    run.getCompressionPromptVersionId(),
-                    "请将以下执行轨迹压缩为简洁准确的状态摘要，保留关键发现、已执行变更与待办。",
-                    targetSummaryTokens);
-            String wrappedTranscript = RunContextTranscriptSupport.buildMidRunTranscript(previousSummary, toSummarize);
-            if (exceedsCompressionWindow(compRuntime, sysText, wrappedTranscript, run.getId(), "mid_run_compression")) {
-                return Optional.empty();
-            }
-            CompleteResult compResult = invokeCompressionModel(compRuntime, sysText, wrappedTranscript,
-                    targetSummaryTokens);
-            if (compResult.content() == null || compResult.content().isBlank()) {
-                return Optional.empty();
-            }
-            return Optional.of(new MidRunSummaryResult(
-                    compResult.content().strip(), extractInputTokens(compResult), extractOutputTokens(compResult)));
-        } catch (LlmClientException lce) {
-            if ("llm_interrupted".equals(lce.getErrorCode()) || Thread.currentThread().isInterrupted()) {
-                throw lce;
-            }
-            log.warn("mid_run_compression_failed run_id={} err={}", run.getId(), lce.getMessage());
-            return Optional.empty();
-        } catch (Exception e) {
-            if (Thread.currentThread().isInterrupted()) {
-                throw new LlmClientException("llm_interrupted", 0, "Mid-run context compression interrupted", e);
-            }
-            log.warn("mid_run_compression_failed run_id={} err={}", run.getId(), e.getMessage());
-            return Optional.empty();
-        }
-    }
-
-    private int resolveTargetSummaryTokens(int summaryBudget, RuntimeModelProfile compRuntime) {
-        return Math.max(1, Math.min(summaryBudget, Math.max(1, compRuntime.maxOutputTokens())));
-    }
-
-    private String buildCompressionSystemText(
-            String compressionPromptVersionId, String defaultPrompt, int targetSummaryTokens) {
-        SystemPromptVersionEntity compPrompt = systemPromptVersionMapper.selectByIdAndKind(
-                compressionPromptVersionId, SystemPromptKind.COMPRESSION);
-        String baseSysText = compPrompt != null && compPrompt.getContent() != null
-                ? compPrompt.getContent().strip()
-                : defaultPrompt;
-        return baseSysText
-                + RunContextAssembler.UNIFIED_SUMMARY_TEMPLATE
-                + RunContextAssembler.COMPRESSION_FACT_RETENTION_NOTICE
-                + RunContextAssembler.COMPRESSION_SAFETY_NOTICE
-                + "\n\n输出长度约束：请将摘要严格控制在约 "
-                + targetSummaryTokens
-                + " Token 以内。";
-    }
-
-    private boolean exceedsCompressionWindow(
-            RuntimeModelProfile compRuntime,
-            String sysText,
-            String wrappedTranscript,
-            String runId,
-            String logPrefix) {
-        int compUsableWindow = ContextBudgetCalculator.computeUsableInputWindow(compRuntime);
-        String enc = compRuntime.tokenizerEncoding().value();
-        int compInputTokens = tokenCounter.countMessageTokens("system", sysText, enc)
-                + tokenCounter.countMessageTokens("user", wrappedTranscript, enc);
-        if (compInputTokens > compUsableWindow) {
-            log.warn(
-                    "{}_skipped_comp_window_exceeded run_id={} comp_input_tokens={} comp_usable_window={}",
-                    logPrefix, runId, compInputTokens, compUsableWindow);
-            return true;
-        }
-        return false;
-    }
-
-    private CompleteResult invokeCompressionModel(
-            RuntimeModelProfile compRuntime,
-            String sysText,
-            String wrappedTranscript,
-            int targetSummaryTokens) {
-        return llmClient.complete(
-                compRuntime,
-                new ChatCompletionRequest(
-                        List.of(
-                                ChatMessage.ofText("system", sysText),
-                                ChatMessage.ofText("user", wrappedTranscript)),
-                        null, null, targetSummaryTokens, 0.1, compRuntime.requestTimeoutSeconds()));
-    }
-
-    private SessionContextSummaryEntity persistSummary(
-            RunEntity run,
-            LlmCompressionPolicyVersionEntity policy,
-            SessionContextSummaryEntity parentSummary,
-            long coveredSeq,
-            String content) {
-        SessionContextSummaryEntity summary = new SessionContextSummaryEntity();
-        summary.setId(Ids.newId("ctxsum"));
-        summary.setSessionId(run.getSessionId());
-        summary.setOwnerId(run.getOwnerId());
-        summary.setCoveredThroughSequence(coveredSeq);
-        summary.setParentSummaryId(parentSummary != null ? parentSummary.getId() : null);
-        summary.setContent(content);
-        summary.setRunId(run.getId());
-        summary.setExecutionEpoch(run.getExecutionEpoch() != null ? run.getExecutionEpoch() : 1L);
-        summary.setIdempotencyKey(Ids.newId("cmpop"));
-        summary.setPolicyVersionId(policy.getId());
-        summary.setCompressionModelProfileId(policy.getCompressionModelProfileId());
-        summary.setCompressionPromptVersionId(run.getCompressionPromptVersionId());
-        summary.setCreatedAt(clock.instant());
-        summaryMapper.insert(summary);
-        return summary;
-    }
-
-    private static int extractInputTokens(CompleteResult result) {
-        return result.usage() != null && result.usage().inputTokens() != null ? result.usage().inputTokens() : 0;
-    }
-
-    private static int extractOutputTokens(CompleteResult result) {
-        return result.usage() != null && result.usage().outputTokens() != null ? result.usage().outputTokens() : 0;
-    }
-
     private static boolean needsReferenceContextAck(List<ConversationMessageEntity> history) {
         return history == null || history.isEmpty() || history.get(0).getRole() != ConversationMessageRole.ASSISTANT;
     }
 
-    private static int findLatestUserIndex(List<ConversationMessageEntity> history) {
-        if (history == null || history.isEmpty()) {
-            return -1;
-        }
-        for (int i = history.size() - 1; i >= 0; i--) {
-            if (history.get(i).getRole() == ConversationMessageRole.USER) {
-                return i;
-            }
-        }
-        return -1;
-    }
+    private static final class WorkingState {
+        SessionContextLedgerEntity latestLedgerEntity;
+        WorkingStateLedger ledger;
+        List<SessionContextEpisodeEntity> activeEpisodes;
+        List<List<ConversationMessageEntity>> turns;
+        final Map<String, String> truncatedOverrides;
+        String omissionNotice;
+        String referenceText;
 
-    private static int findNextUserTurnDropCount(List<ConversationMessageEntity> history, int minKeepIdx) {
-        if (history == null || history.size() <= 1 || minKeepIdx <= 0) {
-            return 0;
+        WorkingState(
+                SessionContextLedgerEntity latestLedgerEntity,
+                WorkingStateLedger ledger,
+                List<SessionContextEpisodeEntity> activeEpisodes,
+                List<List<ConversationMessageEntity>> turns,
+                Map<String, String> truncatedOverrides,
+                String omissionNotice) {
+            this.latestLedgerEntity = latestLedgerEntity;
+            this.ledger = ledger;
+            this.activeEpisodes = activeEpisodes;
+            this.turns = turns;
+            this.truncatedOverrides = truncatedOverrides;
+            this.omissionNotice = omissionNotice;
         }
-        for (int i = 1; i <= minKeepIdx; i++) {
-            if (history.get(i).getRole() == ConversationMessageRole.USER) {
-                return i;
-            }
-        }
-        return minKeepIdx;
     }
 }

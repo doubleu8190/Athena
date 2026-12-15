@@ -82,7 +82,7 @@ class RunContextAssemblerExtendedTest {
                             .contains("本次已选")
                             .contains("其他可用技能");
 
-                    // 2. 触发上下文压缩并持久化到 session_context_summaries
+                    // 2. 触发上下文压缩并持久化到 session_context_ledgers 与 session_context_episodes
                     ctx.jdbc()
                             .update(
                                     "INSERT INTO llm_compression_policy_versions (id,"
@@ -114,15 +114,25 @@ class RunContextAssemblerExtendedTest {
                                             + " ?, '{}'::jsonb)",
                                     Timestamp.from(now));
 
-                    ctx.openAiServer().enqueueText("Summary text");
+                    ctx.openAiServer()
+                            .enqueueEpisodeJson(
+                                    "{\"summary\":\"完成第一轮问答\",\"facts\":[{\"fact\":\"已完成第一轮助手回答\",\"subject\":null,\"scope_hint\":null,\"evidence_ref\":\"seq:2\",\"verbatim_spans\":[\"第一轮助手回答\"]}],\"ledger_patches\":[],\"evidence_refs\":[\"seq:2\"]}");
                     run.setCompressionPolicyVersionId("cmpol_1");
                     List<ChatMessage> msgs =
                             ctx.contextAssembler()
                                     .buildContextMessagesWithCompression(
                                             run, runtime, session, prompt);
                     assertThat(msgs).isNotEmpty();
-                    assertThat(ctx.sessionContextSummaryMapper().selectLatestBySessionId("ses_1"))
+                    assertThat(ctx.sessionContextLedgerMapper().selectLatestBySessionId("ses_1"))
                             .isNotNull();
+                    assertThat(
+                                    ctx.jdbc()
+                                            .queryForObject(
+                                                    "SELECT COUNT(*) FROM session_context_episodes"
+                                                            + " WHERE session_id = 'ses_1'"
+                                                            + " AND folded_into_episode_id IS NULL",
+                                                    Integer.class))
+                            .isGreaterThan(0);
 
                     // 3. resolveCallArgumentsJson
                     String partsJson =

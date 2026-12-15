@@ -271,53 +271,61 @@ public class BuiltinCoreToolProvider implements ToolProvider {
                         false);
 
         private static Map<String, Object> buildSearchSessionHistorySchema(int defaultLimit, int maxLimit) {
-                return Map.of(
-                                "type", "object",
-                                "properties", Map.of(
-                                                "query", Map.of(
-                                                                "type", "string",
-                                                                "maxLength", 200,
-                                                                "description", "可选检索关键词（留空时倒序列出当前会话最近的工具调用清单）"),
-                                                "scope", Map.of(
-                                                                "type", "string",
-                                                                "enum", List.of("all", "tool_calls", "messages"),
-                                                                "description", "检索范围：all（默认）、tool_calls 或 messages"),
-                                                "limit", Map.of(
-                                                                "type", "integer",
-                                                                "minimum", 1,
-                                                                "maximum", maxLimit,
-                                                                "description",
-                                                                "返回条数上限（1-" + maxLimit + "，默认 " + defaultLimit + "）")),
-                                "additionalProperties", false);
+                Map<String, Object> props = new LinkedHashMap<>();
+                props.put("query", Map.of(
+                                "type", "string",
+                                "maxLength", 200,
+                                "description", "可选检索关键词（留空时倒序列出当前会话最近的工具调用清单）"));
+                props.put("scope", Map.of(
+                                "type", "string",
+                                "enum", List.of("all", "tool_calls", "messages"),
+                                "description", "检索范围：all（默认）、tool_calls 或 messages"));
+                props.put("limit", Map.of(
+                                "type", "integer",
+                                "minimum", 1,
+                                "maximum", maxLimit,
+                                "description", "返回条数上限（1-" + maxLimit + "，默认 " + defaultLimit + "）"));
+                props.put("start_seq", Map.of(
+                                "type", "integer",
+                                "minimum", 1,
+                                "description", "可选起始消息序号（与 end_seq 配合按 seq 区间展开原始对话消息）"));
+                props.put("end_seq", Map.of(
+                                "type", "integer",
+                                "minimum", 1,
+                                "description", "可选结束消息序号（与 start_seq 配合按 seq 区间展开原始对话消息）"));
+                return Map.of("type", "object", "properties", props, "additionalProperties", false);
         }
 
         private static Map<String, Object> buildGetToolCallResultSchema(int defaultLength, int maxLength) {
+                Map<String, Object> props = new LinkedHashMap<>();
+                props.put("tool_call_id", Map.of(
+                                "type", "string",
+                                "minLength", 1,
+                                "description", "历史工具调用的 tool_call_id"));
+                props.put("part", Map.of(
+                                "type", "string",
+                                "enum", List.of("result", "arguments"),
+                                "description",
+                                "分片读取的目标字段：result（默认，读取返回结果）或 arguments（当入参超长被截断时，配合 offset/length 分片读取完整原始入参）"));
+                props.put("include_arguments", Map.of(
+                                "type", "boolean",
+                                "description", "part=result 时是否同时返回原始入参 JSON（默认 true）"));
+                props.put("offset", Map.of(
+                                "type", "integer",
+                                "minimum", 0,
+                                "description", "目标字段的字符起始偏移量（默认 0）"));
+                props.put("length", Map.of(
+                                "type", "integer",
+                                "minimum", 1,
+                                "maximum", maxLength,
+                                "description", "本次读取的最大字符数（1-" + maxLength + "，默认 " + defaultLength + "）"));
+                props.put("query", Map.of(
+                                "type", "string",
+                                "maxLength", 200,
+                                "description", "可选关键词检索（按空格分词大小写不敏感匹配，返回最多 20 个命中片段及前后 2 行上下文）"));
                 return Map.of(
                                 "type", "object",
-                                "properties", Map.of(
-                                                "tool_call_id", Map.of(
-                                                                "type", "string",
-                                                                "minLength", 1,
-                                                                "description", "历史工具调用的 tool_call_id"),
-                                                "part", Map.of(
-                                                                "type", "string",
-                                                                "enum", List.of("result", "arguments"),
-                                                                "description",
-                                                                "分片读取的目标字段：result（默认，读取返回结果）或 arguments（当入参超长被截断时，配合 offset/length 分片读取完整原始入参）"),
-                                                "include_arguments", Map.of(
-                                                                "type", "boolean",
-                                                                "description", "part=result 时是否同时返回原始入参 JSON（默认 true）"),
-                                                "offset", Map.of(
-                                                                "type", "integer",
-                                                                "minimum", 0,
-                                                                "description", "目标字段的字符起始偏移量（默认 0）"),
-                                                "length", Map.of(
-                                                                "type", "integer",
-                                                                "minimum", 1,
-                                                                "maximum", maxLength,
-                                                                "description",
-                                                                "本次读取的最大字符数（1-" + maxLength + "，默认 " + defaultLength
-                                                                                + "）")),
+                                "properties", props,
                                 "required", List.of("tool_call_id"),
                                 "additionalProperties", false);
         }

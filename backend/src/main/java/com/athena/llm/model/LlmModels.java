@@ -233,10 +233,30 @@ public final class LlmModels {
             String compressionModelProfileId,
             Long triggerTokens,
             Double triggerRatio,
+            Double targetRatio,
             Double recentRatio,
             Long recentTokenCap,
             Double summaryRatio,
             Long summaryTokenCap) {
+
+        public CompressionPolicyRequest(
+                String compressionModelProfileId,
+                Long triggerTokens,
+                Double triggerRatio,
+                Double recentRatio,
+                Long recentTokenCap,
+                Double summaryRatio,
+                Long summaryTokenCap) {
+            this(
+                    compressionModelProfileId,
+                    triggerTokens,
+                    triggerRatio,
+                    null,
+                    recentRatio,
+                    recentTokenCap,
+                    summaryRatio,
+                    summaryTokenCap);
+        }
 
         public CompressionPolicyRequest(
                 String compressionModelProfileId,
@@ -248,6 +268,7 @@ public final class LlmModels {
             this(
                     compressionModelProfileId,
                     triggerTokens,
+                    null,
                     null,
                     recentRatio,
                     recentTokenCap,
@@ -261,10 +282,17 @@ public final class LlmModels {
 
         public CompressionPolicyRequest withDefaults(LlmProperties defaults) {
             LlmProperties effective = defaults != null ? defaults : new LlmProperties();
+            double resolvedTriggerRatio =
+                    triggerRatio != null ? triggerRatio : effective.getDefaultTriggerRatio();
+            double resolvedTargetRatio =
+                    targetRatio != null
+                            ? targetRatio
+                            : Math.min(effective.getDefaultTargetRatio(), resolvedTriggerRatio * 0.75);
             return new CompressionPolicyRequest(
                     compressionModelProfileId,
                     triggerTokens != null ? triggerTokens : effective.getDefaultTriggerTokens(),
-                    triggerRatio != null ? triggerRatio : effective.getDefaultTriggerRatio(),
+                    resolvedTriggerRatio,
+                    resolvedTargetRatio,
                     recentRatio != null ? recentRatio : effective.getDefaultRecentRatio(),
                     recentTokenCap != null ? recentTokenCap : effective.getDefaultRecentTokenCap(),
                     summaryRatio != null ? summaryRatio : effective.getDefaultSummaryRatio(),
@@ -279,6 +307,7 @@ public final class LlmModels {
             String compressionModelProfileId,
             Long triggerTokens,
             Double triggerRatio,
+            Double targetRatio,
             Double recentRatio,
             Long recentTokenCap,
             Double summaryRatio,
@@ -299,6 +328,7 @@ public final class LlmModels {
                     compressionModelProfileId,
                     triggerTokens,
                     new LlmProperties().getDefaultTriggerRatio(),
+                    new LlmProperties().getDefaultTargetRatio(),
                     recentRatio,
                     recentTokenCap,
                     summaryRatio,
@@ -308,7 +338,7 @@ public final class LlmModels {
 
         public static CompressionPolicyResponse empty() {
             return new CompressionPolicyResponse(
-                    null, null, null, null, null, null, null, null, null);
+                    null, null, null, null, null, null, null, null, null, null);
         }
 
         public static CompressionPolicyResponse fromEntity(LlmCompressionPolicyVersionEntity row) {
@@ -321,13 +351,18 @@ public final class LlmModels {
                 return empty();
             }
             LlmProperties effective = defaults != null ? defaults : new LlmProperties();
+            double resolvedTriggerRatio = row.getTriggerRatio() != null
+                    ? row.getTriggerRatio()
+                    : effective.getDefaultTriggerRatio();
+            double resolvedTargetRatio = row.getTargetRatio() != null
+                    ? row.getTargetRatio()
+                    : Math.min(effective.getDefaultTargetRatio(), resolvedTriggerRatio * 0.75);
             return new CompressionPolicyResponse(
                     row.getId(),
                     row.getCompressionModelProfileId(),
                     row.getTriggerTokens(),
-                    row.getTriggerRatio() != null
-                            ? row.getTriggerRatio()
-                            : effective.getDefaultTriggerRatio(),
+                    resolvedTriggerRatio,
+                    resolvedTargetRatio,
                     row.getRecentRatio(),
                     row.getRecentTokenCap(),
                     row.getSummaryRatio(),

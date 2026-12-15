@@ -246,8 +246,7 @@ final class ToolBatchExecutionSupport {
                     toolRes,
                     false,
                     !ToolResultPersistenceSupport.isSubagentRun(run)
-                            && (batchAborted == null || !batchAborted.get()),
-                    null);
+                            && (batchAborted == null || !batchAborted.get()));
             return toolRes;
         });
     }

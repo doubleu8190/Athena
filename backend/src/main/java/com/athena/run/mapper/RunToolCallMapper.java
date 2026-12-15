@@ -59,20 +59,8 @@ public interface RunToolCallMapper extends BaseMapper<RunToolCallEntity> {
         @ResultMap("mybatis-plus_RunToolCallEntity")
         List<RunToolCallEntity> selectApprovedCalls(@Param("runId") String runId);
 
-        @Select("SELECT protocol_tool_call_id FROM run_tool_calls WHERE run_id = #{runId}")
-    List<String> listProtocolToolCallIds(@Param("runId") String runId);
-
-    @Select("SELECT COALESCE(MAX(ordinal), 0) FROM run_tool_calls WHERE run_id = #{runId}")
+        @Select("SELECT COALESCE(MAX(ordinal), 0) FROM run_tool_calls WHERE run_id = #{runId}")
         long selectMaxOrdinal(@Param("runId") String runId);
-
-        @Select("SELECT * FROM run_tool_calls "
-                        + "WHERE run_id = #{runId} AND status = 'executing' AND execution_epoch < #{epoch} "
-                        + "AND function_name <> 'dispatch_subagents' "
-                        + "AND tool_id IS DISTINCT FROM 'builtin_dispatch_subagents' "
-                        + "ORDER BY ordinal ASC FOR UPDATE")
-        @ResultMap("mybatis-plus_RunToolCallEntity")
-        List<RunToolCallEntity> selectInterruptedToolsForUpdate(
-                        @Param("runId") String runId, @Param("epoch") long epoch);
 
         @Update("UPDATE run_tool_calls SET status = 'unknown', finished_at = #{now}, "
                         + "error_code = 'tool_execution_interrupted', "

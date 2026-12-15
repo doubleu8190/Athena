@@ -1,13 +1,9 @@
 package com.athena.run.worker;
 
-import com.athena.common.Ids;
 import com.athena.message.entity.ExecutionMessageEntity;
 import com.athena.message.enums.ExecutionMessageRole;
 import com.athena.message.mapper.ExecutionMessageMapper;
 import com.athena.message.model.MessageModels;
-import com.athena.message.model.MessagePart;
-import com.athena.message.model.MessagePart.OpenAiToolCall;
-import com.athena.message.model.MessagePart.ToolCallsPart;
 import com.athena.message.service.ExecutionMessageWriter;
 import com.athena.run.entity.RunEntity;
 import com.athena.run.entity.RunToolCallEntity;
@@ -25,11 +21,9 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
@@ -61,128 +55,6 @@ final class SubagentLifecycleSupport {
         this.executionMessageWriter = executionMessageWriter;
         this.eventPublisher = eventPublisher;
         this.snapshotStore = snapshotStore;
-    }
-
-    void recoverInterruptedToolsInTx(RunEntity run, long executionEpoch, Instant now) {
-        for (RunToolCallEntity call : runToolCallMapper.selectInterruptedToolsForUpdate(
-                run.getId(), executionEpoch)) {
-            completeInterruptedTool(
-                    run,
-                    call,
-                    findToolResult(run, call.getProtocolToolCallId()),
-                    RunToolCallStatus.UNKNOWN,
-                    "tool_execution_interrupted",
-                    "工具执行中断，结果未知。",
-                    now);
-            runToolCallMapper.updateById(call);
-        }
-        backfillUnrecordedToolCalls(run, executionEpoch, now);
-    }
-
-    private void backfillUnrecordedToolCalls(RunEntity run, long executionEpoch, Instant now) {
-        Set<String> recorded = new HashSet<>(runToolCallMapper.listProtocolToolCallIds(run.getId()));
-        long ordinal = runToolCallMapper.selectMaxOrdinal(run.getId());
-        List<ExecutionMessageEntity> messages = executionMessageMapper.selectList(
-                new LambdaQueryWrapper<ExecutionMessageEntity>()
-                        .eq(ExecutionMessageEntity::getRunId, run.getId())
-                        .eq(ExecutionMessageEntity::getRole, ExecutionMessageRole.ASSISTANT)
-                        .apply("parts @> jsonb_build_array(jsonb_build_object('type', CAST({0} AS text)))",
-                                "tool_calls")
-                        .orderByAsc(ExecutionMessageEntity::getSequence));
-        for (ExecutionMessageEntity message : messages) {
-            ordinal = backfillMessageToolCalls(run, message, executionEpoch, now, recorded, ordinal);
-        }
-    }
-
-    private long backfillMessageToolCalls(
-            RunEntity run,
-            ExecutionMessageEntity message,
-            long executionEpoch,
-            Instant now,
-            Set<String> recorded,
-            long startOrdinal) {
-        long ordinal = startOrdinal;
-        for (MessagePart part : message.getParts()) {
-            if (!(part instanceof ToolCallsPart calls) || calls.toolCalls() == null) {
-                continue;
-            }
-            for (OpenAiToolCall tool : calls.toolCalls()) {
-                if (!isBackfillableTool(tool, recorded)) {
-                    continue;
-                }
-                insertBackfilledToolCall(run, message, tool, executionEpoch, ++ordinal, now);
-            }
-        }
-        return ordinal;
-    }
-
-    private static boolean isBackfillableTool(OpenAiToolCall tool, Set<String> recorded) {
-        return tool != null
-                && tool.id() != null
-                && !tool.id().isBlank()
-                && tool.function() != null
-                && tool.function().name() != null
-                && recorded.add(tool.id());
-    }
-
-    private void insertBackfilledToolCall(
-            RunEntity run,
-            ExecutionMessageEntity message,
-            OpenAiToolCall tool,
-            long executionEpoch,
-            long ordinal,
-            Instant now) {
-        RunToolCallEntity call = new RunToolCallEntity();
-        call.setId(Ids.newId("rtcall"));
-        call.setRunId(run.getId());
-        call.setSessionId(run.getSessionId());
-        call.setProtocolToolCallId(tool.id());
-        call.setFunctionName(tool.function().name());
-        call.setOrdinal(ordinal);
-        call.setExecutionEpoch(executionEpoch);
-        call.setCallMessageId(message.getId());
-        call.setRoundNo(run.getLlmRequestCount() == null ? 0L : Math.max(0L, run.getLlmRequestCount() - 1L));
-        call.setRequiresApproval(false);
-        ExecutionMessageEntity existing = findToolResult(run, tool.id());
-        if (existing == null) {
-            completeInterruptedTool(run, call, null, RunToolCallStatus.FAILED,
-                    "tool_execution_not_started", "工具执行前 Worker 中断。", now);
-        } else {
-            completeInterruptedTool(run, call, existing, RunToolCallStatus.UNKNOWN,
-                    "tool_execution_interrupted", "工具执行记录不完整。", now);
-        }
-        runToolCallMapper.insert(call);
-    }
-
-    private ExecutionMessageEntity findToolResult(RunEntity run, String callId) {
-        return executionMessageMapper.selectOne(
-                new LambdaQueryWrapper<ExecutionMessageEntity>()
-                        .eq(ExecutionMessageEntity::getRunId, run.getId())
-                        .eq(ExecutionMessageEntity::getRole, ExecutionMessageRole.TOOL)
-                        .eq(ExecutionMessageEntity::getThreadId, run.getId())
-                        .eq(ExecutionMessageEntity::getProtocolToolCallId, callId));
-    }
-
-    private void completeInterruptedTool(
-            RunEntity run,
-            RunToolCallEntity call,
-            ExecutionMessageEntity existing,
-            RunToolCallStatus status,
-            String code,
-            String summary,
-            Instant now) {
-        String resultId = existing != null
-                ? existing.getId()
-                : executionMessageWriter.writeToolResult(
-                        null, run.getSessionId(), run.getId(), call.getProtocolToolCallId(), summary, now);
-        call.setResultMessageId(resultId);
-        call.setStatus(status);
-        call.setFinishedAt(now);
-        call.setErrorCode(code);
-        call.setOutcome(Map.of(
-                "status", status == RunToolCallStatus.UNKNOWN ? "unknown" : "error",
-                "summary", summary,
-                "truncated", false));
     }
 
     void stopChildrenInTx(RunEntity parentRun, Instant now, String errorCode, String summary) {

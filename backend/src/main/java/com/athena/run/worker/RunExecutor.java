@@ -238,10 +238,6 @@ public class RunExecutor {
 
     private boolean recoverPendingStateBeforeLoop(
             RunEntity run, ExecutionState state, ToolOptions toolOptions) {
-        if (state.epoch > 1L) {
-            subagentRunCoordinator.recoverInterruptedTools(run, state.epoch);
-        }
-
         List<RunToolCallEntity> approvedPending = runToolCallMapper.selectApprovedCalls(state.runId);
         if (!approvedPending.isEmpty()) {
             ToolRoundOutcome approvedOutcome = toolRoundCoordinator.executeApprovedTools(run, approvedPending,

@@ -1,14 +1,19 @@
 package com.athena.run.entity;
 
+import com.athena.config.typehandler.JsonNodeTypeHandler;
+import com.athena.config.typehandler.StringListJsonbTypeHandler;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
+import com.fasterxml.jackson.databind.JsonNode;
 import java.time.Instant;
+import java.util.List;
 
 /**
- * 会话上下文压缩摘要实体（对应 session_context_summaries 表）。
+ * 会话上下文工作状态账本实体（对应 session_context_ledgers 表）。
  */
-@TableName("session_context_summaries")
-public class SessionContextSummaryEntity {
+@TableName(value = "session_context_ledgers", autoResultMap = true)
+public class SessionContextLedgerEntity {
 
     @TableId
     private String id;
@@ -16,14 +21,18 @@ public class SessionContextSummaryEntity {
     private String sessionId;
     private String ownerId;
     private Long coveredThroughSequence;
-    private String parentSummaryId;
-    private String content;
+    private String parentLedgerId;
+
+    @TableField(typeHandler = JsonNodeTypeHandler.class)
+    private JsonNode ledgerJson;
+
+    @TableField(typeHandler = StringListJsonbTypeHandler.class)
+    private List<String> activeEpisodeIds;
+
+    private Integer tokenCount;
     private String runId;
-    private Long executionEpoch;
     private String idempotencyKey;
     private String policyVersionId;
-    private String compressionModelProfileId;
-    private String compressionPromptVersionId;
     private Instant createdAt;
 
     public String getId() {
@@ -58,20 +67,36 @@ public class SessionContextSummaryEntity {
         this.coveredThroughSequence = coveredThroughSequence;
     }
 
-    public String getParentSummaryId() {
-        return parentSummaryId;
+    public String getParentLedgerId() {
+        return parentLedgerId;
     }
 
-    public void setParentSummaryId(String parentSummaryId) {
-        this.parentSummaryId = parentSummaryId;
+    public void setParentLedgerId(String parentLedgerId) {
+        this.parentLedgerId = parentLedgerId;
     }
 
-    public String getContent() {
-        return content;
+    public JsonNode getLedgerJson() {
+        return ledgerJson;
     }
 
-    public void setContent(String content) {
-        this.content = content;
+    public void setLedgerJson(JsonNode ledgerJson) {
+        this.ledgerJson = ledgerJson;
+    }
+
+    public List<String> getActiveEpisodeIds() {
+        return activeEpisodeIds;
+    }
+
+    public void setActiveEpisodeIds(List<String> activeEpisodeIds) {
+        this.activeEpisodeIds = activeEpisodeIds;
+    }
+
+    public Integer getTokenCount() {
+        return tokenCount;
+    }
+
+    public void setTokenCount(Integer tokenCount) {
+        this.tokenCount = tokenCount;
     }
 
     public String getRunId() {
@@ -80,14 +105,6 @@ public class SessionContextSummaryEntity {
 
     public void setRunId(String runId) {
         this.runId = runId;
-    }
-
-    public Long getExecutionEpoch() {
-        return executionEpoch;
-    }
-
-    public void setExecutionEpoch(Long executionEpoch) {
-        this.executionEpoch = executionEpoch;
     }
 
     public String getIdempotencyKey() {
@@ -104,22 +121,6 @@ public class SessionContextSummaryEntity {
 
     public void setPolicyVersionId(String policyVersionId) {
         this.policyVersionId = policyVersionId;
-    }
-
-    public String getCompressionModelProfileId() {
-        return compressionModelProfileId;
-    }
-
-    public void setCompressionModelProfileId(String compressionModelProfileId) {
-        this.compressionModelProfileId = compressionModelProfileId;
-    }
-
-    public String getCompressionPromptVersionId() {
-        return compressionPromptVersionId;
-    }
-
-    public void setCompressionPromptVersionId(String compressionPromptVersionId) {
-        this.compressionPromptVersionId = compressionPromptVersionId;
     }
 
     public Instant getCreatedAt() {

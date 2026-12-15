@@ -29,7 +29,8 @@ import com.athena.memory.service.MemoryService;
 import com.athena.org.client.FeishuClient;
 import com.athena.org.service.OrgService;
 import com.athena.preference.service.PreferenceService;
-import com.athena.run.mapper.SessionContextSummaryMapper;
+import com.athena.run.mapper.SessionContextEpisodeMapper;
+import com.athena.run.mapper.SessionContextLedgerMapper;
 import com.athena.run.worker.RunContextAssembler;
 import com.athena.security.model.AuthSessionPort;
 import com.athena.llm.mapper.LlmCompressionPolicyVersionMapper;
@@ -313,6 +314,76 @@ public final class RunIntegrationTestSupport {
             queue.add(ResponseSpec.text(content));
         }
 
+        public void enqueueEpisodeJson(String episodeJson) {
+            queue.add(ResponseSpec.text(episodeJson));
+        }
+
+        public void enqueueEpisodeJson(String episodeJson, int promptTokens, int completionTokens) {
+            queue.add(new ResponseSpec(
+                    200, null, List.of(), List.of(episodeJson), List.of(),
+                    "stop", promptTokens, completionTokens, promptTokens + completionTokens, 0L));
+        }
+
+        public void enqueueForgedToolCallIdEpisode(String forgedToolCallId, String span) {
+            String ref = "tool_call_id:" + forgedToolCallId;
+            enqueueEpisodeJson(
+                    "{\"summary\":\"伪造工具引用\",\"facts\":[{\"fact\":\"伪造引用事实\",\"subject\":null,\"scope_hint\":null,\"evidence_ref\":\""
+                            + ref + "\",\"verbatim_spans\":[\"" + span + "\"]}],\"ledger_patches\":[],\"evidence_refs\":[\""
+                            + ref + "\"]}");
+        }
+
+        public void enqueueTamperedNumberEpisode(String evidenceRef, String tamperedSpan) {
+            enqueueEpisodeJson(
+                    "{\"summary\":\"篡改数值\",\"facts\":[{\"fact\":\"篡改后的数值\",\"subject\":null,\"scope_hint\":null,\"evidence_ref\":\""
+                            + evidenceRef + "\",\"verbatim_spans\":[\"" + tamperedSpan
+                            + "\"]}],\"ledger_patches\":[],\"evidence_refs\":[\"" + evidenceRef + "\"]}");
+        }
+
+        public void enqueueCrossRowContaminationEpisode(
+                String evidenceRef, String subject, String spanA, String spanB) {
+            enqueueEpisodeJson(
+                    "{\"summary\":\"跨行串值\",\"facts\":[{\"fact\":\"" + subject + " " + spanB
+                            + "\",\"subject\":\"" + subject + "\",\"scope_hint\":null,\"evidence_ref\":\""
+                            + evidenceRef + "\",\"verbatim_spans\":[\"" + spanA + "\",\"" + spanB
+                            + "\"]}],\"ledger_patches\":[],\"evidence_refs\":[\"" + evidenceRef + "\"]}");
+        }
+
+        public void enqueueDelayedNonStreamingResponse(long delayMs, String content) {
+            queue.add(new ResponseSpec(
+                    200, null, List.of(), content != null ? List.of(content) : List.of(),
+                    List.of(), "stop", 12, 8, 20, delayMs));
+        }
+
+        public void enqueueTimeout(long delayMs) {
+            enqueueDelayedNonStreamingResponse(delayMs, "{}");
+        }
+
+        public JsonNode lastRequestJson() {
+            String body = lastRequestBody();
+            if (body == null) {
+                return null;
+            }
+            try {
+                return JSON.readTree(body);
+            } catch (Exception e) {
+                throw new IllegalStateException("Invalid JSON request body", e);
+            }
+        }
+
+        public void assertLastRequestStrictJsonSchema() {
+            JsonNode req = lastRequestJson();
+            if (req == null) {
+                fail("Expected at least one captured request");
+            }
+            JsonNode rf = req.path("response_format");
+            if (!"json_schema".equals(rf.path("type").asText())) {
+                fail("Expected response_format.type == json_schema, actual: " + rf);
+            }
+            if (!rf.path("json_schema").path("strict").asBoolean(false)) {
+                fail("Expected response_format.json_schema.strict == true, actual: " + rf);
+            }
+        }
+
         public void enqueueError(int statusCode, String rawBody) {
             queue.add(ResponseSpec.error(statusCode, rawBody));
         }
@@ -345,6 +416,12 @@ public final class RunIntegrationTestSupport {
 
         private void writeNonStreamingJson(HttpExchange exchange, ResponseSpec spec)
                 throws IOException {
+            try {
+                sleepIfNeeded(spec.chunkDelayMs());
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
             Map<String, Object> msg = new LinkedHashMap<>();
             msg.put("role", "assistant");
             msg.put("content", String.join("", spec.textChunks()));
@@ -502,7 +579,8 @@ public final class RunIntegrationTestSupport {
             TokenCounter tokenCounter,
             PreferenceService preferenceService,
             MemoryService memoryService,
-            SessionContextSummaryMapper sessionContextSummaryMapper,
+            SessionContextLedgerMapper sessionContextLedgerMapper,
+            SessionContextEpisodeMapper sessionContextEpisodeMapper,
             RunMapper runMapper,
             RunRequestMapper runRequestMapper,
             RunEventMapper runEventMapper,
@@ -707,13 +785,17 @@ public final class RunIntegrationTestSupport {
                 RunMapper runMapper,
                 ConversationMessageMapper conversationMessageMapper,
                 ExecutionMessageMapper executionMessageMapper,
-                RunToolCallMapper runToolCallMapper) {
+                RunToolCallMapper runToolCallMapper,
+                ObjectProvider<SessionContextEpisodeMapper> episodeMapperProvider,
+                ToolProperties toolProperties) {
             return new SessionHistoryRecallService(
                     sessionMapper,
                     runMapper,
                     conversationMessageMapper,
                     executionMessageMapper,
-                    runToolCallMapper);
+                    runToolCallMapper,
+                    episodeMapperProvider,
+                    toolProperties);
         }
 
         @Bean
@@ -919,7 +1001,8 @@ public final class RunIntegrationTestSupport {
                 ConversationMessageMapper conversationMessageMapper,
                 ExecutionMessageMapper executionMessageMapper,
                 RunToolCallMapper runToolCallMapper,
-                SessionContextSummaryMapper summaryMapper,
+                SessionContextLedgerMapper ledgerMapper,
+                SessionContextEpisodeMapper episodeMapper,
                 SystemPromptVersionMapper systemPromptVersionMapper,
                 PreferenceService preferenceService,
                 ModelProfileService modelProfileService,
@@ -931,13 +1014,15 @@ public final class RunIntegrationTestSupport {
                 SkillService skillService,
                 MemoryService memoryService,
                 ObjectProvider<RunContextSnapshotStore> snapshotStoreProvider,
-                ObjectProvider<LlmProperties> llmPropertiesProvider) {
+                ObjectProvider<LlmProperties> llmPropertiesProvider,
+                ObjectProvider<TransactionTemplate> transactionTemplateProvider) {
             return new RunContextAssembler(
                     projectMapper,
                     conversationMessageMapper,
                     executionMessageMapper,
                     runToolCallMapper,
-                    summaryMapper,
+                    ledgerMapper,
+                    episodeMapper,
                     systemPromptVersionMapper,
                     preferenceService,
                     modelProfileService,
@@ -949,7 +1034,8 @@ public final class RunIntegrationTestSupport {
                     skillService,
                     memoryService,
                     snapshotStoreProvider,
-                    llmPropertiesProvider);
+                    llmPropertiesProvider,
+                    transactionTemplateProvider);
         }
 
         @Bean
@@ -1125,7 +1211,8 @@ public final class RunIntegrationTestSupport {
                                 appCtx.getBean(TokenCounter.class),
                                 appCtx.getBean(PreferenceService.class),
                                 appCtx.getBean(MemoryService.class),
-                                appCtx.getBean(SessionContextSummaryMapper.class),
+                                appCtx.getBean(SessionContextLedgerMapper.class),
+                                appCtx.getBean(SessionContextEpisodeMapper.class),
                                 appCtx.getBean(RunMapper.class),
                                 appCtx.getBean(RunRequestMapper.class),
                                 appCtx.getBean(RunEventMapper.class),
@@ -1495,7 +1582,8 @@ public final class RunIntegrationTestSupport {
                 RunToolCallMapper.class,
                 RunSnapshotMapper.class,
                 RunReasoningMapper.class,
-                SessionContextSummaryMapper.class,
+                SessionContextLedgerMapper.class,
+                SessionContextEpisodeMapper.class,
                 SubagentMapper.class,
                 McpToolMapper.class,
                 SystemPromptSettingMapper.class,

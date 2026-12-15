@@ -13,6 +13,11 @@ import com.athena.llm.model.LlmModels.RuntimeModelProfile;
 import com.athena.run.RunIntegrationTestSupport;
 import com.athena.run.entity.RunEntity;
 import com.athena.run.worker.RunContextAssembler.CompressionEventListener;
+import com.athena.run.worker.compression.CompressionModels.EpisodeFact;
+import com.athena.run.worker.compression.CompressionModels.EpisodePayload;
+import com.athena.run.worker.compression.CompressionModels.MidRunCompressionState;
+import com.athena.run.worker.compression.CompressionModels.MidRunEpisode;
+import com.athena.run.worker.compression.CompressionModels.WorkingStateLedger;
 import com.athena.security.enums.UserRole;
 import com.athena.security.model.AuthContext;
 import java.time.Instant;
@@ -98,12 +103,12 @@ class MidRunContextCompactorTest {
                 MidRunContextCompactor.truncateToolResultForContext("call_big", large, true);
         assertTrue(withRecall.length() < large.length());
         assertTrue(withRecall.startsWith("HEAD_PART_"));
-        assertTrue(withRecall.endsWith("TAIL_PART_"));
+        assertTrue(withRecall.contains("TAIL_PART_"));
         assertTrue(withRecall.contains("get_tool_call_result(tool_call_id=\"call_big\")"));
 
         String withoutRecall =
                 MidRunContextCompactor.truncateToolResultForContext("call_big", large, false);
-        assertTrue(withoutRecall.contains("已截断"));
+        assertTrue(withoutRecall.contains("已省略"));
         assertFalse(withoutRecall.contains("get_tool_call_result"));
     }
 
@@ -205,7 +210,12 @@ class MidRunContextCompactorTest {
                                     ctx.jdbc(), "usr_1", UserRole.SUPER_ADMIN, now);
                     ModelProfileResponse prof =
                             RunIntegrationTestSupport.seedDefaultModelProfile(ctx, admin, "Comp");
-                    ctx.openAiServer().enqueueText("## 目标与约束\n完成分析");
+                    ctx.openAiServer()
+                            .enqueueEpisodeJson(
+                                    "{\"summary\":\"完成前3轮数据抓取\","
+                                            + "\"facts\":[{\"fact\":\"抓取批次A/B/C完成\",\"subject\":null,\"scope_hint\":null,\"evidence_ref\":\"tool_call_id:call_1\",\"verbatim_spans\":[\"AAAA\"]}],"
+                                            + "\"ledger_patches\":[{\"kind\":\"goal\",\"op\":\"upsert\",\"id\":\"G1\",\"subject\":null,\"text\":\"完成分析\",\"status\":\"active\",\"supersedes_id\":null,\"evidence_ref\":\"tool_call_id:call_1\",\"verbatim_spans\":[\"AAAA\"]}],"
+                                            + "\"evidence_refs\":[\"tool_call_id:call_1\"]}");
 
                     List<ChatMessage> messages = new ArrayList<>();
                     messages.add(ChatMessage.ofText("system", "sys"));
@@ -241,27 +251,43 @@ class MidRunContextCompactorTest {
                                 }
                             };
 
-                    MidRunContextCompactor.compactIfNeeded(
+                    var midState = MidRunContextCompactor.compactIfNeeded(
                             sampleRun(),
                             runtime(2_000, 200),
                             policy(prof.id(), 120L),
+                            null,
                             messages,
                             2,
                             List.of(),
                             0,
                             ctx.tokenCounter(),
                             ctx.contextAssembler(),
-                            listener);
+                            listener,
+                            null,
+                            null);
 
                     assertEquals(8, messages.size());
-                    assertTrue(((String) messages.get(2).content()).contains("<run_execution_summary>"));
+                    String summaryContent = (String) messages.get(2).content();
+                    assertTrue(summaryContent.contains("<run_execution_summary>"));
+                    assertTrue(summaryContent.contains("<working_state_ledger"));
+                    assertTrue(summaryContent.contains("<context_episodes>"));
                     assertEquals("recent_4", messages.get(5).content());
                     assertEquals("recent_5", messages.get(7).content());
+                    assertEquals(3, midState.compactedThroughRound());
+                    assertFalse(midState.activeEpisodes().isEmpty());
                     assertEquals(
                             List.of(
-                                    "started:mid_run:llm_summary",
-                                    "completed:mid_run:llm_summary:false"),
+                                    "started:mid_run:episode_v2",
+                                    "completed:mid_run:episode_v2:false"),
                             events);
+                    // Run 内压缩仅维护内存态，不写跨轮次双表
+                    assertEquals(
+                            0,
+                            ctx.jdbc()
+                                    .queryForObject(
+                                            "SELECT COUNT(*) FROM session_context_episodes"
+                                                    + " WHERE session_id = 'ses_1'",
+                                            Integer.class));
                 });
     }
 
@@ -307,6 +333,68 @@ class MidRunContextCompactorTest {
                                             m ->
                                                     "tool".equals(m.role())
                                                             && "recent_3".equals(m.content())));
+                });
+    }
+
+    @Test
+    void hardLimitGuardLevel1ForceFoldsMidRunL0EpisodesIntoL1() throws Exception {
+        RunIntegrationTestSupport.withIsolatedPg(
+                "run_mid_l1_fold",
+                ctx -> {
+                    Instant now = ctx.clock().instant();
+                    AuthContext admin =
+                            RunIntegrationTestSupport.seedUser(ctx.jdbc(), "usr_1", UserRole.SUPER_ADMIN, now);
+                    ModelProfileResponse prof =
+                            RunIntegrationTestSupport.seedDefaultModelProfile(ctx, admin, "Comp");
+                    ctx.openAiServer().enqueueEpisodeJson(
+                            "{\"summary\":\"L1合并摘要\",\"facts\":[{\"fact\":\"合并记录\",\"subject\":null,\"scope_hint\":null,\"evidence_ref\":\"tool_call_id:c1\",\"verbatim_spans\":[\"SPAN_A\"]}],\"ledger_patches\":[],\"evidence_refs\":[\"tool_call_id:c1\"]}",
+                            120, 40);
+
+                    MidRunEpisode ep1 = new MidRunEpisode(
+                            0, 1, 2,
+                            new EpisodePayload(
+                                    "第一批超长摘要 " + "X".repeat(300),
+                                    List.of(new EpisodeFact("记录A", null, null, "tool_call_id:c1", List.of("SPAN_A"))),
+                                    List.of(), List.of("tool_call_id:c1")),
+                            "verified");
+                    MidRunEpisode ep2 = new MidRunEpisode(
+                            0, 3, 4,
+                            new EpisodePayload(
+                                    "第二批超长摘要 " + "Y".repeat(300),
+                                    List.of(new EpisodeFact("记录B", null, null, "tool_call_id:c2", List.of("SPAN_B"))),
+                                    List.of(), List.of("tool_call_id:c2")),
+                            "verified");
+                    MidRunCompressionState initialState = new MidRunCompressionState(
+                            4, WorkingStateLedger.empty(), List.of(ep1, ep2));
+
+                    List<ChatMessage> messages = new ArrayList<>();
+                    messages.add(ChatMessage.ofText("system", "sys"));
+                    messages.add(ChatMessage.ofText("user", "analyze"));
+                    messages.add(ChatMessage.ofText("user", "<athena_reference_context><run_execution_summary>"
+                            + "L0".repeat(300) + "</run_execution_summary></athena_reference_context>"));
+                    messages.add(ChatMessage.ofText("assistant", RunContextAssembler.REFERENCE_CONTEXT_ACK));
+                    appendToolRound(messages, "call_recent", "ok");
+
+                    MidRunCompressionState updated = MidRunContextCompactor.compactIfNeeded(
+                            sampleRun(),
+                            runtime(350, 100),
+                            policy(prof.id(), 50L),
+                            null,
+                            messages,
+                            2,
+                            List.of(),
+                            0,
+                            ctx.tokenCounter(),
+                            ctx.contextAssembler(),
+                            CompressionEventListener.NOOP,
+                            initialState,
+                            null);
+
+                    assertEquals(1, updated.activeEpisodes().size());
+                    assertEquals(1, updated.activeEpisodes().get(0).level());
+                    assertEquals(1, updated.activeEpisodes().get(0).startRound());
+                    assertEquals(4, updated.activeEpisodes().get(0).endRound());
+                    ctx.openAiServer().assertLastRequestStrictJsonSchema();
                 });
     }
 }

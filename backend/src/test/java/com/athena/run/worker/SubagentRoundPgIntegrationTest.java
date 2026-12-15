@@ -386,8 +386,8 @@ class SubagentRoundPgIntegrationTest {
                     null, null, null, null, null, properties.getMcp(), properties.getLlm(), clock);
             var bridge = new AthenaToolExecutionBridge(List.of(new RecordingTool(jdbc)), new RunEntityToolRunResolver(runs, snapshots));
             var contexts = new RunContextAssembler(
-                    null, null, executions, calls, null, null, null, modelProfiles,
-                    null, null, clock, null, null, null, null, null, properties.getLlm());
+                    null, null, executions, calls, null, null, null, null, modelProfiles,
+                    null, null, clock, null, null, null, null, null, properties.getLlm(), transactions);
             var tools = new ToolRoundCoordinator(
                     runs, calls, messages, bridge, events, coordinator, contexts,
                     (com.athena.run.service.RunContextSnapshotStore) null,

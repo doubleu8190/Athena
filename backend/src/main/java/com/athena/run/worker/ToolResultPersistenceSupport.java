@@ -1,6 +1,7 @@
 package com.athena.run.worker;
 
 import com.athena.common.Ids;
+import com.athena.file.service.SessionFileService;
 import com.athena.llm.client.OpenAiStreamingClient.ChatMessage;
 import com.athena.message.service.ExecutionMessageWriter;
 import com.athena.run.entity.RunEntity;
@@ -18,6 +19,8 @@ import com.athena.run.service.RunEventPublisher;
 import com.athena.run.worker.SubagentRunCoordinator.PendingSubagentDispatch;
 import com.athena.run.worker.ToolBatchExecutionSupport.RunnableToolTask;
 import com.athena.run.worker.ToolRoundCoordinator.ToolRoundOutcome;
+import com.athena.run.worker.compression.CompressionModels.MidRunCompressionState;
+import com.athena.run.worker.compression.ToolOutputIngressSupport;
 import com.athena.subagent.model.SubagentModels;
 import com.athena.tool.runtime.ToolExecutionBridge.ToolExecutionResult;
 import com.athena.tool.runtime.ToolRetryPolicy;
@@ -26,6 +29,7 @@ import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BooleanSupplier;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
@@ -41,6 +45,9 @@ final class ToolResultPersistenceSupport {
     private final RunContextSnapshotStore snapshotStore;
     private final Clock clock;
     private final TransactionTemplate transactionTemplate;
+    private final int maxToolResultContextChars;
+    private final SessionFileService sessionFileService;
+    private final BooleanSupplier sandboxAvailableSupplier;
 
     ToolResultPersistenceSupport(
             RunMapper runMapper,
@@ -50,7 +57,25 @@ final class ToolResultPersistenceSupport {
             SubagentRunCoordinator subagentRunCoordinator,
             RunContextSnapshotStore snapshotStore,
             Clock clock,
-            TransactionTemplate transactionTemplate) {
+            TransactionTemplate transactionTemplate,
+            int maxToolResultContextChars) {
+        this(runMapper, runToolCallMapper, executionMessageWriter, eventPublisher,
+                subagentRunCoordinator, snapshotStore, clock, transactionTemplate,
+                maxToolResultContextChars, null, () -> false);
+    }
+
+    ToolResultPersistenceSupport(
+            RunMapper runMapper,
+            RunToolCallMapper runToolCallMapper,
+            ExecutionMessageWriter executionMessageWriter,
+            RunEventPublisher eventPublisher,
+            SubagentRunCoordinator subagentRunCoordinator,
+            RunContextSnapshotStore snapshotStore,
+            Clock clock,
+            TransactionTemplate transactionTemplate,
+            int maxToolResultContextChars,
+            SessionFileService sessionFileService,
+            BooleanSupplier sandboxAvailableSupplier) {
         this.runMapper = runMapper;
         this.runToolCallMapper = runToolCallMapper;
         this.executionMessageWriter = executionMessageWriter;
@@ -59,6 +84,28 @@ final class ToolResultPersistenceSupport {
         this.snapshotStore = snapshotStore;
         this.clock = clock;
         this.transactionTemplate = transactionTemplate;
+        this.maxToolResultContextChars = maxToolResultContextChars > 0
+                ? maxToolResultContextChars
+                : MidRunContextCompactor.MAX_TOOL_RESULT_CONTEXT_CHARS;
+        this.sessionFileService = sessionFileService;
+        this.sandboxAvailableSupplier = sandboxAvailableSupplier != null ? sandboxAvailableSupplier : () -> false;
+    }
+
+    String formatToolResultForContext(
+            RunEntity run, RunToolCallEntity entity, String rawOutput, boolean hasRecallTool) {
+        String recordId = entity != null ? entity.getId() : null;
+        String protocolCallId = entity != null ? entity.getProtocolToolCallId() : null;
+        boolean sandboxAvailable = sandboxAvailableSupplier.getAsBoolean();
+        ToolOutputIngressSupport.OffloadResult offload = ToolOutputIngressSupport.tryOffloadStructuredList(
+                sessionFileService,
+                run != null ? run.getSessionId() : null,
+                run != null ? run.getOwnerId() : null,
+                recordId,
+                rawOutput,
+                maxToolResultContextChars,
+                sandboxAvailable);
+        return ToolOutputIngressSupport.truncateForContext(
+                protocolCallId, rawOutput, maxToolResultContextChars, hasRecallTool, offload);
     }
 
     void saveWaitingContextSnapshot(
@@ -67,6 +114,16 @@ final class ToolResultPersistenceSupport {
             long callMsgSeq,
             int executionPrefixEndIndex,
             List<ChatMessage> messages) {
+        saveWaitingContextSnapshot(run, epoch, callMsgSeq, executionPrefixEndIndex, messages, null);
+    }
+
+    void saveWaitingContextSnapshot(
+            RunEntity run,
+            long epoch,
+            long callMsgSeq,
+            int executionPrefixEndIndex,
+            List<ChatMessage> messages,
+            MidRunCompressionState midRunState) {
         if (snapshotStore == null || callMsgSeq <= 0L || messages == null || messages.isEmpty()) {
             return;
         }
@@ -79,7 +136,8 @@ final class ToolResultPersistenceSupport {
                         callMsgSeq,
                         Math.max(0, Math.min(executionPrefixEndIndex, messages.size())),
                         List.copyOf(messages),
-                        clock.instant()));
+                        clock.instant(),
+                        midRunState));
     }
 
     ToolRoundOutcome suspendForToolApproval(
@@ -133,13 +191,20 @@ final class ToolResultPersistenceSupport {
             boolean insert,
             List<ChatMessage> messages) {
         long epoch = run.getExecutionEpoch() != null ? run.getExecutionEpoch() : 1L;
-        return Boolean.TRUE.equals(transactionTemplate.execute(status -> {
+        boolean persisted = Boolean.TRUE.equals(transactionTemplate.execute(status -> {
             if (runMapper.lockActiveLeaseOwner(run.getId(), run.getWorkerId(), epoch) == null) {
                 return false;
             }
-            persistToolResult(run, entity, result, insert, false, messages);
+            persistToolResult(run, entity, result, insert, false);
             return true;
         }));
+        if (persisted && messages != null) {
+            messages.add(
+                    ChatMessage.ofToolResult(
+                            entity.getProtocolToolCallId(),
+                            formatToolResultForContext(run, entity, result.outputText(), true)));
+        }
+        return persisted;
     }
 
     void persistToolResult(
@@ -147,8 +212,7 @@ final class ToolResultPersistenceSupport {
             RunToolCallEntity entity,
             ToolExecutionResult toolRes,
             boolean insertRecord,
-            boolean publishEvent,
-            List<ChatMessage> messages) {
+            boolean publishEvent) {
         Instant finishedAt = clock.instant();
         if (entity.getStartedAt() == null) {
             entity.setStartedAt(finishedAt);
@@ -178,13 +242,6 @@ final class ToolResultPersistenceSupport {
                     run.getSessionId(),
                     RunEventType.TOOL_CALL_FINISHED,
                     buildToolCallEventPayload(run.getId(), entity, finalStatus));
-        }
-        if (messages != null) {
-            messages.add(
-                    ChatMessage.ofToolResult(
-                            entity.getProtocolToolCallId(),
-                            MidRunContextCompactor.truncateToolResultForContext(
-                                    entity.getProtocolToolCallId(), toolRes.outputText(), true)));
         }
     }
 

@@ -85,6 +85,20 @@ final class OpenAiStreamSupport {
         if (req.toolChoice() != null && !req.toolChoice().isBlank()) {
             b.putAdditionalBodyProperty("tool_choice", JsonValue.from(req.toolChoice()));
         }
+        OpenAiStreamingClient.ResponseFormatJsonSchema rf = req.responseFormat();
+        if (rf != null) {
+            b.putAdditionalBodyProperty(
+                    "response_format",
+                    JsonValue.from(
+                            Map.of(
+                                    "type",
+                                    "json_schema",
+                                    "json_schema",
+                                    Map.of(
+                                            "name", rf.name(),
+                                            "strict", rf.strict(),
+                                            "schema", rf.schema()))));
+        }
     }
 
     static ChatCompletionMessageParam toSdkMessage(ChatMessage msg) {

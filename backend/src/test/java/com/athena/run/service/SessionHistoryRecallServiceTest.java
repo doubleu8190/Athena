@@ -552,6 +552,100 @@ class SessionHistoryRecallServiceTest {
                 });
     }
 
+    @Test
+    @SuppressWarnings("unchecked")
+    void v2RecallSupportsSeqRangeExpansionEpisodeSearchAndToolResultQuery() throws Exception {
+        RunIntegrationTestSupport.withIsolatedPg(
+                "run_recall_v2",
+                ctx -> {
+                    Instant now = ctx.clock().instant();
+                    var admin = RunIntegrationTestSupport.seedUser(ctx.jdbc(), "usr_1", UserRole.SUPER_ADMIN, now);
+                    var prof = RunIntegrationTestSupport.seedDefaultModelProfile(ctx, admin, "Comp");
+                    RunIntegrationTestSupport.seedSession(ctx.jdbc(), "ses_1", "usr_1", null, now);
+                    RunIntegrationTestSupport.seedRun(
+                            ctx.transactionTemplate(),
+                            ctx.jdbc(),
+                            "run_1",
+                            "ses_1",
+                            "usr_1",
+                            RunStatus.COMPLETED,
+                            now);
+
+                    for (int seq = 2; seq <= 5; seq++) {
+                        ctx.jdbc()
+                                .update(
+                                        "INSERT INTO conversation_messages (id, session_id, run_id,"
+                                                + " sequence, role, status, context_turn_id, parts,"
+                                                + " created_at, metadata)"
+                                                + " VALUES (?, 'ses_1', 'run_1', ?, 'assistant',"
+                                                + " 'completed', ?, ('[{\"type\":\"text\",\"text\":\"第' || ? || '轮消息\"}]')::jsonb,"
+                                                + " ?, '{}'::jsonb)",
+                                        "cmsg_seq_" + seq,
+                                        (long) seq,
+                                        "turn_" + seq,
+                                        String.valueOf(seq),
+                                        Timestamp.from(now.plusSeconds(seq)));
+                    }
+
+                    ctx.jdbc()
+                            .update(
+                                    "INSERT INTO llm_compression_policy_versions (id,"
+                                            + " compression_model_profile_id, trigger_tokens,"
+                                            + " trigger_ratio, recent_ratio, recent_token_cap,"
+                                            + " summary_ratio, summary_token_cap, created_at)"
+                                            + " VALUES ('cmp_recall_v2', ?, 1000, 0.75, 0.25, 200,"
+                                            + " 0.15, 200, ?)",
+                                    prof.id(),
+                                    Timestamp.from(now));
+                    ctx.jdbc()
+                            .update(
+                                    "INSERT INTO session_context_episodes (id, session_id,"
+                                            + " owner_id, level, start_seq, end_seq, payload_json,"
+                                            + " token_count, verification_status, run_id, created_at)"
+                                            + " VALUES ('ep_v2_1', 'ses_1', 'usr_1', 0, 1, 3,"
+                                            + " '{\"summary\":\"归档 Offer OFF-2026-889 审批记录\",\"facts\":[],\"tool_index\":[],\"evidence_refs\":[\"seq:2\"]}'::jsonb,"
+                                            + " 32, 'verified', 'run_1', ?)",
+                                    Timestamp.from(now));
+
+                    // 1. start_seq / end_seq 精确展开原始消息
+                    Map<String, Object> seqRes =
+                            ctx.historyRecallService().search("ses_1", "usr_1", null, "all", 10, 2L, 4L);
+                    List<Map<String, Object>> seqItems = (List<Map<String, Object>>) seqRes.get("items");
+                    assertThat(seqItems).hasSize(3);
+                    assertThat(seqItems.get(0).get("sequence")).isEqualTo(2L);
+                    assertThat(seqItems.get(2).get("sequence")).isEqualTo(4L);
+
+                    // 2. 联合检索 session_context_episodes.payload_json
+                    Map<String, Object> epRes =
+                            ctx.historyRecallService().search("ses_1", "usr_1", "OFF-2026-889", "messages", 10);
+                    List<Map<String, Object>> epItems = (List<Map<String, Object>>) epRes.get("items");
+                    assertThat(epItems).anyMatch(item -> "episode".equals(item.get("kind"))
+                            && "ep_v2_1".equals(item.get("episode_id")));
+
+                    // 3. getToolCallResult 支持 query 关键词命中与前后 2 行上下文
+                    String multiLine = "line1: header\nline2: CAND-006\nline3: CAND-007 终面通过 42k\nline4: CAND-008\nline5: footer";
+                    String resParts = RunIntegrationTestSupport.toPartsJson(MessagePart.textParts(multiLine));
+                    RunIntegrationTestSupport.seedExecutionMessage(
+                            ctx.jdbc(), "emsg_lines", "ses_1", "run_1", 10L, "tool", "tc_lines", resParts, now);
+                    seedToolCall(
+                            ctx.jdbc(), "rtc_lines", "run_1", "ses_1", "tc_lines", 10L,
+                            "ats_search", RunToolCallStatus.COMPLETED, null, null, "emsg_lines", now);
+
+                    Map<String, Object> queryRes =
+                            ctx.historyRecallService().getToolCallResult(
+                                    "ses_1", "usr_1", "tc_lines", "result", false, 0, 4000, "CAND-007");
+                    List<Map<String, Object>> matches = (List<Map<String, Object>>) queryRes.get("matches");
+                    assertThat(matches).hasSize(1);
+                    assertThat(matches.get(0).get("line_number")).isEqualTo(3);
+                    assertThat(matches.get(0).get("start_line")).isEqualTo(1);
+                    assertThat(matches.get(0).get("end_line")).isEqualTo(5);
+                    assertThat(String.valueOf(matches.get(0).get("snippet")))
+                            .contains("line1: header")
+                            .contains("CAND-007")
+                            .contains("line5: footer");
+                });
+    }
+
     private static void seedToolCall(
             JdbcTemplate jdbc,
             String id,

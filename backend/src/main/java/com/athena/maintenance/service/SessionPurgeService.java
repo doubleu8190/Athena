@@ -49,11 +49,13 @@ public class SessionPurgeService {
         // 2. 删除强引用 conversation_messages 的中断表，以及强引用 execution_messages 的工具调用表
         maintenanceMapper.deleteRunInputRequestsBySessionIds(ids);
         maintenanceMapper.deleteRunToolCallsBySessionIds(ids);
-        // 3. 删除其余 run 子表与自引用摘要链
+        // 3. 删除其余 run 子表与自引用压缩账本/分块链
         maintenanceMapper.deleteRunEventsBySessionIds(ids);
         maintenanceMapper.deleteRunReasoningRoundsBySessionIds(ids);
-        maintenanceMapper.clearParentSummaryLinksBySessionIds(ids);
-        maintenanceMapper.deleteContextSummariesBySessionIds(ids);
+        maintenanceMapper.clearParentLedgerLinksBySessionIds(ids);
+        maintenanceMapper.deleteContextLedgersBySessionIds(ids);
+        maintenanceMapper.clearFoldedEpisodeLinksBySessionIds(ids);
+        maintenanceMapper.deleteContextEpisodesBySessionIds(ids);
         // 4. 解除 runs 与 conversation_messages 的循环/自引用外键后删除消息与 runs
         maintenanceMapper.clearRunSelfAndReportLinksBySessionIds(ids);
         maintenanceMapper.deleteExecutionMessagesBySessionIds(ids);

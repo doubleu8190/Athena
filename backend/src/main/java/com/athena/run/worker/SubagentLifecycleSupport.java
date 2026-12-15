@@ -79,7 +79,6 @@ final class SubagentLifecycleSupport {
         backfillUnrecordedToolCalls(run, executionEpoch, now);
     }
 
-    @SuppressWarnings("null")
     private void backfillUnrecordedToolCalls(RunEntity run, long executionEpoch, Instant now) {
         Set<String> recorded = new HashSet<>(runToolCallMapper.listProtocolToolCallIds(run.getId()));
         long ordinal = runToolCallMapper.selectMaxOrdinal(run.getId());
@@ -155,7 +154,6 @@ final class SubagentLifecycleSupport {
         runToolCallMapper.insert(call);
     }
 
-    @SuppressWarnings("null")
     private ExecutionMessageEntity findToolResult(RunEntity run, String callId) {
         return executionMessageMapper.selectOne(
                 new LambdaQueryWrapper<ExecutionMessageEntity>()

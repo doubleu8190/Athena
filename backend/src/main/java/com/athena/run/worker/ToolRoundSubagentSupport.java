@@ -11,6 +11,7 @@ import com.athena.run.worker.SubagentRunCoordinator.PreDispatchOutcome;
 import com.athena.run.worker.SubagentRunCoordinator.PreDispatchStatus;
 import com.athena.run.worker.SubagentRunCoordinator.PreparedSubagentDispatch;
 import com.athena.run.worker.ToolRoundCoordinator.ToolRoundOutcome;
+import com.athena.run.worker.compression.CompressionModels.MidRunCompressionState;
 import com.athena.tool.runtime.ToolExecutionBridge.PreparedToolCall;
 import com.athena.tool.runtime.ToolExecutionBridge.ToolExecutionResult;
 import com.athena.tool.runtime.ToolExecutionBridge.ToolInterceptTarget;
@@ -103,9 +104,10 @@ final class ToolRoundSubagentSupport {
             List<ChatMessage> messages,
             PreDispatchOutcome preDispatch,
             ChatMessage[] slotMessages,
-            Map<String, Integer> subagentSlotByToolCallId) {
+            Map<String, Integer> subagentSlotByToolCallId,
+            MidRunCompressionState midRunState) {
         persistenceSupport.saveWaitingContextSnapshot(
-                run, epoch, callMsgSeq, executionPrefixEndIndex, messages);
+                run, epoch, callMsgSeq, executionPrefixEndIndex, messages, midRunState);
         FinalizeDispatchOutcome finalizeOutcome = subagentRunCoordinator.suspendParentOrCollectCompleted(
                 run, epoch, preDispatch.dispatchedToolCallIds(), preDispatch.subRunIds());
         if (finalizeOutcome == null

@@ -6,6 +6,12 @@ import com.athena.config.JacksonConfig;
 import com.athena.llm.client.OpenAiStreamingClient.ChatMessage;
 import com.athena.run.RunIntegrationTestSupport;
 import com.athena.run.service.RunContextSnapshotStore.RunContextSnapshot;
+import com.athena.run.worker.compression.CompressionModels.EpisodeFact;
+import com.athena.run.worker.compression.CompressionModels.EpisodePayload;
+import com.athena.run.worker.compression.CompressionModels.LedgerItem;
+import com.athena.run.worker.compression.CompressionModels.MidRunCompressionState;
+import com.athena.run.worker.compression.CompressionModels.MidRunEpisode;
+import com.athena.run.worker.compression.CompressionModels.WorkingStateLedger;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -134,7 +140,7 @@ class RunContextSnapshotStoreTest {
                                     .writeValueAsString(
                                             Map.of(
                                                     "schema_version",
-                                                    1,
+                                                    RunContextSnapshotStore.SCHEMA_VERSION,
                                                     "run_id",
                                                     runId,
                                                     "execution_epoch",
@@ -200,6 +206,68 @@ class RunContextSnapshotStoreTest {
                     store.save(sampleSnapshot(runId, newEpoch, 40L));
                     store.delete(runId);
                     assertThat(ctx.redis().hasKey(key)).isFalse();
+                });
+    }
+
+    @Test
+    void savesAndLoadsV2MidRunCompressionStateAndPreservesSchemaVersionCheck() throws Exception {
+        RunIntegrationTestSupport.withIsolatedPgAndRedis(
+                "run_ctx_v2",
+                ctx -> {
+                    String runId = "ctx_v2_" + UUID.randomUUID();
+                    ctx.trackRunRedisKeys(runId);
+                    RunContextSnapshotStore store =
+                            new RunContextSnapshotStore(
+                                    ctx.redis(), clock, true, Duration.ofHours(1), 1024 * 1024);
+
+                    WorkingStateLedger ledger = new WorkingStateLedger(
+                            4L,
+                            List.of(new LedgerItem(
+                                    "decision", "D1", "CAND-001", "进入终面", "active",
+                                    null, "tool_call_id:tc_1", List.of("CAND-001"))),
+                            List.of());
+                    MidRunEpisode ep = new MidRunEpisode(
+                            0, 1, 3,
+                            new EpisodePayload(
+                                    "已完成初筛",
+                                    List.of(new EpisodeFact("候选人通过", "CAND-001", null, "tool_call_id:tc_1", List.of("CAND-001"))),
+                                    List.of(),
+                                    List.of("tool_call_id:tc_1")),
+                            "verified");
+                    MidRunCompressionState midState = new MidRunCompressionState(3, ledger, List.of(ep));
+
+                    RunContextSnapshot snap = new RunContextSnapshot(
+                            RunContextSnapshotStore.SCHEMA_VERSION,
+                            runId, 2L, 10L, 15L, 2,
+                            List.of(ChatMessage.ofText("system", "sys")),
+                            clock.instant(),
+                            midState);
+                    store.save(snap);
+
+                    RunContextSnapshot loaded = store.load(runId).orElseThrow();
+                    assertThat(loaded.schemaVersion()).isEqualTo(2);
+                    assertThat(loaded.midRunState()).isNotNull();
+                    assertThat(loaded.midRunState().compactedThroughRound()).isEqualTo(3);
+                    assertThat(loaded.midRunState().ledger().items()).hasSize(1);
+                    assertThat(loaded.midRunState().activeEpisodes()).hasSize(1);
+
+                    // 验证历史 v1 schema 快照版本号为 1（将在 RunContextAssembler 校验中被识别为失效回退全量构建）
+                    String legacyRunId = "ctx_v1_" + UUID.randomUUID();
+                    ctx.trackRunRedisKeys(legacyRunId);
+                    String v1Json = JacksonConfig.sharedJsonMapper().writeValueAsString(Map.of(
+                            "schema_version", 1,
+                            "run_id", legacyRunId,
+                            "execution_epoch", 1,
+                            "last_execution_sequence", 5,
+                            "execution_prefix_end_index", 1,
+                            "messages", List.of(Map.of("role", "user", "content", "legacy"))));
+                    ctx.redis().opsForHash().put(
+                            RunContextSnapshotStore.snapshotKey(legacyRunId),
+                            RunContextSnapshotStore.FIELD_PAYLOAD,
+                            v1Json);
+                    RunContextSnapshot v1Loaded = store.load(legacyRunId).orElseThrow();
+                    assertThat(v1Loaded.schemaVersion()).isEqualTo(1);
+                    assertThat(v1Loaded.schemaVersion()).isNotEqualTo(RunContextSnapshotStore.SCHEMA_VERSION);
                 });
     }
 

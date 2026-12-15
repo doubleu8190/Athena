@@ -1,16 +1,19 @@
 package com.athena.run.worker;
 
-import com.athena.common.PromptBoundarySanitizer;
-import com.athena.llm.client.OpenAiStreamingClient.ChatMessage;
+import com.athena.llm.client.TokenCounter;
 import com.athena.message.entity.ConversationMessageEntity;
 import com.athena.message.entity.ExecutionMessageEntity;
 import com.athena.message.enums.ConversationMessageRole;
 import com.athena.message.mapper.ExecutionMessageMapper;
 import com.athena.message.model.MessageModels;
 import com.athena.run.entity.RunToolCallEntity;
-import com.athena.run.entity.SessionContextSummaryEntity;
+import com.athena.run.enums.RunToolCallStatus;
 import com.athena.run.mapper.RunToolCallMapper;
 import com.athena.run.service.SessionHistoryRecallService;
+import com.athena.run.worker.compression.CompressionModels.ProtocolToolRecord;
+import com.athena.run.worker.compression.CompressionModels.SideEffectRecord;
+import com.athena.run.worker.compression.ContextEpisodeEngine.SourceItem;
+import com.athena.run.worker.compression.ContextEpisodeEngine.TurnSlice;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -20,12 +23,9 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * 上下文历史消息格式化与压缩文本拼接辅助组件。
+ * 上下文历史消息格式化与 v2 轮次切片构建辅助组件。
  */
 final class RunContextTranscriptSupport {
-
-    private static final int COMPRESS_TOOL_ARGS_PREVIEW_CHARS = 300;
-    private static final int COMPRESS_TOOL_RESULT_PREVIEW_CHARS = 500;
 
     private final ExecutionMessageMapper executionMessageMapper;
     private final RunToolCallMapper runToolCallMapper;
@@ -71,41 +71,115 @@ final class RunContextTranscriptSupport {
         return grouped;
     }
 
-    String buildHistoryCompressionTranscript(
-            SessionContextSummaryEntity parentSummary,
-            List<ConversationMessageEntity> toCompress,
-            Map<String, List<RunToolCallEntity>> callsByRunId) {
-        Map<String, ExecutionMessageEntity> execMsgById = loadExecutionMessagesForCompression(
-                toCompress, callsByRunId);
-        StringBuilder transcript = new StringBuilder();
-        if (parentSummary != null && parentSummary.getContent() != null) {
-            transcript.append("【既有摘要】\n").append(parentSummary.getContent()).append("\n\n");
+    /** 将完整对话轮次列表转换为 v2 压缩引擎所需的 TurnSlice 列表（直读原始工具输出并聚合协议台账）。 */
+    List<TurnSlice> buildTurnSlices(
+            List<List<ConversationMessageEntity>> turns,
+            Map<String, List<RunToolCallEntity>> callsByRunId,
+            TokenCounter tokenCounter,
+            String encoding) {
+        if (turns == null || turns.isEmpty()) {
+            return List.of();
         }
-        for (ConversationMessageEntity m : toCompress) {
-            transcript
-                    .append(m.getRole() != null ? m.getRole().value() : null)
-                    .append(": ")
-                    .append(MessageModels.extractText(m.getParts()))
-                    .append("\n");
-            appendMessageToolPreviews(transcript, m, callsByRunId, execMsgById);
-        }
-        return PromptBoundarySanitizer.wrapTag(
-                PromptBoundarySanitizer.TRANSCRIPT_TO_SUMMARIZE_TAG, transcript.toString());
-    }
+        List<ConversationMessageEntity> flat = new ArrayList<>();
+        turns.forEach(flat::addAll);
+        Map<String, ExecutionMessageEntity> execById = loadExecutionMessagesForCompression(flat, callsByRunId);
 
-    static String buildMidRunTranscript(String previousSummary, List<ChatMessage> toSummarize) {
-        StringBuilder transcript = new StringBuilder();
-        if (previousSummary != null && !previousSummary.isBlank()) {
-            transcript.append("【既有执行态摘要】\n").append(previousSummary.strip()).append("\n\n");
-        }
-        for (ChatMessage msg : toSummarize) {
-            if (msg == null) {
+        List<TurnSlice> slices = new ArrayList<>(turns.size());
+        for (List<ConversationMessageEntity> turn : turns) {
+            if (turn == null || turn.isEmpty()) {
                 continue;
             }
-            appendMidRunMessageLine(transcript, msg);
+            slices.add(buildSingleTurnSlice(turn, callsByRunId, execById, tokenCounter, encoding));
         }
-        return PromptBoundarySanitizer.wrapTag(
-                PromptBoundarySanitizer.TRANSCRIPT_TO_SUMMARIZE_TAG, transcript.toString());
+        return slices;
+    }
+
+    private TurnSlice buildSingleTurnSlice(
+            List<ConversationMessageEntity> turn,
+            Map<String, List<RunToolCallEntity>> callsByRunId,
+            Map<String, ExecutionMessageEntity> execById,
+            TokenCounter tokenCounter,
+            String encoding) {
+        long startSeq = turn.get(0).getSequence() != null ? turn.get(0).getSequence() : 1L;
+        long endSeq = turn.get(turn.size() - 1).getSequence() != null ? turn.get(turn.size() - 1).getSequence() : startSeq;
+        List<SourceItem> items = new ArrayList<>();
+        List<ProtocolToolRecord> toolRecords = new ArrayList<>();
+        List<SideEffectRecord> sideEffects = new ArrayList<>();
+        int tokens = 0;
+
+        for (ConversationMessageEntity m : turn) {
+            String role = m.getRole() != null ? m.getRole().value() : "user";
+            String text = MessageModels.extractText(m.getParts());
+            String ref = "msg_seq:" + m.getSequence();
+            items.add(new SourceItem(ref, role, text));
+            tokens += tokenCounter.countMessageTokens(role, text, encoding);
+            if (m.getRole() == ConversationMessageRole.ASSISTANT && m.getRunId() != null) {
+                tokens += collectAssistantTools(m.getRunId(), callsByRunId, execById, items, toolRecords, sideEffects, tokenCounter, encoding);
+            }
+        }
+        return new TurnSlice(startSeq, endSeq, items, toolRecords, sideEffects, Math.max(1, tokens));
+    }
+
+    private int collectAssistantTools(
+            String runId,
+            Map<String, List<RunToolCallEntity>> callsByRunId,
+            Map<String, ExecutionMessageEntity> execById,
+            List<SourceItem> items,
+            List<ProtocolToolRecord> toolRecords,
+            List<SideEffectRecord> sideEffects,
+            TokenCounter tokenCounter,
+            String encoding) {
+        List<RunToolCallEntity> calls = callsByRunId != null ? callsByRunId.get(runId) : null;
+        if (calls == null || calls.isEmpty()) {
+            return 0;
+        }
+        int tokens = 0;
+        for (RunToolCallEntity call : calls) {
+            String toolName = resolveToolDisplayName(call);
+            String status = call.getStatus() != null ? call.getStatus().value() : "";
+            toolRecords.add(new ProtocolToolRecord(call.getProtocolToolCallId(), toolName, status, call.getErrorCode()));
+            if (isSideEffectToolCall(call)) {
+                sideEffects.add(buildSideEffectRecord(call, toolName, status));
+            }
+            String rawResult = extractRawToolResult(call, execById);
+            if (!rawResult.isBlank()) {
+                String ref = "tool_call_id:" + call.getProtocolToolCallId();
+                items.add(new SourceItem(ref, "tool:" + toolName, rawResult));
+                tokens += tokenCounter.countTokens(rawResult, encoding);
+            }
+        }
+        return tokens;
+    }
+
+    private static boolean isSideEffectToolCall(RunToolCallEntity call) {
+        return Boolean.TRUE.equals(call.getRequiresApproval())
+                || call.getApprovalDecision() != null
+                || call.getStatus() == RunToolCallStatus.CANCELLED
+                || call.getStatus() == RunToolCallStatus.FAILED;
+    }
+
+    private static SideEffectRecord buildSideEffectRecord(RunToolCallEntity call, String toolName, String status) {
+        String approval = call.getApprovalDecision() != null ? call.getApprovalDecision().value() : null;
+        String level = Boolean.TRUE.equals(call.getRequiresApproval()) ? "write_approval" : "standard";
+        return new SideEffectRecord(
+                call.getProtocolToolCallId(),
+                toolName,
+                status,
+                call.getErrorCode(),
+                approval,
+                level,
+                null);
+    }
+
+    private static String extractRawToolResult(RunToolCallEntity call, Map<String, ExecutionMessageEntity> execById) {
+        if (call.getResultMessageId() == null) {
+            return "";
+        }
+        ExecutionMessageEntity resMsg = execById.get(call.getResultMessageId());
+        if (resMsg == null || resMsg.getParts() == null) {
+            return "";
+        }
+        return MessageModels.extractText(resMsg.getParts());
     }
 
     static String formatHistoryMessageText(
@@ -143,10 +217,7 @@ final class RunContextTranscriptSupport {
     private Map<String, ExecutionMessageEntity> loadExecutionMessagesForCompression(
             List<ConversationMessageEntity> toCompress,
             Map<String, List<RunToolCallEntity>> callsByRunId) {
-        if (toCompress == null || toCompress.isEmpty() || callsByRunId == null || callsByRunId.isEmpty()) {
-            return Map.of();
-        }
-        Set<String> msgIds = collectCompressionExecMessageIds(toCompress, callsByRunId);
+        Set<String> msgIds = collectResultMessageIds(toCompress, callsByRunId);
         if (msgIds.isEmpty()) {
             return Map.of();
         }
@@ -163,9 +234,12 @@ final class RunContextTranscriptSupport {
         return byId;
     }
 
-    private static Set<String> collectCompressionExecMessageIds(
+    private static Set<String> collectResultMessageIds(
             List<ConversationMessageEntity> toCompress,
             Map<String, List<RunToolCallEntity>> callsByRunId) {
+        if (toCompress == null || toCompress.isEmpty() || callsByRunId == null || callsByRunId.isEmpty()) {
+            return Set.of();
+        }
         Set<String> msgIds = new LinkedHashSet<>();
         for (ConversationMessageEntity m : toCompress) {
             if (m.getRole() != ConversationMessageRole.ASSISTANT || m.getRunId() == null) {
@@ -176,9 +250,6 @@ final class RunContextTranscriptSupport {
                 continue;
             }
             for (RunToolCallEntity call : calls) {
-                if (call.getCallMessageId() != null && !call.getCallMessageId().isBlank()) {
-                    msgIds.add(call.getCallMessageId());
-                }
                 if (call.getResultMessageId() != null && !call.getResultMessageId().isBlank()) {
                     msgIds.add(call.getResultMessageId());
                 }
@@ -187,119 +258,10 @@ final class RunContextTranscriptSupport {
         return msgIds;
     }
 
-    private static void appendMessageToolPreviews(
-            StringBuilder transcript,
-            ConversationMessageEntity message,
-            Map<String, List<RunToolCallEntity>> callsByRunId,
-            Map<String, ExecutionMessageEntity> execMsgById) {
-        if (message.getRole() != ConversationMessageRole.ASSISTANT || message.getRunId() == null) {
-            return;
-        }
-        List<RunToolCallEntity> calls = callsByRunId.get(message.getRunId());
-        if (calls == null || calls.isEmpty()) {
-            return;
-        }
-        for (RunToolCallEntity call : calls) {
-            appendCompressionToolPreview(transcript, call, execMsgById);
-        }
-    }
-
-    private static void appendCompressionToolPreview(
-            StringBuilder transcript,
-            RunToolCallEntity call,
-            Map<String, ExecutionMessageEntity> execMsgById) {
-        transcript
-                .append("  [tool_call] tool_call_id=").append(call.getProtocolToolCallId())
-                .append(" | tool=").append(resolveToolDisplayName(call))
-                .append(" | status=").append(call.getStatus() != null ? call.getStatus().value() : null);
-        if (call.getErrorCode() != null && !call.getErrorCode().isBlank()) {
-            transcript.append(" | error=").append(call.getErrorCode());
-        }
-        transcript.append("\n");
-        appendPreviewArgs(transcript, call, execMsgById);
-        appendPreviewResult(transcript, call, execMsgById);
-    }
-
-    private static void appendPreviewArgs(
-            StringBuilder transcript, RunToolCallEntity call, Map<String, ExecutionMessageEntity> execMsgById) {
-        if (call.getCallMessageId() == null) {
-            return;
-        }
-        ExecutionMessageEntity callMsg = execMsgById.get(call.getCallMessageId());
-        if (callMsg == null || callMsg.getParts() == null) {
-            return;
-        }
-        String argsJson = MessageModels.findToolCallArgumentsJson(
-                callMsg.getParts(), call.getProtocolToolCallId());
-        if (argsJson != null && !argsJson.isBlank()) {
-            transcript.append("    args: ")
-                    .append(truncatePreview(argsJson, COMPRESS_TOOL_ARGS_PREVIEW_CHARS))
-                    .append("\n");
-        }
-    }
-
-    private static void appendPreviewResult(
-            StringBuilder transcript, RunToolCallEntity call, Map<String, ExecutionMessageEntity> execMsgById) {
-        if (call.getResultMessageId() == null) {
-            return;
-        }
-        ExecutionMessageEntity resMsg = execMsgById.get(call.getResultMessageId());
-        if (resMsg == null || resMsg.getParts() == null) {
-            return;
-        }
-        String resText = MessageModels.extractText(resMsg.getParts());
-        if (!resText.isBlank()) {
-            transcript.append("    result: ")
-                    .append(truncatePreview(resText, COMPRESS_TOOL_RESULT_PREVIEW_CHARS))
-                    .append("\n");
-        }
-    }
-
-    private static void appendMidRunMessageLine(StringBuilder transcript, ChatMessage msg) {
-        transcript.append(msg.role()).append(": ");
-        String msgText = ContextBudgetCalculator.extractContentText(msg.content());
-        if (!msgText.isBlank()) {
-            transcript.append(truncatePreview(msgText, COMPRESS_TOOL_RESULT_PREVIEW_CHARS));
-        }
-        if (msg.toolCalls() != null && !msg.toolCalls().isEmpty()) {
-            for (Map<String, Object> tc : msg.toolCalls()) {
-                appendMidRunToolCallTag(transcript, tc);
-            }
-        }
-        if (msg.toolCallId() != null && !msg.toolCallId().isBlank()) {
-            transcript.append(" [tool_call_id=").append(msg.toolCallId()).append("]");
-        }
-        transcript.append("\n");
-    }
-
-    private static void appendMidRunToolCallTag(StringBuilder transcript, Map<String, Object> tc) {
-        Object id = tc.get("id");
-        String name = "";
-        String args = "";
-        if (tc.get("function") instanceof Map<?, ?> fn) {
-            name = String.valueOf(fn.get("name"));
-            Object a = fn.get("arguments");
-            if (a != null) {
-                args = truncatePreview(String.valueOf(a), COMPRESS_TOOL_ARGS_PREVIEW_CHARS);
-            }
-        }
-        transcript.append(" [tool_call id=").append(id)
-                .append(" tool=").append(name)
-                .append(" args=").append(args).append("]");
-    }
-
-    private static String resolveToolDisplayName(RunToolCallEntity call) {
+    static String resolveToolDisplayName(RunToolCallEntity call) {
         if (call.getFunctionName() != null && !call.getFunctionName().isBlank()) {
             return call.getFunctionName();
         }
         return call.getToolId() != null ? call.getToolId() : "";
-    }
-
-    private static String truncatePreview(String raw, int maxChars) {
-        String compact = raw.replace('\r', ' ').replace('\n', ' ').trim();
-        if (compact.length() <= maxChars) {
-            return compact;
-        }
-        return compact.substring(0, maxChars) + "...";
     }
 }

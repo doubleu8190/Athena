@@ -124,16 +124,28 @@ public interface DatabaseMaintenanceMapper {
         int deleteRunReasoningRoundsBySessionIds(@Param("sessionIds") List<String> sessionIds);
 
         @Update("<script>"
-                        + "UPDATE session_context_summaries SET parent_summary_id = NULL WHERE session_id IN "
+                        + "UPDATE session_context_ledgers SET parent_ledger_id = NULL WHERE session_id IN "
                         + "<foreach collection='sessionIds' item='sid' open='(' separator=',' close=')'>#{sid}</foreach>"
                         + "</script>")
-        int clearParentSummaryLinksBySessionIds(@Param("sessionIds") List<String> sessionIds);
+        int clearParentLedgerLinksBySessionIds(@Param("sessionIds") List<String> sessionIds);
 
         @Delete("<script>"
-                        + "DELETE FROM session_context_summaries WHERE session_id IN "
+                        + "DELETE FROM session_context_ledgers WHERE session_id IN "
                         + "<foreach collection='sessionIds' item='sid' open='(' separator=',' close=')'>#{sid}</foreach>"
                         + "</script>")
-        int deleteContextSummariesBySessionIds(@Param("sessionIds") List<String> sessionIds);
+        int deleteContextLedgersBySessionIds(@Param("sessionIds") List<String> sessionIds);
+
+        @Update("<script>"
+                        + "UPDATE session_context_episodes SET folded_into_episode_id = NULL WHERE session_id IN "
+                        + "<foreach collection='sessionIds' item='sid' open='(' separator=',' close=')'>#{sid}</foreach>"
+                        + "</script>")
+        int clearFoldedEpisodeLinksBySessionIds(@Param("sessionIds") List<String> sessionIds);
+
+        @Delete("<script>"
+                        + "DELETE FROM session_context_episodes WHERE session_id IN "
+                        + "<foreach collection='sessionIds' item='sid' open='(' separator=',' close=')'>#{sid}</foreach>"
+                        + "</script>")
+        int deleteContextEpisodesBySessionIds(@Param("sessionIds") List<String> sessionIds);
 
         @Update("<script>"
                         + "UPDATE runs SET retry_of_run_id = NULL, response_message_id = NULL WHERE session_id IN "

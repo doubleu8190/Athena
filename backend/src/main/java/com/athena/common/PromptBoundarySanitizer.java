@@ -19,6 +19,8 @@ public final class PromptBoundarySanitizer {
     public static final String CONVERSATION_SUMMARY_TAG = "conversation_summary";
     public static final String RUN_EXECUTION_SUMMARY_TAG = "run_execution_summary";
     public static final String TRANSCRIPT_TO_SUMMARIZE_TAG = "transcript_to_summarize";
+    public static final String WORKING_STATE_LEDGER_TAG = "working_state_ledger";
+    public static final String CONTEXT_EPISODES_TAG = "context_episodes";
 
     private static final Set<String> RESERVED_BOUNDARY_TAGS = Set.of(
             REFERENCE_CONTEXT_TAG,
@@ -30,6 +32,8 @@ public final class PromptBoundarySanitizer {
             CONVERSATION_SUMMARY_TAG,
             RUN_EXECUTION_SUMMARY_TAG,
             TRANSCRIPT_TO_SUMMARIZE_TAG,
+            WORKING_STATE_LEDGER_TAG,
+            CONTEXT_EPISODES_TAG,
             "system");
 
     private PromptBoundarySanitizer() {
@@ -49,6 +53,21 @@ public final class PromptBoundarySanitizer {
         }
         String escaped = escapeBoundaryTags(cleaned, normalizedTag);
         return "<" + normalizedTag + ">\n" + escaped + "\n</" + normalizedTag + ">";
+    }
+
+    /**
+     * 仅清洗并转义不可信正文中的保留边界标签（用于带属性外层标签的场景）。
+     */
+    public static String sanitizeTagContent(String tagName, String rawContent) {
+        if (rawContent == null) {
+            return "";
+        }
+        String cleaned = stripDisallowedControlChars(normalizeLineEndings(rawContent)).strip();
+        if (cleaned.isEmpty()) {
+            return "";
+        }
+        String normalizedTag = tagName != null ? tagName.trim() : "";
+        return escapeBoundaryTags(cleaned, normalizedTag);
     }
 
     /**

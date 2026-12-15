@@ -55,6 +55,9 @@ class SessionPurgeServiceTest {
                         insertSessionFile(jdbc, "sf_1", "sess_1", "u1", keyA, keyExtracted, "sf_ik_1", now);
                         insertSessionFile(jdbc, "sf_keep", "sess_keep", "u1", keyKeep, null, "sf_ik_keep", now);
 
+                        insertContextV2Rows(ctx.transactionTemplate(), jdbc, "sess_1", "u1", "led_1", "ep_1", now);
+                        insertContextV2Rows(ctx.transactionTemplate(), jdbc, "sess_keep", "u1", "led_keep", "ep_keep", now);
+
                         SessionPurgeService service =
                                 new SessionPurgeService(ctx.maintenanceMapper(), storage);
 
@@ -79,6 +82,10 @@ class SessionPurgeServiceTest {
                         assertThat(countById(jdbc, "run_requests", "rr_keep")).isEqualTo(1);
                         assertThat(countById(jdbc, "session_files", "sf_1")).isZero();
                         assertThat(countById(jdbc, "session_files", "sf_keep")).isEqualTo(1);
+                        assertThat(countById(jdbc, "session_context_ledgers", "led_1")).isZero();
+                        assertThat(countById(jdbc, "session_context_ledgers", "led_keep")).isEqualTo(1);
+                        assertThat(countById(jdbc, "session_context_episodes", "ep_1")).isZero();
+                        assertThat(countById(jdbc, "session_context_episodes", "ep_keep")).isEqualTo(1);
 
                         // 事务提交后真实 MinIO 对象被清理，未删除会话的对象完好保留
                         assertThat(storage.stat(keyA)).isNull();
@@ -184,6 +191,87 @@ class SessionPurgeServiceTest {
                 extractionStatus,
                 extractedKey,
                 extractedBytes,
+                ts);
+    }
+
+    private static void insertContextV2Rows(
+            org.springframework.transaction.support.TransactionTemplate tx,
+            JdbcTemplate jdbc,
+            String sessionId,
+            String ownerId,
+            String ledgerId,
+            String episodeId,
+            Timestamp ts) {
+        jdbc.update(
+                "INSERT INTO llm_model_profile_versions (id, name, protocol, base_url, model,"
+                        + " api_key_ciphertext, api_key_nonce, api_key_encryption_key_version,"
+                        + " context_window_tokens, tokenizer_encoding, max_output_tokens,"
+                        + " request_timeout_seconds, execution_timeout_seconds, max_concurrency,"
+                        + " created_at, updated_at) VALUES ('prof_purge', 'P', 'chat_completions',"
+                        + " 'http://localhost/v1', 'm', ?, ?, 1, 128000, 'o200k_base', 4096,"
+                        + " 60, 180, 4, ?, ?) ON CONFLICT (id) DO NOTHING",
+                new byte[] {1, 2, 3, 4},
+                new byte[] {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12},
+                ts,
+                ts);
+        jdbc.update(
+                "INSERT INTO llm_compression_policy_versions (id, compression_model_profile_id,"
+                        + " trigger_tokens, trigger_ratio, recent_ratio, recent_token_cap,"
+                        + " summary_ratio, summary_token_cap, created_at)"
+                        + " VALUES ('pol_purge', 'prof_purge', 1000, 0.75, 0.25, 200, 0.15, 200, ?)"
+                        + " ON CONFLICT (id) DO NOTHING",
+                ts);
+        String runId = "run_" + sessionId;
+        String msgId = "msg_" + sessionId;
+        tx.executeWithoutResult(
+                status -> {
+                    jdbc.update(
+                            "INSERT INTO runs (id, session_id, owner_id, status,"
+                                    + " trigger_message_id, context_cutoff_sequence,"
+                                    + " model_profile_id, main_prompt_version_id,"
+                                    + " compression_prompt_version_id, queued_at,"
+                                    + " created_at, updated_at)"
+                                    + " VALUES (?, ?, ?, 'completed', ?, 0, 'prof_purge',"
+                                    + " 'sysprompt_main_initial',"
+                                    + " 'sysprompt_compression_initial', ?, ?, ?)",
+                            runId,
+                            sessionId,
+                            ownerId,
+                            msgId,
+                            ts,
+                            ts,
+                            ts);
+                    jdbc.update(
+                            "INSERT INTO conversation_messages (id, session_id, role, status,"
+                                    + " sequence, parts, run_id, context_turn_id, created_at,"
+                                    + " metadata)"
+                                    + " VALUES (?, ?, 'user', 'completed', 1, '[]'::jsonb, ?,"
+                                    + " 'turn_1', ?, '{}'::jsonb)",
+                            msgId,
+                            sessionId,
+                            runId,
+                            ts);
+                });
+        jdbc.update(
+                "INSERT INTO session_context_ledgers (id, session_id, owner_id,"
+                        + " covered_through_sequence, ledger_json, token_count, run_id,"
+                        + " idempotency_key, policy_version_id, created_at)"
+                        + " VALUES (?, ?, ?, 1, '{}'::jsonb, 16, ?, ?, 'pol_purge', ?)",
+                ledgerId,
+                sessionId,
+                ownerId,
+                runId,
+                "ik_" + ledgerId,
+                ts);
+        jdbc.update(
+                "INSERT INTO session_context_episodes (id, session_id, owner_id, level,"
+                        + " start_seq, end_seq, payload_json, token_count, verification_status,"
+                        + " run_id, created_at)"
+                        + " VALUES (?, ?, ?, 0, 1, 1, '{}'::jsonb, 16, 'verified', ?, ?)",
+                episodeId,
+                sessionId,
+                ownerId,
+                runId,
                 ts);
     }
 

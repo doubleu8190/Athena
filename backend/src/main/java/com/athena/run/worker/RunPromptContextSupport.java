@@ -13,10 +13,12 @@ import com.athena.preference.service.PreferenceService;
 import com.athena.project.entity.ProjectEntity;
 import com.athena.project.mapper.ProjectMapper;
 import com.athena.run.entity.RunEntity;
-import com.athena.run.entity.SessionContextSummaryEntity;
+import com.athena.run.entity.SessionContextEpisodeEntity;
 import com.athena.run.model.RunSnapshotModels.RunSkillSnapshot;
 import com.athena.run.model.RunSnapshotModels.SkillSnapshotItem;
 import com.athena.run.worker.RunExecutionOptions.PromptOptions;
+import com.athena.run.worker.compression.CompressionModels;
+import com.athena.run.worker.compression.CompressionModels.WorkingStateLedger;
 import com.athena.security.enums.UserStatus;
 import com.athena.session.entity.SessionEntity;
 import com.athena.skill.entity.SkillEntity;
@@ -32,7 +34,7 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * Run 系统提示与参考上下文装配辅助组件，负责主系统提示、用户身份、技能目录与非系统参考上下文构建。
+ * Run 系统提示与参考上下文装配辅助组件：负责主系统提示、用户身份、技能目录与 Append-Only 静态参考上下文构建。
  */
 final class RunPromptContextSupport {
 
@@ -88,20 +90,28 @@ final class RunPromptContextSupport {
         }
     }
 
+    /**
+     * 组装单个静态参考上下文块：项目指令、个人偏好、冻结基线 `<user_pinned_memories>`、
+     * `<working_state_ledger>` 与 `<context_episodes>`。
+     */
     String buildReferenceContextMessageText(
             RunEntity run,
             SessionEntity session,
-            SessionContextSummaryEntity latestSummary,
-            String prebuiltMemoryContext,
+            WorkingStateLedger ledger,
+            List<SessionContextEpisodeEntity> activeEpisodes,
+            String pinnedMemoryContext,
             PromptOptions options,
             String omissionNotice) {
         List<String> blocks = new ArrayList<>();
         appendProjectInstructionsBlock(blocks, session, options);
         appendPreferenceBlock(blocks, run.getOwnerId());
-        if (prebuiltMemoryContext != null && !prebuiltMemoryContext.isBlank()) {
-            blocks.add(prebuiltMemoryContext.strip());
+        if (pinnedMemoryContext != null && !pinnedMemoryContext.isBlank()) {
+            blocks.add(pinnedMemoryContext.strip());
         }
-        appendSummaryBlock(blocks, latestSummary);
+        String renderedCompression = CompressionModels.renderReferenceContext(ledger, activeEpisodes);
+        if (!renderedCompression.isBlank()) {
+            blocks.add(renderedCompression);
+        }
         if (omissionNotice != null && !omissionNotice.isBlank()) {
             blocks.add(omissionNotice.strip());
         }
@@ -109,13 +119,9 @@ final class RunPromptContextSupport {
             return null;
         }
         return RunContextAssembler.REFERENCE_CONTEXT_PREFIX
-                + "<"
-                + PromptBoundarySanitizer.REFERENCE_CONTEXT_TAG
-                + ">\n"
+                + "<" + PromptBoundarySanitizer.REFERENCE_CONTEXT_TAG + ">\n"
                 + String.join("\n\n", blocks)
-                + "\n</"
-                + PromptBoundarySanitizer.REFERENCE_CONTEXT_TAG
-                + ">";
+                + "\n</" + PromptBoundarySanitizer.REFERENCE_CONTEXT_TAG + ">";
     }
 
     private void appendProjectInstructionsBlock(
@@ -142,34 +148,6 @@ final class RunPromptContextSupport {
         if (customInstructions != null && !customInstructions.isBlank()) {
             blocks.add(customInstructions.strip());
         }
-    }
-
-    private static void appendSummaryBlock(
-            List<String> blocks, SessionContextSummaryEntity latestSummary) {
-        if (latestSummary == null
-                || latestSummary.getContent() == null
-                || latestSummary.getContent().isBlank()) {
-            return;
-        }
-        String wrappedSummary = PromptBoundarySanitizer.wrapTag(
-                PromptBoundarySanitizer.CONVERSATION_SUMMARY_TAG, latestSummary.getContent());
-        if (!wrappedSummary.isEmpty()) {
-            blocks.add(wrappedSummary);
-        }
-    }
-
-    static String buildDynamicRecalledMemoryMessageText(String recalledMemorySection) {
-        if (recalledMemorySection == null || recalledMemorySection.isBlank()) {
-            return null;
-        }
-        return RunContextAssembler.REFERENCE_CONTEXT_PREFIX
-                + "<"
-                + PromptBoundarySanitizer.REFERENCE_CONTEXT_TAG
-                + ">\n"
-                + recalledMemorySection.strip()
-                + "\n</"
-                + PromptBoundarySanitizer.REFERENCE_CONTEXT_TAG
-                + ">";
     }
 
     static String extractLatestUserQuery(List<ConversationMessageEntity> history) {
@@ -234,9 +212,7 @@ final class RunPromptContextSupport {
 
     private String resolvePrimaryDepartmentName(String ownerId) {
         UserOrgMembership membership = orgService.getUserOrgMembership(ownerId);
-        if (membership == null
-                || membership.departments() == null
-                || membership.departments().isEmpty()) {
+        if (membership == null || membership.departments() == null || membership.departments().isEmpty()) {
             return null;
         }
         for (UserDepartmentItem item : membership.departments()) {
@@ -298,9 +274,7 @@ final class RunPromptContextSupport {
                     ? skillService.getVersionEntity(s.getCurrentVersionId())
                     : null;
             SkillManifest manifest = ver != null ? ver.getManifest() : null;
-            String name = manifest != null && !manifest.name().isBlank()
-                    ? manifest.name().trim()
-                    : s.getSlug();
+            String name = manifest != null && !manifest.name().isBlank() ? manifest.name().trim() : s.getSlug();
             String desc = manifest != null ? manifest.description().trim() : "";
             skills.add(new SkillSnapshotItem(s.getId(), s.getSlug(), name, desc, null, null, null, null));
         }

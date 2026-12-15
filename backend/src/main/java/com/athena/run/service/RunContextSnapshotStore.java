@@ -32,7 +32,6 @@ public class RunContextSnapshotStore {
     private static final Logger log = LoggerFactory.getLogger(RunContextSnapshotStore.class);
     public static final int SCHEMA_VERSION = 2;
     public static final String KEY_PREFIX = "athena:run:ctx:";
-    static final String FIELD_EPOCH = "epoch";
     static final String FIELD_PAYLOAD = "payload";
     private static final ObjectMapper JSON_MAPPER = JacksonConfig.sharedJsonMapper();
 
@@ -99,14 +98,6 @@ public class RunContextSnapshotStore {
 
     public boolean isEnabled() {
         return enabled;
-    }
-
-    public Duration getTtl() {
-        return ttl;
-    }
-
-    public int getMaxBytes() {
-        return maxBytes;
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)

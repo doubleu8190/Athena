@@ -17,8 +17,6 @@ public final class PreferenceModels {
     public static final int MAX_CUSTOM_INSTRUCTIONS_LENGTH = 4000;
     public static final int MIN_USER_MEMORY_CONTENT_LENGTH = 1;
     public static final int MAX_USER_MEMORY_CONTENT_LENGTH = 500;
-    public static final int MAX_USER_MEMORIES_PER_USER = 500;
-    public static final int MAX_PINNED_MEMORIES_PER_SCOPE = 20;
 
     private PreferenceModels() {
     }
@@ -40,20 +38,12 @@ public final class PreferenceModels {
             String projectId,
             MemoryCategory category,
             Boolean pinned) {
-
-        public CreateUserMemoryRequest(String content) {
-            this(content, null, null, null, null);
-        }
     }
 
     public record UpdateUserMemoryRequest(
             String content,
             MemoryCategory category,
             Boolean pinned) {
-
-        public UpdateUserMemoryRequest(String content) {
-            this(content, null, null);
-        }
     }
 
     public record UserMemoryResponse(
@@ -88,11 +78,6 @@ public final class PreferenceModels {
             int pageSize,
             int pinnedCount,
             int pinnedLimit) {
-
-        public UserMemoryListResponse(List<UserMemoryResponse> items, int total, int limit) {
-            this(items, total, limit, 1, Math.max(1, items != null ? items.size() : 20), 0,
-                    MAX_PINNED_MEMORIES_PER_SCOPE);
-        }
     }
 
     public record PreferenceContext(

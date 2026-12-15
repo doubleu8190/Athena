@@ -96,19 +96,6 @@ public class BuiltinToolExecutor {
         this.toolProperties = toolProperties != null ? toolProperties : new ToolProperties();
     }
 
-    public BuiltinToolExecutor(
-            SessionFileService sessionFileService,
-            KnowledgeSearchHook knowledgeSearchHook,
-            SessionHistoryRecallPort sessionHistoryRecallPort,
-            MemoryService memoryService) {
-        this(
-                sessionFileService,
-                knowledgeSearchHook,
-                sessionHistoryRecallPort,
-                memoryService,
-                new ToolProperties());
-    }
-
     ToolProperties getToolProperties() {
         return toolProperties;
     }

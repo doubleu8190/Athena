@@ -48,8 +48,6 @@ public class AuthService implements Authenticator {
 
     public static final int MIN_PASSWORD_LENGTH = AuthInputNormalizer.MIN_PASSWORD_LENGTH;
     public static final int MAX_PASSWORD_LENGTH = AuthInputNormalizer.MAX_PASSWORD_LENGTH;
-    public static final int MAX_EMAIL_LENGTH = AuthInputNormalizer.MAX_EMAIL_LENGTH;
-    public static final int MAX_DISPLAY_NAME_LENGTH = AuthInputNormalizer.MAX_DISPLAY_NAME_LENGTH;
     public static final int MAX_TOKEN_LENGTH = 512;
     private static final Duration RATE_LIMIT_WINDOW = Duration.ofMinutes(15);
 

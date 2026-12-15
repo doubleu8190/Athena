@@ -125,32 +125,6 @@ public class RunWorkerScheduler {
         this.concurrencyLimiter = new Semaphore(concurrency);
     }
 
-    public boolean isAccepting() {
-        return accepting.get();
-    }
-
-    public boolean isHeartbeatRunning() {
-        return heartbeatRunning.get();
-    }
-
-    public int getActiveExecThreadCount() {
-        synchronized (drainMonitor) {
-            return activeExecThreads.size();
-        }
-    }
-
-    public int getActiveHeartbeatThreadCount() {
-        synchronized (drainMonitor) {
-            return activeHeartbeatThreads.size();
-        }
-    }
-
-    public int getInFlightCount() {
-        synchronized (drainMonitor) {
-            return inFlightCount;
-        }
-    }
-
     public RunWorkerProperties getConfig() {
         return props;
     }

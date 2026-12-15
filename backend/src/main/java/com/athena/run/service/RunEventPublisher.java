@@ -187,10 +187,6 @@ public class RunEventPublisher {
         return maxPayloadBytes;
     }
 
-    public long getTerminalRetentionSeconds() {
-        return terminalRetentionSeconds;
-    }
-
     /**
      * 原子递增事件序号并持久化写入 run_events，随后在事务提交后尽力追加到 Redis Stream（无 Redis 时安全降级）。
      */

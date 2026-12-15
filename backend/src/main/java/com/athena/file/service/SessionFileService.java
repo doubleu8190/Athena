@@ -245,10 +245,6 @@ public class SessionFileService {
         throw new DomainException(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "file_not_text");
     }
 
-    static String sanitizeFilename(String rawFilename) {
-        return SessionFileValidator.sanitizeFilename(rawFilename);
-    }
-
     private SessionFileResponse storeAndPublishUpload(
             Path tempFile,
             String sessionId,

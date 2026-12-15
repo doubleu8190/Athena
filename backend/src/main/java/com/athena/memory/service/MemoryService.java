@@ -384,10 +384,6 @@ public class MemoryService {
                         PromptBoundarySanitizer.USER_RECALLED_MEMORIES_TAG, recalledLines));
     }
 
-    static int estimateTokens(String text) {
-        return MemoryPromptBuilder.estimateTokens(text);
-    }
-
     public static UserMemoryResponse toMemoryResponse(UserMemoryEntity row, String projectName) {
         return MemoryQuerySupport.toMemoryResponse(row, projectName);
     }

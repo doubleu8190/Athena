@@ -41,8 +41,6 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class OrgService {
 
     public static final int MAX_DEPARTMENT_DEPTH = FeishuDirectorySyncSupport.MAX_DEPARTMENT_DEPTH;
-    public static final int MAX_DEPARTMENT_PATH_LENGTH = FeishuDirectorySyncSupport.MAX_DEPARTMENT_PATH_LENGTH;
-
     private final UserMapper userMapper;
     private final DepartmentMapper departmentMapper;
     private final DeptAdminScopeMapper deptAdminScopeMapper;

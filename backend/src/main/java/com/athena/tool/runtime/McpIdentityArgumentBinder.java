@@ -1,7 +1,6 @@
 package com.athena.tool.runtime;
 
 import com.athena.common.enums.IdentitySpoofingPolicy;
-import com.athena.config.AthenaProperties;
 import com.athena.config.JacksonConfig;
 import com.athena.config.properties.SecurityProperties;
 import com.athena.org.entity.UserEntity;
@@ -51,12 +50,6 @@ public class McpIdentityArgumentBinder {
     public McpIdentityArgumentBinder(UserMapper userMapper, SecurityProperties securityProperties) {
         this.userMapper = userMapper;
         this.securityProperties = securityProperties != null ? securityProperties : new SecurityProperties();
-    }
-
-    public McpIdentityArgumentBinder(UserMapper userMapper, AthenaProperties athenaProperties) {
-        this(
-                userMapper,
-                athenaProperties != null ? athenaProperties.getSecurity() : new SecurityProperties());
     }
 
     /**

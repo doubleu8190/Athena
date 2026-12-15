@@ -1,11 +1,9 @@
 package com.athena.llm.client;
 
-import com.athena.config.JacksonConfig;
 import com.athena.config.properties.LlmProperties;
 import com.athena.llm.client.OpenAiStreamSupport.StreamAccumulator;
 import com.athena.llm.enums.ReasoningEffort;
 import com.athena.llm.model.LlmModels.RuntimeModelProfile;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.openai.client.OpenAIClient;
 import com.openai.client.okhttp.OpenAIOkHttpClient;
 import com.openai.core.http.StreamResponse;
@@ -38,7 +36,6 @@ public class OpenAiStreamingClient {
     public static final int MAX_STREAM_CHUNKS = 65_536;
     public static final int MAX_TOOL_CALLS = 8;
     public static final int MAX_TOOL_ARGUMENT_BYTES = 64 * 1024;
-    public static final int MAX_EVENT_BYTES = 1024 * 1024;
     public static final int MAX_ACCUMULATED_TEXT_CHARS = 2 * 1024 * 1024;
 
     private static final ScheduledExecutorService WATCHDOG_EXECUTOR = Executors.newScheduledThreadPool(
@@ -62,16 +59,6 @@ public class OpenAiStreamingClient {
                 .build();
         this.cancelPollInterval = (llmProperties != null ? llmProperties : new LlmProperties())
                 .resolveCancelPollInterval();
-    }
-
-    public OpenAiStreamingClient(OkHttpClient httpClient) {
-        this(httpClient, new LlmProperties());
-    }
-
-    public OpenAiStreamingClient(OkHttpClient httpClient, ObjectMapper objectMapper) {
-        this(httpClient, new LlmProperties());
-        Objects.requireNonNull(
-                objectMapper != null ? objectMapper : JacksonConfig.sharedSnakeCaseMapper());
     }
 
     public Duration getCancelPollInterval() {
@@ -136,30 +123,6 @@ public class OpenAiStreamingClient {
                     topP,
                     reasoningEffort,
                     parallelToolCalls,
-                    null);
-        }
-
-        public ChatCompletionRequest(
-                List<ChatMessage> messages,
-                List<Map<String, Object>> tools,
-                String toolChoice,
-                Integer maxTokens,
-                Double temperature,
-                Integer timeoutSeconds,
-                Integer totalTimeoutSeconds,
-                Double topP,
-                ReasoningEffort reasoningEffort) {
-            this(
-                    messages,
-                    tools,
-                    toolChoice,
-                    maxTokens,
-                    temperature,
-                    timeoutSeconds,
-                    totalTimeoutSeconds,
-                    topP,
-                    reasoningEffort,
-                    null,
                     null);
         }
 

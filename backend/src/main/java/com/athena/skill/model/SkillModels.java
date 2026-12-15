@@ -56,14 +56,6 @@ public final class SkillModels {
         public static final String SKILL_LOAD_TOOL_ID = BuiltinToolIds.SKILL_LOAD_TOOL_ID;
         public static final String SKILL_READ_RESOURCE_TOOL_ID = BuiltinToolIds.SKILL_READ_RESOURCE_TOOL_ID;
         public static final String SKILL_EXECUTE_TOOL_ID = BuiltinToolIds.SKILL_EXECUTE_TOOL_ID;
-
-        public static final String SCOPE_COMPANY = "company";
-        public static final String SCOPE_DEPARTMENT = "department";
-        public static final String SCOPE_PERSONAL = "personal";
-
-        public static final String FORMAT_MARKDOWN = "markdown";
-        public static final String FORMAT_PACKAGE = "package";
-
         // ---------------- 内部不可变领域模型 ----------------
 
         public record SkillDraft(String name, String description, String guide, String slug) {

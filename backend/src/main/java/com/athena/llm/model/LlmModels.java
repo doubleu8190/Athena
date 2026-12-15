@@ -242,25 +242,6 @@ public final class LlmModels {
         public CompressionPolicyRequest(
                 String compressionModelProfileId,
                 Long triggerTokens,
-                Double triggerRatio,
-                Double recentRatio,
-                Long recentTokenCap,
-                Double summaryRatio,
-                Long summaryTokenCap) {
-            this(
-                    compressionModelProfileId,
-                    triggerTokens,
-                    triggerRatio,
-                    null,
-                    recentRatio,
-                    recentTokenCap,
-                    summaryRatio,
-                    summaryTokenCap);
-        }
-
-        public CompressionPolicyRequest(
-                String compressionModelProfileId,
-                Long triggerTokens,
                 Double recentRatio,
                 Long recentTokenCap,
                 Double summaryRatio,
@@ -274,10 +255,6 @@ public final class LlmModels {
                     recentTokenCap,
                     summaryRatio,
                     summaryTokenCap);
-        }
-
-        public CompressionPolicyRequest withDefaults() {
-            return withDefaults(new LlmProperties());
         }
 
         public CompressionPolicyRequest withDefaults(LlmProperties defaults) {
@@ -314,35 +291,9 @@ public final class LlmModels {
             Long summaryTokenCap,
             Instant createdAt) {
 
-        public CompressionPolicyResponse(
-                String id,
-                String compressionModelProfileId,
-                Long triggerTokens,
-                Double recentRatio,
-                Long recentTokenCap,
-                Double summaryRatio,
-                Long summaryTokenCap,
-                Instant createdAt) {
-            this(
-                    id,
-                    compressionModelProfileId,
-                    triggerTokens,
-                    new LlmProperties().getDefaultTriggerRatio(),
-                    new LlmProperties().getDefaultTargetRatio(),
-                    recentRatio,
-                    recentTokenCap,
-                    summaryRatio,
-                    summaryTokenCap,
-                    createdAt);
-        }
-
         public static CompressionPolicyResponse empty() {
             return new CompressionPolicyResponse(
                     null, null, null, null, null, null, null, null, null, null);
-        }
-
-        public static CompressionPolicyResponse fromEntity(LlmCompressionPolicyVersionEntity row) {
-            return fromEntity(row, new LlmProperties());
         }
 
         public static CompressionPolicyResponse fromEntity(

@@ -1,6 +1,5 @@
 package com.athena.knowledge.client;
 
-import com.athena.config.AthenaProperties;
 import com.athena.config.properties.OcrProperties;
 import com.athena.config.JacksonConfig;
 import com.athena.knowledge.model.KnowledgeModels.ChunkLocator;
@@ -46,10 +45,6 @@ public class RemoteOcrClient implements OcrEngine {
                 .followRedirects(false)
                 .followSslRedirects(false)
                 .build();
-    }
-
-    public RemoteOcrClient(AthenaProperties properties, OkHttpClient okHttpClient) {
-        this(properties.getOcr(), okHttpClient);
     }
 
     @Override

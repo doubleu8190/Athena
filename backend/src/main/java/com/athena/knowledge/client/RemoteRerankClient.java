@@ -1,6 +1,5 @@
 package com.athena.knowledge.client;
 
-import com.athena.config.AthenaProperties;
 import com.athena.config.properties.RerankProperties;
 import com.athena.config.HttpClientConfig;
 import com.athena.config.JacksonConfig;
@@ -49,10 +48,6 @@ public class RemoteRerankClient {
                 .followRedirects(false)
                 .followSslRedirects(false)
                 .build();
-    }
-
-    public RemoteRerankClient(AthenaProperties properties, OkHttpClient okHttpClient) {
-        this(properties.getRerank(), okHttpClient);
     }
 
     /**

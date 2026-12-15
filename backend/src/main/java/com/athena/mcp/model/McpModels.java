@@ -210,11 +210,6 @@ public final class McpModels {
             String description,
             Map<String, Object> inputSchema,
             ToolSideEffectLevel sideEffectLevel) {
-
-        public DiscoveredMcpTool(
-                String remoteName, String description, Map<String, Object> inputSchema) {
-            this(remoteName, description, inputSchema, ToolSideEffectLevel.UNKNOWN);
-        }
     }
 
     public record VisibilityGrantRequest(
@@ -523,11 +518,6 @@ public final class McpModels {
         return McpConfigValidator.buildConfig(transport, url, command, args, cwd);
     }
 
-    public static McpServerConfig buildConfig(
-            String transportRaw, String url, String command, List<String> args, String cwd) {
-        return McpConfigValidator.buildConfig(transportRaw, url, command, args, cwd);
-    }
-
     public static VisibilityScope parseVisibilityScope(VisibilityScope scope) {
         return McpConfigValidator.parseVisibilityScope(scope);
     }
@@ -543,15 +533,6 @@ public final class McpModels {
     public static Map<String, String> validateAndNormalizeSecrets(
             McpServerConfig config, Map<String, String> secrets) {
         return McpConfigValidator.validateAndNormalizeSecrets(config, secrets);
-    }
-
-    public static void validateSecretPlaceholders(
-            McpServerConfig config, Map<String, String> secrets) {
-        McpConfigValidator.validateSecretPlaceholders(config, secrets);
-    }
-
-    public static Set<String> extractConfigSecretPlaceholders(McpServerConfig config) {
-        return McpConfigValidator.extractConfigSecretPlaceholders(config);
     }
 
     public static McpServerConfig mergeServerConfig(

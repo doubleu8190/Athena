@@ -6,7 +6,6 @@ import com.athena.access.model.AccessModels.VisibilityGrant;
 import com.athena.access.service.AccessPolicyService;
 import com.athena.auth.mapper.AuthSessionMapper;
 import com.athena.common.Ids;
-import com.athena.config.AthenaProperties;
 import com.athena.config.properties.McpProperties;
 import com.athena.mcp.client.McpTransportClient;
 import com.athena.mcp.entity.McpServerEntity;
@@ -77,28 +76,6 @@ public class McpService {
                                 transactionTemplate,
                                 McpServerToolSyncSupport.initCipher(mcpProperties),
                                 Ids::newId,
-                                clock);
-        }
-
-        public McpService(
-                        McpServerMapper serverMapper,
-                        McpToolMapper toolMapper,
-                        AccessPolicyService accessPolicyService,
-                        McpTransportClient transportClient,
-                        AuthSessionMapper authSessionMapper,
-                        UserMapper userMapper,
-                        TransactionTemplate transactionTemplate,
-                        AthenaProperties properties,
-                        Clock clock) {
-                this(
-                                serverMapper,
-                                toolMapper,
-                                accessPolicyService,
-                                transportClient,
-                                authSessionMapper,
-                                userMapper,
-                                transactionTemplate,
-                                properties != null ? properties.getMcp() : null,
                                 clock);
         }
 

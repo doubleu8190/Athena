@@ -58,21 +58,6 @@ final class ToolResultPersistenceSupport {
             RunContextSnapshotStore snapshotStore,
             Clock clock,
             TransactionTemplate transactionTemplate,
-            int maxToolResultContextChars) {
-        this(runMapper, runToolCallMapper, executionMessageWriter, eventPublisher,
-                subagentRunCoordinator, snapshotStore, clock, transactionTemplate,
-                maxToolResultContextChars, null, () -> false);
-    }
-
-    ToolResultPersistenceSupport(
-            RunMapper runMapper,
-            RunToolCallMapper runToolCallMapper,
-            ExecutionMessageWriter executionMessageWriter,
-            RunEventPublisher eventPublisher,
-            SubagentRunCoordinator subagentRunCoordinator,
-            RunContextSnapshotStore snapshotStore,
-            Clock clock,
-            TransactionTemplate transactionTemplate,
             int maxToolResultContextChars,
             SessionFileService sessionFileService,
             BooleanSupplier sandboxAvailableSupplier) {
@@ -106,15 +91,6 @@ final class ToolResultPersistenceSupport {
                 sandboxAvailable);
         return ToolOutputIngressSupport.truncateForContext(
                 protocolCallId, rawOutput, maxToolResultContextChars, hasRecallTool, offload);
-    }
-
-    void saveWaitingContextSnapshot(
-            RunEntity run,
-            long epoch,
-            long callMsgSeq,
-            int executionPrefixEndIndex,
-            List<ChatMessage> messages) {
-        saveWaitingContextSnapshot(run, epoch, callMsgSeq, executionPrefixEndIndex, messages, null);
     }
 
     void saveWaitingContextSnapshot(

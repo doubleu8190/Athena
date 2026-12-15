@@ -1,9 +1,6 @@
 package com.athena.run.worker;
 
 import com.athena.common.PromptBoundarySanitizer;
-import com.athena.message.entity.ConversationMessageEntity;
-import com.athena.message.enums.ConversationMessageRole;
-import com.athena.message.model.MessageModels;
 import com.athena.org.entity.UserEntity;
 import com.athena.org.mapper.UserMapper;
 import com.athena.org.model.OrgModels.UserDepartmentItem;
@@ -148,22 +145,6 @@ final class RunPromptContextSupport {
         if (customInstructions != null && !customInstructions.isBlank()) {
             blocks.add(customInstructions.strip());
         }
-    }
-
-    static String extractLatestUserQuery(List<ConversationMessageEntity> history) {
-        if (history == null || history.isEmpty()) {
-            return null;
-        }
-        for (int i = history.size() - 1; i >= 0; i--) {
-            ConversationMessageEntity msg = history.get(i);
-            if (msg.getRole() == ConversationMessageRole.USER) {
-                String text = MessageModels.extractText(msg.getParts());
-                if (text != null && !text.isBlank()) {
-                    return text;
-                }
-            }
-        }
-        return null;
     }
 
     ProjectEntity resolveActiveProject(SessionEntity session) {

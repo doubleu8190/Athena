@@ -87,22 +87,6 @@ final class ToolFailureCircuitBreaker {
         consecutiveFailuresByToolAndArgs.merge(buildArgsKey(safeName, argumentsJson), 1, Integer::sum);
     }
 
-    int getSameArgsLimit() {
-        return sameArgsLimit;
-    }
-
-    int getSameToolLimit() {
-        return sameToolLimit;
-    }
-
-    int getConsecutiveFailuresForTool(String toolName) {
-        return consecutiveFailuresByTool.getOrDefault(toolName != null ? toolName : "", 0);
-    }
-
-    int getTrackedToolCount() {
-        return consecutiveFailuresByTool.size();
-    }
-
     private static String buildArgsKey(String toolName, String argumentsJson) {
         return toolName + "::" + canonicalizeArgs(argumentsJson);
     }

@@ -107,18 +107,6 @@ public class ToolArgumentsValidator implements JsonSchemaArgumentsValidator {
                 .build();
     }
 
-    public int getCachedSchemaCount() {
-        return schemaCache.size();
-    }
-
-    public int getMaxSchemaCacheSize() {
-        return MAX_SCHEMA_CACHE_SIZE;
-    }
-
-    public void clearSchemaCache() {
-        schemaCache.clear();
-    }
-
     public ValidationResult parseAndValidate(
             String rawArgumentsJson, Map<String, Object> schemaMap) {
         String normalized = rawArgumentsJson == null ? "" : rawArgumentsJson.trim();

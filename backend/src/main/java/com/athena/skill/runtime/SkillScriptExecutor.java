@@ -195,11 +195,6 @@ public class SkillScriptExecutor {
             String outputText,
             String errorCode,
             List<SavedArtifactInfo> artifacts) {
-
-        public ScriptExecutionOutcome(
-                boolean success, String executionId, String outputText, String errorCode) {
-            this(success, executionId, outputText, errorCode, List.of());
-        }
     }
 
     /**

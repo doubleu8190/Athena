@@ -242,15 +242,6 @@ public final class SandboxModels {
             List<SandboxArtifactFile> artifacts,
             boolean artifactsTruncated,
             List<String> warnings) {
-
-        public SandboxExecutionResult(
-                int exitCode,
-                boolean timedOut,
-                String output,
-                boolean truncated,
-                List<SandboxArtifactFile> artifacts) {
-            this(exitCode, timedOut, output, truncated, artifacts, false, List.of());
-        }
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)

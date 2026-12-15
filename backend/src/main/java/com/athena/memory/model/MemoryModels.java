@@ -11,8 +11,6 @@ public final class MemoryModels {
 
     public static final int MAX_MEMORIES_PER_USER = 500;
     public static final int MAX_PINNED_PER_SCOPE = 20;
-    public static final int MAX_CONTENT_LENGTH = 500;
-
     public static final int PINNED_TOKEN_BUDGET = 600;
     public static final int AUTO_RECALL_TOKEN_BUDGET = 1200;
     public static final int AUTO_RECALL_MAX_ITEMS = 6;

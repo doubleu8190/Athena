@@ -68,23 +68,6 @@ public final class MidRunContextCompactor {
                 tools, toolsTokens, tokenCounter, contextAssembler, eventListener, null, null);
     }
 
-    public static void compactIfNeeded(
-            RunEntity run,
-            RuntimeModelProfile runtime,
-            LlmCompressionPolicyVersionEntity policy,
-            LlmProperties llmProperties,
-            List<ChatMessage> messages,
-            int prefixEndIndex,
-            List<Map<String, Object>> tools,
-            int toolsTokens,
-            TokenCounter tokenCounter,
-            RunContextAssembler contextAssembler,
-            CompressionEventListener eventListener) {
-        compactIfNeeded(
-                run, runtime, policy, llmProperties, messages, prefixEndIndex,
-                tools, toolsTokens, tokenCounter, contextAssembler, eventListener, null, null);
-    }
-
     /**
      * 每轮 LLM 请求前评估并执行 Run 内压缩，返回更新后的内存态 MidRunCompressionState（支持写入 Redis v2 快照）。
      */

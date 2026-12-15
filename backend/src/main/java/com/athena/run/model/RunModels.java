@@ -43,8 +43,6 @@ public final class RunModels {
     public static final RunStatus STATUS_FAILED = RunStatus.FAILED;
     public static final RunStatus STATUS_CANCELLED = RunStatus.CANCELLED;
 
-    public static final Set<RunStatus> TERMINAL_STATUSES = Set.of(STATUS_COMPLETED, STATUS_FAILED, STATUS_CANCELLED);
-
     public static final Set<RunStatus> ACTIVE_STATUSES = Set.of(
             STATUS_QUEUED,
             STATUS_RUNNING,
@@ -55,7 +53,6 @@ public final class RunModels {
 
     public static final int MAX_TEXT_LENGTH = 32_000;
     public static final int MAX_LIST_LIMIT = 100;
-    public static final int MAX_TOOL_CALL_ID_LENGTH = 256;
     public static final int MAX_LLM_REQUESTS_PER_RUN = 50;
     public static final String ERROR_MAX_LLM_REQUESTS_EXCEEDED = "run_max_llm_requests_exceeded";
 
@@ -119,10 +116,6 @@ public final class RunModels {
             List<Map<String, Object>> attempts,
             Integer answerTokens,
             Integer compressionTokens) {
-
-        public static RunUsageResponse fromUsage(RunUsage usage) {
-            return fromUsage(usage, true);
-        }
 
         public static RunUsageResponse fromUsage(RunUsage usage, boolean finalized) {
             if (usage == null || usage.isEmpty()) {

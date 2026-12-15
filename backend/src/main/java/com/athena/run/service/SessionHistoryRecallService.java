@@ -39,9 +39,6 @@ import org.springframework.stereotype.Service;
  */
 @Service
 public class SessionHistoryRecallService implements SessionHistoryRecallPort {
-
-    public static final int MAX_SEARCH_LIMIT = 20;
-    public static final int MAX_RESULT_LENGTH = 16000;
     private static final int MAX_ARGUMENTS_CHARS = 8000;
     private static final int EXEC_MSG_BATCH_SIZE = 100;
 
@@ -58,16 +55,6 @@ public class SessionHistoryRecallService implements SessionHistoryRecallPort {
     private final RunToolCallMapper runToolCallMapper;
     private final SessionContextEpisodeMapper episodeMapper;
     private final ToolProperties toolProperties;
-
-    public SessionHistoryRecallService(
-            SessionMapper sessionMapper,
-            RunMapper runMapper,
-            ConversationMessageMapper conversationMessageMapper,
-            ExecutionMessageMapper executionMessageMapper,
-            RunToolCallMapper runToolCallMapper) {
-        this(sessionMapper, runMapper, conversationMessageMapper, executionMessageMapper,
-                runToolCallMapper, (SessionContextEpisodeMapper) null, new ToolProperties());
-    }
 
     public SessionHistoryRecallService(
             SessionMapper sessionMapper,

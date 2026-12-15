@@ -69,20 +69,6 @@ final class McpConfigValidator {
         return new StdioConfig(command, args != null ? args : List.of(), cwd);
     }
 
-    static McpServerConfig buildConfig(
-            String transportRaw, String url, String command, List<String> args, String cwd) {
-        if (transportRaw == null) {
-            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_request_invalid");
-        }
-        McpTransport transport;
-        try {
-            transport = McpTransport.fromValue(transportRaw);
-        } catch (IllegalArgumentException e) {
-            throw invalidConfig();
-        }
-        return buildConfig(transport, url, command, args, cwd);
-    }
-
     static VisibilityScope parseVisibilityScope(VisibilityScope scope) {
         if (scope == null) {
             return VisibilityScope.COMPANY;

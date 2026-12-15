@@ -103,27 +103,6 @@ public class ModelProfileService {
                 clock);
     }
 
-    public ModelProfileService(
-            LlmModelProfileVersionMapper profileMapper,
-            LlmDefaultModelProfileMapper defaultMapper,
-            LlmCompressionPolicyVersionMapper policyVersionMapper,
-            LlmCurrentCompressionPolicyMapper currentPolicyMapper,
-            AuthSessionMapper authSessionMapper,
-            UserMapper userMapper,
-            SecretCipher secretCipher,
-            Clock clock) {
-        this(
-                profileMapper,
-                defaultMapper,
-                policyVersionMapper,
-                currentPolicyMapper,
-                authSessionMapper,
-                userMapper,
-                secretCipher,
-                new LlmProperties(),
-                clock);
-    }
-
     ModelProfileService(
             LlmModelProfileVersionMapper profileMapper,
             LlmDefaultModelProfileMapper defaultMapper,

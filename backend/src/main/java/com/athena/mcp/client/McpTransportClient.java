@@ -1,7 +1,6 @@
 package com.athena.mcp.client;
 
 import com.athena.common.enums.ToolSideEffectLevel;
-import com.athena.config.AthenaProperties;
 import com.athena.config.JacksonConfig;
 import com.athena.config.properties.McpProperties;
 import com.athena.mcp.model.McpModels;
@@ -79,10 +78,6 @@ public class McpTransportClient {
                 okHttpClient,
                 resolveDeadline(mcpProperties),
                 resolveMaxResponseBytes(mcpProperties));
-    }
-
-    public McpTransportClient(AthenaProperties properties, OkHttpClient okHttpClient) {
-        this(properties != null ? properties.getMcp() : null, okHttpClient);
     }
 
     McpTransportClient(

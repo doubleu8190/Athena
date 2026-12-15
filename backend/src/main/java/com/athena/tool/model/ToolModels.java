@@ -26,8 +26,6 @@ public final class ToolModels {
     public static final int MAX_PARAMETER_LABEL_VALUE_LENGTH = 120;
 
     public static final ToolSideEffectLevel SIDE_EFFECT_READ_ONLY = ToolSideEffectLevel.READ_ONLY;
-    public static final ToolSideEffectLevel SIDE_EFFECT_WRITE = ToolSideEffectLevel.WRITE;
-    public static final ToolSideEffectLevel SIDE_EFFECT_UNKNOWN = ToolSideEffectLevel.UNKNOWN;
 
     public record PublicToolResponse(String toolId, String displayName, String description) {
     }
@@ -45,33 +43,6 @@ public final class ToolModels {
             String approvalSummaryTemplate,
             Map<String, String> parameterLabels,
             Map<String, String> resultLabels) {
-
-        public AdminToolResponse(
-                String toolId,
-                String modelName,
-                String description,
-                Map<String, Object> inputSchema,
-                String serverId,
-                String remoteName,
-                boolean requiresApproval,
-                String displayName,
-                String approvalSummaryTemplate,
-                Map<String, String> parameterLabels,
-                Map<String, String> resultLabels) {
-            this(
-                    toolId,
-                    modelName,
-                    description,
-                    inputSchema,
-                    serverId,
-                    remoteName,
-                    requiresApproval,
-                    SIDE_EFFECT_UNKNOWN,
-                    displayName,
-                    approvalSummaryTemplate,
-                    parameterLabels,
-                    resultLabels);
-        }
     }
 
     public record PublicToolListResponse(

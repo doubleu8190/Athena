@@ -330,10 +330,6 @@ public final class EvalCaseModels {
         public static GraderSpec rule(String name, EvalGraderRule rule, Map<String, Object> params) {
             return new GraderSpec(EvalGraderType.RULE, name, null, rule, params, null, null, null, null);
         }
-
-        public static GraderSpec llmJudge(String name, String rubric) {
-            return new GraderSpec(EvalGraderType.LLM_JUDGE, name, null, null, null, null, rubric, null, null);
-        }
     }
 
     private static String normalizeBlank(String raw) {

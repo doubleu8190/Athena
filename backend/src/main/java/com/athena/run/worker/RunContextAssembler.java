@@ -95,10 +95,6 @@ public class RunContextAssembler {
             List<ChatMessage> messages,
             int executionPrefixEndIndex,
             MidRunCompressionState midRunState) {
-
-        public AssembledContext(List<ChatMessage> messages, int executionPrefixEndIndex) {
-            this(messages, executionPrefixEndIndex, MidRunCompressionState.empty());
-        }
     }
 
     private final ExecutionMessageMapper executionMessageMapper;
@@ -191,10 +187,6 @@ public class RunContextAssembler {
 
     RunContextSnapshotStore getSnapshotStore() {
         return snapshotStore;
-    }
-
-    LlmProperties getLlmProperties() {
-        return llmProperties;
     }
 
     /** 按 protocol_tool_call_id 批量读取当前 Run 在 execution_messages 中的原始工具输出文本（跳过占位符）。 */

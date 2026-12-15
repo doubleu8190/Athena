@@ -81,13 +81,6 @@ public final class ContextEpisodeEngine {
             int episodesCreated, int episodesFolded, String verificationStatus,
             int hallucinationRejectedCount, int retryCount, int extractiveFallbackCount,
             int compPromptTokens, int compCompletionTokens) {
-        public CompressionStats(
-                int episodesCreated, int episodesFolded, String verificationStatus,
-                int hallucinationRejectedCount, int retryCount, int extractiveFallbackCount) {
-            this(episodesCreated, episodesFolded, verificationStatus,
-                    hallucinationRejectedCount, retryCount, extractiveFallbackCount, 0, 0);
-        }
-
         public static CompressionStats empty() {
             return new CompressionStats(0, 0, VerificationStatus.VERIFIED.dbValue(), 0, 0, 0, 0, 0);
         }

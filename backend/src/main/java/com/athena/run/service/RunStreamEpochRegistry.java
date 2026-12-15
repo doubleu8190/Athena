@@ -23,8 +23,6 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class RunStreamEpochRegistry {
 
-    public static final Duration KEY_RETENTION = Duration.ofDays(7);
-
     /**
      * KEYS: [1]=epochKey, [2]=metaKey, [3]=streamKey
      * ARGV: [1]=candidateEpoch, [2]=epochRetentionMs, [3]=newInstanceId, [4]=runId,
@@ -112,16 +110,8 @@ public class RunStreamEpochRegistry {
         this.maxPayloadBytes = Math.max(1024L, effective.getMaxPayloadBytesPerRun());
     }
 
-    public Duration getEpochRetention() {
-        return epochRetention;
-    }
-
     public long getMaxPayloadBytes() {
         return maxPayloadBytes;
-    }
-
-    public static String keyForRun(String runId) {
-        return RunStreamProtocol.epochKey(runId);
     }
 
     /**

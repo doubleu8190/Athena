@@ -76,13 +76,6 @@ public class KnowledgeController {
                 this.workerProperties = workerProperties;
         }
 
-        public KnowledgeController(
-                        KnowledgeService knowledgeService,
-                        KnowledgeDocumentService documentService,
-                        KnowledgeSearchService searchService) {
-                this(knowledgeService, documentService, searchService, new KnowledgeWorkerProperties());
-        }
-
         /**
          * 1. 创建知识库。
          */

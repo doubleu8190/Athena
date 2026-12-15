@@ -87,20 +87,6 @@ public final class ScopedResourceSupport {
                 ownerDepartmentId);
     }
 
-    public static ResourceAccessTarget accessTarget(
-            ResourceType type,
-            String id,
-            String visibilityScope,
-            String ownerUserId,
-            String ownerDepartmentId) {
-        return new ResourceAccessTarget(
-                type,
-                id,
-                VisibilityScope.fromValue(visibilityScope),
-                ownerUserId,
-                ownerDepartmentId);
-    }
-
     public static <T> List<T> filterReadable(
             AccessPolicyService accessPolicyService,
             String userId,

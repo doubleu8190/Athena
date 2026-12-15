@@ -1,6 +1,5 @@
 package com.athena.tool.runtime;
 
-import com.athena.config.AthenaProperties;
 import com.athena.config.properties.SandboxProperties;
 import com.athena.sandbox.SandboxModels;
 import com.athena.sandbox.SandboxModels.SandboxToolInvocation;
@@ -91,16 +90,6 @@ public class SandboxToolProvider implements ToolProvider {
                 this.sandboxToolExecutor = sandboxToolExecutor;
                 this.sandboxProperties = sandboxProperties != null ? sandboxProperties : new SandboxProperties();
                 this.argumentsValidator = argumentsValidator;
-        }
-
-        public SandboxToolProvider(
-                        SandboxToolExecutor sandboxToolExecutor,
-                        AthenaProperties athenaProperties,
-                        ToolArgumentsValidator argumentsValidator) {
-                this(
-                                sandboxToolExecutor,
-                                athenaProperties != null ? athenaProperties.getSandbox() : new SandboxProperties(),
-                                argumentsValidator);
         }
 
         @Override

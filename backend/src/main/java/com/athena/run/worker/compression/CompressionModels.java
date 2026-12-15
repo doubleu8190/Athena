@@ -309,16 +309,6 @@ public final class CompressionModels {
     }
 
     /** 确定性渲染 Run 内 `<working_state_ledger>` 与执行态分块列表。 */
-    public static String renderMidRunSummary(WorkingStateLedger ledger, List<EpisodePayload> episodes) {
-        List<MidRunEpisode> wrapped = new ArrayList<>();
-        if (episodes != null) {
-            for (int i = 0; i < episodes.size(); i++) {
-                wrapped.add(new MidRunEpisode(0, i + 1, i + 1, episodes.get(i), VerificationStatus.VERIFIED.dbValue()));
-            }
-        }
-        return renderMidRunEpisodes(ledger, wrapped);
-    }
-
     public static String renderMidRunEpisodes(WorkingStateLedger ledger, List<MidRunEpisode> episodes) {
         StringBuilder sb = new StringBuilder();
         if (ledger != null && (!ledger.items().isEmpty() || !ledger.sideEffects().isEmpty())) {

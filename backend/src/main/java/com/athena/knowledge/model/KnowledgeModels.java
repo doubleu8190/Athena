@@ -64,11 +64,6 @@ public final class KnowledgeModels {
             this(kind, null, null, null, null, null, null, null, null, null);
         }
 
-        public static ChunkLocator textLine(int startLine, int endLine) {
-            return new ChunkLocator(ChunkLocatorKind.TEXT, null, startLine, endLine, null, null, null, null, null,
-                    null);
-        }
-
         public static ChunkLocator markdown(int startLine, int endLine, String heading) {
             return new ChunkLocator(ChunkLocatorKind.MARKDOWN, null, startLine, endLine, heading, null, null, null,
                     null, null);
@@ -80,10 +75,6 @@ public final class KnowledgeModels {
 
         public static ChunkLocator officeSheet(String sheet, String cellRange) {
             return new ChunkLocator(ChunkLocatorKind.XLSX, null, null, null, null, sheet, cellRange, null, null, null);
-        }
-
-        public static ChunkLocator pptSlide(int slide, String shape) {
-            return new ChunkLocator(ChunkLocatorKind.PPTX, null, null, null, null, null, null, slide, shape, null);
         }
 
         public static ChunkLocator ocr(Integer page, String mediaId) {

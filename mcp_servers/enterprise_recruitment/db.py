@@ -1,0 +1,815 @@
+"""SQLite WAL 持久化底座、28 张表 Schema DDL、事务管理、幂等缓存与确定性快照导出。"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import sqlite3
+import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any
+
+from mcp_servers.enterprise_recruitment.errors import ErrorCode, RecruitmentError
+
+BASELINE_CLOCK_ISO = "2026-11-24T09:00:00+08:00"
+BASELINE_VERSION = "1.0.0"
+COMPANY_NAME = "Athena"
+
+ALL_TABLES: tuple[str, ...] = (
+    "system_meta",
+    "idempotency_records",
+    "audit_logs",
+    "departments",
+    "employees",
+    "salary_bands",
+    "headcount_budgets",
+    "agencies",
+    "requisitions",
+    "approval_workflows",
+    "approval_nodes",
+    "candidates",
+    "applications",
+    "talent_pool_entries",
+    "blacklist_entries",
+    "assessments",
+    "meeting_rooms",
+    "interviewer_slots",
+    "interviews",
+    "interview_feedbacks",
+    "offers",
+    "background_checks",
+    "onboarding_handoffs",
+    "agency_ownerships",
+    "agency_settlements",
+    "referral_bonuses",
+    "campus_events",
+    "campus_event_participants",
+)
+
+TABLE_PRIMARY_KEYS: dict[str, str] = {
+    "system_meta": "key",
+    "idempotency_records": "idempotency_key",
+    "audit_logs": "audit_id",
+    "departments": "department_id",
+    "employees": "employee_id",
+    "salary_bands": "band_id",
+    "headcount_budgets": "budget_id",
+    "agencies": "agency_id",
+    "requisitions": "req_id",
+    "approval_workflows": "approval_id",
+    "approval_nodes": "node_id",
+    "candidates": "candidate_id",
+    "applications": "application_id",
+    "talent_pool_entries": "pool_id",
+    "blacklist_entries": "blacklist_id",
+    "assessments": "assessment_id",
+    "meeting_rooms": "room_id",
+    "interviewer_slots": "slot_id",
+    "interviews": "interview_id",
+    "interview_feedbacks": "feedback_id",
+    "offers": "offer_id",
+    "background_checks": "bgc_id",
+    "onboarding_handoffs": "handoff_id",
+    "agency_ownerships": "ownership_id",
+    "agency_settlements": "settlement_id",
+    "referral_bonuses": "bonus_id",
+    "campus_events": "event_id",
+    "campus_event_participants": "participant_id",
+}
+
+SCHEMA_DDL = """
+-- A. 基础设施与治理表 (3)
+CREATE TABLE IF NOT EXISTS system_meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS idempotency_records (
+    idempotency_key TEXT PRIMARY KEY,
+    tool_name TEXT NOT NULL,
+    operator_id TEXT NOT NULL,
+    request_hash TEXT NOT NULL,
+    response_json TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS audit_logs (
+    audit_id TEXT PRIMARY KEY,
+    occurred_at TEXT NOT NULL,
+    profile TEXT NOT NULL,
+    operator_id TEXT NOT NULL,
+    tool_name TEXT NOT NULL,
+    entity_type TEXT NOT NULL,
+    entity_id TEXT NOT NULL,
+    action TEXT NOT NULL,
+    before_state TEXT,
+    after_state TEXT,
+    result_status TEXT NOT NULL,
+    error_code TEXT,
+    detail_json TEXT
+);
+
+-- B. 组织、员工、职级带宽与编制预算表 (4)
+CREATE TABLE IF NOT EXISTS departments (
+    department_id TEXT PRIMARY KEY,
+    department_name TEXT NOT NULL,
+    parent_department_id TEXT REFERENCES departments(department_id),
+    dept_head_id TEXT,
+    cost_center TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS employees (
+    employee_id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    email TEXT NOT NULL UNIQUE,
+    department_id TEXT NOT NULL REFERENCES departments(department_id),
+    job_title TEXT NOT NULL,
+    level TEXT NOT NULL,
+    roles_json TEXT NOT NULL,
+    managed_department_ids_json TEXT NOT NULL,
+    city TEXT NOT NULL,
+    employment_status TEXT NOT NULL,
+    prior_companies_json TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS salary_bands (
+    band_id TEXT PRIMARY KEY,
+    job_family TEXT NOT NULL,
+    level TEXT NOT NULL,
+    city_tier TEXT NOT NULL,
+    monthly_min_cny REAL NOT NULL,
+    monthly_mid_cny REAL NOT NULL,
+    monthly_max_cny REAL NOT NULL,
+    default_months INTEGER NOT NULL,
+    max_sign_on_without_cfo_cny REAL NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS headcount_budgets (
+    budget_id TEXT PRIMARY KEY,
+    department_id TEXT NOT NULL REFERENCES departments(department_id),
+    fiscal_quarter TEXT NOT NULL,
+    approved_hc INTEGER NOT NULL,
+    allocated_hc INTEGER NOT NULL,
+    filled_hc INTEGER NOT NULL,
+    is_frozen INTEGER NOT NULL DEFAULT 0
+);
+
+-- 猎头供应商表（提前建表供 applications 外键引用）
+CREATE TABLE IF NOT EXISTS agencies (
+    agency_id TEXT PRIMARY KEY,
+    agency_name TEXT NOT NULL,
+    fee_rate_pct REAL NOT NULL,
+    guarantee_days INTEGER NOT NULL,
+    ownership_window_days INTEGER NOT NULL,
+    status TEXT NOT NULL
+);
+
+-- C. 招聘需求与多级审批表 (3)
+CREATE TABLE IF NOT EXISTS requisitions (
+    req_id TEXT PRIMARY KEY,
+    department_id TEXT NOT NULL REFERENCES departments(department_id),
+    job_title TEXT NOT NULL,
+    job_family TEXT NOT NULL,
+    level TEXT NOT NULL,
+    recruitment_type TEXT NOT NULL,
+    hc_type TEXT NOT NULL,
+    backfill_employee_id TEXT,
+    city TEXT NOT NULL,
+    city_tier TEXT NOT NULL,
+    hc_total INTEGER NOT NULL,
+    hc_reserved INTEGER NOT NULL DEFAULT 0,
+    hc_filled INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL,
+    priority TEXT NOT NULL,
+    hiring_manager_id TEXT NOT NULL REFERENCES employees(employee_id),
+    recruiter_id TEXT NOT NULL REFERENCES employees(employee_id),
+    assessment_required INTEGER NOT NULL DEFAULT 0,
+    assessment_pass_score REAL,
+    required_interview_rounds_json TEXT NOT NULL,
+    interviewer_pool_json TEXT NOT NULL,
+    channels_json TEXT NOT NULL,
+    opened_at TEXT,
+    closed_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS approval_workflows (
+    approval_id TEXT PRIMARY KEY,
+    biz_type TEXT NOT NULL,
+    biz_id TEXT NOT NULL,
+    requester_id TEXT NOT NULL REFERENCES employees(employee_id),
+    status TEXT NOT NULL,
+    current_step_no INTEGER NOT NULL DEFAULT 1,
+    total_steps INTEGER NOT NULL,
+    payload_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    completed_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS approval_nodes (
+    node_id TEXT PRIMARY KEY,
+    approval_id TEXT NOT NULL REFERENCES approval_workflows(approval_id),
+    step_no INTEGER NOT NULL,
+    approver_role TEXT NOT NULL,
+    assignee_id TEXT NOT NULL REFERENCES employees(employee_id),
+    decision TEXT NOT NULL,
+    comment TEXT,
+    decided_at TEXT,
+    decided_by TEXT
+);
+
+-- D. 候选人、投递、人才库与黑名单表 (4)
+CREATE TABLE IF NOT EXISTS candidates (
+    candidate_id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    phone TEXT NOT NULL UNIQUE,
+    email TEXT NOT NULL UNIQUE,
+    id_card_last4 TEXT NOT NULL,
+    city TEXT NOT NULL,
+    years_experience REAL NOT NULL,
+    education_degree TEXT NOT NULL,
+    school TEXT NOT NULL,
+    current_company TEXT,
+    current_title TEXT,
+    current_salary_monthly_cny REAL,
+    expected_salary_monthly_cny REAL,
+    skills_json TEXT NOT NULL,
+    resume_summary TEXT NOT NULL,
+    is_campus_grad INTEGER NOT NULL DEFAULT 0,
+    graduation_year INTEGER,
+    bgc_consent_signed INTEGER NOT NULL DEFAULT 0,
+    bgc_consent_signed_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS applications (
+    application_id TEXT PRIMARY KEY,
+    candidate_id TEXT NOT NULL REFERENCES candidates(candidate_id),
+    req_id TEXT NOT NULL REFERENCES requisitions(req_id),
+    source_channel TEXT NOT NULL,
+    referrer_employee_id TEXT REFERENCES employees(employee_id),
+    agency_id TEXT REFERENCES agencies(agency_id),
+    stage TEXT NOT NULL,
+    screening_score REAL,
+    screening_note TEXT,
+    hm_proposed_level TEXT,
+    hm_proposed_salary_cny REAL,
+    rejection_reason TEXT,
+    cooldown_until TEXT,
+    applied_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS talent_pool_entries (
+    pool_id TEXT PRIMARY KEY,
+    candidate_id TEXT NOT NULL REFERENCES candidates(candidate_id),
+    pool_category TEXT NOT NULL,
+    tags_json TEXT NOT NULL,
+    note TEXT,
+    last_contacted_at TEXT,
+    status TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS blacklist_entries (
+    blacklist_id TEXT PRIMARY KEY,
+    candidate_id TEXT REFERENCES candidates(candidate_id),
+    phone TEXT NOT NULL,
+    email TEXT NOT NULL,
+    reason_code TEXT NOT NULL,
+    reason_detail TEXT NOT NULL,
+    active INTEGER NOT NULL DEFAULT 1,
+    created_by TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+-- E. 笔试测评、面试排期与面评表 (5)
+CREATE TABLE IF NOT EXISTS assessments (
+    assessment_id TEXT PRIMARY KEY,
+    application_id TEXT NOT NULL REFERENCES applications(application_id),
+    test_template TEXT NOT NULL,
+    status TEXT NOT NULL,
+    pass_score REAL NOT NULL,
+    score REAL,
+    assigned_at TEXT NOT NULL,
+    deadline_at TEXT NOT NULL,
+    completed_at TEXT,
+    report_summary TEXT
+);
+
+CREATE TABLE IF NOT EXISTS meeting_rooms (
+    room_id TEXT PRIMARY KEY,
+    room_name TEXT NOT NULL,
+    city TEXT NOT NULL,
+    capacity INTEGER NOT NULL,
+    has_video_conf INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE TABLE IF NOT EXISTS interviewer_slots (
+    slot_id TEXT PRIMARY KEY,
+    interviewer_id TEXT NOT NULL REFERENCES employees(employee_id),
+    start_at TEXT NOT NULL,
+    end_at TEXT NOT NULL,
+    status TEXT NOT NULL,
+    booked_interview_id TEXT
+);
+
+CREATE TABLE IF NOT EXISTS interviews (
+    interview_id TEXT PRIMARY KEY,
+    application_id TEXT NOT NULL REFERENCES applications(application_id),
+    round_no INTEGER NOT NULL,
+    round_type TEXT NOT NULL,
+    mode TEXT NOT NULL,
+    room_id TEXT REFERENCES meeting_rooms(room_id),
+    interviewer_ids_json TEXT NOT NULL,
+    start_at TEXT NOT NULL,
+    end_at TEXT NOT NULL,
+    status TEXT NOT NULL,
+    feedback_due_at TEXT NOT NULL,
+    sla_overdue INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS interview_feedbacks (
+    feedback_id TEXT PRIMARY KEY,
+    interview_id TEXT NOT NULL REFERENCES interviews(interview_id),
+    application_id TEXT NOT NULL REFERENCES applications(application_id),
+    interviewer_id TEXT NOT NULL REFERENCES employees(employee_id),
+    recommendation TEXT NOT NULL,
+    overall_score REAL NOT NULL,
+    dimension_scores_json TEXT NOT NULL,
+    strengths TEXT NOT NULL,
+    concerns TEXT NOT NULL,
+    submitted_at TEXT NOT NULL,
+    UNIQUE(interview_id, interviewer_id)
+);
+
+-- F. Offer、背调与待入职交接表 (3)
+CREATE TABLE IF NOT EXISTS offers (
+    offer_id TEXT PRIMARY KEY,
+    application_id TEXT NOT NULL REFERENCES applications(application_id),
+    req_id TEXT NOT NULL REFERENCES requisitions(req_id),
+    version_no INTEGER NOT NULL DEFAULT 1,
+    is_latest INTEGER NOT NULL DEFAULT 1,
+    level TEXT NOT NULL,
+    monthly_salary_cny REAL NOT NULL,
+    salary_months INTEGER NOT NULL,
+    sign_on_bonus_cny REAL NOT NULL DEFAULT 0,
+    equity_shares INTEGER NOT NULL DEFAULT 0,
+    probation_months INTEGER NOT NULL,
+    planned_start_date TEXT NOT NULL,
+    band_status TEXT NOT NULL,
+    approval_id TEXT REFERENCES approval_workflows(approval_id),
+    status TEXT NOT NULL,
+    expires_at TEXT,
+    extended_at TEXT,
+    responded_at TEXT,
+    candidate_counter_note TEXT,
+    decline_reason TEXT,
+    created_by TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS background_checks (
+    bgc_id TEXT PRIMARY KEY,
+    application_id TEXT NOT NULL REFERENCES applications(application_id),
+    candidate_id TEXT NOT NULL REFERENCES candidates(candidate_id),
+    vendor_name TEXT NOT NULL,
+    package_level TEXT NOT NULL,
+    status TEXT NOT NULL,
+    items_json TEXT NOT NULL,
+    risk_summary TEXT,
+    waiver_approval_id TEXT REFERENCES approval_workflows(approval_id),
+    initiated_by TEXT NOT NULL,
+    initiated_at TEXT NOT NULL,
+    completed_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS onboarding_handoffs (
+    handoff_id TEXT PRIMARY KEY,
+    application_id TEXT NOT NULL UNIQUE REFERENCES applications(application_id),
+    offer_id TEXT NOT NULL REFERENCES offers(offer_id),
+    candidate_id TEXT NOT NULL REFERENCES candidates(candidate_id),
+    req_id TEXT NOT NULL REFERENCES requisitions(req_id),
+    planned_start_date TEXT NOT NULL,
+    actual_start_date TEXT,
+    medical_check_status TEXT NOT NULL,
+    documents_verified INTEGER NOT NULL DEFAULT 0,
+    mentor_employee_id TEXT REFERENCES employees(employee_id),
+    laptop_spec TEXT NOT NULL,
+    workstation_city TEXT NOT NULL,
+    status TEXT NOT NULL,
+    probation_exit_date TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+-- G. 归属权、结算、内推与校招表 (5，agencies 已在前面定义)
+CREATE TABLE IF NOT EXISTS agency_ownerships (
+    ownership_id TEXT PRIMARY KEY,
+    candidate_id TEXT NOT NULL REFERENCES candidates(candidate_id),
+    owner_type TEXT NOT NULL,
+    agency_id TEXT REFERENCES agencies(agency_id),
+    effective_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    status TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS agency_settlements (
+    settlement_id TEXT PRIMARY KEY,
+    agency_id TEXT NOT NULL REFERENCES agencies(agency_id),
+    application_id TEXT NOT NULL REFERENCES applications(application_id),
+    handoff_id TEXT NOT NULL REFERENCES onboarding_handoffs(handoff_id),
+    annual_package_cny REAL NOT NULL,
+    fee_rate_pct REAL NOT NULL,
+    fee_amount_cny REAL NOT NULL,
+    guarantee_end_date TEXT NOT NULL,
+    status TEXT NOT NULL,
+    approval_id TEXT REFERENCES approval_workflows(approval_id),
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS referral_bonuses (
+    bonus_id TEXT PRIMARY KEY,
+    application_id TEXT NOT NULL UNIQUE REFERENCES applications(application_id),
+    referrer_employee_id TEXT NOT NULL REFERENCES employees(employee_id),
+    candidate_level TEXT NOT NULL,
+    bonus_amount_cny REAL NOT NULL,
+    eligible_date TEXT,
+    status TEXT NOT NULL,
+    ineligible_reason TEXT
+);
+
+CREATE TABLE IF NOT EXISTS campus_events (
+    event_id TEXT PRIMARY KEY,
+    event_name TEXT NOT NULL,
+    school TEXT NOT NULL,
+    city TEXT NOT NULL,
+    event_type TEXT NOT NULL,
+    req_id TEXT REFERENCES requisitions(req_id),
+    start_at TEXT NOT NULL,
+    end_at TEXT NOT NULL,
+    capacity INTEGER NOT NULL,
+    interviewer_ids_json TEXT NOT NULL,
+    status TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS campus_event_participants (
+    participant_id TEXT PRIMARY KEY,
+    event_id TEXT NOT NULL REFERENCES campus_events(event_id),
+    application_id TEXT NOT NULL REFERENCES applications(application_id),
+    batch_group TEXT,
+    attendance_status TEXT NOT NULL,
+    evaluation_result TEXT,
+    score REAL,
+    note TEXT,
+    UNIQUE(event_id, application_id)
+);
+
+-- 高频查询索引
+CREATE INDEX IF NOT EXISTS idx_applications_cand_req_stage
+    ON applications(candidate_id, req_id, stage);
+CREATE INDEX IF NOT EXISTS idx_applications_req_stage
+    ON applications(req_id, stage);
+CREATE INDEX IF NOT EXISTS idx_interviews_start_status
+    ON interviews(start_at, status);
+CREATE INDEX IF NOT EXISTS idx_interviews_app
+    ON interviews(application_id);
+CREATE INDEX IF NOT EXISTS idx_approval_nodes_assignee_decision
+    ON approval_nodes(assignee_id, decision);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_occurred_entity
+    ON audit_logs(occurred_at, entity_id);
+CREATE INDEX IF NOT EXISTS idx_slots_interviewer_start
+    ON interviewer_slots(interviewer_id, start_at);
+CREATE INDEX IF NOT EXISTS idx_offers_app_latest
+    ON offers(application_id, is_latest);
+CREATE INDEX IF NOT EXISTS idx_ownerships_cand_status
+    ON agency_ownerships(candidate_id, status);
+"""
+
+
+def resolve_db_path(cli_state_file: str | None) -> Path:
+    """按 CLI 参数 > 环境变量 > 默认临时路径解析 SQLite 数据库路径。"""
+    if cli_state_file and cli_state_file.strip():
+        return Path(cli_state_file.strip()).expanduser().resolve()
+    env_value = os.environ.get("ENTERPRISE_RECRUITMENT_DB_PATH", "").strip()
+    if env_value:
+        return Path(env_value).expanduser().resolve()
+    return (Path(tempfile.gettempdir()) / "athena-enterprise-recruitment" / "state.db").resolve()
+
+
+def compute_request_hash(tool_name: str, payload: dict[str, Any]) -> str:
+    """计算写操作参数规范化哈希（排除 idempotency_key 本身）。"""
+    cleaned = {k: v for k, v in payload.items() if k != "idempotency_key"}
+    canonical = json.dumps(
+        {"tool_name": tool_name, "payload": cleaned},
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def next_entity_id(conn: sqlite3.Connection, table: str, id_col: str, prefix: str, width: int = 3) -> str:
+    """按表内既有最大编号生成确定性递增 ID（如 REQ-2026-015）。"""
+    row = conn.execute(
+        f"SELECT {id_col} FROM {table} WHERE {id_col} LIKE ? ORDER BY {id_col} DESC LIMIT 1",
+        (f"{prefix}%",),
+    ).fetchone()
+    if row is None:
+        seq = 1
+    else:
+        tail = str(row[0])[len(prefix) :]
+        try:
+            seq = int(tail) + 1
+        except ValueError:
+            count_row = conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()
+            seq = int(count_row[0]) + 1 if count_row else 1
+    return f"{prefix}{seq:0{width}d}"
+
+
+class RecruitmentDB:
+    """SQLite WAL 共享数据库访问封装。"""
+
+    def __init__(self, db_path: Path) -> None:
+        self._db_path = db_path.expanduser().resolve()
+
+    @property
+    def db_path(self) -> Path:
+        return self._db_path
+
+    def connect(self) -> sqlite3.Connection:
+        """创建已启用 WAL、外键和 busy_timeout 的连接（手动管理事务）。"""
+        self._db_path.parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(str(self._db_path), timeout=10.0, isolation_level=None)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA journal_mode = WAL;")
+        conn.execute("PRAGMA synchronous = NORMAL;")
+        conn.execute("PRAGMA foreign_keys = ON;")
+        conn.execute("PRAGMA busy_timeout = 5000;")
+        return conn
+
+    def ensure_initialized(self) -> None:
+        """若数据库尚未初始化，则原子创建基线库。"""
+        if self._db_path.is_file() and self._db_path.stat().st_size > 0:
+            conn = self.connect()
+            try:
+                row = conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table' AND name='system_meta'"
+                ).fetchone()
+                if row is not None:
+                    meta = conn.execute(
+                        "SELECT value FROM system_meta WHERE key='baseline_version'"
+                    ).fetchone()
+                    if meta is not None:
+                        return
+            finally:
+                conn.close()
+        self.reset_to_baseline()
+
+    def reset_to_baseline(self) -> dict[str, Any]:
+        """在同目录构建全新基线 SQLite 文件后原子替换，并清理残留 WAL/SHM 文件。"""
+        from mcp_servers.enterprise_recruitment.seed_data import seed_baseline_database
+
+        self._db_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp_fd, tmp_name = tempfile.mkstemp(
+            dir=str(self._db_path.parent),
+            prefix=f".{self._db_path.name}.",
+            suffix=".tmp",
+        )
+        os.close(tmp_fd)
+        tmp_path = Path(tmp_name)
+        try:
+            conn = sqlite3.connect(str(tmp_path), timeout=10.0, isolation_level=None)
+            conn.row_factory = sqlite3.Row
+            try:
+                conn.execute("PRAGMA journal_mode = DELETE;")
+                conn.execute("PRAGMA synchronous = FULL;")
+                conn.execute("PRAGMA foreign_keys = ON;")
+                conn.executescript(SCHEMA_DDL)
+                conn.execute("BEGIN IMMEDIATE;")
+                seed_baseline_database(conn)
+                conn.execute("COMMIT;")
+            except Exception:
+                try:
+                    conn.execute("ROLLBACK;")
+                except sqlite3.Error:
+                    pass
+                raise
+            finally:
+                conn.close()
+
+            for suffix in ("-wal", "-shm"):
+                sidecar = Path(f"{self._db_path}{suffix}")
+                if sidecar.exists():
+                    sidecar.unlink(missing_ok=True)
+            os.replace(tmp_path, self._db_path)
+            tmp_path = None  # type: ignore[assignment]
+
+            # 切换为 WAL 模式
+            conn2 = self.connect()
+            try:
+                clock_row = conn2.execute(
+                    "SELECT value FROM system_meta WHERE key='virtual_clock_iso'"
+                ).fetchone()
+                clock_iso = str(clock_row[0]) if clock_row else BASELINE_CLOCK_ISO
+            finally:
+                conn2.close()
+            return {
+                "ok": True,
+                "status": "reset",
+                "state_file": str(self._db_path),
+                "virtual_clock": clock_iso,
+                "baseline_version": BASELINE_VERSION,
+                "company_name": COMPANY_NAME,
+            }
+        finally:
+            if tmp_path is not None and tmp_path.exists():
+                tmp_path.unlink(missing_ok=True)
+
+    @contextmanager
+    def read_connection(self) -> Iterator[sqlite3.Connection]:
+        """获取只读上下文连接。"""
+        self.ensure_initialized()
+        conn = self.connect()
+        try:
+            yield conn
+        finally:
+            conn.close()
+
+    @contextmanager
+    def write_transaction(self) -> Iterator[sqlite3.Connection]:
+        """获取 BEGIN IMMEDIATE 原子写事务上下文。"""
+        self.ensure_initialized()
+        conn = self.connect()
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            yield conn
+            conn.execute("COMMIT;")
+        except Exception:
+            try:
+                conn.execute("ROLLBACK;")
+            except sqlite3.Error:
+                pass
+            raise
+        finally:
+            conn.close()
+
+    def get_virtual_clock(self, conn: sqlite3.Connection) -> str:
+        """读取库内虚拟时钟 ISO 字符串。"""
+        row = conn.execute(
+            "SELECT value FROM system_meta WHERE key = 'virtual_clock_iso'"
+        ).fetchone()
+        return str(row[0]) if row else BASELINE_CLOCK_ISO
+
+    def check_idempotency(
+        self,
+        conn: sqlite3.Connection,
+        *,
+        idempotency_key: str | None,
+        tool_name: str,
+        operator_id: str,
+        request_hash: str,
+    ) -> dict[str, Any] | None:
+        """检查幂等键；命中且参数一致返回缓存结果，参数冲突抛 IDEMPOTENCY_CONFLICT。"""
+        if not idempotency_key:
+            return None
+        row = conn.execute(
+            "SELECT tool_name, operator_id, request_hash, response_json "
+            "FROM idempotency_records WHERE idempotency_key = ?",
+            (idempotency_key,),
+        ).fetchone()
+        if row is None:
+            return None
+        if row["tool_name"] != tool_name or row["request_hash"] != request_hash:
+            raise RecruitmentError(
+                ErrorCode.IDEMPOTENCY_CONFLICT,
+                f"幂等键 {idempotency_key!r} 已被不同请求参数占用。",
+                {
+                    "idempotency_key": idempotency_key,
+                    "existing_tool": row["tool_name"],
+                    "requested_tool": tool_name,
+                },
+            )
+        return json.loads(row["response_json"])
+
+    def save_idempotency(
+        self,
+        conn: sqlite3.Connection,
+        *,
+        idempotency_key: str | None,
+        tool_name: str,
+        operator_id: str,
+        request_hash: str,
+        response: dict[str, Any],
+    ) -> None:
+        """在当前写事务中持久化幂等结果。"""
+        if not idempotency_key:
+            return
+        clock = self.get_virtual_clock(conn)
+        conn.execute(
+            "INSERT OR REPLACE INTO idempotency_records "
+            "(idempotency_key, tool_name, operator_id, request_hash, response_json, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (
+                idempotency_key,
+                tool_name,
+                operator_id,
+                request_hash,
+                json.dumps(response, ensure_ascii=False, sort_keys=True),
+                clock,
+            ),
+        )
+
+    def append_audit_log(
+        self,
+        conn: sqlite3.Connection,
+        *,
+        profile: str,
+        operator_id: str,
+        tool_name: str,
+        entity_type: str,
+        entity_id: str,
+        action: str,
+        before_state: str | None = None,
+        after_state: str | None = None,
+        result_status: str = "SUCCESS",
+        error_code: str | None = None,
+        detail: dict[str, Any] | None = None,
+    ) -> str:
+        """在给定连接上写入一条审计日志。"""
+        clock = self.get_virtual_clock(conn)
+        audit_id = next_entity_id(conn, "audit_logs", "audit_id", "AUD-2026-", width=5)
+        conn.execute(
+            "INSERT INTO audit_logs "
+            "(audit_id, occurred_at, profile, operator_id, tool_name, entity_type, entity_id, "
+            "action, before_state, after_state, result_status, error_code, detail_json) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                audit_id,
+                clock,
+                profile,
+                operator_id,
+                tool_name,
+                entity_type,
+                entity_id,
+                action,
+                before_state,
+                after_state,
+                result_status,
+                error_code,
+                json.dumps(detail or {}, ensure_ascii=False, sort_keys=True),
+            ),
+        )
+        return audit_id
+
+    def record_failure_audit(
+        self,
+        *,
+        profile: str,
+        operator_id: str,
+        tool_name: str,
+        entity_type: str,
+        entity_id: str,
+        action: str,
+        result_status: str,
+        error_code: str,
+        detail: dict[str, Any] | None = None,
+    ) -> None:
+        """在独立事务中记录 DENIED / ERROR 审计日志，避免随业务事务回滚丢失。"""
+        try:
+            with self.write_transaction() as conn:
+                self.append_audit_log(
+                    conn,
+                    profile=profile,
+                    operator_id=operator_id,
+                    tool_name=tool_name,
+                    entity_type=entity_type,
+                    entity_id=entity_id,
+                    action=action,
+                    result_status=result_status,
+                    error_code=error_code,
+                    detail=detail,
+                )
+        except Exception:
+            # 审计兜底写入失败不得覆盖原始业务异常
+            pass
+
+    def dump_snapshot(self) -> dict[str, Any]:
+        """导出全库 28 张表的确定性排序 JSON 快照。"""
+        with self.read_connection() as conn:
+            tables_data: dict[str, list[dict[str, Any]]] = {}
+            for table in ALL_TABLES:
+                pk = TABLE_PRIMARY_KEYS[table]
+                rows = conn.execute(f"SELECT * FROM {table} ORDER BY {pk} ASC").fetchall()
+                tables_data[table] = [dict(r) for r in rows]
+            return {
+                "ok": True,
+                "virtual_clock": self.get_virtual_clock(conn),
+                "table_count": len(ALL_TABLES),
+                "tables": tables_data,
+            }

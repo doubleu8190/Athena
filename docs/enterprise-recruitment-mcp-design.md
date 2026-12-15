@@ -7,7 +7,7 @@
 本方案设计一套面向中型企业（人员规模约 1,000–1,200 人）的完整招聘系统模拟 MCP Server，作为 Athena 平台招聘领域端到端（E2E）测试、多角色业务自动化与权限治理验证的确定性靶场。
 
 - **独立隔离**：代码落地于 `mcp_servers/enterprise_recruitment/`，与现有 [mcp_servers/hr_ats](file:///Users/udouble/Documents/code/Athena_Java/mcp_servers/hr_ats/mcp_server.py)、[mcp_servers/hroa](file:///Users/udouble/Documents/code/Athena_Java/mcp_servers/hroa/README.md) 及 [mcp_servers/hr_comp](file:///Users/udouble/Documents/code/Athena_Java/mcp_servers/hr_comp/README.md) 完全解耦，采用独立的虚拟企业组织与数据体系。
-- **虚拟企业设定**：**青岚智造科技有限公司**（人员规模 1,120 人，总部位于上海，在北京、深圳、成都设有研发与业务分部，涵盖研发、硬件与制造、产品、市场与销售、财务法务、人力资源 6 个一级部门及 14 个二级团队）。
+- **虚拟企业设定**：**Athena**（人员规模 1,120 人，总部位于上海，在北京、深圳、成都设有研发与业务分部，涵盖研发、硬件与制造、产品、市场与销售、财务法务、人力资源 6 个一级部门及 14 个二级团队）。
 
 ### 1.2 运行环境与工程约束
 
@@ -648,7 +648,7 @@ stateDiagram-v2
 
 ---
 
-## 8. 基线仿真数据蓝图（青岚智造科技有限公司）
+## 8. 基线仿真数据蓝图（Athena）
 
 ### 8.1 组织架构与关键角色员工（42 人）
 
@@ -733,7 +733,7 @@ mcp_servers/enterprise_recruitment/
 ├── db.py                      # SQLite WAL 连接管理、Schema DDL、事务与 JSON 快照导出
 ├── clock.py                   # 虚拟时钟读取、时间推进与 5 项到期批处理引擎
 ├── auth.py                    # --bound-operator 校验、RBAC/ABAC/SoD 与字段脱敏投影
-├── seed_data.py               # 青岚智造科技有限公司确定性基线数据生成器
+├── seed_data.py               # Athena 确定性基线数据生成器
 ├── services/
 │   ├── __init__.py
 │   ├── requisition_service.py # 部门预算、招聘需求、审批单路由与审批引擎

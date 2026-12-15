@@ -1,5 +1,6 @@
 package com.athena.tool.model;
 
+import com.athena.common.CommonUtils;
 import com.athena.mcp.entity.McpToolEntity;
 import com.athena.common.enums.ToolSideEffectLevel;
 import com.athena.web.DomainException;
@@ -341,7 +342,7 @@ public final class ToolModels {
                 throw new DomainException(
                         HttpStatus.UNPROCESSABLE_ENTITY, "mcp_tool_metadata_invalid");
             }
-            if (containsControlChar(rawKey) || containsControlChar(rawLabel)) {
+            if (CommonUtils.containsControlChar(rawKey) || CommonUtils.containsControlChar(rawLabel)) {
                 throw new DomainException(
                         HttpStatus.UNPROCESSABLE_ENTITY, "mcp_tool_metadata_invalid");
             }
@@ -360,14 +361,6 @@ public final class ToolModels {
         return Collections.unmodifiableMap(normalized);
     }
 
-    private static boolean containsControlChar(String s) {
-        for (int i = 0; i < s.length(); i++) {
-            if (Character.getType(s.charAt(i)) == Character.CONTROL) {
-                return true;
-            }
-        }
-        return false;
-    }
 
     /**
      * 将格式化工具参数/结果条目转换为前端卡片展示结构。

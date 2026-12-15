@@ -57,27 +57,6 @@ public class RunWorkerScheduler {
     private int inFlightCount = 0;
     private ScheduledExecutorService scheduler;
 
-    public RunWorkerScheduler(
-            RunMapper runMapper,
-            RunExecutor runExecutor,
-            RunWorkerProperties runWorkerProperties,
-            SubagentRunCoordinator subagentRunCoordinator,
-            RunStreamEpochRegistry streamEpochRegistry,
-            RunEventPublisher eventPublisher,
-            RunSnapshotService runSnapshotService,
-            TransactionTemplate transactionTemplate) {
-        this(
-                runMapper,
-                runExecutor,
-                runWorkerProperties,
-                subagentRunCoordinator,
-                streamEpochRegistry,
-                eventPublisher,
-                runSnapshotService,
-                transactionTemplate,
-                (RunContextSnapshotStore) null);
-    }
-
     @Autowired
     public RunWorkerScheduler(
             RunMapper runMapper,

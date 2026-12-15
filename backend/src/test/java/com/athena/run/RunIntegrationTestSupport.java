@@ -899,7 +899,8 @@ public final class RunIntegrationTestSupport {
                     subagentRunCoordinator,
                     skillService,
                     projectMapper,
-                    runSnapshotService);
+                    runSnapshotService,
+                    (com.athena.run.service.RunContextSnapshotStore) null);
         }
 
         @Bean
@@ -919,7 +920,7 @@ public final class RunIntegrationTestSupport {
         @Bean
         MemoryQdrantClient memoryQdrantClient(
                 AthenaProperties properties, OkHttpClient okHttpClient) {
-            return new MemoryQdrantClient(properties, okHttpClient);
+            return new MemoryQdrantClient(properties.getQdrant(), properties.getEmbedding(), okHttpClient);
         }
 
         @Bean
@@ -990,7 +991,7 @@ public final class RunIntegrationTestSupport {
                     userDepartmentMapper,
                     deptAdminScopeMapper,
                     authPort,
-                    new FeishuClient(properties, clock),
+                    new FeishuClient(properties.getFeishu(), clock),
                     transactionTemplate,
                     clock);
         }

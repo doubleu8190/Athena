@@ -138,8 +138,7 @@ class RemoteOcrClientTest {
                     }
                 };
 
-        AthenaProperties props = new AthenaProperties();
-        DocumentParserService parser = new DocumentParserService(stubEngine, props);
+        DocumentParserService parser = new DocumentParserService(stubEngine, new OcrProperties());
         ParsedDocument parsed = parser.parse("scan.pdf", blankPdf);
         assertEquals(2, parsed.blocks().size());
         assertEquals(1, parsed.blocks().get(0).locator().page());

@@ -1,5 +1,7 @@
 package com.athena.eval.entity;
 
+import com.athena.config.typehandler.JsonbTypeHandler;
+
 import java.time.Instant;
 
 import com.athena.eval.enums.EvalRunStatus;
@@ -8,10 +10,6 @@ import com.athena.eval.model.EvalRunModels.BudgetConfig;
 import com.athena.eval.model.EvalRunModels.JudgeConfig;
 import com.athena.eval.model.EvalRunModels.RunSummaryMetrics;
 import com.athena.eval.model.EvalRunModels.ExecutionOverrides;
-import com.athena.eval.typehandler.BudgetConfigTypeHandler;
-import com.athena.eval.typehandler.JudgeConfigTypeHandler;
-import com.athena.eval.typehandler.RunSummaryMetricsTypeHandler;
-import com.athena.eval.typehandler.ExecutionOverridesTypeHandler;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
@@ -32,20 +30,20 @@ public class EvalRunEntity {
     private String baselineRunId;
     private Boolean baseline;
 
-    @TableField(typeHandler = ExecutionOverridesTypeHandler.class)
+    @TableField(typeHandler = JsonbTypeHandler.class)
     private ExecutionOverrides executionOverrides;
 
-    @TableField(typeHandler = JudgeConfigTypeHandler.class)
+    @TableField(typeHandler = JsonbTypeHandler.class)
     private JudgeConfig judgeConfig;
 
     private Integer trialsPerCase;
 
-    @TableField(typeHandler = BudgetConfigTypeHandler.class)
+    @TableField(typeHandler = JsonbTypeHandler.class)
     private BudgetConfig budgetConfig;
 
     private EvalRunStatus status;
 
-    @TableField(typeHandler = RunSummaryMetricsTypeHandler.class)
+    @TableField(typeHandler = JsonbTypeHandler.class)
     private RunSummaryMetrics summaryMetrics;
 
     private EvalTriggerSource triggerSource;

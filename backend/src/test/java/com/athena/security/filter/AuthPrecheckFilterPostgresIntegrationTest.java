@@ -126,7 +126,7 @@ class AuthPrecheckFilterPostgresIntegrationTest {
 
         @Bean
         FeishuClient feishuClient(AthenaProperties properties, Clock clock) {
-            return new FeishuClient(properties, clock);
+            return new FeishuClient(properties.getFeishu(), clock);
         }
 
         @Bean

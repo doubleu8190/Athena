@@ -41,7 +41,7 @@ class AuthServiceTest {
         props.getFeishu().setRedirectUri("http://localhost:8000/api/v1/auth/feishu/callback");
 
         Clock clock = Clock.fixed(DEFAULT_NOW, ZoneOffset.UTC);
-        FeishuClient feishuClient = new FeishuClient(props, clock);
+        FeishuClient feishuClient = new FeishuClient(props.getFeishu(), clock);
         OAuthStateStore stateStore = new OAuthStateStore(null, false, Duration.ofSeconds(300), clock);
         LoginRateLimiter rateLimiter = new LoginRateLimiter(null, false, clock);
         AuthService offlineService =

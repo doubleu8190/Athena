@@ -3,7 +3,6 @@ package com.athena.llm.service;
 import com.athena.auth.entity.AuthSessionEntity;
 import com.athena.auth.mapper.AuthSessionMapper;
 import com.athena.common.Ids;
-import com.athena.config.AthenaProperties;
 import com.athena.config.properties.LlmProperties;
 import com.athena.config.properties.McpProperties;
 import com.athena.llm.entity.LlmCompressionPolicyVersionEntity;
@@ -79,27 +78,6 @@ public class ModelProfileService {
                 userMapper,
                 ModelProfileSupport.initCipher(mcpProperties),
                 llmProperties,
-                clock);
-    }
-
-    public ModelProfileService(
-            LlmModelProfileVersionMapper profileMapper,
-            LlmDefaultModelProfileMapper defaultMapper,
-            LlmCompressionPolicyVersionMapper policyVersionMapper,
-            LlmCurrentCompressionPolicyMapper currentPolicyMapper,
-            AuthSessionMapper authSessionMapper,
-            UserMapper userMapper,
-            AthenaProperties properties,
-            Clock clock) {
-        this(
-                profileMapper,
-                defaultMapper,
-                policyVersionMapper,
-                currentPolicyMapper,
-                authSessionMapper,
-                userMapper,
-                ModelProfileSupport.initCipher(properties != null ? properties.getMcp() : null),
-                properties != null ? properties.getLlm() : new LlmProperties(),
                 clock);
     }
 

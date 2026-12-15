@@ -1,11 +1,12 @@
 package com.athena.skill.entity;
 
+import com.athena.config.typehandler.JsonbTypeHandler;
+
 import com.athena.config.typehandler.StringListJsonbTypeHandler;
 import com.athena.sandbox.SandboxModels.SavedArtifactInfo;
 import com.athena.skill.enums.SkillExecutionStatus;
 import com.athena.skill.model.SkillModels.SkillDependencyCheckResponse;
 import com.athena.skill.typehandler.SavedArtifactListTypeHandler;
-import com.athena.skill.typehandler.SkillDependencyCheckTypeHandler;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
@@ -34,7 +35,7 @@ public class SkillExecutionEntity {
     private String parametersSha256;
     private String pythonVersion;
 
-    @TableField(typeHandler = SkillDependencyCheckTypeHandler.class)
+    @TableField(typeHandler = JsonbTypeHandler.class)
     private SkillDependencyCheckResponse dependencyCheck;
 
     private SkillExecutionStatus status;

@@ -1,6 +1,5 @@
 package com.athena.org.client;
 
-import com.athena.config.AthenaProperties;
 import com.athena.config.properties.FeishuProperties;
 import com.athena.org.model.OrgModels.FeishuUserIdentity;
 import com.athena.org.model.OrgModels.RemoteDepartment;
@@ -57,25 +56,12 @@ public class FeishuClient {
         this(config, createDefaultRestClient(resolveBaseUrl(config)), resolveBaseUrl(config), clock);
     }
 
-    public FeishuClient(AthenaProperties properties, Clock clock) {
-        this(properties.getFeishu(), clock);
-    }
-
     /**
      * 使用显式指定的飞书 API 基础地址构造客户端（供私有化部署或本地集成测试使用）。
      */
     public static FeishuClient forBaseUrl(
-            AthenaProperties properties, String baseUrl, Clock clock) {
-        return new FeishuClient(
-                properties.getFeishu(), createDefaultRestClient(baseUrl), baseUrl, clock);
-    }
-
-    FeishuClient(
-            AthenaProperties properties,
-            RestClient restClient,
-            String baseUrl,
-            Clock clock) {
-        this(properties.getFeishu(), restClient, baseUrl, clock);
+            FeishuProperties config, String baseUrl, Clock clock) {
+        return new FeishuClient(config, createDefaultRestClient(baseUrl), baseUrl, clock);
     }
 
     FeishuClient(
@@ -128,11 +114,6 @@ public class FeishuClient {
 
     public int getPageSize() {
         return pageSize;
-    }
-
-    public boolean hasValidCachedToken() {
-        CachedToken current = cachedToken;
-        return current != null && clock.millis() < current.expiresAtMillis();
     }
 
     /**

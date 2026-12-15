@@ -1,7 +1,6 @@
 package com.athena.knowledge.service;
 
 import com.athena.access.enums.VisibilityScope;
-import com.athena.config.AthenaProperties;
 import com.athena.config.properties.KnowledgeWorkerProperties;
 import com.athena.knowledge.client.QdrantClient;
 import com.athena.knowledge.client.RemoteEmbeddingClient;
@@ -85,28 +84,6 @@ public class KnowledgeSearchService {
         this.semanticMinScore = workerProperties.getSemanticMinScore();
         this.rerankClient = rerankClient;
         this.qdrant = qdrant;
-    }
-
-    public KnowledgeSearchService(
-            KnowledgeService knowledgeService,
-            KnowledgeBaseMapper baseMapper,
-            KnowledgeChunkMapper chunkMapper,
-            ChineseTokenizer tokenizer,
-            RemoteEmbeddingClient embeddingClient,
-            TokenCounter tokenCounter,
-            AthenaProperties properties,
-            RemoteRerankClient rerankClient,
-            QdrantClient qdrant) {
-        this(
-                knowledgeService,
-                baseMapper,
-                chunkMapper,
-                tokenizer,
-                embeddingClient,
-                tokenCounter,
-                properties.getWorkers().getKnowledge(),
-                rerankClient,
-                qdrant);
     }
 
     /**

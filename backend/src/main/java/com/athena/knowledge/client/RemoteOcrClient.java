@@ -1,13 +1,11 @@
 package com.athena.knowledge.client;
 
 import com.athena.config.properties.OcrProperties;
-import com.athena.config.JacksonConfig;
 import com.athena.knowledge.model.KnowledgeModels.ChunkLocator;
 import com.athena.knowledge.model.KnowledgeModels.TextBlock;
 import com.athena.knowledge.pipeline.DocumentParserService.OcrEngine;
 import com.athena.web.DomainException;
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.time.Duration;
 import java.util.LinkedHashMap;
@@ -31,8 +29,6 @@ import org.springframework.stereotype.Component;
 @Component
 public class RemoteOcrClient implements OcrEngine {
 
-    private static final ObjectMapper JSON_MAPPER = JacksonConfig.sharedJsonMapper();
-
     private final OcrProperties config;
     private final OkHttpClient httpClient;
 
@@ -40,11 +36,7 @@ public class RemoteOcrClient implements OcrEngine {
     public RemoteOcrClient(OcrProperties config, OkHttpClient okHttpClient) {
         this.config = config;
         // 禁止自动跟随重定向，防止凭据转发与 SSRF 风险
-        this.httpClient = okHttpClient
-                .newBuilder()
-                .followRedirects(false)
-                .followSslRedirects(false)
-                .build();
+        this.httpClient = KnowledgeHttpSupport.noRedirectClient(okHttpClient);
     }
 
     @Override
@@ -116,9 +108,7 @@ public class RemoteOcrClient implements OcrEngine {
         }
 
         Request.Builder reqBuilder = new Request.Builder().url(url).post(formBuilder.build());
-        if (config.getApiKey() != null && !config.getApiKey().isBlank()) {
-            reqBuilder.header("Authorization", "Bearer " + config.getApiKey().trim());
-        }
+        KnowledgeHttpSupport.addBearerAuth(reqBuilder, config.getApiKey());
 
         long timeoutMs = Math.max(1000L, Math.round(config.getTimeoutSeconds() * 1000.0));
         OkHttpClient callClient = httpClient
@@ -134,7 +124,7 @@ public class RemoteOcrClient implements OcrEngine {
                 throw new DomainException(
                         HttpStatus.BAD_GATEWAY, "knowledge_ocr_upstream_error");
             }
-            return JSON_MAPPER.readTree(bodyText);
+            return KnowledgeHttpSupport.JSON_MAPPER.readTree(bodyText);
         } catch (DomainException e) {
             throw e;
         } catch (IOException e) {

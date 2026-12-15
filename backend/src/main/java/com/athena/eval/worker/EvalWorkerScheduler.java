@@ -1,16 +1,14 @@
 package com.athena.eval.worker;
 
+import com.athena.common.PollingSchedulerSupport;
 import com.athena.config.properties.EvalProperties;
-import com.athena.eval.entity.EvalTrialEntity;
 import com.athena.eval.mapper.EvalTrialMapper;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import java.time.Clock;
 import java.time.Instant;
-import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.Semaphore;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -84,23 +82,14 @@ public class EvalWorkerScheduler {
         if (!running.compareAndSet(false, true)) {
             return;
         }
-        scheduler = Executors.newSingleThreadScheduledExecutor(
-                r -> {
-                    Thread t = new Thread(r, "athena-eval-scheduler");
-                    t.setDaemon(true);
-                    return t;
-                });
-        scheduler.scheduleWithFixedDelay(
-                this::pollAndDispatch, 1000L, pollIntervalMs, TimeUnit.MILLISECONDS);
+        scheduler = PollingSchedulerSupport.startSingleThreadScheduler(
+                "athena-eval-scheduler", 1000L, pollIntervalMs, this::pollAndDispatch);
         log.info("eval_worker_scheduler_started poll_interval_ms={}", pollIntervalMs);
     }
 
     @PreDestroy
     public void stop() {
-        running.set(false);
-        if (scheduler != null) {
-            scheduler.shutdownNow();
-        }
+        PollingSchedulerSupport.stopScheduler(running, scheduler);
     }
 
     void pollAndDispatch() {
@@ -108,70 +97,18 @@ public class EvalWorkerScheduler {
             return;
         }
         reclaimOrphanedEvalArtifacts();
-        dispatchPendingExecutions();
-        dispatchAwaitingGradings();
-    }
-
-    private void dispatchPendingExecutions() {
-        try {
-            while (running.get() && executionConcurrencyLimiter.tryAcquire()) {
-                boolean dispatched = false;
-                try {
-                    EvalTrialEntity claimed = evalTrialMapper.claimNextPendingTrial();
-                    if (claimed == null) {
-                        break;
-                    }
-                    Thread.ofVirtual()
-                            .name("eval-trial-exec-" + claimed.getId())
-                            .start(
-                                    () -> {
-                                        try {
-                                            evalTrialRunner.executeTrialPhase(claimed);
-                                        } finally {
-                                            executionConcurrencyLimiter.release();
-                                        }
-                                    });
-                    dispatched = true;
-                } finally {
-                    if (!dispatched) {
-                        executionConcurrencyLimiter.release();
-                    }
-                }
-            }
-        } catch (Exception ex) {
-            log.warn("eval_poll_exec_dispatch_failed err={}", ex.getMessage());
-        }
-    }
-
-    private void dispatchAwaitingGradings() {
-        try {
-            while (running.get() && gradingConcurrencyLimiter.tryAcquire()) {
-                boolean dispatched = false;
-                try {
-                    EvalTrialEntity claimed = evalTrialMapper.claimNextAwaitingGradingTrial();
-                    if (claimed == null) {
-                        break;
-                    }
-                    Thread.ofVirtual()
-                            .name("eval-trial-grade-" + claimed.getId())
-                            .start(
-                                    () -> {
-                                        try {
-                                            evalTrialRunner.gradeTrialPhase(claimed);
-                                        } finally {
-                                            gradingConcurrencyLimiter.release();
-                                        }
-                                    });
-                    dispatched = true;
-                } finally {
-                    if (!dispatched) {
-                        gradingConcurrencyLimiter.release();
-                    }
-                }
-            }
-        } catch (Exception ex) {
-            log.warn("eval_poll_grade_dispatch_failed err={}", ex.getMessage());
-        }
+        PollingSchedulerSupport.dispatchLoop(
+                running::get, executionConcurrencyLimiter,
+                evalTrialMapper::claimNextPendingTrial,
+                c -> "eval-trial-exec-" + c.getId(),
+                evalTrialRunner::executeTrialPhase,
+                log, "eval_poll_exec_dispatch_failed");
+        PollingSchedulerSupport.dispatchLoop(
+                running::get, gradingConcurrencyLimiter,
+                evalTrialMapper::claimNextAwaitingGradingTrial,
+                c -> "eval-trial-grade-" + c.getId(),
+                evalTrialRunner::gradeTrialPhase,
+                log, "eval_poll_grade_dispatch_failed");
     }
 
     private void reclaimOrphanedEvalArtifacts() {

@@ -9,7 +9,6 @@ import com.athena.mcp.model.McpModels.McpServerToolListResponse;
 import com.athena.mcp.model.McpModels.McpServerUpdateRequest;
 import com.athena.mcp.service.McpService;
 import com.athena.security.filter.AuthPrecheckFilter;
-import com.athena.security.model.AuthContext;
 import com.athena.web.DomainException;
 import com.fasterxml.jackson.databind.JsonNode;
 import jakarta.servlet.http.HttpServletRequest;
@@ -43,7 +42,7 @@ public class McpController {
     @PostMapping("")
     public ResponseEntity<McpServerResponse> registerServer(
             HttpServletRequest request, @RequestBody McpServerCreateRequest body) {
-        McpServerResponse created = mcpService.registerMcp(requireAuth(request), body);
+        McpServerResponse created = mcpService.registerMcp(AuthPrecheckFilter.requireAuth(request, "authentication_required"), body);
         return ResponseEntity.created(URI.create("/api/v1/admin/mcp/servers/" + created.id()))
                 .body(created);
     }
@@ -53,13 +52,13 @@ public class McpController {
             HttpServletRequest request,
             @RequestParam(name = "page", defaultValue = "1") int page,
             @RequestParam(name = "page_size", defaultValue = "20") int pageSize) {
-        return mcpService.listMcpServers(requireAuth(request), page, pageSize);
+        return mcpService.listMcpServers(AuthPrecheckFilter.requireAuth(request, "authentication_required"), page, pageSize);
     }
 
     @GetMapping("/{server_id}")
     public McpServerResponse getServer(
             HttpServletRequest request, @PathVariable("server_id") String serverId) {
-        return mcpService.getMcpServer(requireAuth(request), serverId);
+        return mcpService.getMcpServer(AuthPrecheckFilter.requireAuth(request, "authentication_required"), serverId);
     }
 
     @PutMapping("/{server_id}")
@@ -67,7 +66,7 @@ public class McpController {
             HttpServletRequest request,
             @PathVariable("server_id") String serverId,
             @RequestBody McpServerUpdateRequest body) {
-        return mcpService.updateMcp(requireAuth(request), serverId, body);
+        return mcpService.updateMcp(AuthPrecheckFilter.requireAuth(request, "authentication_required"), serverId, body);
     }
 
     @PatchMapping("/{server_id}")
@@ -76,7 +75,7 @@ public class McpController {
             @PathVariable("server_id") String serverId,
             @RequestBody JsonNode body) {
         McpServerPatchRequest patch = McpServerPatchRequest.fromJsonNode(body);
-        return mcpService.patchMcp(requireAuth(request), serverId, patch);
+        return mcpService.patchMcp(AuthPrecheckFilter.requireAuth(request, "authentication_required"), serverId, patch);
     }
 
     @PutMapping("/{server_id}/enabled")
@@ -88,19 +87,19 @@ public class McpController {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_request_invalid");
         }
         return mcpService.setMcpEnabled(
-                requireAuth(request), serverId, body.enabled(), body.expectedConfigVersion());
+                AuthPrecheckFilter.requireAuth(request, "authentication_required"), serverId, body.enabled(), body.expectedConfigVersion());
     }
 
     @PostMapping("/{server_id}/rediscover")
     public McpServerResponse rediscoverServer(
             HttpServletRequest request, @PathVariable("server_id") String serverId) {
-        return mcpService.rediscoverMcp(requireAuth(request), serverId);
+        return mcpService.rediscoverMcp(AuthPrecheckFilter.requireAuth(request, "authentication_required"), serverId);
     }
 
     @DeleteMapping("/{server_id}")
     public ResponseEntity<Void> deleteServer(
             HttpServletRequest request, @PathVariable("server_id") String serverId) {
-        mcpService.unregisterMcp(requireAuth(request), serverId);
+        mcpService.unregisterMcp(AuthPrecheckFilter.requireAuth(request, "authentication_required"), serverId);
         return ResponseEntity.noContent().build();
     }
 
@@ -110,14 +109,7 @@ public class McpController {
             @PathVariable("server_id") String serverId,
             @RequestParam(name = "page", defaultValue = "1") int page,
             @RequestParam(name = "page_size", defaultValue = "20") int pageSize) {
-        return mcpService.listServerTools(requireAuth(request), serverId, page, pageSize);
+        return mcpService.listServerTools(AuthPrecheckFilter.requireAuth(request, "authentication_required"), serverId, page, pageSize);
     }
 
-    private static AuthContext requireAuth(HttpServletRequest request) {
-        Object attr = request.getAttribute(AuthPrecheckFilter.PRE_AUTH_CONTEXT_ATTR);
-        if (attr instanceof AuthContext ctx) {
-            return ctx;
-        }
-        throw new DomainException(HttpStatus.UNAUTHORIZED, "authentication_required");
-    }
 }

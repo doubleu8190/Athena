@@ -1,11 +1,10 @@
 package com.athena.eval.model;
 
+import com.athena.common.CommonUtils;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
 import com.fasterxml.jackson.databind.annotation.JsonNaming;
-import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 
 /**
@@ -32,8 +31,8 @@ public final class EvalTrialModels {
                 new TrajectorySummary(null, null, null, null, null);
 
         public TrajectorySummary {
-            toolNames = copyNullableList(toolNames);
-            interruptDecisions = copyNullableList(interruptDecisions);
+            toolNames = CommonUtils.copyNullableList(toolNames);
+            interruptDecisions = CommonUtils.copyNullableList(interruptDecisions);
         }
     }
 
@@ -64,10 +63,4 @@ public final class EvalTrialModels {
         }
     }
 
-    private static <T> List<T> copyNullableList(List<T> source) {
-        if (source == null) {
-            return null;
-        }
-        return Collections.unmodifiableList(new ArrayList<>(source));
-    }
 }

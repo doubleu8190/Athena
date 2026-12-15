@@ -248,7 +248,7 @@ public final class MemoryIntegrationTestSupport {
             if (!isQdrantHealthy(http, baseUrl, props.getQdrant().getApiKey())) {
                 return;
             }
-            MemoryQdrantClient qdrantClient = new MemoryQdrantClient(props, http);
+            MemoryQdrantClient qdrantClient = new MemoryQdrantClient(props.getQdrant(), props.getEmbedding(), http);
             qdrantClient.initialize();
             try {
                 action.run(new QdrantContext(props, http, qdrantClient, baseUrl, collection));

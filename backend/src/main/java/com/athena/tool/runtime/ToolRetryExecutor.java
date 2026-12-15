@@ -1,6 +1,5 @@
 package com.athena.tool.runtime;
 
-import com.athena.config.AthenaProperties;
 import com.athena.config.properties.ToolProperties;
 import com.athena.tool.runtime.ToolExecutionBridge.ToolExecutionResult;
 import com.athena.web.DomainException;
@@ -42,10 +41,6 @@ public class ToolRetryExecutor {
     @Autowired
     public ToolRetryExecutor(ToolProperties toolProperties) {
         this.retryPolicy = ToolRetryPolicy.from(toolProperties);
-    }
-
-    public ToolRetryExecutor(AthenaProperties athenaProperties) {
-        this(athenaProperties != null ? athenaProperties.getTool() : null);
     }
 
     public ToolRetryPolicy getRetryPolicy() {

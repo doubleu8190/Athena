@@ -60,26 +60,6 @@ public class SecretCipher {
         }
     }
 
-    /**
-     * 从标准环境变量 ATHENA_MCP_SECRET_KEY / ATHENA_MCP_SECRET_KEY_VERSION 构建。
-     */
-    public static SecretCipher fromEnvironment() {
-        String encodedKey = System.getenv("ATHENA_MCP_SECRET_KEY");
-        String rawVersion = System.getenv("ATHENA_MCP_SECRET_KEY_VERSION");
-        if (encodedKey == null || encodedKey.isEmpty()) {
-            throw new SecretCipherException("mcp_secret_key_missing");
-        }
-        int version = 1;
-        if (rawVersion != null && !rawVersion.isEmpty()) {
-            try {
-                version = Integer.parseInt(rawVersion.trim());
-            } catch (NumberFormatException e) {
-                throw new SecretCipherException("mcp_secret_key_invalid", e);
-            }
-        }
-        return fromEncodedKey(encodedKey, version);
-    }
-
     public int getKeyVersion() {
         return keyVersion;
     }

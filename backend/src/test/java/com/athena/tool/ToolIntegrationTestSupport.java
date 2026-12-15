@@ -420,7 +420,7 @@ public final class ToolIntegrationTestSupport {
         MemoryIndexService memoryIndexService(
                 AthenaProperties properties, OkHttpClient okHttpClient) {
             return new MemoryIndexService(
-                    new MemoryQdrantClient(properties, okHttpClient),
+                    new MemoryQdrantClient(properties.getQdrant(), properties.getEmbedding(), okHttpClient),
                     new DisabledEmbeddingPort(),
                     new ChineseTokenizer());
         }
@@ -471,6 +471,7 @@ public final class ToolIntegrationTestSupport {
                     conversationMessageMapper,
                     executionMessageMapper,
                     runToolCallMapper,
+                    (com.athena.run.mapper.SessionContextEpisodeMapper) null,
                     toolProperties);
         }
 

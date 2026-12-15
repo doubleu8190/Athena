@@ -1,6 +1,6 @@
 package com.athena.knowledge.worker;
 
-import com.athena.config.AthenaProperties;
+import com.athena.common.PollingSchedulerSupport;
 import com.athena.config.properties.KnowledgeWorkerProperties;
 import com.athena.knowledge.client.QdrantClient;
 import com.athena.knowledge.client.RemoteEmbeddingClient;
@@ -29,10 +29,8 @@ import java.time.Instant;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
-import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.Semaphore;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import org.slf4j.Logger;
@@ -107,44 +105,6 @@ public class KnowledgeWorkerScheduler {
                 knowledgeService);
     }
 
-    public KnowledgeWorkerScheduler(
-            KnowledgeJobMapper jobMapper,
-            KnowledgeBaseMapper baseMapper,
-            KnowledgeDocumentMapper documentMapper,
-            KnowledgeDocumentVersionMapper versionMapper,
-            KnowledgeSourceMapper sourceMapper,
-            KnowledgeChunkMapper chunkMapper,
-            ObjectStorageService objectStorageService,
-            DocumentParserService documentParserService,
-            TextChunker textChunker,
-            RemoteEmbeddingClient embeddingClient,
-            TransactionTemplate transactionTemplate,
-            AthenaProperties properties,
-            QdrantClient qdrant,
-            KnowledgeIndexStageMapper stages,
-            KnowledgeIndexService indexService,
-            KnowledgeService knowledgeService) {
-        this(
-                jobMapper,
-                baseMapper,
-                documentMapper,
-                versionMapper,
-                sourceMapper,
-                chunkMapper,
-                objectStorageService,
-                documentParserService,
-                textChunker,
-                embeddingClient,
-                transactionTemplate,
-                properties != null && properties.getWorkers() != null
-                        ? properties.getWorkers().getKnowledge()
-                        : new KnowledgeWorkerProperties(),
-                qdrant,
-                stages,
-                indexService,
-                knowledgeService);
-    }
-
     /**
      * 认领后的任务上下文快照。
      */
@@ -180,8 +140,8 @@ public class KnowledgeWorkerScheduler {
         if (!props.isEnabled() || !running.compareAndSet(false, true)) {
             return;
         }
-        scheduler = Executors.newSingleThreadScheduledExecutor();
-        scheduler.scheduleWithFixedDelay(this::pollAndDispatch, 1000L, 1000L, TimeUnit.MILLISECONDS);
+        scheduler = PollingSchedulerSupport.startSingleThreadScheduler(
+                "athena-knowledge-scheduler", 1000L, 1000L, this::pollAndDispatch);
         log.info(
                 "knowledge_worker_started worker_concurrency={} owner_concurrency={}",
                 props.getWorkerConcurrency(),
@@ -190,10 +150,7 @@ public class KnowledgeWorkerScheduler {
 
     @PreDestroy
     public void stop() {
-        running.set(false);
-        if (scheduler != null) {
-            scheduler.shutdownNow();
-        }
+        PollingSchedulerSupport.stopScheduler(running, scheduler);
     }
 
     /**

@@ -1,8 +1,9 @@
 package com.athena.eval.entity;
 
+import com.athena.config.typehandler.JsonbTypeHandler;
+
 import com.athena.eval.enums.EvalGraderType;
 import com.athena.eval.model.GraderEvidence;
-import com.athena.eval.typehandler.GraderEvidenceTypeHandler;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
@@ -27,7 +28,7 @@ public class EvalGraderResultEntity {
     private Boolean passed;
     private String reasoning;
 
-    @TableField(typeHandler = GraderEvidenceTypeHandler.class)
+    @TableField(typeHandler = JsonbTypeHandler.class)
     private GraderEvidence evidence;
 
     private String judgeModelProfileId;

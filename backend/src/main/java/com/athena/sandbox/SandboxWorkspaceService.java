@@ -1,5 +1,6 @@
 package com.athena.sandbox;
 
+import com.athena.common.CommonUtils;
 import com.athena.config.properties.SandboxProperties;
 import com.athena.file.entity.SessionFileEntity;
 import com.athena.file.mapper.SessionFileMapper;
@@ -59,7 +60,7 @@ public class SandboxWorkspaceService {
      */
     public List<SandboxInputFile> loadInputFiles(
             String sessionId, String ownerId, List<String> inputFileIds) {
-        if (isBlank(sessionId) || isBlank(ownerId)) {
+        if (CommonUtils.isBlank(sessionId) || CommonUtils.isBlank(ownerId)) {
             return List.of();
         }
         Set<String> uniqueIds = normalizeUniqueIds(inputFileIds);
@@ -98,9 +99,9 @@ public class SandboxWorkspaceService {
             List<SandboxArtifactFile> artifacts) {
         if (artifacts == null
                 || artifacts.isEmpty()
-                || isBlank(sessionId)
-                || isBlank(ownerId)
-                || isBlank(toolCallRecordId)) {
+                || CommonUtils.isBlank(sessionId)
+                || CommonUtils.isBlank(ownerId)
+                || CommonUtils.isBlank(toolCallRecordId)) {
             return List.of();
         }
         int maxFiles = sandboxProperties.getMaxArtifacts();
@@ -201,7 +202,7 @@ public class SandboxWorkspaceService {
         }
         Set<String> uniqueIds = new LinkedHashSet<>();
         for (String id : inputFileIds) {
-            if (!isBlank(id)) {
+            if (!CommonUtils.isBlank(id)) {
                 uniqueIds.add(id.trim());
             }
         }
@@ -231,12 +232,9 @@ public class SandboxWorkspaceService {
         }
     }
 
-    private static boolean isBlank(String s) {
-        return s == null || s.isBlank();
-    }
 
     private static String sanitizeFlatFilename(String raw) {
-        if (isBlank(raw)) {
+        if (CommonUtils.isBlank(raw)) {
             return "input_file";
         }
         String base = Path.of(raw.replace('\\', '/')).getFileName().toString().trim();

@@ -1,5 +1,6 @@
 package com.athena.run.worker.compression;
 
+import com.athena.common.CommonUtils;
 import com.athena.config.JacksonConfig;
 import com.athena.run.worker.compression.CompressionModels.EpisodeFact;
 import com.athena.run.worker.compression.CompressionModels.EpisodePayload;
@@ -94,15 +95,6 @@ public final class VerbatimSpanVerifier {
         return new VerificationResult(status, cleaned, tracker.mismatchedSpans, tracker.rejectedCount, false);
     }
 
-    /** 判断核验结果在重试后是否具备局部修复可用性。 */
-    public static boolean canRepair(VerificationResult result) {
-        if (result == null || result.cleanedResponse() == null) {
-            return false;
-        }
-        EpisodeResponse cleaned = result.cleanedResponse();
-        return !isBlank(cleaned.summary()) && (!cleaned.facts().isEmpty() || !cleaned.ledgerPatches().isEmpty());
-    }
-
     /** 确定性抽取式回退：保留每轮首尾句与完整协议工具索引，零 LLM 改写。 */
     public static EpisodePayload buildExtractiveFallback(
             List<SourceTurn> turns, List<ProtocolToolRecord> toolRecords) {
@@ -111,7 +103,7 @@ public final class VerbatimSpanVerifier {
         StringBuilder summary = new StringBuilder();
         if (turns != null) {
             for (SourceTurn turn : turns) {
-                if (turn == null || isBlank(turn.text())) {
+                if (turn == null || CommonUtils.isBlank(turn.text())) {
                     continue;
                 }
                 String excerpt = extractFirstAndLastSentence(turn.text());
@@ -122,14 +114,14 @@ public final class VerbatimSpanVerifier {
                     summary.append(" / ");
                 }
                 summary.append(turn.role() != null ? turn.role() : "msg").append(": ").append(excerpt);
-                String ref = !isBlank(turn.evidenceRef()) ? turn.evidenceRef() : "extractive";
+                String ref = !CommonUtils.isBlank(turn.evidenceRef()) ? turn.evidenceRef() : "extractive";
                 refs.add(ref);
                 facts.add(new EpisodeFact(excerpt, null, null, ref, List.of(excerpt)));
             }
         }
         List<ProtocolToolRecord> safeTools = toolRecords == null ? List.of() : List.copyOf(toolRecords);
         for (ProtocolToolRecord tool : safeTools) {
-            if (tool != null && !isBlank(tool.protocolToolCallId())) {
+            if (tool != null && !CommonUtils.isBlank(tool.protocolToolCallId())) {
                 refs.add("tool_call_id:" + tool.protocolToolCallId());
             }
         }
@@ -155,7 +147,7 @@ public final class VerbatimSpanVerifier {
             Map<String, NormalizedSource> sources,
             Set<String> childSpans,
             VerificationTracker tracker) {
-        if (fact == null || isBlank(fact.fact())) {
+        if (fact == null || CommonUtils.isBlank(fact.fact())) {
             tracker.recordMinor("blank_fact");
             return false;
         }
@@ -187,7 +179,7 @@ public final class VerbatimSpanVerifier {
 
     private static boolean isValidPatchSchema(
             LedgerPatch patch, Set<String> existingIds, Set<String> batchIds, Map<String, String> graph) {
-        if (isBlank(patch.id()) || isBlank(patch.text())
+        if (CommonUtils.isBlank(patch.id()) || CommonUtils.isBlank(patch.text())
                 || !CompressionModels.VALID_LEDGER_KINDS.contains(patch.kind())
                 || !CompressionModels.VALID_LEDGER_OPS.contains(patch.op())
                 || !CompressionModels.VALID_LEDGER_STATUSES.contains(patch.status())) {
@@ -195,7 +187,7 @@ public final class VerbatimSpanVerifier {
         }
         if ("supersede".equals(patch.op())) {
             String target = patch.supersedesId();
-            if (isBlank(target) || target.equals(patch.id())) {
+            if (CommonUtils.isBlank(target) || target.equals(patch.id())) {
                 return false;
             }
             if (!existingIds.contains(target) && !batchIds.contains(target)) {
@@ -225,7 +217,7 @@ public final class VerbatimSpanVerifier {
             Map<String, NormalizedSource> sources,
             Set<String> childSpans,
             VerificationTracker tracker) {
-        if (isBlank(evidenceRef) || !input.allowedEvidenceRefs().contains(evidenceRef)) {
+        if (CommonUtils.isBlank(evidenceRef) || !input.allowedEvidenceRefs().contains(evidenceRef)) {
             tracker.recordCritical("forged_evidence_ref:" + evidenceRef);
             return false;
         }
@@ -350,7 +342,7 @@ public final class VerbatimSpanVerifier {
     }
 
     private static boolean isStructureIntact(EpisodeResponse cleaned, EpisodeResponse original) {
-        if (isBlank(cleaned.summary())) {
+        if (CommonUtils.isBlank(cleaned.summary())) {
             return false;
         }
         if (original.facts().isEmpty() && original.ledgerPatches().isEmpty()) {
@@ -367,7 +359,7 @@ public final class VerbatimSpanVerifier {
         Set<String> ids = new HashSet<>();
         if (patches != null) {
             for (LedgerPatch p : patches) {
-                if (p != null && !isBlank(p.id())) {
+                if (p != null && !CommonUtils.isBlank(p.id())) {
                     ids.add(p.id());
                 }
             }
@@ -379,7 +371,7 @@ public final class VerbatimSpanVerifier {
         Map<String, String> graph = new HashMap<>();
         if (patches != null) {
             for (LedgerPatch p : patches) {
-                if (p != null && !isBlank(p.id()) && !isBlank(p.supersedesId())) {
+                if (p != null && !CommonUtils.isBlank(p.id()) && !CommonUtils.isBlank(p.supersedesId())) {
                     graph.put(p.id(), p.supersedesId());
                 }
             }
@@ -518,9 +510,6 @@ public final class VerbatimSpanVerifier {
         return first.equals(last) ? first : first + " ... " + last;
     }
 
-    private static boolean isBlank(String s) {
-        return s == null || s.isBlank();
-    }
 
     private record NormalizedSource(String fullNormalized, List<String> recordUnits, boolean jsonRecordUnits) {
     }

@@ -127,9 +127,13 @@ public class AuthPrecheckFilter extends OncePerRequestFilter {
     }
 
     public static AuthContext requireAuth(HttpServletRequest request) {
+        return requireAuth(request, NOT_AUTHENTICATED);
+    }
+
+    public static AuthContext requireAuth(HttpServletRequest request, String errorCode) {
         AuthContext ctx = currentAuth(request);
         if (ctx == null) {
-            throw new DomainException(HttpStatus.UNAUTHORIZED, NOT_AUTHENTICATED);
+            throw new DomainException(HttpStatus.UNAUTHORIZED, errorCode);
         }
         return ctx;
     }

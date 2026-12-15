@@ -299,12 +299,12 @@ public final class ProjectPostgresTestSupport {
             if (!isQdrantHealthy(http, qdrantBaseUrl, props.getQdrant().getApiKey())) {
                 return;
             }
-            MemoryQdrantClient qdrantClient = new MemoryQdrantClient(props, http);
+            MemoryQdrantClient qdrantClient = new MemoryQdrantClient(props.getQdrant(), props.getEmbedding(), http);
             qdrantClient.initialize();
             MemoryIndexService memoryIndexService =
                     new MemoryIndexService(
                             qdrantClient,
-                            new RemoteEmbeddingClient(props, http),
+                            new RemoteEmbeddingClient(props.getEmbedding(), http),
                             new ChineseTokenizer());
 
             DriverManagerDataSource adminDs = new DriverManagerDataSource(baseUrl, user, pass);

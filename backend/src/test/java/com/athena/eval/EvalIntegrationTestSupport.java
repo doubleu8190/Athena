@@ -485,7 +485,7 @@ public final class EvalIntegrationTestSupport {
         @Bean
         MemoryQdrantClient memoryQdrantClient(
                 AthenaProperties properties, OkHttpClient okHttpClient) {
-            return new MemoryQdrantClient(properties, okHttpClient);
+            return new MemoryQdrantClient(properties.getQdrant(), properties.getEmbedding(), okHttpClient);
         }
 
         @Bean
@@ -687,7 +687,8 @@ public final class EvalIntegrationTestSupport {
                     subagentRunCoordinator,
                     skillService,
                     projectMapper,
-                    runSnapshotService);
+                    runSnapshotService,
+                    (com.athena.run.service.RunContextSnapshotStore) null);
         }
 
         @Bean

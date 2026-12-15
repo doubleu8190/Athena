@@ -108,25 +108,6 @@ public class ToolRoundCoordinator {
             Clock clock,
             RunWorkerProperties runWorkerProperties,
             LlmProperties llmProperties,
-            TransactionTemplate transactionTemplate) {
-        this(
-                runMapper, runToolCallMapper, executionMessageWriter, toolBridge, eventPublisher,
-                subagentRunCoordinator, contextAssembler, snapshotStore,
-                clock, runWorkerProperties, llmProperties, transactionTemplate, null, null);
-    }
-
-    public ToolRoundCoordinator(
-            RunMapper runMapper,
-            RunToolCallMapper runToolCallMapper,
-            ExecutionMessageWriter executionMessageWriter,
-            ToolExecutionBridge toolBridge,
-            RunEventPublisher eventPublisher,
-            SubagentRunCoordinator subagentRunCoordinator,
-            RunContextAssembler contextAssembler,
-            RunContextSnapshotStore snapshotStore,
-            Clock clock,
-            RunWorkerProperties runWorkerProperties,
-            LlmProperties llmProperties,
             TransactionTemplate transactionTemplate,
             SessionFileService sessionFileService,
             SandboxToolExecutor sandboxToolExecutor) {

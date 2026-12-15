@@ -99,8 +99,8 @@ class UserMemoryControllerTest {
                                     .build();
                     MemoryIndexService indexService =
                             new MemoryIndexService(
-                                    new MemoryQdrantClient(props, http),
-                                    new RemoteEmbeddingClient(props, http),
+                                    new MemoryQdrantClient(props.getQdrant(), props.getEmbedding(), http),
+                                    new RemoteEmbeddingClient(props.getEmbedding(), http),
                                     new ChineseTokenizer());
                     try (AnnotationConfigApplicationContext appCtx =
                             new AnnotationConfigApplicationContext()) {

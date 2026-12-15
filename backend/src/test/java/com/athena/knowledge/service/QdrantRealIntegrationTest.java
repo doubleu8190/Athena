@@ -102,8 +102,8 @@ class QdrantRealIntegrationTest {
         props.getQdrant().setUrl(System.getenv("QDRANT_TEST_URL"));
         props.getQdrant().setCollection(schema);
         var http = new OkHttpClient();
-        var qdrant = new QdrantClient(props, http);
-        var embedding = new RemoteEmbeddingClient(props, http);
+        var qdrant = new QdrantClient(props.getQdrant(), props.getEmbedding(), http);
+        var embedding = new RemoteEmbeddingClient(props.getEmbedding(), http);
         var tokenizer = new ChineseTokenizer();
         var cases =
                 JacksonConfig.sharedJsonMapper()
@@ -261,7 +261,7 @@ class QdrantRealIntegrationTest {
                             tokenizer,
                             embedding,
                             new TokenCounter(),
-                            props,
+                            props.getWorkers().getKnowledge(),
                             rerankClient,
                             qdrant);
             access.allowFirstThenEmpty();
@@ -381,7 +381,7 @@ class QdrantRealIntegrationTest {
                 };
         var deleteFailedOnce = new AtomicBoolean();
         var cleanupClient =
-                new QdrantClient(props, http) {
+                new QdrantClient(props.getQdrant(), props.getEmbedding(), http) {
                     @Override
                     public void delete(String field, String value) {
                         if ("version_id".equals(field)
@@ -409,7 +409,7 @@ class QdrantRealIntegrationTest {
                         chunker,
                         embedding,
                         tx,
-                        props,
+                        props.getWorkers().getKnowledge(),
                         cleanupClient,
                         stages,
                         index,

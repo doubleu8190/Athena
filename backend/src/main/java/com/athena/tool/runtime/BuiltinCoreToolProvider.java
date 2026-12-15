@@ -1,5 +1,6 @@
 package com.athena.tool.runtime;
 
+import com.athena.config.JsonSchemas;
 import com.athena.config.properties.ToolProperties;
 import com.athena.file.service.SessionFileService;
 import com.athena.tool.runtime.ToolExecutionBridge.PreparedToolCall;
@@ -24,310 +25,128 @@ import org.springframework.stereotype.Component;
 @Component
 public class BuiltinCoreToolProvider implements ToolProvider {
 
-        private static final Map<String, Object> SCHEMA_MEMORY_SAVE = Map.of(
-                        "type",
-                        "object",
-                        "properties",
-                        Map.of(
-                                        "content",
-                                        Map.of(
-                                                        "type",
-                                                        "string",
-                                                        "minLength",
-                                                        1,
-                                                        "maxLength",
-                                                        500,
-                                                        "description",
-                                                        "要记住的简洁事实、偏好、决策或工作经历"),
-                                        "scope",
-                                        Map.of(
-                                                        "type",
-                                                        "string",
-                                                        "enum",
-                                                        List.of("personal", "project"),
-                                                        "description",
-                                                        "作用域：personal 为跨会话个人记忆，project 为当前项目专属记忆"),
-                                        "category",
-                                        Map.of(
-                                                        "type",
-                                                        "string",
-                                                        "enum",
-                                                        List.of("preference", "fact", "decision", "experience"),
-                                                        "description",
-                                                        "记忆分类"),
-                                        "pinned",
-                                        Map.of(
-                                                        "type",
-                                                        "boolean",
-                                                        "description",
-                                                        "是否设为每轮自动注入的常驻记忆（仅限稳定核心偏好或关键约束）")),
-                        "required",
-                        List.of("content"),
-                        "additionalProperties",
-                        false);
+        private static final Map<String, Object> SCHEMA_MEMORY_SAVE = JsonSchemas
+                        .parseObject("""
+                                        {
+                                          "type": "object",
+                                          "properties": {
+                                            "content": {"type": "string", "minLength": 1, "maxLength": 500, "description": "要记住的简洁事实、偏好、决策或工作经历"},
+                                            "scope": {"type": "string", "enum": ["personal", "project"], "description": "作用域：personal 为跨会话个人记忆，project 为当前项目专属记忆"},
+                                            "category": {"type": "string", "enum": ["preference", "fact", "decision", "experience"], "description": "记忆分类"},
+                                            "pinned": {"type": "boolean", "description": "是否设为每轮自动注入的常驻记忆（仅限稳定核心偏好或关键约束）"}
+                                          },
+                                          "required": ["content"],
+                                          "additionalProperties": false
+                                        }""");
 
-        private static final Map<String, Object> SCHEMA_MEMORY_SEARCH = Map.of(
-                        "type",
-                        "object",
-                        "properties",
-                        Map.of(
-                                        "query",
-                                        Map.of(
-                                                        "type",
-                                                        "string",
-                                                        "minLength",
-                                                        1,
-                                                        "maxLength",
-                                                        300,
-                                                        "description",
-                                                        "检索问题或关键词"),
-                                        "scope",
-                                        Map.of(
-                                                        "type",
-                                                        "string",
-                                                        "enum",
-                                                        List.of("all", "personal", "project"),
-                                                        "description",
-                                                        "检索作用域，默认 all"),
-                                        "category",
-                                        Map.of(
-                                                        "type",
-                                                        "string",
-                                                        "enum",
-                                                        List.of("preference", "fact", "decision", "experience"),
-                                                        "description",
-                                                        "可选分类过滤"),
-                                        "limit",
-                                        Map.of(
-                                                        "type",
-                                                        "integer",
-                                                        "minimum",
-                                                        1,
-                                                        "maximum",
-                                                        20,
-                                                        "description",
-                                                        "返回条数上限，默认 8")),
-                        "required",
-                        List.of("query"),
-                        "additionalProperties",
-                        false);
+        private static final Map<String, Object> SCHEMA_MEMORY_SEARCH = JsonSchemas
+                        .parseObject("""
+                                        {
+                                          "type": "object",
+                                          "properties": {
+                                            "query": {"type": "string", "minLength": 1, "maxLength": 300, "description": "检索问题或关键词"},
+                                            "scope": {"type": "string", "enum": ["all", "personal", "project"], "description": "检索作用域，默认 all"},
+                                            "category": {"type": "string", "enum": ["preference", "fact", "decision", "experience"], "description": "可选分类过滤"},
+                                            "limit": {"type": "integer", "minimum": 1, "maximum": 20, "description": "返回条数上限，默认 8"}
+                                          },
+                                          "required": ["query"],
+                                          "additionalProperties": false
+                                        }""");
 
-        private static final Map<String, Object> SCHEMA_MEMORY_UPDATE = Map.of(
-                        "type",
-                        "object",
-                        "properties",
-                        Map.of(
-                                        "memory_id",
-                                        Map.of(
-                                                        "type",
-                                                        "string",
-                                                        "minLength",
-                                                        1,
-                                                        "maxLength",
-                                                        64,
-                                                        "description",
-                                                        "要更新的记忆 ID（如 umem_xxx）"),
-                                        "content",
-                                        Map.of(
-                                                        "type",
-                                                        "string",
-                                                        "minLength",
-                                                        1,
-                                                        "maxLength",
-                                                        500,
-                                                        "description",
-                                                        "更新后的记忆正文"),
-                                        "category",
-                                        Map.of(
-                                                        "type",
-                                                        "string",
-                                                        "enum",
-                                                        List.of("preference", "fact", "decision", "experience"),
-                                                        "description",
-                                                        "更新后的分类"),
-                                        "pinned",
-                                        Map.of(
-                                                        "type",
-                                                        "boolean",
-                                                        "description",
-                                                        "是否常驻")),
-                        "required",
-                        List.of("memory_id"),
-                        "additionalProperties",
-                        false);
+        private static final Map<String, Object> SCHEMA_MEMORY_UPDATE = JsonSchemas
+                        .parseObject("""
+                                        {
+                                          "type": "object",
+                                          "properties": {
+                                            "memory_id": {"type": "string", "minLength": 1, "maxLength": 64, "description": "要更新的记忆 ID（如 umem_xxx）"},
+                                            "content": {"type": "string", "minLength": 1, "maxLength": 500, "description": "更新后的记忆正文"},
+                                            "category": {"type": "string", "enum": ["preference", "fact", "decision", "experience"], "description": "更新后的分类"},
+                                            "pinned": {"type": "boolean", "description": "是否常驻"}
+                                          },
+                                          "required": ["memory_id"],
+                                          "additionalProperties": false
+                                        }""");
 
-        private static final Map<String, Object> SCHEMA_MEMORY_DELETE = Map.of(
-                        "type",
-                        "object",
-                        "properties",
-                        Map.of(
-                                        "memory_id",
-                                        Map.of(
-                                                        "type",
-                                                        "string",
-                                                        "minLength",
-                                                        1,
-                                                        "maxLength",
-                                                        64,
-                                                        "description",
-                                                        "要删除的记忆 ID（如 umem_xxx）"),
-                                        "reason",
-                                        Map.of(
-                                                        "type",
-                                                        "string",
-                                                        "minLength",
-                                                        1,
-                                                        "maxLength",
-                                                        200,
-                                                        "description",
-                                                        "向用户展示的删除原因说明")),
-                        "required",
-                        List.of("memory_id", "reason"),
-                        "additionalProperties",
-                        false);
+        private static final Map<String, Object> SCHEMA_MEMORY_DELETE = JsonSchemas
+                        .parseObject("""
+                                        {
+                                          "type": "object",
+                                          "properties": {
+                                            "memory_id": {"type": "string", "minLength": 1, "maxLength": 64, "description": "要删除的记忆 ID（如 umem_xxx）"},
+                                            "reason": {"type": "string", "minLength": 1, "maxLength": 200, "description": "向用户展示的删除原因说明"}
+                                          },
+                                          "required": ["memory_id", "reason"],
+                                          "additionalProperties": false
+                                        }""");
 
-        private static final Map<String, Object> SCHEMA_LIST_SESSION_FILES = Map.of(
-                        "type",
-                        "object",
-                        "properties",
-                        Map.of(
-                                        "limit",
-                                        Map.of(
-                                                        "type",
-                                                        "integer",
-                                                        "minimum",
-                                                        1,
-                                                        "maximum",
-                                                        100,
-                                                        "description",
-                                                        "每页返回文件数量上限（1-100）"),
-                                        "after_file_id",
-                                        Map.of(
-                                                        "type",
-                                                        "string",
-                                                        "minLength",
-                                                        1,
-                                                        "description",
-                                                        "分页游标文件 ID")),
-                        "additionalProperties",
-                        false);
+        private static final Map<String, Object> SCHEMA_LIST_SESSION_FILES = JsonSchemas
+                        .parseObject("""
+                                        {
+                                          "type": "object",
+                                          "properties": {
+                                            "limit": {"type": "integer", "minimum": 1, "maximum": 100, "description": "每页返回文件数量上限（1-100）"},
+                                            "after_file_id": {"type": "string", "minLength": 1, "description": "分页游标文件 ID"}
+                                          },
+                                          "additionalProperties": false
+                                        }""");
 
-        private static final Map<String, Object> SCHEMA_READ_SESSION_FILE = Map.of(
-                        "type",
-                        "object",
-                        "properties",
-                        Map.of(
-                                        "file_id",
-                                        Map.of("type", "string", "minLength", 1, "description", "会话文件 ID"),
-                                        "offset",
-                                        Map.of(
-                                                        "type",
-                                                        "integer",
-                                                        "minimum",
-                                                        0,
-                                                        "description",
-                                                        "文本读取起始字节偏移量"),
-                                        "limit_bytes",
-                                        Map.of(
-                                                        "type",
-                                                        "integer",
-                                                        "minimum",
-                                                        1,
-                                                        "maximum",
-                                                        SessionFileService.MAX_TEXT_READ_LIMIT,
-                                                        "description",
-                                                        "单次读取最大字节数")),
-                        "required",
-                        List.of("file_id"),
-                        "additionalProperties",
-                        false);
+        private static final Map<String, Object> SCHEMA_READ_SESSION_FILE = JsonSchemas.parseObject("""
+                        {
+                          "type": "object",
+                          "properties": {
+                            "file_id": {"type": "string", "minLength": 1, "description": "会话文件 ID"},
+                            "offset": {"type": "integer", "minimum": 0, "description": "文本读取起始字节偏移量"},
+                            "limit_bytes": {"type": "integer", "minimum": 1, "maximum": %d, "description": "单次读取最大字节数"}
+                          },
+                          "required": ["file_id"],
+                          "additionalProperties": false
+                        }""".formatted(SessionFileService.MAX_TEXT_READ_LIMIT));
 
-        private static final Map<String, Object> SCHEMA_KNOWLEDGE_SEARCH = Map.of(
-                        "type",
-                        "object",
-                        "properties",
-                        Map.of(
-                                        "query",
-                                        Map.of(
-                                                        "type",
-                                                        "string",
-                                                        "minLength",
-                                                        1,
-                                                        "description",
-                                                        "检索关键词或问题"),
-                                        "limit",
-                                        Map.of(
-                                                        "type",
-                                                        "integer",
-                                                        "minimum",
-                                                        1,
-                                                        "maximum",
-                                                        8,
-                                                        "description",
-                                                        "返回命中片段数量上限（1-8）")),
-                        "required",
-                        List.of("query"),
-                        "additionalProperties",
-                        false);
+        private static final Map<String, Object> SCHEMA_KNOWLEDGE_SEARCH = JsonSchemas.parseObject("""
+                        {
+                          "type": "object",
+                          "properties": {
+                            "query": {"type": "string", "minLength": 1, "description": "检索关键词或问题"},
+                            "limit": {"type": "integer", "minimum": 1, "maximum": 8, "description": "返回命中片段数量上限（1-8）"}
+                          },
+                          "required": ["query"],
+                          "additionalProperties": false
+                        }""");
 
         private static Map<String, Object> buildSearchSessionHistorySchema(int defaultLimit, int maxLimit) {
-                Map<String, Object> props = new LinkedHashMap<>();
-                props.put("query", Map.of(
-                                "type", "string",
-                                "maxLength", 200,
-                                "description", "可选检索关键词（留空时倒序列出当前会话最近的工具调用清单）"));
-                props.put("scope", Map.of(
-                                "type", "string",
-                                "enum", List.of("all", "tool_calls", "messages"),
-                                "description", "检索范围：all（默认）、tool_calls 或 messages"));
-                props.put("limit", Map.of(
-                                "type", "integer",
-                                "minimum", 1,
-                                "maximum", maxLimit,
-                                "description", "返回条数上限（1-" + maxLimit + "，默认 " + defaultLimit + "）"));
-                props.put("start_seq", Map.of(
-                                "type", "integer",
-                                "minimum", 1,
-                                "description", "可选起始消息序号（与 end_seq 配合按 seq 区间展开原始对话消息）"));
-                props.put("end_seq", Map.of(
-                                "type", "integer",
-                                "minimum", 1,
-                                "description", "可选结束消息序号（与 start_seq 配合按 seq 区间展开原始对话消息）"));
-                return Map.of("type", "object", "properties", props, "additionalProperties", false);
+                return JsonSchemas
+                                .parseObject("""
+                                                {
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "query": {"type": "string", "maxLength": 200, "description": "可选检索关键词（留空时倒序列出当前会话最近的工具调用清单）"},
+                                                    "scope": {"type": "string", "enum": ["all", "tool_calls", "messages"], "description": "检索范围：all（默认）、tool_calls 或 messages"},
+                                                    "limit": {"type": "integer", "minimum": 1, "maximum": %d, "description": "返回条数上限（1-%d，默认 %d）"},
+                                                    "start_seq": {"type": "integer", "minimum": 1, "description": "可选起始消息序号（与 end_seq 配合按 seq 区间展开原始对话消息）"},
+                                                    "end_seq": {"type": "integer", "minimum": 1, "description": "可选结束消息序号（与 start_seq 配合按 seq 区间展开原始对话消息）"}
+                                                  },
+                                                  "additionalProperties": false
+                                                }"""
+                                                .formatted(maxLimit, maxLimit, defaultLimit));
         }
 
         private static Map<String, Object> buildGetToolCallResultSchema(int defaultLength, int maxLength) {
-                Map<String, Object> props = new LinkedHashMap<>();
-                props.put("tool_call_id", Map.of(
-                                "type", "string",
-                                "minLength", 1,
-                                "description", "历史工具调用的 tool_call_id"));
-                props.put("part", Map.of(
-                                "type", "string",
-                                "enum", List.of("result", "arguments"),
-                                "description",
-                                "分片读取的目标字段：result（默认，读取返回结果）或 arguments（当入参超长被截断时，配合 offset/length 分片读取完整原始入参）"));
-                props.put("include_arguments", Map.of(
-                                "type", "boolean",
-                                "description", "part=result 时是否同时返回原始入参 JSON（默认 true）"));
-                props.put("offset", Map.of(
-                                "type", "integer",
-                                "minimum", 0,
-                                "description", "目标字段的字符起始偏移量（默认 0）"));
-                props.put("length", Map.of(
-                                "type", "integer",
-                                "minimum", 1,
-                                "maximum", maxLength,
-                                "description", "本次读取的最大字符数（1-" + maxLength + "，默认 " + defaultLength + "）"));
-                props.put("query", Map.of(
-                                "type", "string",
-                                "maxLength", 200,
-                                "description", "可选关键词检索（按空格分词大小写不敏感匹配，返回最多 20 个命中片段及前后 2 行上下文）"));
-                return Map.of(
-                                "type", "object",
-                                "properties", props,
-                                "required", List.of("tool_call_id"),
-                                "additionalProperties", false);
+                return JsonSchemas
+                                .parseObject("""
+                                                {
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "tool_call_id": {"type": "string", "minLength": 1, "description": "历史工具调用的 tool_call_id"},
+                                                    "part": {"type": "string", "enum": ["result", "arguments"], "description": "分片读取的目标字段：result（默认，读取返回结果）或 arguments（当入参超长被截断时，配合 offset/length 分片读取完整原始入参）"},
+                                                    "include_arguments": {"type": "boolean", "description": "part=result 时是否同时返回原始入参 JSON（默认 true）"},
+                                                    "offset": {"type": "integer", "minimum": 0, "description": "目标字段的字符起始偏移量（默认 0）"},
+                                                    "length": {"type": "integer", "minimum": 1, "maximum": %d, "description": "本次读取的最大字符数（1-%d，默认 %d）"},
+                                                    "query": {"type": "string", "maxLength": 200, "description": "可选关键词检索（按空格分词大小写不敏感匹配，返回最多 20 个命中片段及前后 2 行上下文）"}
+                                                  },
+                                                  "required": ["tool_call_id"],
+                                                  "additionalProperties": false
+                                                }"""
+                                                .formatted(maxLength, maxLength, defaultLength));
         }
 
         private record BuiltinToolSpec(

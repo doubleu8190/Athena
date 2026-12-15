@@ -76,7 +76,7 @@ class FeishuClientTest {
                 .baseUrl(BASE_URL)
                 .defaultHeader(HttpHeaders.ACCEPT, MediaType.APPLICATION_JSON_VALUE);
         server = MockRestServiceServer.bindTo(builder).build();
-        client = new FeishuClient(properties, builder.build(), BASE_URL + "/", clock);
+        client = new FeishuClient(properties.getFeishu(), builder.build(), BASE_URL + "/", clock);
     }
 
     @Test
@@ -95,7 +95,7 @@ class FeishuClientTest {
 
     @Test
     void defaultConstructor_initializesWithoutError() {
-        FeishuClient defaultClient = new FeishuClient(properties, clock);
+        FeishuClient defaultClient = new FeishuClient(properties.getFeishu(), clock);
         assertThat(defaultClient.isEnabled()).isTrue();
     }
 

@@ -19,7 +19,7 @@ class QdrantClientTest {
         try (var server = new LocalHttpTestServer()) {
             var properties = new AthenaProperties();
             properties.getQdrant().setUrl(server.url("/"));
-            var client = new QdrantClient(properties, new OkHttpClient());
+            var client = new QdrantClient(properties.getQdrant(), properties.getEmbedding(), new OkHttpClient());
             server.enqueue(
                     StubResponse.okJson(
                             "{\"status\":\"ok\",\"result\":{\"points\":[{\"score\":0.7,\"payload\":{\"chunk_id\":\"c1\"}}]}}"));
@@ -40,7 +40,7 @@ class QdrantClientTest {
         try (var server = new LocalHttpTestServer()) {
             var props = new AthenaProperties();
             props.getQdrant().setUrl(server.url("/"));
-            var client = new QdrantClient(props, new OkHttpClient());
+            var client = new QdrantClient(props.getQdrant(), props.getEmbedding(), new OkHttpClient());
             server.enqueue(
                     StubResponse.okJson("{\"status\":\"ok\",\"result\":{\"status\":\"completed\"}}"));
             client.updateIndexText("c1", "报销 报销");
@@ -59,7 +59,7 @@ class QdrantClientTest {
         try (var server = new LocalHttpTestServer()) {
             var props = new AthenaProperties();
             props.getQdrant().setUrl(server.url("/"));
-            var client = new QdrantClient(props, new OkHttpClient());
+            var client = new QdrantClient(props.getQdrant(), props.getEmbedding(), new OkHttpClient());
             server.enqueue(
                     StubResponse.okJson(
                             "{\"status\":\"ok\",\"result\":[{\"status\":\"completed\"},{\"status\":\"completed\"}]}"));
@@ -91,7 +91,7 @@ class QdrantClientTest {
         try (var server = new LocalHttpTestServer()) {
             var props = new AthenaProperties();
             props.getQdrant().setUrl(server.url("/"));
-            var client = new QdrantClient(props, new OkHttpClient());
+            var client = new QdrantClient(props.getQdrant(), props.getEmbedding(), new OkHttpClient());
             server.enqueue(StubResponse.status(503, "sensitive-upstream-content"));
             assertThatThrownBy(() -> client.query(List.of("v1"), "query", null, "p", 0, 40))
                     .isInstanceOf(QdrantClient.QdrantException.class)
@@ -103,14 +103,14 @@ class QdrantClientTest {
     void supportsBaseIdScopeRejectsBlankUrlAndPreservesCause() throws Exception {
         var invalid = new AthenaProperties();
         invalid.getQdrant().setUrl(" ");
-        assertThatThrownBy(() -> new QdrantClient(invalid, new OkHttpClient()))
+        assertThatThrownBy(() -> new QdrantClient(invalid.getQdrant(), invalid.getEmbedding(), new OkHttpClient()))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("qdrant_configuration_invalid");
 
         try (var server = new LocalHttpTestServer()) {
             var props = new AthenaProperties();
             props.getQdrant().setUrl(server.url("/"));
-            var client = new QdrantClient(props, new OkHttpClient());
+            var client = new QdrantClient(props.getQdrant(), props.getEmbedding(), new OkHttpClient());
             server.enqueue(StubResponse.okJson("{\"status\":\"ok\",\"result\":{\"points\":[]}}"));
             assertThat(client.query("base_id", List.of("kb_1"), "query", null, "p1", 0, 40)).isEmpty();
             var body = JacksonConfig.sharedJsonMapper().readTree(server.takeRequest().body());
@@ -119,7 +119,7 @@ class QdrantClientTest {
 
         var unreachable = new AthenaProperties();
         unreachable.getQdrant().setUrl("http://localhost:1");
-        var client = new QdrantClient(unreachable, new OkHttpClient());
+        var client = new QdrantClient(unreachable.getQdrant(), unreachable.getEmbedding(), new OkHttpClient());
         assertThatThrownBy(() -> client.query(List.of("v1"), "query", null, "p1", 0, 40))
                 .isInstanceOf(QdrantClient.QdrantException.class)
                 .hasMessage("qdrant_request_failed")

@@ -3,6 +3,7 @@ package com.athena.config.typehandler;
 import com.athena.config.JacksonConfig;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.JavaType;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.ObjectWriter;
 import java.sql.CallableStatement;
@@ -13,15 +14,20 @@ import org.apache.ibatis.type.BaseTypeHandler;
 import org.apache.ibatis.type.JdbcType;
 import org.postgresql.util.PGobject;
 
-public abstract class JsonbTypeHandler<T> extends BaseTypeHandler<T> {
+public class JsonbTypeHandler<T> extends BaseTypeHandler<T> {
 
     private static final ObjectMapper MAPPER = JacksonConfig.createJsonbMapper();
 
-    private final TypeReference<T> typeReference;
+    private final JavaType javaType;
     private final ObjectWriter objectWriter;
 
+    public JsonbTypeHandler(Class<T> type) {
+        this.javaType = MAPPER.constructType(type);
+        this.objectWriter = MAPPER.writerFor(this.javaType);
+    }
+
     protected JsonbTypeHandler(TypeReference<T> typeReference) {
-        this.typeReference = typeReference;
+        this.javaType = MAPPER.constructType(typeReference);
         this.objectWriter = MAPPER.writerFor(typeReference);
     }
 
@@ -66,7 +72,7 @@ public abstract class JsonbTypeHandler<T> extends BaseTypeHandler<T> {
             return null;
         }
         try {
-            return MAPPER.readValue(raw, typeReference);
+            return MAPPER.readValue(raw, javaType);
         } catch (JsonProcessingException e) {
             throw new SQLException("Failed to deserialize JSONB column", e);
         }

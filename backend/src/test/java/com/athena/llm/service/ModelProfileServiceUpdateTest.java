@@ -48,7 +48,8 @@ class ModelProfileServiceUpdateTest {
                                     ctx.currentPolicyMapper(),
                                     ctx.authSessionMapper(),
                                     ctx.userMapper(),
-                                    blankProps,
+                                    blankProps.getMcp(),
+                                    blankProps.getLlm(),
                                     ctx.clock());
                     assertThat(unconfigured.getLlmProperties()).isNotNull();
                     assertThatThrownBy(

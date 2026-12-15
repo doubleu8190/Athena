@@ -1,6 +1,5 @@
 package com.athena.knowledge.pipeline;
 
-import com.athena.config.AthenaProperties;
 import com.athena.config.properties.OcrProperties;
 import com.athena.knowledge.enums.ChunkLocatorKind;
 import com.athena.knowledge.enums.TextBlockKind;
@@ -107,10 +106,6 @@ public class DocumentParserService {
     public DocumentParserService(OcrEngine ocrEngine, OcrProperties ocrProperties) {
         this.ocrEngine = ocrEngine;
         this.minTextChars = Math.max(0, ocrProperties.getMinTextChars());
-    }
-
-    public DocumentParserService(OcrEngine ocrEngine, AthenaProperties properties) {
-        this(ocrEngine, properties.getOcr());
     }
 
     public String resolveMediaType(String filename) {

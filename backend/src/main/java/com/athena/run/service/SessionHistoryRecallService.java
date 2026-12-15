@@ -56,17 +56,6 @@ public class SessionHistoryRecallService implements SessionHistoryRecallPort {
     private final SessionContextEpisodeMapper episodeMapper;
     private final ToolProperties toolProperties;
 
-    public SessionHistoryRecallService(
-            SessionMapper sessionMapper,
-            RunMapper runMapper,
-            ConversationMessageMapper conversationMessageMapper,
-            ExecutionMessageMapper executionMessageMapper,
-            RunToolCallMapper runToolCallMapper,
-            ToolProperties toolProperties) {
-        this(sessionMapper, runMapper, conversationMessageMapper, executionMessageMapper,
-                runToolCallMapper, (SessionContextEpisodeMapper) null, toolProperties);
-    }
-
     @Autowired
     public SessionHistoryRecallService(
             SessionMapper sessionMapper,

@@ -59,7 +59,7 @@ class AuthControllerTest {
                         null,
                         null,
                         null,
-                        new FeishuClient(props, clock),
+                        new FeishuClient(props.getFeishu(), clock),
                         new OAuthStateStore(null, false, Duration.ofSeconds(300), clock),
                         new LoginRateLimiter(null, false, clock),
                         new Argon2PasswordHasher(),

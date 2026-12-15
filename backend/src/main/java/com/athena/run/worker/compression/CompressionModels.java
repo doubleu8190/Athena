@@ -1,7 +1,9 @@
 package com.athena.run.worker.compression;
 
+import com.athena.common.CommonUtils;
 import com.athena.common.PromptBoundarySanitizer;
 import com.athena.config.JacksonConfig;
+import com.athena.config.JsonSchemas;
 import com.athena.run.entity.SessionContextEpisodeEntity;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -220,12 +222,12 @@ public final class CompressionModels {
         Map<String, SideEffectRecord> sideEffectMap = new LinkedHashMap<>();
         if (current != null) {
             for (LedgerItem item : current.items()) {
-                if (item != null && !isBlank(item.id())) {
+                if (item != null && !CommonUtils.isBlank(item.id())) {
                     itemMap.put(item.id(), item);
                 }
             }
             for (SideEffectRecord se : current.sideEffects()) {
-                if (se != null && !isBlank(se.protocolToolCallId())) {
+                if (se != null && !CommonUtils.isBlank(se.protocolToolCallId())) {
                     sideEffectMap.put(se.protocolToolCallId(), se);
                 }
             }
@@ -237,7 +239,7 @@ public final class CompressionModels {
         }
         if (sideEffects != null) {
             for (SideEffectRecord se : sideEffects) {
-                if (se != null && !isBlank(se.protocolToolCallId())) {
+                if (se != null && !CommonUtils.isBlank(se.protocolToolCallId())) {
                     sideEffectMap.put(se.protocolToolCallId(), se);
                 }
             }
@@ -247,7 +249,7 @@ public final class CompressionModels {
     }
 
     private static void applySinglePatch(Map<String, LedgerItem> itemMap, LedgerPatch patch) {
-        if (patch == null || isBlank(patch.id()) || isBlank(patch.op())) {
+        if (patch == null || CommonUtils.isBlank(patch.id()) || CommonUtils.isBlank(patch.op())) {
             return;
         }
         String op = patch.op();
@@ -260,18 +262,18 @@ public final class CompressionModels {
             }
             return;
         }
-        if ("supersede".equals(op) && !isBlank(patch.supersedesId())) {
+        if ("supersede".equals(op) && !CommonUtils.isBlank(patch.supersedesId())) {
             LedgerItem old = itemMap.get(patch.supersedesId());
             if (old != null) {
                 itemMap.put(old.id(), old.withStatus("superseded"));
             }
-        } else if (!isBlank(patch.supersedesId())) {
+        } else if (!CommonUtils.isBlank(patch.supersedesId())) {
             LedgerItem old = itemMap.get(patch.supersedesId());
             if (old != null) {
                 itemMap.put(old.id(), old.withStatus("superseded"));
             }
         }
-        String status = isBlank(patch.status()) ? "active" : patch.status();
+        String status = CommonUtils.isBlank(patch.status()) ? "active" : patch.status();
         itemMap.put(patch.id(), toLedgerItem(patch, status));
     }
 
@@ -369,13 +371,13 @@ public final class CompressionModels {
             sb.append("- (tool_call_id:").append(se.protocolToolCallId())
                     .append(" | ").append(se.functionName())
                     .append(" | status=").append(se.status());
-            if (!isBlank(se.approvalDecision())) {
+            if (!CommonUtils.isBlank(se.approvalDecision())) {
                 sb.append(" | approval=").append(se.approvalDecision());
             }
-            if (!isBlank(se.errorCode())) {
+            if (!CommonUtils.isBlank(se.errorCode())) {
                 sb.append(" | error=").append(se.errorCode());
             }
-            if (!isBlank(se.idempotencyKey())) {
+            if (!CommonUtils.isBlank(se.idempotencyKey())) {
                 sb.append(" | idempotency=").append(se.idempotencyKey());
             }
             sb.append(")\n");
@@ -389,7 +391,7 @@ public final class CompressionModels {
         sb.append("[合规门禁状态]\n");
         for (LedgerItem g : gates) {
             sb.append("- [").append(g.status()).append("] ");
-            if (!isBlank(g.subject())) {
+            if (!CommonUtils.isBlank(g.subject())) {
                 sb.append(g.subject()).append(": ");
             }
             sb.append(g.text());
@@ -405,14 +407,14 @@ public final class CompressionModels {
         sb.append("[目标 / 约束 / 有效决策 / 待办]\n");
         for (LedgerItem item : others) {
             sb.append("- (").append(item.kind()).append(" | ").append(item.id());
-            if (!isBlank(item.supersedesId())) {
+            if (!CommonUtils.isBlank(item.supersedesId())) {
                 sb.append(", 覆盖 ").append(item.supersedesId());
             }
             if (!"active".equals(item.status())) {
                 sb.append(", ").append(item.status());
             }
             sb.append(") ");
-            if (!isBlank(item.subject())) {
+            if (!CommonUtils.isBlank(item.subject())) {
                 sb.append(item.subject()).append(": ");
             }
             sb.append(item.text());
@@ -441,18 +443,18 @@ public final class CompressionModels {
         if (payload == null) {
             return;
         }
-        if (!isBlank(payload.summary())) {
+        if (!CommonUtils.isBlank(payload.summary())) {
             sb.append("摘要：").append(payload.summary().strip()).append("\n");
         }
         for (EpisodeFact f : payload.facts()) {
             sb.append("- ");
-            if (!isBlank(f.subject()) || !isBlank(f.scopeHint())) {
+            if (!CommonUtils.isBlank(f.subject()) || !CommonUtils.isBlank(f.scopeHint())) {
                 sb.append("[");
-                if (!isBlank(f.subject())) {
+                if (!CommonUtils.isBlank(f.subject())) {
                     sb.append("主体: ").append(f.subject());
                 }
-                if (!isBlank(f.scopeHint())) {
-                    if (!isBlank(f.subject())) {
+                if (!CommonUtils.isBlank(f.scopeHint())) {
+                    if (!CommonUtils.isBlank(f.subject())) {
                         sb.append(" | ");
                     }
                     sb.append("口径: ").append(f.scopeHint());
@@ -472,7 +474,7 @@ public final class CompressionModels {
                 }
                 sb.append("tool_call_id: ").append(t.protocolToolCallId())
                         .append(" (").append(t.functionName()).append(", ").append(t.status());
-                if (!isBlank(t.errorCode())) {
+                if (!CommonUtils.isBlank(t.errorCode())) {
                     sb.append(", error=").append(t.errorCode());
                 }
                 sb.append(")");
@@ -492,7 +494,7 @@ public final class CompressionModels {
             }
             sb.append("]");
         }
-        if (!isBlank(evidenceRef)) {
+        if (!CommonUtils.isBlank(evidenceRef)) {
             sb.append(" [证据: ").append(evidenceRef).append("]");
         }
     }
@@ -526,7 +528,7 @@ public final class CompressionModels {
     }
 
     public static EpisodeResponse parseEpisodeResponse(String rawJson) {
-        if (isBlank(rawJson)) {
+        if (CommonUtils.isBlank(rawJson)) {
             return null;
         }
         String trimmed = rawJson.strip();
@@ -545,56 +547,50 @@ public final class CompressionModels {
     }
 
     private static Map<String, Object> buildEpisodeV2Schema() {
-        Map<String, Object> stringType = Map.of("type", "string");
-        Map<String, Object> nullableString = Map.of("type", List.of("string", "null"));
-        Map<String, Object> stringArray = Map.of("type", "array", "items", stringType);
-
-        Map<String, Object> factProps = new LinkedHashMap<>();
-        factProps.put("fact", stringType);
-        factProps.put("subject", nullableString);
-        factProps.put("scope_hint", nullableString);
-        factProps.put("evidence_ref", stringType);
-        factProps.put("verbatim_spans", stringArray);
-
-        Map<String, Object> factItem = new LinkedHashMap<>();
-        factItem.put("type", "object");
-        factItem.put("additionalProperties", false);
-        factItem.put("required", List.of("fact", "subject", "scope_hint", "evidence_ref", "verbatim_spans"));
-        factItem.put("properties", Map.copyOf(factProps));
-
-        Map<String, Object> patchProps = new LinkedHashMap<>();
-        patchProps.put("kind", Map.of("type", "string", "enum", List.of("goal", "constraint", "decision", "todo", "gate")));
-        patchProps.put("op", Map.of("type", "string", "enum", List.of("upsert", "supersede", "close")));
-        patchProps.put("id", stringType);
-        patchProps.put("subject", nullableString);
-        patchProps.put("text", stringType);
-        patchProps.put("status", Map.of("type", "string", "enum", List.of("active", "blocked", "pending", "done", "superseded")));
-        patchProps.put("supersedes_id", nullableString);
-        patchProps.put("evidence_ref", stringType);
-        patchProps.put("verbatim_spans", stringArray);
-
-        Map<String, Object> patchItem = new LinkedHashMap<>();
-        patchItem.put("type", "object");
-        patchItem.put("additionalProperties", false);
-        patchItem.put("required", List.of(
-                "kind", "op", "id", "subject", "text", "status", "supersedes_id", "evidence_ref", "verbatim_spans"));
-        patchItem.put("properties", Map.copyOf(patchProps));
-
-        Map<String, Object> rootProps = new LinkedHashMap<>();
-        rootProps.put("summary", stringType);
-        rootProps.put("facts", Map.of("type", "array", "items", Map.copyOf(factItem)));
-        rootProps.put("ledger_patches", Map.of("type", "array", "items", Map.copyOf(patchItem)));
-        rootProps.put("evidence_refs", stringArray);
-
-        Map<String, Object> root = new LinkedHashMap<>();
-        root.put("type", "object");
-        root.put("additionalProperties", false);
-        root.put("required", List.of("summary", "facts", "ledger_patches", "evidence_refs"));
-        root.put("properties", Map.copyOf(rootProps));
-        return Map.copyOf(root);
+        return JsonSchemas.parseObject("""
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["summary", "facts", "ledger_patches", "evidence_refs"],
+                  "properties": {
+                    "summary": {"type": "string"},
+                    "facts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["fact", "subject", "scope_hint", "evidence_ref", "verbatim_spans"],
+                        "properties": {
+                          "fact": {"type": "string"},
+                          "subject": {"type": ["string", "null"]},
+                          "scope_hint": {"type": ["string", "null"]},
+                          "evidence_ref": {"type": "string"},
+                          "verbatim_spans": {"type": "array", "items": {"type": "string"}}
+                        }
+                      }
+                    },
+                    "ledger_patches": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["kind", "op", "id", "subject", "text", "status", "supersedes_id", "evidence_ref", "verbatim_spans"],
+                        "properties": {
+                          "kind": {"type": "string", "enum": ["goal", "constraint", "decision", "todo", "gate"]},
+                          "op": {"type": "string", "enum": ["upsert", "supersede", "close"]},
+                          "id": {"type": "string"},
+                          "subject": {"type": ["string", "null"]},
+                          "text": {"type": "string"},
+                          "status": {"type": "string", "enum": ["active", "blocked", "pending", "done", "superseded"]},
+                          "supersedes_id": {"type": ["string", "null"]},
+                          "evidence_ref": {"type": "string"},
+                          "verbatim_spans": {"type": "array", "items": {"type": "string"}}
+                        }
+                      }
+                    },
+                    "evidence_refs": {"type": "array", "items": {"type": "string"}}
+                  }
+                }""");
     }
 
-    private static boolean isBlank(String s) {
-        return s == null || s.isBlank();
-    }
 }

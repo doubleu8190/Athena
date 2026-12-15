@@ -120,7 +120,9 @@ class RunExecutorTest {
                         ctx.clock(),
                         workerProps,
                         ctx.properties().getLlm(),
-                        ctx.transactionTemplate());
+                        ctx.transactionTemplate(),
+                        null,
+                        null);
         return new RunExecutor(
                 ctx.runMapper(),
                 ctx.runToolCallMapper(),

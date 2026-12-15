@@ -1,5 +1,6 @@
 package com.athena.project.service;
 
+import com.athena.common.CommonUtils;
 import com.athena.common.Ids;
 import com.athena.project.entity.ProjectEntity;
 import com.athena.project.event.ProjectDeletedEvent;
@@ -220,7 +221,7 @@ public class ProjectService {
     }
 
     private static String normalizeName(String name) {
-        if (name == null || containsControlChar(name, false)) {
+        if (name == null || CommonUtils.containsControlChar(name, false)) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "project_name_invalid");
         }
         String normalized = name.trim();
@@ -234,7 +235,7 @@ public class ProjectService {
         if (description == null) {
             return null;
         }
-        if (containsControlChar(description, false)) {
+        if (CommonUtils.containsControlChar(description, false)) {
             throw new DomainException(
                     HttpStatus.UNPROCESSABLE_ENTITY, "project_description_invalid");
         }
@@ -253,7 +254,7 @@ public class ProjectService {
         if (instructions == null) {
             return null;
         }
-        if (containsControlChar(instructions, true)) {
+        if (CommonUtils.containsControlChar(instructions, true)) {
             throw new DomainException(
                     HttpStatus.UNPROCESSABLE_ENTITY, "project_instructions_invalid");
         }
@@ -278,7 +279,7 @@ public class ProjectService {
         }
         Set<String> seen = new LinkedHashSet<>();
         for (String item : values) {
-            if (item == null || containsControlChar(item, false)) {
+            if (item == null || CommonUtils.containsControlChar(item, false)) {
                 throw new DomainException(
                         HttpStatus.UNPROCESSABLE_ENTITY, "project_default_skill_ids_invalid");
             }
@@ -292,19 +293,4 @@ public class ProjectService {
         return new ArrayList<>(seen);
     }
 
-    private static boolean containsControlChar(String value, boolean allowWhitespaceControls) {
-        for (int i = 0; i < value.length(); i++) {
-            int cp = value.codePointAt(i);
-            if (Character.isSupplementaryCodePoint(cp)) {
-                i++;
-            }
-            if (Character.getType(cp) == Character.CONTROL) {
-                if (allowWhitespaceControls && (cp == '\n' || cp == '\r' || cp == '\t')) {
-                    continue;
-                }
-                return true;
-            }
-        }
-        return false;
-    }
 }

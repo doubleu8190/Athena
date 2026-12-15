@@ -526,7 +526,7 @@ class OpsCliRunnerExtendedTest {
 
             Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
             AthenaProperties props = new AthenaProperties();
-            FeishuClient feishuClient = new FeishuClient(props, clock);
+            FeishuClient feishuClient = new FeishuClient(props.getFeishu(), clock);
             UserMapper userMapper = sqlSession.getMapper(UserMapper.class);
             AuthSessionMapper authSessionMapper = sqlSession.getMapper(AuthSessionMapper.class);
             OrgService orgService = new OrgService(

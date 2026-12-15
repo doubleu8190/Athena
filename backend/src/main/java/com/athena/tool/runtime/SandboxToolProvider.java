@@ -1,5 +1,6 @@
 package com.athena.tool.runtime;
 
+import com.athena.config.JsonSchemas;
 import com.athena.config.properties.SandboxProperties;
 import com.athena.sandbox.SandboxModels;
 import com.athena.sandbox.SandboxModels.SandboxToolInvocation;
@@ -22,61 +23,21 @@ import org.springframework.stereotype.Component;
 @Component
 public class SandboxToolProvider implements ToolProvider {
 
-        private static final Map<String, Object> SCHEMA_SANDBOX_EXECUTE = Map.of(
-                        "type",
-                        "object",
-                        "properties",
-                        Map.of(
-                                        "runtime",
-                                        Map.of(
-                                                        "type",
-                                                        "string",
-                                                        "enum",
-                                                        List.of("python", "bash", "sh", "node", "auto"),
-                                                        "description",
-                                                        "脚本运行环境：python（预装 numpy/pandas/scipy/matplotlib/seaborn/openpyxl/pypdf/python-docx/pillow 等）、bash、sh、node 或 auto"),
-                                        "script",
-                                        Map.of(
-                                                        "type",
-                                                        "string",
-                                                        "minLength",
-                                                        1,
-                                                        "maxLength",
-                                                        SandboxModels.MAX_INLINE_SCRIPT_CHARS,
-                                                        "description",
-                                                        "要执行的完整脚本代码。输入文件位于 /workspace/inputs/，生成供用户下载的文件请写入 /workspace/outputs/"),
-                                        "purpose",
-                                        Map.of(
-                                                        "type",
-                                                        "string",
-                                                        "maxLength",
-                                                        200,
-                                                        "description",
-                                                        "简述本次脚本执行目的，用于人工审批卡片展示"),
-                                        "input_file_ids",
-                                        Map.of(
-                                                        "type",
-                                                        "array",
-                                                        "items",
-                                                        Map.of("type", "string", "minLength", 1),
-                                                        "maxItems",
-                                                        20,
-                                                        "description",
-                                                        "需要挂载到 /workspace/inputs/ 的会话文件 ID 列表"),
-                                        "timeout_seconds",
-                                        Map.of(
-                                                        "type",
-                                                        "integer",
-                                                        "minimum",
-                                                        1,
-                                                        "maximum",
-                                                        180,
-                                                        "description",
-                                                        "执行超时秒数（可选，默认 60 秒）")),
-                        "required",
-                        List.of("runtime", "script"),
-                        "additionalProperties",
-                        false);
+        private static final Map<String, Object> SCHEMA_SANDBOX_EXECUTE = JsonSchemas
+                        .parseObject("""
+                                        {
+                                          "type": "object",
+                                          "properties": {
+                                            "runtime": {"type": "string", "enum": ["python", "bash", "sh", "node", "auto"], "description": "脚本运行环境：python（预装 numpy/pandas/scipy/matplotlib/seaborn/openpyxl/pypdf/python-docx/pillow 等）、bash、sh、node 或 auto"},
+                                            "script": {"type": "string", "minLength": 1, "maxLength": %d, "description": "要执行的完整脚本代码。输入文件位于 /workspace/inputs/，生成供用户下载的文件请写入 /workspace/outputs/"},
+                                            "purpose": {"type": "string", "maxLength": 200, "description": "简述本次脚本执行目的，用于人工审批卡片展示"},
+                                            "input_file_ids": {"type": "array", "items": {"type": "string", "minLength": 1}, "maxItems": 20, "description": "需要挂载到 /workspace/inputs/ 的会话文件 ID 列表"},
+                                            "timeout_seconds": {"type": "integer", "minimum": 1, "maximum": 180, "description": "执行超时秒数（可选，默认 60 秒）"}
+                                          },
+                                          "required": ["runtime", "script"],
+                                          "additionalProperties": false
+                                        }"""
+                                        .formatted(SandboxModels.MAX_INLINE_SCRIPT_CHARS));
 
         private final SandboxToolExecutor sandboxToolExecutor;
         private final SandboxProperties sandboxProperties;

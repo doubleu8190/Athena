@@ -1,9 +1,10 @@
 package com.athena.eval.entity;
 
+import com.athena.config.typehandler.JsonbTypeHandler;
+
 import com.athena.config.typehandler.StringListJsonbTypeHandler;
 import com.athena.eval.enums.EvalTrialStatus;
 import com.athena.eval.model.EvalTrialModels.TrajectorySummary;
-import com.athena.eval.typehandler.TrajectorySummaryTypeHandler;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
@@ -37,7 +38,7 @@ public class EvalTrialEntity {
     private Integer outputTokens;
     private BigDecimal totalCostUsd;
 
-    @TableField(typeHandler = TrajectorySummaryTypeHandler.class)
+    @TableField(typeHandler = JsonbTypeHandler.class)
     private TrajectorySummary trajectorySummary;
 
     private BigDecimal autoScore;

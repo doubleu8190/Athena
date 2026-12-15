@@ -263,7 +263,7 @@ class MemoryServiceTest {
                                         MemoryIndexService degradedIndex =
                                                 new MemoryIndexService(
                                                         new MemoryQdrantClient(
-                                                                brokenProps, qdrant.http()),
+                                                                brokenProps.getQdrant(), brokenProps.getEmbedding(), qdrant.http()),
                                                         new DeterministicEmbeddingPort(DIMENSIONS),
                                                         new ChineseTokenizer());
                                         try {

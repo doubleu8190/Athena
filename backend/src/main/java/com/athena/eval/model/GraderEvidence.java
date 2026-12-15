@@ -1,11 +1,10 @@
 package com.athena.eval.model;
 
+import com.athena.common.CommonUtils;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
 import com.fasterxml.jackson.databind.annotation.JsonNaming;
-import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 
 /**
@@ -38,10 +37,10 @@ public record GraderEvidence(
                     null, null, null);
 
     public GraderEvidence {
-        matched = copyNullableList(matched);
-        missing = copyNullableList(missing);
-        hit = copyNullableList(hit);
-        judgeEvidence = copyNullableList(judgeEvidence);
+        matched = CommonUtils.copyNullableList(matched);
+        missing = CommonUtils.copyNullableList(missing);
+        hit = CommonUtils.copyNullableList(hit);
+        judgeEvidence = CommonUtils.copyNullableList(judgeEvidence);
     }
 
     public static GraderEvidence keywords(List<String> matched, List<String> missing) {
@@ -137,10 +136,4 @@ public record GraderEvidence(
         return outputTokens != null ? outputTokens : 0;
     }
 
-    private static <T> List<T> copyNullableList(List<T> source) {
-        if (source == null) {
-            return null;
-        }
-        return Collections.unmodifiableList(new ArrayList<>(source));
-    }
 }

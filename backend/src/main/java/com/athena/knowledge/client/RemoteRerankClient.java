@@ -1,12 +1,7 @@
 package com.athena.knowledge.client;
 
 import com.athena.config.properties.RerankProperties;
-import com.athena.config.HttpClientConfig;
-import com.athena.config.JacksonConfig;
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import java.io.IOException;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -18,8 +13,6 @@ import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.RequestBody;
-import okhttp3.Response;
-import okhttp3.ResponseBody;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
@@ -34,7 +27,6 @@ public class RemoteRerankClient {
 
     private static final long RETRY_BACKOFF_MS = 200L;
     private static final long MIN_RETRY_REMAINING_MS = 100L;
-    private static final ObjectMapper JSON_MAPPER = JacksonConfig.sharedJsonMapper();
 
     private final RerankProperties config;
     private final OkHttpClient httpClient;
@@ -43,11 +35,7 @@ public class RemoteRerankClient {
     public RemoteRerankClient(RerankProperties config, OkHttpClient okHttpClient) {
         this.config = config;
         // 禁止自动跟随重定向，避免外部 Rerank 端点返回 3xx 导致凭据转发或 SSRF 风险
-        this.httpClient = okHttpClient
-                .newBuilder()
-                .followRedirects(false)
-                .followSslRedirects(false)
-                .build();
+        this.httpClient = KnowledgeHttpSupport.noRedirectClient(okHttpClient);
     }
 
     /**
@@ -114,11 +102,8 @@ public class RemoteRerankClient {
             throw new RerankException("rerank_base_url_missing", false);
         }
 
-        String endpoint = resolveEndpoint(config.getBaseUrl());
-        HttpUrl parsedUrl = HttpUrl.parse(endpoint);
-        if (parsedUrl == null) {
-            throw new RerankException("rerank_base_url_invalid", false);
-        }
+        HttpUrl parsedUrl = KnowledgeHttpSupport.parseEndpoint(
+                resolveEndpoint(config.getBaseUrl()), "rerank_base_url_invalid", RerankException::new);
 
         Map<String, Object> body = new LinkedHashMap<>();
         if (config.getModel() != null && !config.getModel().isBlank()) {
@@ -129,18 +114,13 @@ public class RemoteRerankClient {
         body.put("top_n", Math.max(1, Math.min(topN, documents.size())));
         body.put("return_documents", false);
 
-        byte[] jsonBytes;
-        try {
-            jsonBytes = JSON_MAPPER.writeValueAsBytes(body);
-        } catch (IOException e) {
-            throw new RerankException("rerank_request_serialize_failed", false);
-        }
-
-        return executeWithRetries(parsedUrl, jsonBytes, documents.size());
+        RequestBody reqBody = KnowledgeHttpSupport.jsonBody(
+                body, "rerank_request_serialize_failed", RerankException::new);
+        return executeWithRetries(parsedUrl, reqBody, documents.size());
     }
 
     private List<RerankItem> executeWithRetries(
-            HttpUrl parsedUrl, byte[] jsonBytes, int docCount) {
+            HttpUrl parsedUrl, RequestBody reqBody, int docCount) {
         long totalTimeoutMs = Math.max(100L, Math.round(getTimeoutSeconds() * 1000.0));
         long deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(totalTimeoutMs);
         int maxAttempts = 1 + getMaxRetries();
@@ -154,7 +134,7 @@ public class RemoteRerankClient {
                         : new RerankException("rerank_upstream_unavailable", true);
             }
             try {
-                String rawBody = executeOnce(parsedUrl, jsonBytes, remainingMs);
+                String rawBody = executeOnce(parsedUrl, reqBody, remainingMs);
                 return parseResponse(rawBody, docCount);
             } catch (RerankException e) {
                 if (!e.isRetryable() || attempt + 1 >= maxAttempts) {
@@ -186,42 +166,16 @@ public class RemoteRerankClient {
         }
     }
 
-    private String executeOnce(HttpUrl parsedUrl, byte[] jsonBytes, long remainingMs) {
-        long connectTimeoutMs = Math.min(5_000L, remainingMs);
+    private String executeOnce(HttpUrl parsedUrl, RequestBody reqBody, long remainingMs) {
         Request.Builder reqBuilder = new Request.Builder()
                 .url(parsedUrl)
                 .header("Content-Type", "application/json")
-                .post(RequestBody.create(jsonBytes, HttpClientConfig.JSON_MEDIA_TYPE));
-        if (config.getApiKey() != null && !config.getApiKey().isBlank()) {
-            reqBuilder.header("Authorization", "Bearer " + config.getApiKey().trim());
-        }
-
+                .post(reqBody);
+        KnowledgeHttpSupport.addBearerAuth(reqBuilder, config.getApiKey());
         // 按剩余总预算派生单次调用超时，复用底层连接池与调度器
-        OkHttpClient callClient = httpClient
-                .newBuilder()
-                .connectTimeout(Duration.ofMillis(connectTimeoutMs))
-                .readTimeout(Duration.ofMillis(remainingMs))
-                .callTimeout(Duration.ofMillis(remainingMs))
-                .build();
-
-        try (Response response = callClient.newCall(reqBuilder.build()).execute()) {
-            int status = response.code();
-            if (status == 429 || status >= 500) {
-                throw new RerankException("rerank_upstream_error", true);
-            }
-            if (status < 200 || status >= 300) {
-                throw new RerankException("rerank_upstream_rejected", false);
-            }
-            ResponseBody responseBody = response.body();
-            return responseBody != null ? responseBody.string() : "";
-        } catch (RerankException e) {
-            throw e;
-        } catch (IOException e) {
-            if (Thread.currentThread().isInterrupted()) {
-                throw new RerankException("rerank_request_interrupted", false);
-            }
-            throw new RerankException("rerank_upstream_unavailable", true);
-        }
+        return KnowledgeHttpSupport.executeRequest(
+                httpClient, reqBuilder.build(), Math.min(5_000L, remainingMs), remainingMs,
+                "rerank", false, RerankException::new);
     }
 
     @SuppressWarnings("null")
@@ -240,12 +194,8 @@ public class RemoteRerankClient {
     }
 
     private static JsonNode extractResultsArray(String rawBody) {
-        JsonNode root;
-        try {
-            root = JSON_MAPPER.readTree(rawBody);
-        } catch (IOException e) {
-            throw new RerankException("rerank_response_invalid_json", false);
-        }
+        JsonNode root = KnowledgeHttpSupport.readTree(
+                rawBody, "rerank_response_invalid_json", RerankException::new);
         if (root != null
                 && root.isObject()
                 && root.has("results")

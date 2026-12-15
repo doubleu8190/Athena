@@ -1,5 +1,6 @@
 package com.athena.mcp.client;
 
+import com.athena.common.CommonUtils;
 import com.athena.common.enums.ToolSideEffectLevel;
 import com.athena.config.JacksonConfig;
 import com.athena.config.properties.McpProperties;
@@ -493,7 +494,7 @@ public class McpTransportClient {
         String remoteName = tool.name();
         if (remoteName.isEmpty()
                 || remoteName.length() > McpModels.MAX_REMOTE_NAME_LENGTH
-                || containsControlChar(remoteName)) {
+                || CommonUtils.containsControlChar(remoteName)) {
             throw new DomainException(HttpStatus.BAD_GATEWAY, "mcp_discovery_tool_invalid");
         }
         String rawDesc = tool.description() != null ? tool.description() : "";
@@ -544,14 +545,6 @@ public class McpTransportClient {
         return ToolSideEffectLevel.UNKNOWN;
     }
 
-    private static boolean containsControlChar(String s) {
-        for (int i = 0; i < s.length(); i++) {
-            if (Character.getType(s.charAt(i)) == Character.CONTROL) {
-                return true;
-            }
-        }
-        return false;
-    }
 
     private static String stripControlChars(String s) {
         StringBuilder sb = new StringBuilder(s.length());

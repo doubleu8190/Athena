@@ -5,7 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.athena.config.AthenaProperties;
+import com.athena.config.properties.ToolProperties;
 import com.athena.tool.runtime.ToolExecutionBridge.ToolExecutionResult;
 import java.net.SocketTimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -18,7 +18,7 @@ class ToolRetryExecutorTest {
 
     @BeforeEach
     void setUp() {
-        retryExecutor = new ToolRetryExecutor(new AthenaProperties());
+        retryExecutor = new ToolRetryExecutor(new ToolProperties());
         retryExecutor.setSleeperForTest(ms -> {});
         retryExecutor.setRetryPolicyForTest(new ToolRetryPolicy(2, 10L, 50L, 10_000L, 2, 3));
     }

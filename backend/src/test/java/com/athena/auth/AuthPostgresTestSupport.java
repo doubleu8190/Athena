@@ -352,8 +352,8 @@ public final class AuthPostgresTestSupport {
             MutableClock clock = new MutableClock(DEFAULT_NOW);
             FeishuClient feishuClient =
                     feishuBaseUrl != null
-                            ? FeishuClient.forBaseUrl(properties, feishuBaseUrl, clock)
-                            : new FeishuClient(properties, clock);
+                            ? FeishuClient.forBaseUrl(properties.getFeishu(), feishuBaseUrl, clock)
+                            : new FeishuClient(properties.getFeishu(), clock);
 
             try (AnnotationConfigApplicationContext appCtx =
                     new AnnotationConfigApplicationContext()) {

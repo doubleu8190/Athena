@@ -24,7 +24,7 @@ class QdrantFrequencyIntegrationTest {
         props.getQdrant().setCollection("frequency_validation_" + UUID.randomUUID().toString().replace("-", ""));
         props.getEmbedding().setDimensions(2);
         var http = new OkHttpClient();
-        var client = new QdrantClient(props, http);
+        var client = new QdrantClient(props.getQdrant(), props.getEmbedding(), http);
         client.upsert(List.of(
                 new QdrantClient.IndexPoint("frequent", "kb", "doc1", "v1", "p1", "报销 差旅", new float[] {1, 0}),
                 new QdrantClient.IndexPoint("once", "kb", "doc2", "v2", "p1", "报销 财务 差旅 流程", new float[] {0, 1})));

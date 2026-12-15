@@ -242,41 +242,23 @@ public final class ContextEpisodeEngine {
             IntSupplier totalTokensSupplier, int hardInputLimitTokens,
             BooleanSupplier forceFoldStep, BooleanSupplier shrinkRecentTurnStep,
             BooleanSupplier offloadOldestEpisodeStep, BooleanSupplier truncateToolResultStep) {
+        BooleanSupplier[] steps = {
+            forceFoldStep, shrinkRecentTurnStep, offloadOldestEpisodeStep, truncateToolResultStep
+        };
+        int[] maxIters = {8, 64, 64, 128};
         int highestLevel = 0;
-        if (totalTokensSupplier.getAsInt() <= hardInputLimitTokens) {
-            return 0;
-        }
-        if (runGuardLevel(totalTokensSupplier, hardInputLimitTokens, forceFoldStep, 8)) {
-            highestLevel = 1;
-        }
-        if (totalTokensSupplier.getAsInt() <= hardInputLimitTokens) {
-            return highestLevel;
-        }
-        if (runGuardLevel(totalTokensSupplier, hardInputLimitTokens, shrinkRecentTurnStep, 64)) {
-            highestLevel = 2;
-        }
-        if (totalTokensSupplier.getAsInt() <= hardInputLimitTokens) {
-            return highestLevel;
-        }
-        if (runGuardLevel(totalTokensSupplier, hardInputLimitTokens, offloadOldestEpisodeStep, 64)) {
-            highestLevel = 3;
-        }
-        if (totalTokensSupplier.getAsInt() <= hardInputLimitTokens) {
-            return highestLevel;
-        }
-        if (runGuardLevel(totalTokensSupplier, hardInputLimitTokens, truncateToolResultStep, 128)) {
-            highestLevel = 4;
+        for (int i = 0; i < steps.length && totalTokensSupplier.getAsInt() > hardInputLimitTokens; i++) {
+            if (runGuardLevel(totalTokensSupplier, hardInputLimitTokens, steps[i], maxIters[i])) {
+                highestLevel = i + 1;
+            }
         }
         return highestLevel;
     }
 
     private static boolean runGuardLevel(
             IntSupplier totalTokensSupplier, int limit, BooleanSupplier step, int maxIterations) {
-        if (step == null) {
-            return false;
-        }
         boolean applied = false;
-        for (int i = 0; i < maxIterations && totalTokensSupplier.getAsInt() > limit; i++) {
+        for (int i = 0; step != null && i < maxIterations && totalTokensSupplier.getAsInt() > limit; i++) {
             if (!step.getAsBoolean()) {
                 break;
             }

@@ -1,5 +1,6 @@
 package com.athena.tool.runtime;
 
+import com.athena.config.JsonSchemas;
 import com.athena.subagent.entity.SubagentEntity;
 import com.athena.subagent.model.SubagentModels;
 import com.athena.subagent.service.SubagentService;
@@ -19,19 +20,16 @@ import org.springframework.stereotype.Component;
 @Component
 public class SubagentToolProvider implements ToolProvider {
 
-    private static final Map<String, Object> SCHEMA_DISPATCH_SUBAGENTS = Map.of(
-            "type",
-            "object",
-            "properties",
-            Map.of(
-                    "subagent_slug",
-                    Map.of("type", "string", "minLength", 1),
-                    "task",
-                    Map.of("type", "string", "minLength", 1)),
-            "required",
-            List.of("subagent_slug", "task"),
-            "additionalProperties",
-            false);
+    private static final Map<String, Object> SCHEMA_DISPATCH_SUBAGENTS = JsonSchemas.parseObject("""
+            {
+              "type": "object",
+              "properties": {
+                "subagent_slug": {"type": "string", "minLength": 1},
+                "task": {"type": "string", "minLength": 1}
+              },
+              "required": ["subagent_slug", "task"],
+              "additionalProperties": false
+            }""");
 
     private final SubagentService subagentService;
     private final ToolArgumentsValidator argumentsValidator;

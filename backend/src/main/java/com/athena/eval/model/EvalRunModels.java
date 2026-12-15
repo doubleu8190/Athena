@@ -1,5 +1,6 @@
 package com.athena.eval.model;
 
+import com.athena.common.CommonUtils;
 import com.athena.common.enums.EvalToolExecutionMode;
 import com.athena.llm.enums.ReasoningEffort;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
@@ -12,8 +13,6 @@ import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import java.math.BigDecimal;
-import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 
 /**
@@ -84,9 +83,9 @@ public final class EvalRunModels {
 
         public ExecutionOverrides {
             modelProfileId = normalizeBlank(modelProfileId);
-            skillIds = copyNullableList(skillIds);
-            mcpServerIds = copyNullableList(mcpServerIds);
-            subagentIds = copyNullableList(subagentIds);
+            skillIds = CommonUtils.copyNullableList(skillIds);
+            mcpServerIds = CommonUtils.copyNullableList(mcpServerIds);
+            subagentIds = CommonUtils.copyNullableList(subagentIds);
         }
     }
 
@@ -199,10 +198,4 @@ public final class EvalRunModels {
         return trimmed.isEmpty() ? null : trimmed;
     }
 
-    private static List<String> copyNullableList(List<String> source) {
-        if (source == null) {
-            return null;
-        }
-        return Collections.unmodifiableList(new ArrayList<>(source));
-    }
 }

@@ -1,5 +1,6 @@
 package com.athena.run.worker.compression;
 
+import com.athena.common.CommonUtils;
 import com.athena.config.JacksonConfig;
 import com.athena.file.model.FileModels.SessionFileResponse;
 import com.athena.file.service.SessionFileService;
@@ -56,7 +57,7 @@ public final class ToolOutputIngressSupport {
 
     public record OffloadResult(String fileId, String filename, List<String> columns, int rowCount) {
         public static OffloadResult empty() { return new OffloadResult(null, null, List.of(), 0); }
-        public boolean isPresent() { return !isBlank(fileId) && !isBlank(filename); }
+        public boolean isPresent() { return !CommonUtils.isBlank(fileId) && !CommonUtils.isBlank(filename); }
     }
 
     public static String maskPii(String raw, boolean enabled) {
@@ -135,7 +136,7 @@ public final class ToolOutputIngressSupport {
             SessionFileService fileService, String sessionId, String ownerId,
             String toolCallId, String rawOutput, int maxChars, boolean sandboxEnabled) {
         return sandboxEnabled && fileService != null
-                && !isBlank(sessionId) && !isBlank(ownerId) && !isBlank(toolCallId)
+                && !CommonUtils.isBlank(sessionId) && !CommonUtils.isBlank(ownerId) && !CommonUtils.isBlank(toolCallId)
                 && rawOutput != null && rawOutput.length() > Math.max(200, maxChars);
     }
 
@@ -235,7 +236,10 @@ public final class ToolOutputIngressSupport {
         StringBuilder sb = new StringBuilder(header).append("前 ").append(keptHead.size()).append(" 条样本:\n");
         keptHead.forEach(item -> sb.append("  ").append(item).append("\n"));
         int keyCharBudget = Math.min(MAX_OMITTED_KEYS_CHARS, Math.max(80, maxChars / 4));
-        appendOmittedJsonKeys(sb, array, omittedStart, omittedEnd, keyCharBudget);
+        appendOmittedKeys(sb, "条", "省略主键", omittedStart, omittedEnd, keyCharBudget, i -> {
+            PrimaryKeyHit hit = extractPrimaryKey(array.get(i));
+            return hit == null ? null : new PrimaryKeyHit(hit.keyName(), hit.value());
+        });
         if (total > 0 && omittedStart < total) {
             sb.append("最后 1 条样本:\n  ").append(lastItem).append("\n");
         }
@@ -274,43 +278,6 @@ public final class ToolOutputIngressSupport {
         return kept;
     }
 
-    private static void appendOmittedJsonKeys(
-            StringBuilder sb, JsonNode array, int start, int end, int keyCharBudget) {
-        if (end <= start) {
-            return;
-        }
-        List<String> shownKeys = new ArrayList<>();
-        String keyName = null;
-        int totalKeyCount = 0;
-        int usedChars = 0;
-        for (int i = start; i < end; i++) {
-            PrimaryKeyHit hit = extractPrimaryKey(array.get(i));
-            if (hit == null) {
-                continue;
-            }
-            keyName = keyName == null ? hit.keyName() : keyName;
-            totalKeyCount++;
-            int sepCost = shownKeys.isEmpty() ? 0 : 2;
-            if (shownKeys.size() < MAX_OMITTED_KEY_COUNT
-                    && (shownKeys.isEmpty() || usedChars + sepCost + hit.value().length() <= keyCharBudget)) {
-                String val = shownKeys.isEmpty() && hit.value().length() > keyCharBudget
-                        ? safePrefix(hit.value(), keyCharBudget)
-                        : hit.value();
-                shownKeys.add(val);
-                usedChars += sepCost + val.length();
-            }
-        }
-        sb.append("... 省略中间 ").append(end - start).append(" 条");
-        if (!shownKeys.isEmpty()) {
-            sb.append(" | 省略主键(").append(keyName).append("): ").append(String.join(", ", shownKeys));
-            int remaining = totalKeyCount - shownKeys.size();
-            if (remaining > 0) {
-                sb.append(" 等共 ").append(totalKeyCount).append(" 个（其余 ").append(remaining).append(" 个已省略）");
-            }
-        }
-        sb.append(" ...\n");
-    }
-
     private static String tryTruncateTable(
             String toolCallId, String rawOutput, int maxChars, boolean hasRecallTool, OffloadResult offload) {
         List<String> nonEmpty = extractNonEmptyLines(rawOutput);
@@ -344,40 +311,50 @@ public final class ToolOutputIngressSupport {
         keptHead.forEach(row -> sb.append(row).append("\n"));
         int omittedStart = keptHead.size();
         int keyCharBudget = Math.min(MAX_OMITTED_KEYS_CHARS, Math.max(80, maxChars / 4));
-        appendOmittedTableKeys(sb, dataRows, omittedStart, Math.max(omittedStart, totalRows - 1), delimiter, keyCharBudget);
+        appendOmittedKeys(sb, "行", "省略首列主键", omittedStart, Math.max(omittedStart, totalRows - 1),
+                keyCharBudget, i -> {
+                    String key = extractFirstTableColumn(dataRows.get(i), delimiter);
+                    return CommonUtils.isBlank(key) ? null : new PrimaryKeyHit(null, key);
+                });
         if (totalRows > 0 && omittedStart < totalRows) {
             sb.append(lastRow).append("\n");
         }
         return sb.append(footer).toString();
     }
 
-    private static void appendOmittedTableKeys(
-            StringBuilder sb, List<String> rows, int start, int end, String delimiter, int keyCharBudget) {
+    private static void appendOmittedKeys(
+            StringBuilder sb, String unit, String keyDesc, int start, int end, int keyCharBudget,
+            java.util.function.IntFunction<PrimaryKeyHit> extractor) {
         if (end <= start) {
             return;
         }
         List<String> shownKeys = new ArrayList<>();
+        String keyName = null;
         int totalKeyCount = 0;
         int usedChars = 0;
         for (int i = start; i < end; i++) {
-            String key = extractFirstTableColumn(rows.get(i), delimiter);
-            if (isBlank(key)) {
+            PrimaryKeyHit hit = extractor.apply(i);
+            if (hit == null) {
                 continue;
+            }
+            if (keyName == null && hit.keyName() != null) {
+                keyName = hit.keyName();
             }
             totalKeyCount++;
             int sepCost = shownKeys.isEmpty() ? 0 : 2;
             if (shownKeys.size() < MAX_OMITTED_KEY_COUNT
-                    && (shownKeys.isEmpty() || usedChars + sepCost + key.length() <= keyCharBudget)) {
-                String val = shownKeys.isEmpty() && key.length() > keyCharBudget
-                        ? safePrefix(key, keyCharBudget)
-                        : key;
+                    && (shownKeys.isEmpty() || usedChars + sepCost + hit.value().length() <= keyCharBudget)) {
+                String val = shownKeys.isEmpty() && hit.value().length() > keyCharBudget
+                        ? safePrefix(hit.value(), keyCharBudget)
+                        : hit.value();
                 shownKeys.add(val);
                 usedChars += sepCost + val.length();
             }
         }
-        sb.append("... 省略中间 ").append(end - start).append(" 行");
+        sb.append("... 省略中间 ").append(end - start).append(" ").append(unit);
         if (!shownKeys.isEmpty()) {
-            sb.append(" | 省略首列主键: ").append(String.join(", ", shownKeys));
+            sb.append(" | ").append(keyDesc).append(keyName != null ? "(" + keyName + ")" : "")
+                    .append(": ").append(String.join(", ", shownKeys));
             int remaining = totalKeyCount - shownKeys.size();
             if (remaining > 0) {
                 sb.append(" 等共 ").append(totalKeyCount).append(" 个（其余 ").append(remaining).append(" 个已省略）");
@@ -465,7 +442,7 @@ public final class ToolOutputIngressSupport {
                     + " | filename=" + offload.filename() + " | rows=" + offload.rowCount()
                     + (offload.columns().isEmpty() ? "" : " | columns=" + String.join(", ", offload.columns())));
         }
-        if (hasRecallTool && !isBlank(toolCallId)) {
+        if (hasRecallTool && !CommonUtils.isBlank(toolCallId)) {
             appendLine(sb, "[完整回查] 可调用 get_tool_call_result(tool_call_id=\""
                     + toolCallId + "\") 分段或按关键词读取原始输出。");
         }
@@ -525,13 +502,7 @@ public final class ToolOutputIngressSupport {
     }
 
     private static List<String> extractNonEmptyLines(String text) {
-        List<String> out = new ArrayList<>();
-        for (String line : text.split("\\r?\\n", -1)) {
-            if (!line.isBlank()) {
-                out.add(line);
-            }
-        }
-        return out;
+        return text.lines().filter(l -> !l.isBlank()).toList();
     }
 
     private static boolean isMarkdownTable(List<String> nonEmpty) {
@@ -554,20 +525,12 @@ public final class ToolOutputIngressSupport {
     private static String detectDelimitedTable(List<String> nonEmptyLines) {
         for (String sep : List.of("\t", ",")) {
             int firstCols = countColumns(nonEmptyLines.get(0), sep);
-            if (firstCols >= 2 && hasConsistentColumns(nonEmptyLines, sep, firstCols)) {
+            if (firstCols >= 2 && nonEmptyLines.subList(1, Math.min(nonEmptyLines.size(), 5))
+                    .stream().allMatch(l -> countColumns(l, sep) == firstCols)) {
                 return sep;
             }
         }
         return null;
-    }
-
-    private static boolean hasConsistentColumns(List<String> lines, String sep, int expectedCols) {
-        for (int i = 1; i < Math.min(lines.size(), 5); i++) {
-            if (countColumns(lines.get(i), sep) != expectedCols) {
-                return false;
-            }
-        }
-        return true;
     }
 
     private static int countColumns(String line, String sep) {
@@ -615,11 +578,7 @@ public final class ToolOutputIngressSupport {
         String s = headerLine.strip();
         s = s.startsWith("|") ? s.substring(1) : s;
         s = s.endsWith("|") ? s.substring(0, s.length() - 1) : s;
-        List<String> cols = new ArrayList<>();
-        for (String p : s.split("\\|", -1)) {
-            cols.add(p.strip());
-        }
-        return cols;
+        return java.util.Arrays.stream(s.split("\\|", -1)).map(String::strip).toList();
     }
 
     private static boolean isLogOrStackTrace(String raw) {
@@ -627,22 +586,11 @@ public final class ToolOutputIngressSupport {
     }
 
     private static String maskPattern(String input, Pattern pattern, String mask) {
-        Matcher m = pattern.matcher(input);
-        StringBuffer sb = new StringBuffer();
-        while (m.find()) {
-            m.appendReplacement(sb, Matcher.quoteReplacement(m.group(1) + mask + m.group(3)));
-        }
-        m.appendTail(sb);
-        return sb.toString();
+        return pattern.matcher(input).replaceAll(m -> Matcher.quoteReplacement(m.group(1) + mask + m.group(3)));
     }
 
-    private static boolean isBlank(String s) {
-        return s == null || s.isBlank();
-    }
 
     private record PrimaryKeyHit(String keyName, String value) {}
-
     private record PrimaryArrayHit(String fieldName, JsonNode array) {}
-
     private record StructuredListMeta(String extension, List<String> columns, int rowCount) {}
 }

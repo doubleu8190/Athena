@@ -71,47 +71,6 @@ public class RunService {
     private final RunSubmissionSupport submissionSupport;
     private final RunInteractionSupport interactionSupport;
 
-    public RunService(
-            SessionMapper sessionMapper,
-            RunMapper runMapper,
-            RunRequestMapper runRequestMapper,
-            RunEventMapper runEventMapper,
-            RunInputRequestMapper runInputRequestMapper,
-            RunToolCallMapper runToolCallMapper,
-            ConversationMessageMapper conversationMessageMapper,
-            ExecutionMessageWriter executionMessageWriter,
-            SystemPromptSettingMapper systemPromptSettingMapper,
-            ModelProfileService modelProfileService,
-            RunEventPublisher eventPublisher,
-            Clock clock,
-            ToolCallProjectionHelper toolCallProjectionHelper,
-            SubagentProjectionService subagentProjectionService,
-            SubagentRunCoordinator subagentRunCoordinator,
-            SkillService skillService,
-            ProjectMapper projectMapper,
-            RunSnapshotService runSnapshotService) {
-        this(
-                sessionMapper,
-                runMapper,
-                runRequestMapper,
-                runEventMapper,
-                runInputRequestMapper,
-                runToolCallMapper,
-                conversationMessageMapper,
-                executionMessageWriter,
-                systemPromptSettingMapper,
-                modelProfileService,
-                eventPublisher,
-                clock,
-                toolCallProjectionHelper,
-                subagentProjectionService,
-                subagentRunCoordinator,
-                skillService,
-                projectMapper,
-                runSnapshotService,
-                (RunContextSnapshotStore) null);
-    }
-
     @Autowired
     public RunService(
             SessionMapper sessionMapper,

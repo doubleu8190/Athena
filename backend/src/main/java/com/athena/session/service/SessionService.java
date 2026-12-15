@@ -1,5 +1,6 @@
 package com.athena.session.service;
 
+import com.athena.common.CommonUtils;
 import com.athena.common.Ids;
 import com.athena.session.entity.SessionEntity;
 import com.athena.session.enums.SessionOrigin;
@@ -300,24 +301,12 @@ public class SessionService {
         String normalized = title.trim();
         if (normalized.isEmpty()
                 || normalized.length() > MAX_SESSION_TITLE_LENGTH
-                || containsControlChar(normalized)) {
+                || CommonUtils.containsControlChar(normalized)) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "session_title_invalid");
         }
         return normalized;
     }
 
-    private static boolean containsControlChar(String value) {
-        for (int i = 0; i < value.length(); i++) {
-            int cp = value.codePointAt(i);
-            if (Character.isSupplementaryCodePoint(cp)) {
-                i++;
-            }
-            if (Character.getType(cp) == Character.CONTROL) {
-                return true;
-            }
-        }
-        return false;
-    }
 
     private static String escapeLikePattern(String value) {
         return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");

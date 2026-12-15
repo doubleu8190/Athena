@@ -296,7 +296,7 @@ class SubagentRoundPgIntegrationTest {
             var service = new RunService(
                     null, runs, null, null, inputs, calls, null, messages, null, null, events, clock,
                     null, new SubagentProjectionService(runs, calls, inputs, null, null, snapshots),
-                    coordinator, null, null, snapshots);
+                    coordinator, null, null, snapshots, (com.athena.run.service.RunContextSnapshotStore) null);
             var modelProfiles = new ModelProfileService(sql.getMapper(LlmModelProfileVersionMapper.class),
                     null, null, null, null, null, properties.getMcp(), properties.getLlm(), clock);
             var bridge = new AthenaToolExecutionBridge(List.of(new RecordingTool(jdbc)), new RunEntityToolRunResolver(runs, snapshots));
@@ -306,13 +306,14 @@ class SubagentRoundPgIntegrationTest {
             var tools = new ToolRoundCoordinator(
                     runs, calls, messages, bridge, events, coordinator, contexts,
                     (com.athena.run.service.RunContextSnapshotStore) null,
-                    clock, properties.getWorkers().getRun(), properties.getLlm(), transactions);
+                    clock, properties.getWorkers().getRun(), properties.getLlm(), transactions, null, null);
             var executor = new RunExecutor(
                     runs, calls, sql.getMapper(SessionMapper.class), null, messages, modelProfiles, null,
                     bridge, tools, events, null, clock, properties.getWorkers().getRun(),
                     properties.getLlm(), properties.getTool(), coordinator, contexts, null, transactions);
             var scheduler = new RunWorkerScheduler(
-                    runs, executor, properties.getWorkers().getRun(), coordinator, null, events, snapshots, transactions);
+                    runs, executor, properties.getWorkers().getRun(), coordinator, null, events, snapshots, transactions,
+                    (com.athena.run.service.RunContextSnapshotStore) null);
             scenario.run(new Fixture(
                     jdbc, runs, calls, messages, coordinator, tools, service, transactions, executor, scheduler));
         } finally {

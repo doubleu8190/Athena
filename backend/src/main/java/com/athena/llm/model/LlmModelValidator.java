@@ -1,5 +1,6 @@
 package com.athena.llm.model;
 
+import com.athena.common.CommonUtils;
 import com.athena.llm.enums.TokenizerEncoding;
 import com.athena.llm.model.LlmModels.CompressionPolicyRequest;
 import com.athena.llm.model.LlmModels.ModelProfileUpdatePatch;
@@ -200,7 +201,7 @@ final class LlmModelValidator {
         if (value == null) {
             return null;
         }
-        if (containsControlChar(value)) {
+        if (CommonUtils.containsControlChar(value)) {
             throw invalidProfile();
         }
         String trimmed = value.strip();
@@ -243,13 +244,13 @@ final class LlmModelValidator {
 
     private static void validateBasicProfileMeta(
             String name, String baseUrl, String model, TokenizerEncoding tokenizerEncoding) {
-        if (name == null || name.isBlank() || name.length() > 120 || containsControlChar(name)) {
+        if (name == null || name.isBlank() || name.length() > 120 || CommonUtils.containsControlChar(name)) {
             throw invalidProfile();
         }
         if (model == null
                 || model.isBlank()
                 || model.length() > 200
-                || containsControlChar(model)) {
+                || CommonUtils.containsControlChar(model)) {
             throw invalidProfile();
         }
         if (!isValidHttpsBaseUrl(baseUrl) || tokenizerEncoding == null) {
@@ -399,17 +400,6 @@ final class LlmModelValidator {
         } catch (IllegalArgumentException e) {
             return false;
         }
-    }
-
-    private static boolean containsControlChar(String s) {
-        for (int i = 0; i < s.length();) {
-            int cp = s.codePointAt(i);
-            if (Character.getType(cp) == Character.CONTROL) {
-                return true;
-            }
-            i += Character.charCount(cp);
-        }
-        return false;
     }
 
     private static DomainException invalidProfile() {

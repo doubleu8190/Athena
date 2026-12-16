@@ -150,11 +150,11 @@ public class SessionService {
             throw new DomainException(HttpStatus.NOT_FOUND, "session_not_found");
         }
 
-        boolean updateTitle = request.hasField("title");
-        boolean updateProject = request.hasField("project_id");
-        String normalizedTitle = updateTitle ? normalizeTitle(request.getTitle()) : null;
-        String normalizedProjectId = updateProject && request.getProjectId() != null
-                ? normalizeProjectId(request.getProjectId())
+        boolean updateTitle = request.title() != null;
+        boolean updateProject = request.projectId() != null;
+        String normalizedTitle = updateTitle ? normalizeTitle(request.title().orElse(null)) : null;
+        String normalizedProjectId = updateProject && request.projectId().isPresent()
+                ? normalizeProjectId(request.projectId().get())
                 : null;
 
         boolean titleChanged = updateTitle && !Objects.equals(normalizedTitle, existing.getTitle());

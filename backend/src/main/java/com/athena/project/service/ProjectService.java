@@ -130,16 +130,18 @@ public class ProjectService {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "project_update_invalid");
         }
         String owner = requireOwnerId(ownerId);
-        boolean updateName = request.hasField("name");
-        boolean updateDescription = request.hasField("description");
-        boolean updateInstructions = request.hasField("instructions");
-        boolean updateDefaultSkills = request.hasField("default_skill_ids");
+        boolean updateName = request.name() != null;
+        boolean updateDescription = request.description() != null;
+        boolean updateInstructions = request.instructions() != null;
+        boolean updateDefaultSkills = request.defaultSkillIds() != null;
 
-        String normalizedName = updateName ? normalizeName(request.getName()) : null;
-        String normalizedDescription = updateDescription ? normalizeDescription(request.getDescription()) : null;
-        String normalizedInstructions = updateInstructions ? normalizeInstructions(request.getInstructions()) : null;
-        List<String> normalizedSkills = updateDefaultSkills ? normalizeDefaultSkillIds(request.getDefaultSkillIds())
-                : null;
+        String normalizedName = updateName ? normalizeName(request.name().orElse(null)) : null;
+        String normalizedDescription =
+                updateDescription ? normalizeDescription(request.description().orElse(null)) : null;
+        String normalizedInstructions =
+                updateInstructions ? normalizeInstructions(request.instructions().orElse(null)) : null;
+        List<String> normalizedSkills =
+                updateDefaultSkills ? normalizeDefaultSkillIds(request.defaultSkillIds().orElse(null)) : null;
 
         ProjectEntity existing = projectMapper.selectByIdAndOwnerForUpdate(projectId, owner);
         if (existing == null || existing.getDeletedAt() != null) {

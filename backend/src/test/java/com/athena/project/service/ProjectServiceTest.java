@@ -9,6 +9,7 @@ import com.athena.project.model.ProjectModels.ProjectResponse;
 import com.athena.project.model.ProjectModels.ProjectUpdateRequest;
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import org.junit.jupiter.api.Test;
 
 class ProjectServiceTest {
@@ -32,9 +33,12 @@ class ProjectServiceTest {
                                                     "旧指令",
                                                     List.of("skill_old")));
 
-                    ProjectUpdateRequest req = new ProjectUpdateRequest();
-                    req.setInstructions("  纯自然语言薪酬审查指令  ");
-                    req.setDefaultSkillIds(List.of("skill_pkg", "skill_pkg", "skill_extra"));
+                    ProjectUpdateRequest req =
+                            new ProjectUpdateRequest(
+                                    null,
+                                    null,
+                                    Optional.of("  纯自然语言薪酬审查指令  "),
+                                    Optional.of(List.of("skill_pkg", "skill_pkg", "skill_extra")));
 
                     ProjectResponse resp =
                             ctx.projectService().update("usr_1", created.id(), req);
@@ -68,9 +72,12 @@ class ProjectServiceTest {
                                                     "旧指令",
                                                     List.of("skill_old")));
 
-                    ProjectUpdateRequest req = new ProjectUpdateRequest();
-                    req.setDescription(null);
-                    req.setInstructions("更新后的自然语言指令");
+                    ProjectUpdateRequest req =
+                            new ProjectUpdateRequest(
+                                    null,
+                                    Optional.empty(),
+                                    Optional.of("更新后的自然语言指令"),
+                                    null);
 
                     ProjectResponse resp =
                             ctx.projectService().update("usr_1", created.id(), req);

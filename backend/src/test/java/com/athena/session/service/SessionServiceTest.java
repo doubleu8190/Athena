@@ -3,6 +3,7 @@ package com.athena.session.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.athena.config.JacksonConfig;
 import com.athena.session.SessionPostgresTestSupport;
 import com.athena.session.model.SessionModels.SessionCreateRequest;
 import com.athena.session.model.SessionModels.SessionListResponse;
@@ -15,6 +16,7 @@ import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -63,10 +65,32 @@ class SessionServiceTest {
                 .isInstanceOf(DomainException.class)
                 .hasMessage("invalid_session_filter");
 
-        SessionUpdateRequest emptyReq = new SessionUpdateRequest();
+        SessionUpdateRequest emptyReq = new SessionUpdateRequest(null, null);
         assertThatThrownBy(() -> service.update("u1", "sess_1", emptyReq))
                 .isInstanceOf(DomainException.class)
                 .hasMessage("session_update_invalid");
+    }
+
+    @Test
+    void sessionUpdateRequest_preservesJacksonThreeStateSemantics() throws Exception {
+        var mapper = JacksonConfig.sharedSnakeCaseMapper();
+
+        SessionUpdateRequest empty = mapper.readValue("{}", SessionUpdateRequest.class);
+        assertThat(empty.title()).isNull();
+        assertThat(empty.projectId()).isNull();
+        assertThat(empty.hasAnyField()).isFalse();
+
+        SessionUpdateRequest clearBoth =
+                mapper.readValue("{\"title\":null,\"project_id\":null}", SessionUpdateRequest.class);
+        assertThat(clearBoth.title()).isEqualTo(Optional.empty());
+        assertThat(clearBoth.projectId()).isEqualTo(Optional.empty());
+        assertThat(clearBoth.hasAnyField()).isTrue();
+
+        SessionUpdateRequest partial =
+                mapper.readValue("{\"title\":\"Renamed\"}", SessionUpdateRequest.class);
+        assertThat(partial.title()).isEqualTo(Optional.of("Renamed"));
+        assertThat(partial.projectId()).isNull();
+        assertThat(partial.hasAnyField()).isTrue();
     }
 
     @Test
@@ -133,8 +157,7 @@ class SessionServiceTest {
                     assertThat(created).isNotNull();
                     String sid = created.id();
 
-                    SessionUpdateRequest sameTitle = new SessionUpdateRequest();
-                    sameTitle.setTitle("Same");
+                    SessionUpdateRequest sameTitle = new SessionUpdateRequest(Optional.of("Same"), null);
                     assertThatThrownBy(() -> service.update("u1", "sess_missing", sameTitle))
                             .isInstanceOf(DomainException.class)
                             .hasMessage("session_not_found");
@@ -143,15 +166,13 @@ class SessionServiceTest {
                     assertThat(noOp).isNotNull();
                     assertThat(noOp.title()).isEqualTo("Same");
 
-                    SessionUpdateRequest missingProj = new SessionUpdateRequest();
-                    missingProj.setProjectId("p_missing");
+                    SessionUpdateRequest missingProj = new SessionUpdateRequest(null, Optional.of("p_missing"));
                     assertThatThrownBy(() -> service.update("u1", sid, missingProj))
                             .isInstanceOf(DomainException.class)
                             .hasMessage("project_not_found");
 
-                    SessionUpdateRequest moveReq = new SessionUpdateRequest();
-                    moveReq.setTitle("New Title");
-                    moveReq.setProjectId("p2");
+                    SessionUpdateRequest moveReq =
+                            new SessionUpdateRequest(Optional.of("New Title"), Optional.of("p2"));
                     SessionResponse updated = service.update("u1", sid, moveReq);
                     assertThat(updated).isNotNull();
                     assertThat(updated.title()).isEqualTo("New Title");
@@ -159,8 +180,7 @@ class SessionServiceTest {
 
                     SessionPostgresTestSupport.seedActiveRun(ctx, "run_active", sid, "u1", NOW);
 
-                    SessionUpdateRequest blockedMove = new SessionUpdateRequest();
-                    blockedMove.setProjectId("p1");
+                    SessionUpdateRequest blockedMove = new SessionUpdateRequest(null, Optional.of("p1"));
                     assertThatThrownBy(() -> service.update("u1", sid, blockedMove))
                             .isInstanceOf(DomainException.class)
                             .hasMessage("session_has_active_run")

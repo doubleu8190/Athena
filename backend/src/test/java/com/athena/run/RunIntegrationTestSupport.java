@@ -854,11 +854,12 @@ public final class RunIntegrationTestSupport {
             return new SkillService(
                     skillMapper,
                     versionMapper,
-                    executionMapper,
                     markdownParser,
                     packageService,
                     accessPolicyService,
-                    objectStorageService);
+                    objectStorageService,
+                    new com.athena.skill.service.SkillPersistenceSupport(
+                            skillMapper, versionMapper, executionMapper, accessPolicyService));
         }
 
         @Bean

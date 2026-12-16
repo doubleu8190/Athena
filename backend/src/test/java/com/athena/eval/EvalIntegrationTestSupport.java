@@ -641,11 +641,12 @@ public final class EvalIntegrationTestSupport {
             return new SkillService(
                     skillMapper,
                     versionMapper,
-                    executionMapper,
                     markdownParser,
                     packageService,
                     accessPolicyService,
-                    objectStorageService);
+                    objectStorageService,
+                    new com.athena.skill.service.SkillPersistenceSupport(
+                            skillMapper, versionMapper, executionMapper, accessPolicyService));
         }
 
         @Bean

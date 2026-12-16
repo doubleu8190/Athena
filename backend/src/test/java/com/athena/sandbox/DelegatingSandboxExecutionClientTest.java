@@ -102,7 +102,7 @@ class DelegatingSandboxExecutionClientTest {
         com.athena.access.enums.ResourceType resType = com.athena.access.enums.ResourceType.values()[0];
         VisibilityGrant g = new VisibilityGrant("g_1", resType, "res_1", targetType, "usr_1", false, now);
         assertThat(KnowledgeModels.VisibilityGrantResponse.fromDomain(g).targetId()).isEqualTo("usr_1");
-        assertThat(SkillModels.VisibilityGrantDto.fromDomain(g).targetId()).isEqualTo("usr_1");
+        assertThat(com.athena.access.model.AccessModels.VisibilityGrantDto.fromDomain(g).targetId()).isEqualTo("usr_1");
         assertThat(new com.athena.access.model.AccessModels.VisibilityGrantRequestDto(targetType, "usr_1", false)
                 .toDomain()
                 .targetId())

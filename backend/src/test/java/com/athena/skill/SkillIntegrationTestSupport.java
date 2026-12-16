@@ -219,21 +219,33 @@ public final class SkillIntegrationTestSupport {
             return new SkillService(
                     skillMapper,
                     versionMapper,
-                    executionMapper,
                     markdownParser,
                     packageService,
                     accessPolicyService,
-                    objectStorageService);
+                    objectStorageService,
+                    new com.athena.skill.service.SkillPersistenceSupport(
+                            skillMapper, versionMapper, executionMapper, accessPolicyService));
+        }
+
+        @Bean
+        com.athena.skill.service.SkillPersistenceSupport skillPersistenceSupport(
+                SkillMapper skillMapper,
+                SkillVersionMapper versionMapper,
+                SkillExecutionMapper executionMapper,
+                AccessPolicyService accessPolicyService) {
+            return new com.athena.skill.service.SkillPersistenceSupport(
+                    skillMapper, versionMapper, executionMapper, accessPolicyService);
         }
 
         @Bean
         PersonalSkillService personalSkillService(
                 SkillService skillService,
+                com.athena.skill.service.SkillPersistenceSupport support,
                 SkillMapper skillMapper,
                 SkillVersionMapper versionMapper,
                 MarkdownSkillParser markdownParser) {
             return new PersonalSkillService(
-                    skillService, skillMapper, versionMapper, markdownParser);
+                    skillService, support, skillMapper, versionMapper, markdownParser);
         }
 
         @Bean

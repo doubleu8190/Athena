@@ -272,34 +272,44 @@ public class MarkdownSkillParser {
         }
     }
 
-    private static Map<String, Object> loadYamlMapping(String yamlText) {
+    public static Map<String, Object> loadYamlMap(
+            String yamlText, int maxAliases, int maxDepth, String errorTarget, boolean allowNull) {
         LoaderOptions options = new LoaderOptions();
-        options.setMaxAliasesForCollections(20);
-        options.setNestingDepthLimit(10);
+        options.setMaxAliasesForCollections(maxAliases);
+        options.setNestingDepthLimit(maxDepth);
         Yaml yaml = new Yaml(new SafeConstructor(options));
         Object parsed;
         try {
             parsed = yaml.load(yamlText);
         } catch (Exception e) {
             throw new DomainException(
-                    HttpStatus.UNPROCESSABLE_ENTITY, "skill_frontmatter_invalid", "file", null);
+                    HttpStatus.UNPROCESSABLE_ENTITY, "skill_frontmatter_invalid", errorTarget, null);
         }
-        if (parsed == null) {
+        if (parsed == null && allowNull) {
             return null;
         }
         if (!(parsed instanceof Map<?, ?> rawMap)) {
             throw new DomainException(
-                    HttpStatus.UNPROCESSABLE_ENTITY, "skill_frontmatter_invalid", "file", null);
+                    HttpStatus.UNPROCESSABLE_ENTITY, "skill_frontmatter_invalid", errorTarget, null);
         }
         Map<String, Object> result = new LinkedHashMap<>();
         for (Map.Entry<?, ?> entry : rawMap.entrySet()) {
-            if (!(entry.getKey() instanceof String key)) {
+            if (entry.getKey() instanceof String key) {
+                result.put(key, entry.getValue());
+            } else if (allowNull) {
                 throw new DomainException(
-                        HttpStatus.UNPROCESSABLE_ENTITY,
-                        "skill_frontmatter_invalid",
-                        "file",
-                        null);
+                        HttpStatus.UNPROCESSABLE_ENTITY, "skill_frontmatter_invalid", errorTarget, null);
             }
+        }
+        return result;
+    }
+
+    private static Map<String, Object> loadYamlMapping(String yamlText) {
+        Map<String, Object> result = loadYamlMap(yamlText, 20, 10, "file", true);
+        if (result == null) {
+            return null;
+        }
+        for (String key : result.keySet()) {
             if (!ALLOWED_METADATA_FIELDS.contains(key)) {
                 throw new DomainException(
                         HttpStatus.UNPROCESSABLE_ENTITY,
@@ -307,7 +317,6 @@ public class MarkdownSkillParser {
                         key,
                         null);
             }
-            result.put(key, entry.getValue());
         }
         return result;
     }

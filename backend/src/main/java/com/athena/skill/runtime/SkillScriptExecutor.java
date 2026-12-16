@@ -172,18 +172,25 @@ public class SkillScriptExecutor {
     }
 
     private static String readBoundedUtf8(ZipInputStream zis) throws IOException {
+        return new String(readBoundedBytes(zis, MAX_RESOURCE_TEXT_BYTES, false), StandardCharsets.UTF_8);
+    }
+
+    private static byte[] readBoundedBytes(InputStream in, long maxBytes, boolean throwOnOverflow) throws IOException {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
-        byte[] buf = new byte[8192];
+        byte[] buf = new byte[16 * 1024];
+        long total = 0L;
         int read;
-        int total = 0;
-        while ((read = zis.read(buf)) != -1) {
+        while ((read = in.read(buf)) != -1) {
             total += read;
-            if (total > MAX_RESOURCE_TEXT_BYTES) {
+            if (total > maxBytes) {
+                if (throwOnOverflow) {
+                    throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "skill_zip_too_large");
+                }
                 break;
             }
             out.write(buf, 0, read);
         }
-        return out.toString(StandardCharsets.UTF_8);
+        return out.toByteArray();
     }
 
     /**
@@ -462,20 +469,8 @@ public class SkillScriptExecutor {
     }
 
     private byte[] readPackageBytes(String objectKey) throws IOException {
-        try (InputStream pkgStream = packageService.openPackageStream(objectKey);
-                ByteArrayOutputStream out = new ByteArrayOutputStream()) {
-            byte[] buf = new byte[16 * 1024];
-            long total = 0L;
-            int read;
-            while ((read = pkgStream.read(buf)) != -1) {
-                total += read;
-                if (total > SkillModels.MAX_PACKAGE_ZIP_BYTES) {
-                    throw new DomainException(
-                            HttpStatus.UNPROCESSABLE_ENTITY, "skill_zip_too_large");
-                }
-                out.write(buf, 0, read);
-            }
-            return out.toByteArray();
+        try (InputStream pkgStream = packageService.openPackageStream(objectKey)) {
+            return readBoundedBytes(pkgStream, SkillModels.MAX_PACKAGE_ZIP_BYTES, true);
         }
     }
 

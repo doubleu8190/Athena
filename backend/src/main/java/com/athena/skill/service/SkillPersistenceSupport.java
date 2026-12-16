@@ -31,18 +31,19 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.TreeMap;
 import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Component;
 
 /**
  * Skill 持久化、访问策略校验、幂等重放与响应组装协作者（包内专用）。
  */
-final class SkillPersistenceSupport {
+@Component
+public final class SkillPersistenceSupport {
 
     private static final ObjectMapper JSON_MAPPER = JacksonConfig.sharedJsonMapper();
     private static final int MAX_VERSION_PAGE_SIZE = 100;
@@ -52,7 +53,7 @@ final class SkillPersistenceSupport {
     private final SkillExecutionMapper executionMapper;
     private final AccessPolicyService accessPolicyService;
 
-    SkillPersistenceSupport(
+    public SkillPersistenceSupport(
             SkillMapper skillMapper,
             SkillVersionMapper versionMapper,
             SkillExecutionMapper executionMapper,
@@ -92,18 +93,15 @@ final class SkillPersistenceSupport {
     }
 
     SkillEntity requireManageableAdminSkill(String userId, String skillId) {
-        SkillEntity skill = skillMapper.selectById(skillId);
-        if (skill == null
-                || skill.getDeletedAt() != null
-                || skill.getVisibilityScope() == VisibilityScope.PERSONAL) {
-            throw new DomainException(HttpStatus.NOT_FOUND, "skill_not_found");
-        }
-        accessPolicyService.requireManageable(userId, toAccessTarget(skill), "skill_not_found");
-        return skill;
+        return loadManageableAdminSkill(userId, skillId, false);
     }
 
     SkillEntity lockAndRequireManageableAdminSkill(String userId, String skillId) {
-        SkillEntity skill = lockSkillForUpdate(skillId);
+        return loadManageableAdminSkill(userId, skillId, true);
+    }
+
+    private SkillEntity loadManageableAdminSkill(String userId, String skillId, boolean lock) {
+        SkillEntity skill = lock ? lockSkillForUpdate(skillId) : skillMapper.selectById(skillId);
         if (skill == null
                 || skill.getDeletedAt() != null
                 || skill.getVisibilityScope() == VisibilityScope.PERSONAL) {
@@ -210,63 +208,42 @@ final class SkillPersistenceSupport {
     }
 
     SkillVersionEntity insertMarkdownVersion(
-            String versionId,
-            String skillId,
-            int ordinal,
-            String label,
-            SkillDraft draft,
-            SkillManifest manifest,
-            String sha256,
-            String createdBy,
-            SkillRequestOperation requestOperation,
-            String idempotencyKey,
-            String fingerprint,
-            String targetSkillId,
-            Instant now) {
-        SkillVersionEntity version = new SkillVersionEntity();
-        version.setId(versionId);
-        version.setSkillId(skillId);
-        version.setOrdinal(ordinal);
-        version.setLabel(label);
-        version.setGuide(draft.guide());
-        version.setManifest(manifest);
-        version.setObjectKey(null);
-        version.setPackageSha256(sha256);
-        version.setDependencyRequirements(List.of());
-        version.setDependencyCheck(SkillDependencyCheckResponse.defaultSatisfied(now));
-        version.setCreatedBy(createdBy);
-        version.setRequestOperation(requestOperation);
-        version.setIdempotencyKey(idempotencyKey);
-        version.setRequestFingerprint(fingerprint);
-        version.setRequestTargetSkillId(targetSkillId);
-        version.setCreatedAt(now);
-        versionMapper.insert(version);
-        return version;
+            String versionId, String skillId, int ordinal, String label,
+            SkillDraft draft, SkillManifest manifest, String sha256,
+            String createdBy, SkillRequestOperation requestOperation,
+            String idempotencyKey, String fingerprint, String targetSkillId, Instant now) {
+        return insertVersion(
+                versionId, skillId, ordinal, label, draft.guide(), manifest, null, sha256,
+                List.of(), createdBy, requestOperation, idempotencyKey, fingerprint, targetSkillId, now);
     }
 
     SkillVersionEntity insertPackageVersion(
-            String versionId,
-            String skillId,
-            int ordinal,
-            String label,
-            ValidatedSkillPackage pkg,
-            String objectKey,
-            String createdBy,
-            SkillRequestOperation requestOperation,
-            String idempotencyKey,
-            String fingerprint,
-            String targetSkillId,
-            Instant now) {
+            String versionId, String skillId, int ordinal, String label,
+            ValidatedSkillPackage pkg, String objectKey,
+            String createdBy, SkillRequestOperation requestOperation,
+            String idempotencyKey, String fingerprint, String targetSkillId, Instant now) {
+        return insertVersion(
+                versionId, skillId, ordinal, label, pkg.guide(), pkg.manifest(), objectKey,
+                pkg.packageSha256(), pkg.dependencies(), createdBy, requestOperation,
+                idempotencyKey, fingerprint, targetSkillId, now);
+    }
+
+    private SkillVersionEntity insertVersion(
+            String versionId, String skillId, int ordinal, String label,
+            String guide, SkillManifest manifest, String objectKey, String sha256,
+            List<String> dependencies,
+            String createdBy, SkillRequestOperation requestOperation,
+            String idempotencyKey, String fingerprint, String targetSkillId, Instant now) {
         SkillVersionEntity version = new SkillVersionEntity();
         version.setId(versionId);
         version.setSkillId(skillId);
         version.setOrdinal(ordinal);
         version.setLabel(label);
-        version.setGuide(pkg.guide());
-        version.setManifest(pkg.manifest());
+        version.setGuide(guide);
+        version.setManifest(manifest);
         version.setObjectKey(objectKey);
-        version.setPackageSha256(pkg.packageSha256());
-        version.setDependencyRequirements(pkg.dependencies());
+        version.setPackageSha256(sha256);
+        version.setDependencyRequirements(dependencies);
         version.setDependencyCheck(SkillDependencyCheckResponse.defaultSatisfied(now));
         version.setCreatedBy(createdBy);
         version.setRequestOperation(requestOperation);
@@ -348,61 +325,52 @@ final class SkillPersistenceSupport {
 
     static String importFingerprint(ValidatedSkillPackage pkg, ResolvedVisibilityConfig vis) {
         return computeFingerprint(
-                Map.of(
-                        "op", "import",
-                        "package_sha256", pkg.packageSha256(),
-                        "slug", pkg.slug(),
-                        "scope", vis.visibilityScope().value(),
-                        "owner_department_id",
-                        vis.ownerDepartmentId() != null ? vis.ownerDepartmentId() : ""));
+                "op", "import",
+                "package_sha256", pkg.packageSha256(),
+                "slug", pkg.slug(),
+                "scope", vis.visibilityScope().value(),
+                "owner_department_id", vis.ownerDepartmentId());
     }
 
     static String adminMarkdownCreateFingerprint(
             SkillDraft draft, ResolvedVisibilityConfig vis, String optionalSlug) {
         return computeFingerprint(
-                Map.of(
-                        "op", "admin_markdown_create",
-                        "name", draft.name(),
-                        "description", draft.description(),
-                        "guide", draft.guide(),
-                        "scope", vis.visibilityScope().value(),
-                        "owner_department_id",
-                        vis.ownerDepartmentId() != null ? vis.ownerDepartmentId() : "",
-                        "slug", optionalSlug != null ? optionalSlug : ""));
+                "op", "admin_markdown_create",
+                "name", draft.name(),
+                "description", draft.description(),
+                "guide", draft.guide(),
+                "scope", vis.visibilityScope().value(),
+                "owner_department_id", vis.ownerDepartmentId(),
+                "slug", optionalSlug);
     }
 
     static String addPackageVersionFingerprint(
             String skillId, ValidatedSkillPackage pkg, boolean activate) {
         return computeFingerprint(
-                Map.of(
-                        "op", "add_version",
-                        "skill_id", skillId,
-                        "package_sha256", pkg.packageSha256(),
-                        "activate", String.valueOf(activate)));
+                "op", "add_version",
+                "skill_id", skillId,
+                "package_sha256", pkg.packageSha256(),
+                "activate", String.valueOf(activate));
     }
 
     static String addMarkdownVersionFingerprint(
             String skillId, SkillDraft draft, boolean activate) {
         return computeFingerprint(
-                Map.of(
-                        "op", "add_markdown_version",
-                        "skill_id", skillId,
-                        "name", draft.name(),
-                        "description", draft.description(),
-                        "guide", draft.guide(),
-                        "activate", String.valueOf(activate)));
+                "op", "add_markdown_version",
+                "skill_id", skillId,
+                "name", draft.name(),
+                "description", draft.description(),
+                "guide", draft.guide(),
+                "activate", String.valueOf(activate));
     }
 
-    static String computeFingerprint(Map<String, String> payload) {
+    static String computeFingerprint(String... kvPairs) {
+        Map<String, String> sorted = new TreeMap<>();
+        for (int i = 0; i + 1 < kvPairs.length; i += 2) {
+            sorted.put(kvPairs[i], kvPairs[i + 1] != null ? kvPairs[i + 1] : "");
+        }
         try {
-            List<String> keys = new ArrayList<>(payload.keySet());
-            keys.sort(Comparator.naturalOrder());
-            Map<String, String> sorted = new LinkedHashMap<>();
-            for (String k : keys) {
-                sorted.put(k, payload.get(k));
-            }
-            byte[] jsonBytes = JSON_MAPPER.writeValueAsBytes(sorted);
-            return MarkdownSkillParser.sha256Hex(jsonBytes);
+            return MarkdownSkillParser.sha256Hex(JSON_MAPPER.writeValueAsBytes(sorted));
         } catch (Exception e) {
             throw new IllegalStateException("fingerprint_error", e);
         }

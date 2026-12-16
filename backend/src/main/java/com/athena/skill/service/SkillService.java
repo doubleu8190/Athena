@@ -16,7 +16,6 @@ import com.athena.skill.entity.SkillExecutionEntity;
 import com.athena.skill.entity.SkillVersionEntity;
 import com.athena.skill.enums.SkillFormat;
 import com.athena.skill.enums.SkillRequestOperation;
-import com.athena.skill.mapper.SkillExecutionMapper;
 import com.athena.skill.mapper.SkillMapper;
 import com.athena.skill.mapper.SkillVersionMapper;
 import com.athena.skill.model.SkillModels.AdminSkillMarkdownCreateRequest;
@@ -28,7 +27,6 @@ import com.athena.skill.model.SkillModels.SkillExecutionResponse;
 import com.athena.skill.model.SkillModels.SkillListResponse;
 import com.athena.skill.model.SkillModels.SkillManifest;
 import com.athena.skill.model.SkillModels.SkillMarkdownParseResponse;
-import com.athena.skill.model.SkillModels.SkillSummaryResponse;
 import com.athena.skill.model.SkillModels.SkillVersionListResponse;
 import com.athena.skill.model.SkillModels.SkillVersionResponse;
 import com.athena.skill.model.SkillModels.ValidatedSkillPackage;
@@ -42,7 +40,6 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
@@ -66,19 +63,18 @@ public class SkillService {
     public SkillService(
             SkillMapper skillMapper,
             SkillVersionMapper versionMapper,
-            SkillExecutionMapper executionMapper,
             MarkdownSkillParser markdownParser,
             SkillPackageService packageService,
             AccessPolicyService accessPolicyService,
-            ObjectStorageService objectStorageService) {
+            ObjectStorageService objectStorageService,
+            SkillPersistenceSupport support) {
         this.skillMapper = skillMapper;
         this.versionMapper = versionMapper;
         this.markdownParser = markdownParser;
         this.packageService = packageService;
         this.accessPolicyService = accessPolicyService;
         this.objectStorageService = objectStorageService;
-        this.support = new SkillPersistenceSupport(
-                skillMapper, versionMapper, executionMapper, accessPolicyService);
+        this.support = support;
     }
 
     /**
@@ -161,7 +157,7 @@ public class SkillService {
             List<VisibilityGrantRequestDto> grantsDto) {
         String userId = actor.user().id();
         support.requireAdminOrDeptAdmin(actor);
-        String normKey = requireIdempotencyKey(idempotencyKey);
+        String normKey = SkillPersistenceSupport.requireIdempotencyKey(idempotencyKey);
 
         ValidatedSkillPackage pkg = packageService.validateZipBytes(zipBytes);
         VisibilityScope targetScope = VisibilityScope.fromValue(
@@ -177,7 +173,7 @@ public class SkillService {
                 false);
 
         String fingerprint = SkillPersistenceSupport.importFingerprint(pkg, resolvedVis);
-        SkillVersionEntity existingOp = findIdempotentVersion(userId, SkillRequestOperation.IMPORT, normKey,
+        SkillVersionEntity existingOp = support.findIdempotentVersion(userId, SkillRequestOperation.IMPORT, normKey,
                 fingerprint);
         if (existingOp != null) {
             return support.buildAdminDetails(
@@ -219,7 +215,7 @@ public class SkillService {
             AuthContext actor, AdminSkillMarkdownCreateRequest req, String idempotencyKey) {
         String userId = actor.user().id();
         support.requireAdminOrDeptAdmin(actor);
-        String normKey = requireIdempotencyKey(idempotencyKey);
+        String normKey = SkillPersistenceSupport.requireIdempotencyKey(idempotencyKey);
 
         SkillDraft draft = markdownParser.validateContent(req.name(), req.description(), req.guide());
         String optionalSlug = markdownParser.validateOptionalAdminSlug(req.slug());
@@ -238,7 +234,7 @@ public class SkillService {
 
         String fingerprint = SkillPersistenceSupport.adminMarkdownCreateFingerprint(
                 draft, resolvedVis, optionalSlug);
-        SkillVersionEntity existingOp = findIdempotentVersion(userId, SkillRequestOperation.IMPORT, normKey,
+        SkillVersionEntity existingOp = support.findIdempotentVersion(userId, SkillRequestOperation.IMPORT, normKey,
                 fingerprint);
         if (existingOp != null) {
             return support.buildAdminDetails(
@@ -246,7 +242,7 @@ public class SkillService {
         }
         Instant now = Instant.now();
         String skillId = Ids.newId("skill");
-        String slug = optionalSlug != null ? optionalSlug : buildGeneratedSlug(draft.name(), skillId);
+        String slug = optionalSlug != null ? optionalSlug : SkillPersistenceSupport.buildGeneratedSlug(draft.name(), skillId);
         support.ensureActiveSlugAvailable(
                 resolvedVis.visibilityScope(), resolvedVis.ownerDepartmentId(), slug);
 
@@ -266,7 +262,7 @@ public class SkillService {
                 now);
         skillMapper.insert(skill);
 
-        SkillVersionEntity version = insertMarkdownVersion(
+        SkillVersionEntity version = support.insertMarkdownVersion(
                 versionId, skillId, 1, "v1", draft, manifest, guideSha256, userId,
                 SkillRequestOperation.IMPORT, normKey, fingerprint, null, now);
         skill.setCurrentVersionId(version.getId());
@@ -291,11 +287,11 @@ public class SkillService {
             boolean activate) {
         String userId = actor.user().id();
         support.requireAdminOrDeptAdmin(actor);
-        String normKey = requireIdempotencyKey(idempotencyKey);
+        String normKey = SkillPersistenceSupport.requireIdempotencyKey(idempotencyKey);
 
         ValidatedSkillPackage pkg = packageService.validateZipBytes(zipBytes);
         String fingerprint = SkillPersistenceSupport.addPackageVersionFingerprint(skillId, pkg, activate);
-        SkillVersionEntity existingOp = findIdempotentVersion(
+        SkillVersionEntity existingOp = support.findIdempotentVersion(
                 userId, SkillRequestOperation.ADD_VERSION, normKey, fingerprint);
         if (existingOp != null) {
             return support.buildAdminDetails(
@@ -342,12 +338,12 @@ public class SkillService {
             String idempotencyKey) {
         String userId = actor.user().id();
         support.requireAdminOrDeptAdmin(actor);
-        String normKey = requireIdempotencyKey(idempotencyKey);
+        String normKey = SkillPersistenceSupport.requireIdempotencyKey(idempotencyKey);
 
         SkillDraft draft = markdownParser.validateContent(req.name(), req.description(), req.guide());
         boolean activate = req.activate() == null || req.activate();
         String fingerprint = SkillPersistenceSupport.addMarkdownVersionFingerprint(skillId, draft, activate);
-        SkillVersionEntity existingOp = findIdempotentVersion(
+        SkillVersionEntity existingOp = support.findIdempotentVersion(
                 userId, SkillRequestOperation.ADD_VERSION, normKey, fingerprint);
         if (existingOp != null) {
             return support.buildAdminDetails(
@@ -369,7 +365,7 @@ public class SkillService {
         SkillManifest manifest = markdownParser.buildMarkdownManifest(skill.getSlug(), draft, guideSha256);
         Instant now = Instant.now();
 
-        insertMarkdownVersion(
+        support.insertMarkdownVersion(
                 versionId, skillId, nextOrdinal, versionLabel, draft, manifest, guideSha256, userId,
                 SkillRequestOperation.ADD_VERSION, normKey, fingerprint, skillId, now);
         if (activate) {
@@ -479,55 +475,4 @@ public class SkillService {
         return objectStorageService.getStream(entity.getLogObjectKey());
     }
 
-    SkillEntity requirePersonalSkill(String userId, String skillId) {
-        return support.requirePersonalSkill(userId, skillId);
-    }
-
-    SkillEntity lockSkillForUpdate(String skillId) {
-        return support.lockSkillForUpdate(skillId);
-    }
-
-    List<SkillSummaryResponse> buildSummaries(List<SkillEntity> skills) {
-        return support.buildSummaries(skills);
-    }
-
-    SkillAdminDetailsResponse buildAdminDetails(SkillEntity skill) {
-        return support.buildAdminDetails(skill);
-    }
-
-    SkillVersionEntity insertMarkdownVersion(
-            String versionId,
-            String skillId,
-            int ordinal,
-            String label,
-            SkillDraft draft,
-            SkillManifest manifest,
-            String sha256,
-            String createdBy,
-            SkillRequestOperation requestOperation,
-            String idempotencyKey,
-            String fingerprint,
-            String targetSkillId,
-            Instant now) {
-        return support.insertMarkdownVersion(
-                versionId, skillId, ordinal, label, draft, manifest, sha256, createdBy,
-                requestOperation, idempotencyKey, fingerprint, targetSkillId, now);
-    }
-
-    SkillVersionEntity findIdempotentVersion(
-            String userId, SkillRequestOperation operation, String key, String fingerprint) {
-        return support.findIdempotentVersion(userId, operation, key, fingerprint);
-    }
-
-    static String requireIdempotencyKey(String key) {
-        return SkillPersistenceSupport.requireIdempotencyKey(key);
-    }
-
-    static String buildGeneratedSlug(String name, String skillId) {
-        return SkillPersistenceSupport.buildGeneratedSlug(name, skillId);
-    }
-
-    static String computeFingerprint(Map<String, String> payload) {
-        return SkillPersistenceSupport.computeFingerprint(payload);
-    }
 }

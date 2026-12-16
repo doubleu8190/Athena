@@ -1,10 +1,10 @@
 package com.athena.skill.model;
 
 import com.athena.common.BuiltinToolIds;
-import com.athena.access.model.AccessModels.VisibilityGrant;
-import com.athena.access.model.AccessModels.VisibilityGrantRequestDto;
-import com.athena.access.enums.GrantTargetType;
 import com.athena.access.enums.VisibilityScope;
+import com.athena.access.model.AccessModels.VisibilityGrant;
+import com.athena.access.model.AccessModels.VisibilityGrantDto;
+import com.athena.access.model.AccessModels.VisibilityGrantRequestDto;
 import com.athena.sandbox.SandboxModels.SavedArtifactInfo;
 import com.athena.skill.entity.SkillEntity;
 import com.athena.skill.entity.SkillExecutionEntity;
@@ -83,23 +83,6 @@ public final class SkillModels {
         }
 
         // ---------------- HTTP DTO ----------------
-
-        public record VisibilityGrantDto(
-                        String id,
-                        GrantTargetType targetType,
-                        String targetId,
-                        boolean includeSubdepartments,
-                        Instant createdAt) {
-
-                public static VisibilityGrantDto fromDomain(VisibilityGrant grant) {
-                        return new VisibilityGrantDto(
-                                        grant.id(),
-                                        grant.targetType(),
-                                        grant.targetId(),
-                                        grant.includeSubdepartments(),
-                                        grant.createdAt());
-                }
-        }
 
 
         @JsonIgnoreProperties(ignoreUnknown = true)

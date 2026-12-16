@@ -21,7 +21,6 @@ import java.nio.charset.StandardCharsets;
 import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -35,9 +34,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
-import org.yaml.snakeyaml.LoaderOptions;
-import org.yaml.snakeyaml.Yaml;
-import org.yaml.snakeyaml.constructor.SafeConstructor;
+
 
 /**
  * 企业 Skill ZIP 归档校验与对象存储服务（Zip Slip 防护、防压缩炸弹、SKILL.md 契约解析）。
@@ -366,26 +363,7 @@ public class SkillPackageService {
     }
 
     private static Map<String, Object> loadPackageYaml(String yamlText) {
-        LoaderOptions options = new LoaderOptions();
-        options.setMaxAliasesForCollections(30);
-        options.setNestingDepthLimit(15);
-        Yaml yaml = new Yaml(new SafeConstructor(options));
-        Object parsed;
-        try {
-            parsed = yaml.load(yamlText);
-        } catch (Exception e) {
-            throw memberError("skill_frontmatter_invalid", "SKILL.md");
-        }
-        if (!(parsed instanceof Map<?, ?> rawMap)) {
-            throw memberError("skill_frontmatter_invalid", "SKILL.md");
-        }
-        Map<String, Object> result = new LinkedHashMap<>();
-        for (Map.Entry<?, ?> entry : rawMap.entrySet()) {
-            if (entry.getKey() instanceof String key) {
-                result.put(key, entry.getValue());
-            }
-        }
-        return result;
+        return MarkdownSkillParser.loadYamlMap(yamlText, 30, 15, "SKILL.md", false);
     }
 
     private static String requiredText(Map<String, Object> metadata, String key, int maxLen) {

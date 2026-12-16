@@ -245,13 +245,7 @@ public class SessionService {
     }
 
     private static String normalizeFilterProjectId(String projectId) {
-        if (projectId == null) {
-            return null;
-        }
-        if (projectId.trim().isEmpty() || projectId.length() > MAX_SESSION_ID_LENGTH) {
-            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "invalid_session_filter");
-        }
-        return projectId;
+        return normalizeId(projectId, true, HttpStatus.UNPROCESSABLE_ENTITY, "invalid_session_filter");
     }
 
     private static String normalizeSearchQuery(String q) {
@@ -277,21 +271,25 @@ public class SessionService {
     }
 
     private static String normalizeSessionId(String sessionId) {
-        if (sessionId == null
-                || sessionId.trim().isEmpty()
-                || sessionId.length() > MAX_SESSION_ID_LENGTH) {
-            throw new DomainException(HttpStatus.NOT_FOUND, "session_not_found");
-        }
-        return sessionId;
+        return normalizeId(sessionId, false, HttpStatus.NOT_FOUND, "session_not_found");
     }
 
     private static String normalizeProjectId(String projectId) {
-        if (projectId == null
-                || projectId.trim().isEmpty()
-                || projectId.length() > MAX_SESSION_ID_LENGTH) {
-            throw new DomainException(HttpStatus.NOT_FOUND, "project_not_found");
+        return normalizeId(projectId, false, HttpStatus.NOT_FOUND, "project_not_found");
+    }
+
+    private static String normalizeId(
+            String id, boolean allowNull, HttpStatus status, String errorCode) {
+        if (id == null) {
+            if (allowNull) {
+                return null;
+            }
+            throw new DomainException(status, errorCode);
         }
-        return projectId;
+        if (id.trim().isEmpty() || id.length() > MAX_SESSION_ID_LENGTH) {
+            throw new DomainException(status, errorCode);
+        }
+        return id;
     }
 
     private static String normalizeTitle(String title) {

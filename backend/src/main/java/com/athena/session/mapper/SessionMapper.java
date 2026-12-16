@@ -41,10 +41,9 @@ public interface SessionMapper extends BaseMapper<SessionEntity> {
         /**
          * 检查会话是否存在尚未结束的活跃 Run。
          */
-        @Select("SELECT COUNT(*) FROM runs WHERE session_id = #{sessionId} "
-                        + "AND status IN ('queued', 'running', 'waiting_for_input', "
-                        + "'waiting_for_approval', 'waiting_for_subagents', 'cancelling')")
-        long countActiveRuns(@Param("sessionId") String sessionId);
+        default long countActiveRuns(String sessionId) {
+                return countActiveRunsBySessionIds(List.of(sessionId));
+        }
 
         /**
          * 检查项目下是否存在未删除的关联会话。

@@ -12,6 +12,7 @@ import com.athena.mcp.entity.McpServerEntity;
 import com.athena.mcp.entity.McpToolEntity;
 import com.athena.mcp.mapper.McpServerMapper;
 import com.athena.mcp.mapper.McpToolMapper;
+import com.athena.mcp.model.McpConfigValidator;
 import com.athena.mcp.model.McpModels;
 import com.athena.mcp.model.McpModels.DiscoveredMcpTool;
 import com.athena.mcp.model.McpModels.McpServerConfig;
@@ -33,6 +34,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
@@ -109,9 +111,9 @@ public class McpService {
                 if (request == null) {
                         throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_request_invalid");
                 }
-                String normalizedName = McpModels.validateServerName(request.name());
+                String normalizedName = McpConfigValidator.validateServerName(request.name());
                 McpServerConfig config = request.toDomainConfig();
-                Map<String, String> secrets = McpModels.validateAndNormalizeSecrets(config, request.secrets());
+                Map<String, String> secrets = McpConfigValidator.validateAndNormalizeSecrets(config, request.secrets());
                 ResolvedVisibilityConfig visibility = accessPolicyService.resolveAndValidateVisibility(
                                 actor.user().id(),
                                 ResourceType.MCP_SERVER,
@@ -126,19 +128,17 @@ public class McpService {
                 // 事务外执行远端工具发现，避免长耗时 I/O 持有数据库连接与行锁
                 List<PreparedTool> preparedTools = syncSupport.prepareTools(transportClient.discover(config, secrets));
 
-                try {
-                        return transactionTemplate.execute(
-                                        status -> persistRegisteredServer(
-                                                        actor,
-                                                        serverId,
-                                                        normalizedName,
-                                                        config,
-                                                        secrets,
-                                                        visibility,
-                                                        preparedTools));
-                } catch (DataIntegrityViolationException ex) {
-                        throw McpServerToolSyncSupport.mapIntegrityException(ex);
-                }
+                return executeAdminTx(
+                                actor,
+                                true,
+                                () -> persistRegisteredServer(
+                                                actor,
+                                                serverId,
+                                                normalizedName,
+                                                config,
+                                                secrets,
+                                                visibility,
+                                                preparedTools));
         }
 
         private McpServerResponse persistRegisteredServer(
@@ -149,7 +149,6 @@ public class McpService {
                         Map<String, String> secrets,
                         ResolvedVisibilityConfig visibility,
                         List<PreparedTool> preparedTools) {
-                syncSupport.requireAdminInTransaction(actor);
                 Instant now = clock.instant();
                 McpServerEntity entity = new McpServerEntity();
                 entity.setId(serverId);
@@ -235,9 +234,9 @@ public class McpService {
                 McpServerEntity existing = syncSupport.loadActiveServer(serverId);
                 McpServerToolSyncSupport.ensureConfigVersion(existing, request.expectedConfigVersion());
 
-                String normalizedName = McpModels.validateServerName(request.name());
+                String normalizedName = McpConfigValidator.validateServerName(request.name());
                 McpServerConfig config = request.toDomainConfig();
-                Map<String, String> secrets = McpModels.validateAndNormalizeSecrets(config, request.secrets());
+                Map<String, String> secrets = McpConfigValidator.validateAndNormalizeSecrets(config, request.secrets());
                 ResolvedVisibilityConfig visibility = accessPolicyService.resolveAndValidateVisibility(
                                 actor.user().id(),
                                 ResourceType.MCP_SERVER,
@@ -250,24 +249,20 @@ public class McpService {
 
                 List<PreparedTool> preparedTools = syncSupport.prepareTools(transportClient.discover(config, secrets));
 
-                try {
-                        return transactionTemplate.execute(
-                                        status -> persistUpdatedServer(
-                                                        actor,
-                                                        serverId,
-                                                        request.expectedConfigVersion(),
-                                                        normalizedName,
-                                                        config,
-                                                        secrets,
-                                                        visibility,
-                                                        preparedTools));
-                } catch (DataIntegrityViolationException ex) {
-                        throw McpServerToolSyncSupport.mapIntegrityException(ex);
-                }
+                return executeAdminTx(
+                                actor,
+                                true,
+                                () -> persistUpdatedServer(
+                                                serverId,
+                                                request.expectedConfigVersion(),
+                                                normalizedName,
+                                                config,
+                                                secrets,
+                                                visibility,
+                                                preparedTools));
         }
 
         private McpServerResponse persistUpdatedServer(
-                        AuthContext actor,
                         String serverId,
                         int expectedVersion,
                         String normalizedName,
@@ -275,7 +270,6 @@ public class McpService {
                         Map<String, String> secrets,
                         ResolvedVisibilityConfig visibility,
                         List<PreparedTool> preparedTools) {
-                syncSupport.requireAdminInTransaction(actor);
                 McpServerEntity locked = syncSupport.lockActiveServer(serverId, expectedVersion);
                 Instant now = clock.instant();
                 locked.setName(normalizedName);
@@ -308,13 +302,10 @@ public class McpService {
                 McpServerToolSyncSupport.ensureConfigVersion(existing, patch.expectedConfigVersion());
 
                 PatchPlan plan = buildPatchPlan(actor, existing, patch);
-                try {
-                        return transactionTemplate.execute(
-                                        status -> persistPatchedServer(
-                                                        actor, serverId, patch.expectedConfigVersion(), plan));
-                } catch (DataIntegrityViolationException ex) {
-                        throw McpServerToolSyncSupport.mapIntegrityException(ex);
-                }
+                return executeAdminTx(
+                                actor,
+                                true,
+                                () -> persistPatchedServer(serverId, patch.expectedConfigVersion(), plan));
         }
 
         private record PatchPlan(
@@ -331,17 +322,17 @@ public class McpService {
                 McpServerConfig currentConfig = existing.requireConfig();
                 Map<String, String> currentSecrets = syncSupport.decryptSecrets(existing);
                 String finalName = patch.name() != null
-                                ? McpModels.validateServerName(patch.name())
+                                ? McpConfigValidator.validateServerName(patch.name())
                                 : existing.getName();
                 McpServerConfig finalConfig = patch.config() != null
-                                ? McpModels.mergeServerConfig(currentConfig, patch.config())
+                                ? McpConfigValidator.mergeServerConfig(currentConfig, patch.config())
                                 : currentConfig;
-                Map<String, String> mergedSecrets = McpModels.mergeSecrets(
+                Map<String, String> mergedSecrets = McpConfigValidator.mergeSecrets(
                                 currentSecrets,
                                 finalConfig.transport(),
                                 patch.secretsUpsert(),
                                 patch.secretsRemove());
-                Map<String, String> validatedSecrets = McpModels.validateAndNormalizeSecrets(finalConfig,
+                Map<String, String> validatedSecrets = McpConfigValidator.validateAndNormalizeSecrets(finalConfig,
                                 mergedSecrets);
                 ResolvedVisibilityConfig visibility = McpServerToolSyncSupport.resolvePatchVisibility(
                                 accessPolicyService, actor, existing, patch);
@@ -358,8 +349,7 @@ public class McpService {
         }
 
         private McpServerResponse persistPatchedServer(
-                        AuthContext actor, String serverId, int expectedVersion, PatchPlan plan) {
-                syncSupport.requireAdminInTransaction(actor);
+                        String serverId, int expectedVersion, PatchPlan plan) {
                 McpServerEntity locked = syncSupport.lockActiveServer(serverId, expectedVersion);
                 Instant now = clock.instant();
                 locked.setName(plan.finalName());
@@ -396,9 +386,10 @@ public class McpService {
                 if (enabled == null || (expectedConfigVersion != null && expectedConfigVersion < 1)) {
                         throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_config_invalid");
                 }
-                return transactionTemplate.execute(
-                                status -> {
-                                        syncSupport.requireAdminInTransaction(actor);
+                return executeAdminTx(
+                                actor,
+                                false,
+                                () -> {
                                         McpServerEntity locked = syncSupport.lockActiveServer(serverId,
                                                         expectedConfigVersion);
                                         Instant now = clock.instant();
@@ -428,27 +419,24 @@ public class McpService {
                 // 事务外远端发现，避免占用 DB 连接与行锁
                 List<PreparedTool> preparedTools = syncSupport.prepareTools(transportClient.discover(config, secrets));
 
-                try {
-                        return transactionTemplate.execute(
-                                        status -> {
-                                                syncSupport.requireAdminInTransaction(actor);
-                                                McpServerEntity locked = syncSupport.lockActiveServer(serverId,
-                                                                readVersion);
-                                                Instant now = clock.instant();
-                                                syncSupport.alignServerToolsInTx(serverId, preparedTools, now);
-                                                locked.setToolsDiscoveredAt(now);
-                                                locked.setUpdatedAt(now);
-                                                locked.setConfigVersion(locked.getConfigVersion() + 1);
-                                                serverMapper.updateById(locked);
+                return executeAdminTx(
+                                actor,
+                                true,
+                                () -> {
+                                        McpServerEntity locked = syncSupport.lockActiveServer(serverId,
+                                                        readVersion);
+                                        Instant now = clock.instant();
+                                        syncSupport.alignServerToolsInTx(serverId, preparedTools, now);
+                                        locked.setToolsDiscoveredAt(now);
+                                        locked.setUpdatedAt(now);
+                                        locked.setConfigVersion(locked.getConfigVersion() + 1);
+                                        serverMapper.updateById(locked);
 
-                                                List<VisibilityGrant> grants = accessPolicyService
-                                                                .listGrants(ResourceType.MCP_SERVER, serverId);
-                                                return McpServerToolSyncSupport.toServerResponse(
-                                                                locked, secrets.keySet(), grants);
-                                        });
-                } catch (DataIntegrityViolationException ex) {
-                        throw McpServerToolSyncSupport.mapIntegrityException(ex);
-                }
+                                        List<VisibilityGrant> grants = accessPolicyService
+                                                        .listGrants(ResourceType.MCP_SERVER, serverId);
+                                        return McpServerToolSyncSupport.toServerResponse(
+                                                        locked, secrets.keySet(), grants);
+                                });
         }
 
         /**
@@ -457,9 +445,10 @@ public class McpService {
         @SuppressWarnings("null")
         public void unregisterMcp(AuthContext actor, String serverId) {
                 syncSupport.requireSuperAdmin(actor);
-                transactionTemplate.executeWithoutResult(
-                                status -> {
-                                        syncSupport.requireAdminInTransaction(actor);
+                executeAdminTx(
+                                actor,
+                                false,
+                                () -> {
                                         McpServerEntity locked = syncSupport.lockActiveServer(serverId, null);
                                         accessPolicyService.deleteResourceGrants(ResourceType.MCP_SERVER, serverId);
                                         toolMapper.delete(
@@ -475,6 +464,7 @@ public class McpService {
                                         locked.setSecretsNonce(null);
                                         locked.setSecretsKeyVersion(null);
                                         serverMapper.updateById(locked);
+                                        return null;
                                 });
         }
 
@@ -508,5 +498,20 @@ public class McpService {
 
         public Map<String, String> decryptServerSecrets(McpServerEntity row) {
                 return syncSupport.decryptSecrets(row);
+        }
+
+        private <T> T executeAdminTx(AuthContext actor, boolean mapIntegrity, Supplier<T> action) {
+                try {
+                        return transactionTemplate.execute(
+                                        status -> {
+                                                syncSupport.requireAdminInTransaction(actor);
+                                                return action.get();
+                                        });
+                } catch (DataIntegrityViolationException ex) {
+                        if (mapIntegrity) {
+                                throw McpServerToolSyncSupport.mapIntegrityException(ex);
+                        }
+                        throw ex;
+                }
         }
 }

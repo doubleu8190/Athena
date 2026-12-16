@@ -192,22 +192,7 @@ public class McpTransportClient {
      * 在单一 deadline 内连接远端 MCP Server 并发现全部工具定义。
      */
     public List<DiscoveredMcpTool> discover(McpServerConfig config, Map<String, String> secrets) {
-        Map<String, String> safeSecrets = secrets != null ? secrets : Map.of();
-        long deadlineNanos = System.nanoTime() + deadline.toNanos();
-        McpAsyncClient client = null;
-        try {
-            client = buildClient(config, safeSecrets, deadline);
-            awaitWithinDeadline(client.initialize(), deadlineNanos, true);
-            return collectDiscoveredTools(client, deadlineNanos);
-        } catch (DomainException e) {
-            throw e;
-        } catch (Exception e) {
-            throw mapTransportException(e, true);
-        } finally {
-            if (client != null) {
-                client.close();
-            }
-        }
+        return withInitializedClient(config, secrets, deadline, true, McpTransportClient::collectDiscoveredTools);
     }
 
     private static List<DiscoveredMcpTool> collectDiscoveredTools(
@@ -246,26 +231,47 @@ public class McpTransportClient {
             Map<String, Object> arguments,
             Duration timeout) {
         Duration effectiveTimeout = timeout != null ? timeout : deadline;
-        Map<String, String> safeSecrets = secrets != null ? secrets : Map.of();
         Map<String, Object> safeArgs = arguments != null ? arguments : Map.of();
-        long deadlineNanos = System.nanoTime() + effectiveTimeout.toNanos();
+        return withInitializedClient(
+                config,
+                secrets,
+                effectiveTimeout,
+                false,
+                (client, deadlineNanos) -> {
+                    McpSchema.CallToolResult result =
+                            awaitWithinDeadline(
+                                    client.callTool(new McpSchema.CallToolRequest(remoteName, safeArgs)),
+                                    deadlineNanos,
+                                    false);
+                    if (result == null) {
+                        throw new DomainException(HttpStatus.BAD_GATEWAY, "mcp_tool_protocol_failed");
+                    }
+                    return JSON_MAPPER.valueToTree(result);
+                });
+    }
+
+    @FunctionalInterface
+    private interface ClientOperation<T> {
+        T execute(McpAsyncClient client, long deadlineNanos);
+    }
+
+    private <T> T withInitializedClient(
+            McpServerConfig config,
+            Map<String, String> secrets,
+            Duration timeout,
+            boolean discovery,
+            ClientOperation<T> operation) {
+        Map<String, String> safeSecrets = secrets != null ? secrets : Map.of();
+        long deadlineNanos = System.nanoTime() + timeout.toNanos();
         McpAsyncClient client = null;
         try {
-            client = buildClient(config, safeSecrets, effectiveTimeout);
-            awaitWithinDeadline(client.initialize(), deadlineNanos, false);
-            McpSchema.CallToolResult result =
-                    awaitWithinDeadline(
-                            client.callTool(new McpSchema.CallToolRequest(remoteName, safeArgs)),
-                            deadlineNanos,
-                            false);
-            if (result == null) {
-                throw new DomainException(HttpStatus.BAD_GATEWAY, "mcp_tool_protocol_failed");
-            }
-            return JSON_MAPPER.valueToTree(result);
+            client = buildClient(config, safeSecrets, timeout);
+            awaitWithinDeadline(client.initialize(), deadlineNanos, discovery);
+            return operation.execute(client, deadlineNanos);
         } catch (DomainException e) {
             throw e;
         } catch (Exception e) {
-            throw mapTransportException(e, false);
+            throw mapTransportException(e, discovery);
         } finally {
             if (client != null) {
                 client.close();

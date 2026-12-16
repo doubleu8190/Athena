@@ -131,78 +131,51 @@ public final class McpModels {
             if (node == null || node.isNull()) {
                 return null;
             }
-            if (!node.isObject()) {
-                throw JsonMappingException.from(p, "mcp_config_invalid");
-            }
-            boolean hasUrl = node.hasNonNull("url");
-            boolean hasCommand = node.hasNonNull("command");
-            if (hasUrl && hasCommand) {
-                throw JsonMappingException.from(p, "mcp_config_invalid");
-            }
-            if (hasUrl) {
-                return deserializeHttpConfig(p, node);
-            }
-            if (hasCommand) {
-                return deserializeStdioConfig(p, node);
-            }
-            throw JsonMappingException.from(p, "mcp_config_invalid");
-        }
-
-        private static StreamableHttpConfig deserializeHttpConfig(JsonParser p, JsonNode node)
-                throws JsonMappingException {
-            JsonNode urlNode = node.get("url");
-            if (!urlNode.isTextual()) {
+            boolean hasUrl = node.isObject() && node.hasNonNull("url");
+            boolean hasCommand = node.isObject() && node.hasNonNull("command");
+            if (hasUrl == hasCommand) {
                 throw JsonMappingException.from(p, "mcp_config_invalid");
             }
             try {
-                return new StreamableHttpConfig(urlNode.textValue());
+                if (hasUrl) {
+                    return new StreamableHttpConfig(requireText(p, node.get("url")));
+                }
+                return new StdioConfig(
+                        requireText(p, node.get("command")),
+                        readStdioArgs(p, node.get("args")),
+                        optionalText(p, node.get("cwd")));
             } catch (DomainException e) {
                 throw JsonMappingException.from(p, e.getCode(), e);
             }
         }
 
-        private static StdioConfig deserializeStdioConfig(JsonParser p, JsonNode node)
-                throws JsonMappingException {
-            JsonNode cmdNode = node.get("command");
-            if (!cmdNode.isTextual()) {
+        private static String requireText(JsonParser p, JsonNode value) throws JsonMappingException {
+            if (!value.isTextual()) {
                 throw JsonMappingException.from(p, "mcp_config_invalid");
             }
-            List<String> args = readStdioArgs(p, node.get("args"));
-            String cwd = readStdioCwd(p, node.get("cwd"));
-            try {
-                return new StdioConfig(cmdNode.textValue(), args, cwd);
-            } catch (DomainException e) {
-                throw JsonMappingException.from(p, e.getCode(), e);
+            return value.textValue();
+        }
+
+        private static String optionalText(JsonParser p, JsonNode value) throws JsonMappingException {
+            if (value == null || value.isNull()) {
+                return null;
             }
+            return requireText(p, value);
         }
 
         private static List<String> readStdioArgs(JsonParser p, JsonNode argsNode)
                 throws JsonMappingException {
-            List<String> args = new ArrayList<>();
             if (argsNode == null || argsNode.isNull()) {
-                return args;
+                return List.of();
             }
             if (!argsNode.isArray()) {
                 throw JsonMappingException.from(p, "mcp_config_invalid");
             }
+            List<String> args = new ArrayList<>(argsNode.size());
             for (JsonNode item : argsNode) {
-                if (!item.isTextual()) {
-                    throw JsonMappingException.from(p, "mcp_config_invalid");
-                }
-                args.add(item.textValue());
+                args.add(requireText(p, item));
             }
             return args;
-        }
-
-        private static String readStdioCwd(JsonParser p, JsonNode cwdNode)
-                throws JsonMappingException {
-            if (cwdNode == null || cwdNode.isNull()) {
-                return null;
-            }
-            if (!cwdNode.isTextual()) {
-                throw JsonMappingException.from(p, "mcp_config_invalid");
-            }
-            return cwdNode.textValue();
         }
     }
 
@@ -238,11 +211,11 @@ public final class McpModels {
             List<VisibilityGrantRequest> visibilityGrants) {
 
         public McpServerConfig toDomainConfig() {
-            return buildConfig(transport, url, command, args, cwd);
+            return McpConfigValidator.buildConfig(transport, url, command, args, cwd);
         }
 
         public VisibilityScope parsedVisibilityScope() {
-            return parseVisibilityScope(visibilityScope);
+            return McpConfigValidator.parseVisibilityScope(visibilityScope);
         }
     }
 
@@ -260,11 +233,11 @@ public final class McpModels {
             List<VisibilityGrantRequest> visibilityGrants) {
 
         public McpServerConfig toDomainConfig() {
-            return buildConfig(transport, url, command, args, cwd);
+            return McpConfigValidator.buildConfig(transport, url, command, args, cwd);
         }
 
         public VisibilityScope parsedVisibilityScope() {
-            return parseVisibilityScope(visibilityScope);
+            return McpConfigValidator.parseVisibilityScope(visibilityScope);
         }
     }
 
@@ -323,7 +296,7 @@ public final class McpModels {
                     body.hasNonNull("secrets_remove")
                             ? StrictJsonNodes.readStringList(body.get("secrets_remove"), INVALID_CODE)
                             : null,
-                    scope == null ? null : parseVisibilityScope(scope),
+                    scope == null ? null : McpConfigValidator.parseVisibilityScope(scope),
                     body.hasNonNull("owner_department_id")
                             ? StrictJsonNodes.requireText(body.get("owner_department_id"), INVALID_CODE)
                             : null,
@@ -463,43 +436,5 @@ public final class McpModels {
             return Map.of();
         }
         return Collections.unmodifiableMap(new LinkedHashMap<>(raw));
-    }
-
-    // ---------------- 校验与转换公开委派方法 ----------------
-
-    public static McpServerConfig buildConfig(
-            McpTransport transport, String url, String command, List<String> args, String cwd) {
-        return McpConfigValidator.buildConfig(transport, url, command, args, cwd);
-    }
-
-    public static VisibilityScope parseVisibilityScope(VisibilityScope scope) {
-        return McpConfigValidator.parseVisibilityScope(scope);
-    }
-
-    public static VisibilityScope parseVisibilityScope(String raw) {
-        return McpConfigValidator.parseVisibilityScope(raw);
-    }
-
-    public static String validateServerName(String rawName) {
-        return McpConfigValidator.validateServerName(rawName);
-    }
-
-    public static Map<String, String> validateAndNormalizeSecrets(
-            McpServerConfig config, Map<String, String> secrets) {
-        return McpConfigValidator.validateAndNormalizeSecrets(config, secrets);
-    }
-
-    public static McpServerConfig mergeServerConfig(
-            McpServerConfig existing, Map<String, Object> patch) {
-        return McpConfigValidator.mergeServerConfig(existing, patch);
-    }
-
-    public static Map<String, String> mergeSecrets(
-            Map<String, String> existingSecrets,
-            McpTransport transport,
-            Map<String, String> secretsUpsert,
-            List<String> secretsRemove) {
-        return McpConfigValidator.mergeSecrets(
-                existingSecrets, transport, secretsUpsert, secretsRemove);
     }
 }

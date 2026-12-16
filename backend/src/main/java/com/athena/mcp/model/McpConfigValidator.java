@@ -7,7 +7,9 @@ import com.athena.mcp.model.McpModels.StdioConfig;
 import com.athena.mcp.model.McpModels.StreamableHttpConfig;
 import com.athena.security.crypto.SecretCipher;
 import com.athena.web.DomainException;
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.net.Inet6Address;
 import java.net.InetAddress;
 import java.net.URI;
@@ -29,9 +31,14 @@ import org.springframework.http.HttpStatus;
 /**
  * MCP 连接配置、URL/SSRF 防护、秘密校验与合并的纯规则辅助类。
  */
-final class McpConfigValidator {
+public final class McpConfigValidator {
 
+    private static final ObjectMapper JSON_MAPPER = new ObjectMapper();
+    private static final TypeReference<LinkedHashMap<String, Object>> MAP_TYPE =
+            new TypeReference<>() {};
     private static final Pattern SECRET_PLACEHOLDER_PATTERN = Pattern.compile("\\$\\{([A-Za-z_][A-Za-z0-9_.-]*)\\}");
+    private static final Pattern HTTP_TOKEN_PATTERN = Pattern.compile("[A-Za-z0-9!#$%&'*+\\-.^_`|~]+");
+    private static final Pattern ENV_NAME_PATTERN = Pattern.compile("[A-Za-z_][A-Za-z0-9_]*");
 
     private static final Set<String> RESERVED_HTTP_SECRET_NAMES = Set.of(
             "host",
@@ -52,7 +59,7 @@ final class McpConfigValidator {
     private McpConfigValidator() {
     }
 
-    static McpServerConfig buildConfig(
+    public static McpServerConfig buildConfig(
             McpTransport transport, String url, String command, List<String> args, String cwd) {
         if (transport == null) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_request_invalid");
@@ -69,7 +76,7 @@ final class McpConfigValidator {
         return new StdioConfig(command, args != null ? args : List.of(), cwd);
     }
 
-    static VisibilityScope parseVisibilityScope(VisibilityScope scope) {
+    public static VisibilityScope parseVisibilityScope(VisibilityScope scope) {
         if (scope == null) {
             return VisibilityScope.COMPANY;
         }
@@ -79,7 +86,7 @@ final class McpConfigValidator {
         throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_request_invalid");
     }
 
-    static VisibilityScope parseVisibilityScope(String raw) {
+    public static VisibilityScope parseVisibilityScope(String raw) {
         if (raw == null || raw.isBlank()) {
             return VisibilityScope.COMPANY;
         }
@@ -92,7 +99,7 @@ final class McpConfigValidator {
         throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_request_invalid");
     }
 
-    static String validateServerName(String rawName) {
+    public static String validateServerName(String rawName) {
         if (rawName == null) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_server_name_invalid");
         }
@@ -109,7 +116,7 @@ final class McpConfigValidator {
         return normalized;
     }
 
-    static Map<String, String> validateAndNormalizeSecrets(
+    public static Map<String, String> validateAndNormalizeSecrets(
             McpServerConfig config, Map<String, String> secrets) {
         Map<String, String> safeSecrets = secrets != null ? secrets : Map.of();
         long totalBytes = 0;
@@ -194,7 +201,7 @@ final class McpConfigValidator {
         return placeholders;
     }
 
-    static McpServerConfig mergeServerConfig(
+    public static McpServerConfig mergeServerConfig(
             McpServerConfig existing, Map<String, Object> patch) {
         if (patch == null || patch.isEmpty()) {
             throw invalidConfig();
@@ -278,7 +285,7 @@ final class McpConfigValidator {
         return (String) rawCwd;
     }
 
-    static Map<String, String> mergeSecrets(
+    public static Map<String, String> mergeSecrets(
             Map<String, String> existingSecrets,
             McpTransport transport,
             Map<String, String> secretsUpsert,
@@ -488,46 +495,15 @@ final class McpConfigValidator {
     }
 
     private static boolean isValidHttpSecretName(String name) {
-        if (name.isEmpty()) {
+        if (!HTTP_TOKEN_PATTERN.matcher(name).matches()) {
             return false;
         }
         String lower = name.toLowerCase(Locale.ROOT);
-        if (RESERVED_HTTP_SECRET_NAMES.contains(lower) || lower.startsWith("mcp-param-")) {
-            return false;
-        }
-        for (int i = 0; i < name.length(); i++) {
-            if (!isHttpTokenChar(name.charAt(i))) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    private static boolean isHttpTokenChar(char ch) {
-        return (ch >= 'A' && ch <= 'Z')
-                || (ch >= 'a' && ch <= 'z')
-                || (ch >= '0' && ch <= '9')
-                || "!#$%&'*+-.^_`|~".indexOf(ch) >= 0;
+        return !RESERVED_HTTP_SECRET_NAMES.contains(lower) && !lower.startsWith("mcp-param-");
     }
 
     private static boolean isValidEnvironmentName(String name) {
-        if (name.isEmpty() || !isEnvStartChar(name.charAt(0))) {
-            return false;
-        }
-        for (int i = 1; i < name.length(); i++) {
-            if (!isEnvBodyChar(name.charAt(i))) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    private static boolean isEnvStartChar(char ch) {
-        return (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || ch == '_';
-    }
-
-    private static boolean isEnvBodyChar(char ch) {
-        return isEnvStartChar(ch) || (ch >= '0' && ch <= '9');
+        return ENV_NAME_PATTERN.matcher(name).matches();
     }
 
     private static Set<String> toLowerSet(Iterable<String> keys) {
@@ -539,42 +515,7 @@ final class McpConfigValidator {
     }
 
     static Map<String, Object> jsonObjectToMap(JsonNode node) {
-        Map<String, Object> map = new LinkedHashMap<>();
-        var fields = node.fields();
-        while (fields.hasNext()) {
-            var e = fields.next();
-            map.put(e.getKey(), jsonNodeToJava(e.getValue()));
-        }
-        return map;
-    }
-
-    private static Object jsonNodeToJava(JsonNode node) {
-        if (node == null || node.isNull()) {
-            return null;
-        }
-        if (node.isBoolean()) {
-            return node.asBoolean();
-        }
-        if (node.isIntegralNumber()) {
-            return node.asLong();
-        }
-        if (node.isFloatingPointNumber()) {
-            return node.asDouble();
-        }
-        if (node.isTextual()) {
-            return node.asText();
-        }
-        if (node.isArray()) {
-            List<Object> list = new ArrayList<>(node.size());
-            for (JsonNode item : node) {
-                list.add(jsonNodeToJava(item));
-            }
-            return list;
-        }
-        if (node.isObject()) {
-            return jsonObjectToMap(node);
-        }
-        return node.asText();
+        return JSON_MAPPER.convertValue(node, MAP_TYPE);
     }
 
     private static DomainException invalidConfig() {

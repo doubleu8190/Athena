@@ -1,5 +1,6 @@
 package com.athena.maintenance.worker;
 
+import com.athena.common.PollingSchedulerSupport;
 import com.athena.config.properties.MaintenanceWorkerProperties;
 import com.athena.maintenance.mapper.DatabaseMaintenanceMapper;
 import com.athena.maintenance.service.SessionPurgeService;
@@ -13,9 +14,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
-import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.IntSupplier;
 import org.slf4j.Logger;
@@ -65,14 +64,11 @@ public class DatabaseMaintenanceScheduler {
         }
         long initialDelaySeconds = Math.max(0L, config.getInitialDelaySeconds());
         long intervalSeconds = Math.max(30L, config.getIntervalSeconds());
-        scheduler = Executors.newSingleThreadScheduledExecutor(
-                r -> {
-                    Thread t = new Thread(r, "athena-db-maintenance");
-                    t.setDaemon(true);
-                    return t;
-                });
-        scheduler.scheduleWithFixedDelay(
-                this::runMaintenanceCycle, initialDelaySeconds, intervalSeconds, TimeUnit.SECONDS);
+        scheduler = PollingSchedulerSupport.startSingleThreadScheduler(
+                "athena-db-maintenance",
+                initialDelaySeconds * 1000L,
+                intervalSeconds * 1000L,
+                this::runMaintenanceCycle);
         log.info(
                 "database_maintenance_scheduler_started initial_delay_seconds={} interval_seconds={}",
                 initialDelaySeconds,
@@ -81,10 +77,7 @@ public class DatabaseMaintenanceScheduler {
 
     @PreDestroy
     public void stop() {
-        running.set(false);
-        if (scheduler != null) {
-            scheduler.shutdownNow();
-        }
+        PollingSchedulerSupport.stopScheduler(running, scheduler);
     }
 
     public boolean isRunning() {

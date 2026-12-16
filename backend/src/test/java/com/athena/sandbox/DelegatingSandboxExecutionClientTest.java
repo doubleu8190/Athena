@@ -127,9 +127,9 @@ class DelegatingSandboxExecutionClientTest {
                 .targetId())
                 .isEqualTo("usr_1");
 
-        // LlmModelValidator scenario normalization
-        assertThat(com.athena.llm.model.LlmModelValidator.normalizeOptionalScenarioText("  ", 100)).isNull();
-        assertThat(com.athena.llm.model.LlmModelValidator.normalizeOptionalScenarioText(" coding ", 100))
+        // LlmModels scenario normalization
+        assertThat(com.athena.llm.model.LlmModels.normalizeOptionalScenarioText("  ", 100)).isNull();
+        assertThat(com.athena.llm.model.LlmModels.normalizeOptionalScenarioText(" coding ", 100))
                 .isEqualTo("coding");
     }
 }

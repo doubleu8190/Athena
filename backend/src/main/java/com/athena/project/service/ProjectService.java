@@ -221,50 +221,39 @@ public class ProjectService {
     }
 
     private static String normalizeName(String name) {
-        if (name == null || CommonUtils.containsControlChar(name, false)) {
-            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "project_name_invalid");
-        }
-        String normalized = name.trim();
-        if (normalized.isEmpty() || normalized.length() > MAX_PROJECT_NAME_LENGTH) {
-            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "project_name_invalid");
-        }
-        return normalized;
+        return normalizeText(name, true, false, MAX_PROJECT_NAME_LENGTH, "project_name_invalid");
     }
 
     private static String normalizeDescription(String description) {
-        if (description == null) {
-            return null;
-        }
-        if (CommonUtils.containsControlChar(description, false)) {
-            throw new DomainException(
-                    HttpStatus.UNPROCESSABLE_ENTITY, "project_description_invalid");
-        }
-        String normalized = description.trim();
-        if (normalized.isEmpty()) {
-            return null;
-        }
-        if (normalized.length() > MAX_PROJECT_DESCRIPTION_LENGTH) {
-            throw new DomainException(
-                    HttpStatus.UNPROCESSABLE_ENTITY, "project_description_invalid");
-        }
-        return normalized;
+        return normalizeText(
+                description, false, false, MAX_PROJECT_DESCRIPTION_LENGTH, "project_description_invalid");
     }
 
     private static String normalizeInstructions(String instructions) {
-        if (instructions == null) {
+        return normalizeText(
+                instructions, false, true, MAX_PROJECT_INSTRUCTIONS_LENGTH, "project_instructions_invalid");
+    }
+
+    private static String normalizeText(
+            String value, boolean required, boolean allowMultiline, int maxLen, String errorCode) {
+        if (value == null) {
+            if (required) {
+                throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, errorCode);
+            }
             return null;
         }
-        if (CommonUtils.containsControlChar(instructions, true)) {
-            throw new DomainException(
-                    HttpStatus.UNPROCESSABLE_ENTITY, "project_instructions_invalid");
+        if (CommonUtils.containsControlChar(value, allowMultiline)) {
+            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, errorCode);
         }
-        String normalized = instructions.trim();
+        String normalized = value.trim();
         if (normalized.isEmpty()) {
+            if (required) {
+                throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, errorCode);
+            }
             return null;
         }
-        if (normalized.length() > MAX_PROJECT_INSTRUCTIONS_LENGTH) {
-            throw new DomainException(
-                    HttpStatus.UNPROCESSABLE_ENTITY, "project_instructions_invalid");
+        if (normalized.length() > maxLen) {
+            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, errorCode);
         }
         return normalized;
     }

@@ -36,22 +36,20 @@ class TypeHandlersTest {
                 return;
             }
             JsonbMapTypeHandler mapHandler = new JsonbMapTypeHandler();
-            JsonbListTypeHandler listHandler = new JsonbListTypeHandler();
             JsonNodeTypeHandler nodeHandler = new JsonNodeTypeHandler();
             JsonbStringMapTypeHandler stringMapHandler = new JsonbStringMapTypeHandler();
             StringListJsonbTypeHandler stringListHandler = new StringListJsonbTypeHandler();
 
             String sql =
-                    "SELECT ?::jsonb AS map_col, ?::jsonb AS list_col, "
+                    "SELECT ?::jsonb AS map_col, "
                             + "?::jsonb AS str_map, ?::jsonb AS str_list, ?::jsonb AS node_col";
             JsonNode inputNode = JacksonConfig.sharedJsonMapper().readTree("{\"n\":true,\"tag\":\"pg\"}");
 
             try (PreparedStatement ps = connection.prepareStatement(sql)) {
                 mapHandler.setNonNullParameter(ps, 1, Map.of("k", "v", "count", 3), JdbcType.OTHER);
-                listHandler.setNonNullParameter(ps, 2, List.of(1, 2), JdbcType.OTHER);
-                stringMapHandler.setNonNullParameter(ps, 3, Map.of("p", "label"), JdbcType.OTHER);
-                stringListHandler.setNonNullParameter(ps, 4, List.of("a", "b"), JdbcType.OTHER);
-                nodeHandler.setNonNullParameter(ps, 5, inputNode, JdbcType.OTHER);
+                stringMapHandler.setNonNullParameter(ps, 2, Map.of("p", "label"), JdbcType.OTHER);
+                stringListHandler.setNonNullParameter(ps, 3, List.of("a", "b"), JdbcType.OTHER);
+                nodeHandler.setNonNullParameter(ps, 4, inputNode, JdbcType.OTHER);
 
                 try (ResultSet rs = ps.executeQuery()) {
                     assertThat(rs.next()).isTrue();
@@ -61,8 +59,6 @@ class TypeHandlersTest {
                     assertThat(mapHandler.getNullableResult(rs, 1))
                             .containsEntry("k", "v")
                             .containsEntry("count", 3);
-                    assertThat(listHandler.getNullableResult(rs, 2)).containsExactly(1, 2);
-                    assertThat(listHandler.getNullableResult(rs, "list_col")).containsExactly(1, 2);
                     assertThat(stringMapHandler.getNullableResult(rs, "str_map"))
                             .containsEntry("p", "label");
                     assertThat(stringListHandler.getNullableResult(rs, "str_list"))
@@ -108,7 +104,6 @@ class TypeHandlersTest {
                 return;
             }
             JsonbMapTypeHandler mapHandler = new JsonbMapTypeHandler();
-            JsonbListTypeHandler listHandler = new JsonbListTypeHandler();
             JsonNodeTypeHandler nodeHandler = new JsonNodeTypeHandler();
             JsonbStringMapTypeHandler stringMapHandler = new JsonbStringMapTypeHandler();
             StringListJsonbTypeHandler stringListHandler = new StringListJsonbTypeHandler();
@@ -120,7 +115,6 @@ class TypeHandlersTest {
                 assertThat(rs.next()).isTrue();
                 assertThat(mapHandler.getNullableResult(rs, "null_col")).isNull();
                 assertThat(mapHandler.getNullableResult(rs, 1)).isNull();
-                assertThat(listHandler.getNullableResult(rs, "null_col")).isNull();
                 assertThat(nodeHandler.getNullableResult(rs, "null_col")).isNull();
                 assertThat(stringMapHandler.getNullableResult(rs, "null_col")).isNull();
                 assertThat(stringListHandler.getNullableResult(rs, "null_col")).isNull();

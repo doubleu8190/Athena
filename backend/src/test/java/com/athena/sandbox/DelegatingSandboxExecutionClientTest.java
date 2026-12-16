@@ -7,7 +7,7 @@ import com.athena.access.model.AccessModels.VisibilityGrant;
 import com.athena.access.enums.GrantTargetType;
 import com.athena.config.AthenaProperties;
 import com.athena.config.MyBatisPlusConfig;
-import com.athena.config.TimeConfig;
+import com.athena.config.WebMvcConfig;
 import com.athena.knowledge.entity.KnowledgeChunkEntity;
 import com.athena.knowledge.entity.ProjectKnowledgeBaseEntity;
 import com.athena.knowledge.model.KnowledgeModels;
@@ -69,7 +69,7 @@ class DelegatingSandboxExecutionClientTest {
         // Config beans
         MyBatisPlusConfig mpConfig = new MyBatisPlusConfig();
         assertThat(mpConfig.mybatisPlusInterceptor()).isNotNull();
-        assertThat(new TimeConfig().systemUtcClock()).isNotNull();
+        assertThat(new WebMvcConfig().systemUtcClock()).isNotNull();
 
         // Entities
         Instant now = Instant.now();

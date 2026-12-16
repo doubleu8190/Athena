@@ -1,7 +1,8 @@
 package com.athena.config;
 
+import com.athena.common.CommonUtils;
 import com.athena.config.properties.RunStreamProperties;
-import java.net.URI;
+import io.lettuce.core.RedisURI;
 import java.time.Duration;
 import org.springframework.beans.factory.DisposableBean;
 import org.springframework.beans.factory.InitializingBean;
@@ -63,57 +64,33 @@ public class RedisStreamConfig {
     private static String resolveConfiguredUrl(
             RedisProperties springProps,
             com.athena.config.properties.RedisProperties athenaRedisProps) {
-        if (springProps != null && hasText(springProps.getUrl())) {
+        if (springProps != null && !CommonUtils.isBlank(springProps.getUrl())) {
             return springProps.getUrl();
         }
-        if (athenaRedisProps != null && hasText(athenaRedisProps.getUrl())) {
+        if (athenaRedisProps != null && !CommonUtils.isBlank(athenaRedisProps.getUrl())) {
             return athenaRedisProps.getUrl();
         }
         return null;
     }
 
+    @SuppressWarnings("deprecation")
     private static boolean applyUrlConfiguration(
             RedisStandaloneConfiguration standalone, String configuredUrl) {
-        URI uri = URI.create(configuredUrl.trim());
-        if (hasText(uri.getHost())) {
+        RedisURI uri = RedisURI.create(configuredUrl.trim());
+        if (!CommonUtils.isBlank(uri.getHost())) {
             standalone.setHostName(uri.getHost());
         }
         if (uri.getPort() > 0) {
             standalone.setPort(uri.getPort());
         }
-        applyUserInfo(standalone, uri.getUserInfo());
-        applyDatabasePath(standalone, uri.getPath());
-        return "rediss".equalsIgnoreCase(uri.getScheme());
-    }
-
-    private static void applyUserInfo(RedisStandaloneConfiguration standalone, String userInfo) {
-        if (!hasText(userInfo)) {
-            return;
+        standalone.setDatabase(uri.getDatabase());
+        if (!CommonUtils.isBlank(uri.getUsername())) {
+            standalone.setUsername(uri.getUsername());
         }
-        int colonIdx = userInfo.indexOf(':');
-        if (colonIdx < 0) {
-            standalone.setPassword(RedisPassword.of(userInfo));
-            return;
+        if (uri.getPassword() != null && uri.getPassword().length > 0) {
+            standalone.setPassword(RedisPassword.of(uri.getPassword()));
         }
-        String user = userInfo.substring(0, colonIdx);
-        String pass = userInfo.substring(colonIdx + 1);
-        if (!user.isEmpty()) {
-            standalone.setUsername(user);
-        }
-        if (!pass.isEmpty()) {
-            standalone.setPassword(RedisPassword.of(pass));
-        }
-    }
-
-    private static void applyDatabasePath(RedisStandaloneConfiguration standalone, String path) {
-        if (path == null || path.length() <= 1) {
-            return;
-        }
-        try {
-            standalone.setDatabase(Integer.parseInt(path.substring(1)));
-        } catch (NumberFormatException ignored) {
-            // 非数字库索引保持默认 0 号库
-        }
+        return uri.isSsl();
     }
 
     private static boolean applySpringProperties(
@@ -124,17 +101,13 @@ public class RedisStreamConfig {
         standalone.setHostName(springProps.getHost());
         standalone.setPort(springProps.getPort());
         standalone.setDatabase(springProps.getDatabase());
-        if (hasText(springProps.getUsername())) {
+        if (!CommonUtils.isBlank(springProps.getUsername())) {
             standalone.setUsername(springProps.getUsername());
         }
         if (springProps.getPassword() != null && !springProps.getPassword().isEmpty()) {
             standalone.setPassword(RedisPassword.of(springProps.getPassword()));
         }
         return springProps.getSsl() != null && springProps.getSsl().isEnabled();
-    }
-
-    private static boolean hasText(String value) {
-        return value != null && !value.isBlank();
     }
 
     public static final class BlockingRedisConnectionProvider

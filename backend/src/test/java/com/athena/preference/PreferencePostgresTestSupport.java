@@ -85,7 +85,7 @@ public final class PreferencePostgresTestSupport {
                 UserMemoryMapper memoryMapper,
                 UserMapper userMapper,
                 Clock clock) {
-            return new PreferenceService(profileMapper, memoryMapper, userMapper, clock);
+            return new PreferenceService(profileMapper, userMapper, clock);
         }
     }
 

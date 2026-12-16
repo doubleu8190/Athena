@@ -59,16 +59,6 @@ public final class PreferenceModels {
             String sourceSessionId,
             Instant createdAt,
             Instant updatedAt) {
-
-        public UserMemoryResponse(
-                String id,
-                String content,
-                UserMemorySource source,
-                Instant createdAt,
-                Instant updatedAt) {
-            this(id, content, MemoryScope.PERSONAL, null, null, MemoryCategory.PREFERENCE, true, source, null,
-                    createdAt, updatedAt);
-        }
     }
 
     public record UserMemoryListResponse(
@@ -79,12 +69,6 @@ public final class PreferenceModels {
             int pageSize,
             int pinnedCount,
             int pinnedLimit) {
-    }
-
-    public record PreferenceContext(
-            String customInstructions,
-            boolean memoryEnabled,
-            List<UserMemoryResponse> memories) {
     }
 
     /**

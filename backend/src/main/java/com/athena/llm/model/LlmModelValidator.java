@@ -5,19 +5,21 @@ import com.athena.common.StrictJsonNodes;
 import com.athena.llm.enums.TokenizerEncoding;
 import com.athena.llm.model.LlmModels.CompressionPolicyRequest;
 import com.athena.llm.model.LlmModels.ModelProfileUpdatePatch;
+import com.athena.llm.model.LlmModels.ProfileFieldValues;
 import com.athena.llm.model.LlmModels.ValidatedProfileFields;
 import com.athena.security.crypto.SecretCipher;
 import com.athena.web.DomainException;
 import com.fasterxml.jackson.databind.JsonNode;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashSet;
 import java.util.Set;
 import org.springframework.http.HttpStatus;
 
 /**
  * LLM 模型配置与上下文压缩策略领域校验与 PATCH 解析辅助器。
  */
-final class LlmModelValidator {
+public final class LlmModelValidator {
 
     private static final Set<String> PATCH_ALLOWED_FIELDS = Set.of(
             "expected_version",
@@ -58,45 +60,33 @@ final class LlmModelValidator {
         if (expectedVersion != null && expectedVersion < 1) {
             throw invalidProfile();
         }
+        Set<String> present = new LinkedHashSet<>();
+        node.fieldNames().forEachRemaining(k -> {
+            if (!"expected_version".equals(k)) {
+                present.add(k);
+            }
+        });
         ModelProfileUpdatePatch patch = new ModelProfileUpdatePatch(
                 expectedVersion,
-                node.has("name"),
+                present,
                 StrictJsonNodes.optionalText(node.get("name"), err),
-                node.has("base_url"),
                 StrictJsonNodes.optionalText(node.get("base_url"), err),
-                node.has("model"),
                 StrictJsonNodes.optionalText(node.get("model"), err),
-                node.has("api_key"),
                 StrictJsonNodes.optionalText(node.get("api_key"), err),
-                node.has("context_window_tokens"),
                 StrictJsonNodes.optionalInt(node.get("context_window_tokens"), err),
-                node.has("tokenizer_encoding"),
                 optionalTokenizerEncoding(node.get("tokenizer_encoding")),
-                node.has("supports_stream"),
                 StrictJsonNodes.optionalBoolean(node.get("supports_stream"), err),
-                node.has("supports_tools"),
                 StrictJsonNodes.optionalBoolean(node.get("supports_tools"), err),
-                node.has("supports_parallel_tool_calls"),
                 StrictJsonNodes.optionalBoolean(node.get("supports_parallel_tool_calls"), err),
-                node.has("max_output_tokens"),
                 StrictJsonNodes.optionalInt(node.get("max_output_tokens"), err),
-                node.has("request_timeout_seconds"),
                 StrictJsonNodes.optionalInt(node.get("request_timeout_seconds"), err),
-                node.has("execution_timeout_seconds"),
                 StrictJsonNodes.optionalInt(node.get("execution_timeout_seconds"), err),
-                node.has("max_concurrency"),
                 StrictJsonNodes.optionalInt(node.get("max_concurrency"), err),
-                node.has("temperature"),
                 StrictJsonNodes.optionalDouble(node.get("temperature"), err),
-                node.has("enabled"),
                 StrictJsonNodes.optionalBoolean(node.get("enabled"), err),
-                node.has("visible_to_users"),
                 StrictJsonNodes.optionalBoolean(node.get("visible_to_users"), err),
-                node.has("scenario_label"),
                 StrictJsonNodes.optionalText(node.get("scenario_label"), err),
-                node.has("scenario_description"),
                 StrictJsonNodes.optionalText(node.get("scenario_description"), err),
-                node.has("supports_vision"),
                 StrictJsonNodes.optionalBoolean(node.get("supports_vision"), err));
         if (!patch.hasUpdates()) {
             throw invalidProfile();
@@ -104,69 +94,58 @@ final class LlmModelValidator {
         return patch;
     }
 
-    static ValidatedProfileFields validateProfileFields(
-            String name,
-            String baseUrl,
-            String model,
-            Integer contextWindowTokens,
-            TokenizerEncoding tokenizerEncoding,
-            Boolean supportsStream,
-            Boolean supportsTools,
-            Boolean supportsParallelToolCalls,
-            Integer maxOutputTokens,
-            Integer requestTimeoutSeconds,
-            Integer executionTimeoutSeconds,
-            Integer maxConcurrency,
-            Double temperature,
-            Boolean enabled,
-            Boolean visibleToUsers,
-            String scenarioLabel,
-            String scenarioDescription,
-            Boolean supportsVision,
-            boolean requireOutputStrictlyLessThanContext) {
-        validateBasicProfileMeta(name, baseUrl, model, tokenizerEncoding);
+    /**
+     * 校验全部模型配置领域不变量（用于创建与局部编辑合并后统一复核）。
+     */
+    public static ValidatedProfileFields validateProfileFields(
+            ProfileFieldValues f, boolean requireOutputStrictlyLessThanContext) {
+        validateBasicProfileMeta(f.name(), f.baseUrl(), f.model(), f.tokenizerEncoding());
         validateBooleanFlags(
-                supportsStream,
-                supportsTools,
-                supportsParallelToolCalls,
-                enabled,
-                visibleToUsers,
-                supportsVision);
+                f.supportsStream(),
+                f.supportsTools(),
+                f.supportsParallelToolCalls(),
+                f.enabled(),
+                f.visibleToUsers(),
+                f.supportsVision());
         validateNumericLimits(
-                contextWindowTokens,
-                maxOutputTokens,
-                requestTimeoutSeconds,
-                executionTimeoutSeconds,
-                maxConcurrency,
-                temperature,
+                f.contextWindowTokens(),
+                f.maxOutputTokens(),
+                f.requestTimeoutSeconds(),
+                f.executionTimeoutSeconds(),
+                f.maxConcurrency(),
+                f.temperature(),
                 requireOutputStrictlyLessThanContext);
 
-        String normalizedLabel = normalizeOptionalScenarioText(scenarioLabel, LlmModels.MAX_SCENARIO_LABEL_LENGTH);
+        String normalizedLabel =
+                normalizeOptionalScenarioText(f.scenarioLabel(), LlmModels.MAX_SCENARIO_LABEL_LENGTH);
         String normalizedDesc = normalizeOptionalScenarioText(
-                scenarioDescription, LlmModels.MAX_SCENARIO_DESCRIPTION_LENGTH);
+                f.scenarioDescription(), LlmModels.MAX_SCENARIO_DESCRIPTION_LENGTH);
 
         return new ValidatedProfileFields(
-                name,
-                baseUrl,
-                model,
-                contextWindowTokens,
-                tokenizerEncoding,
-                supportsStream,
-                supportsTools,
-                supportsParallelToolCalls,
-                maxOutputTokens,
-                requestTimeoutSeconds,
-                executionTimeoutSeconds,
-                maxConcurrency,
-                temperature,
-                enabled,
-                visibleToUsers,
+                f.name(),
+                f.baseUrl(),
+                f.model(),
+                f.contextWindowTokens(),
+                f.tokenizerEncoding(),
+                f.supportsStream(),
+                f.supportsTools(),
+                f.supportsParallelToolCalls(),
+                f.maxOutputTokens(),
+                f.requestTimeoutSeconds(),
+                f.executionTimeoutSeconds(),
+                f.maxConcurrency(),
+                f.temperature(),
+                f.enabled(),
+                f.visibleToUsers(),
                 normalizedLabel,
                 normalizedDesc,
-                supportsVision);
+                f.supportsVision());
     }
 
-    static void validateApiKey(String apiKey) {
+    /**
+     * 校验 API Key 非空白、无 NUL 且序列化后不超过加密信封上限。
+     */
+    public static void validateApiKey(String apiKey) {
         if (apiKey == null || apiKey.isBlank() || apiKey.indexOf('\0') >= 0) {
             throw new DomainException(
                     HttpStatus.UNPROCESSABLE_ENTITY, "llm_model_credential_invalid");
@@ -178,7 +157,7 @@ final class LlmModelValidator {
         }
     }
 
-    static void validateCompressionPolicy(CompressionPolicyRequest req) {
+    public static void validateCompressionPolicy(CompressionPolicyRequest req) {
         if (req == null) {
             throw invalidCompressionPolicy();
         }
@@ -201,7 +180,7 @@ final class LlmModelValidator {
         }
     }
 
-    static String normalizeOptionalScenarioText(String value, int maxLen) {
+    public static String normalizeOptionalScenarioText(String value, int maxLen) {
         if (value == null) {
             return null;
         }

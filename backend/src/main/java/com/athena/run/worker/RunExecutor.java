@@ -343,7 +343,8 @@ public class RunExecutor {
                 totalTimeoutSec,
                 modelOptions.topP(),
                 modelOptions.reasoningEffort(),
-                parallelToolCalls);
+                parallelToolCalls,
+                null);
 
         StreamListener listener = buildStreamListener(state, round);
         state.llmCallInFlight = true;

@@ -3,8 +3,9 @@ package com.athena.llm.service;
 import com.athena.common.SecretCipherException;
 import com.athena.common.enums.SecretPurpose;
 import com.athena.llm.entity.LlmModelProfileVersionEntity;
-import com.athena.llm.model.LlmModels;
+import com.athena.llm.model.LlmModelValidator;
 import com.athena.llm.model.LlmModels.ModelProfileUpdatePatch;
+import com.athena.llm.model.LlmModels.ProfileFieldValues;
 import com.athena.llm.model.LlmModels.RuntimeModelProfile;
 import com.athena.llm.model.LlmModels.ValidatedProfileFields;
 import com.athena.security.crypto.SecretCipher;
@@ -23,44 +24,38 @@ final class ModelProfileSupport {
 
     static ValidatedProfileFields mergeAndValidatePatch(
             LlmModelProfileVersionEntity row, ModelProfileUpdatePatch patch) {
-        return LlmModels.validateProfileFields(
-                pick(patch.hasName(), patch.name(), row.getName()),
-                pick(patch.hasBaseUrl(), patch.baseUrl(), row.getBaseUrl()),
-                pick(patch.hasModel(), patch.model(), row.getModel()),
+        ProfileFieldValues merged = new ProfileFieldValues(
+                pick(patch.has("name"), patch.name(), row.getName()),
+                pick(patch.has("base_url"), patch.baseUrl(), row.getBaseUrl()),
+                pick(patch.has("model"), patch.model(), row.getModel()),
+                pick(patch.has("context_window_tokens"), patch.contextWindowTokens(), row.getContextWindowTokens()),
+                pick(patch.has("tokenizer_encoding"), patch.tokenizerEncoding(), row.getTokenizerEncoding()),
+                pick(patch.has("supports_stream"), patch.supportsStream(), row.getSupportsStream()),
+                pick(patch.has("supports_tools"), patch.supportsTools(), row.getSupportsTools()),
                 pick(
-                        patch.hasContextWindowTokens(),
-                        patch.contextWindowTokens(),
-                        row.getContextWindowTokens()),
-                pick(
-                        patch.hasTokenizerEncoding(),
-                        patch.tokenizerEncoding(),
-                        row.getTokenizerEncoding()),
-                pick(patch.hasSupportsStream(), patch.supportsStream(), row.getSupportsStream()),
-                pick(patch.hasSupportsTools(), patch.supportsTools(), row.getSupportsTools()),
-                pick(
-                        patch.hasSupportsParallelToolCalls(),
+                        patch.has("supports_parallel_tool_calls"),
                         patch.supportsParallelToolCalls(),
                         row.getSupportsParallelToolCalls()),
-                pick(patch.hasMaxOutputTokens(), patch.maxOutputTokens(), row.getMaxOutputTokens()),
+                pick(patch.has("max_output_tokens"), patch.maxOutputTokens(), row.getMaxOutputTokens()),
                 pick(
-                        patch.hasRequestTimeoutSeconds(),
+                        patch.has("request_timeout_seconds"),
                         patch.requestTimeoutSeconds(),
                         row.getRequestTimeoutSeconds()),
                 pick(
-                        patch.hasExecutionTimeoutSeconds(),
+                        patch.has("execution_timeout_seconds"),
                         patch.executionTimeoutSeconds(),
                         row.getExecutionTimeoutSeconds()),
-                pick(patch.hasMaxConcurrency(), patch.maxConcurrency(), row.getMaxConcurrency()),
-                pick(patch.hasTemperature(), patch.temperature(), row.getTemperature()),
-                pick(patch.hasEnabled(), patch.enabled(), row.getEnabled()),
-                pick(patch.hasVisibleToUsers(), patch.visibleToUsers(), row.getVisibleToUsers()),
-                pick(patch.hasScenarioLabel(), patch.scenarioLabel(), row.getScenarioLabel()),
+                pick(patch.has("max_concurrency"), patch.maxConcurrency(), row.getMaxConcurrency()),
+                pick(patch.has("temperature"), patch.temperature(), row.getTemperature()),
+                pick(patch.has("enabled"), patch.enabled(), row.getEnabled()),
+                pick(patch.has("visible_to_users"), patch.visibleToUsers(), row.getVisibleToUsers()),
+                pick(patch.has("scenario_label"), patch.scenarioLabel(), row.getScenarioLabel()),
                 pick(
-                        patch.hasScenarioDescription(),
+                        patch.has("scenario_description"),
                         patch.scenarioDescription(),
                         row.getScenarioDescription()),
-                pick(patch.hasSupportsVision(), patch.supportsVision(), row.getSupportsVision()),
-                true);
+                pick(patch.has("supports_vision"), patch.supportsVision(), row.getSupportsVision()));
+        return LlmModelValidator.validateProfileFields(merged, true);
     }
 
     static void applyValidatedFields(
@@ -87,7 +82,7 @@ final class ModelProfileSupport {
 
     static SecretCipher.SealedSecrets sealApiKey(
             SecretCipher secretCipher, String profileId, String apiKey) {
-        LlmModels.validateApiKey(apiKey);
+        LlmModelValidator.validateApiKey(apiKey);
         if (secretCipher == null) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "llm_secret_key_missing");
         }

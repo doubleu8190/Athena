@@ -11,6 +11,7 @@ import com.fasterxml.jackson.databind.PropertyNamingStrategies;
 import com.fasterxml.jackson.databind.annotation.JsonNaming;
 import java.time.Instant;
 import java.util.List;
+import java.util.Set;
 
 /**
  * LLM 模型目录、压缩策略与运行时快照 DTO 及领域校验规则。
@@ -68,78 +69,77 @@ public final class LlmModels {
                     scenarioDescription,
                     supportsVision != null ? supportsVision : Boolean.FALSE);
         }
+
+        public ProfileFieldValues toFieldValues() {
+            return new ProfileFieldValues(
+                    name, baseUrl, model, contextWindowTokens, tokenizerEncoding,
+                    supportsStream, supportsTools, supportsParallelToolCalls,
+                    maxOutputTokens, requestTimeoutSeconds, executionTimeoutSeconds,
+                    maxConcurrency, temperature, Boolean.TRUE, visibleToUsers,
+                    scenarioLabel, scenarioDescription, supportsVision);
+        }
     }
 
     /**
-     * 局部更新补丁：通过显式字段存在位区分「未传」与「显式传 null」。
+     * 模型配置原始字段聚合载体（用于创建与局部编辑合并后的统一校验）。
+     */
+    public record ProfileFieldValues(
+            String name,
+            String baseUrl,
+            String model,
+            Integer contextWindowTokens,
+            TokenizerEncoding tokenizerEncoding,
+            Boolean supportsStream,
+            Boolean supportsTools,
+            Boolean supportsParallelToolCalls,
+            Integer maxOutputTokens,
+            Integer requestTimeoutSeconds,
+            Integer executionTimeoutSeconds,
+            Integer maxConcurrency,
+            Double temperature,
+            Boolean enabled,
+            Boolean visibleToUsers,
+            String scenarioLabel,
+            String scenarioDescription,
+            Boolean supportsVision) {
+    }
+
+    /**
+     * 局部更新补丁：通过 presentFields 集合精确区分「未传」与「显式传 null」。
      */
     public record ModelProfileUpdatePatch(
             Integer expectedVersion,
-            boolean hasName,
+            Set<String> presentFields,
             String name,
-            boolean hasBaseUrl,
             String baseUrl,
-            boolean hasModel,
             String model,
-            boolean hasApiKey,
             String apiKey,
-            boolean hasContextWindowTokens,
             Integer contextWindowTokens,
-            boolean hasTokenizerEncoding,
             TokenizerEncoding tokenizerEncoding,
-            boolean hasSupportsStream,
             Boolean supportsStream,
-            boolean hasSupportsTools,
             Boolean supportsTools,
-            boolean hasSupportsParallelToolCalls,
             Boolean supportsParallelToolCalls,
-            boolean hasMaxOutputTokens,
             Integer maxOutputTokens,
-            boolean hasRequestTimeoutSeconds,
             Integer requestTimeoutSeconds,
-            boolean hasExecutionTimeoutSeconds,
             Integer executionTimeoutSeconds,
-            boolean hasMaxConcurrency,
             Integer maxConcurrency,
-            boolean hasTemperature,
             Double temperature,
-            boolean hasEnabled,
             Boolean enabled,
-            boolean hasVisibleToUsers,
             Boolean visibleToUsers,
-            boolean hasScenarioLabel,
             String scenarioLabel,
-            boolean hasScenarioDescription,
             String scenarioDescription,
-            boolean hasSupportsVision,
             Boolean supportsVision) {
 
+        public ModelProfileUpdatePatch {
+            presentFields = presentFields != null ? Set.copyOf(presentFields) : Set.of();
+        }
+
+        public boolean has(String field) {
+            return presentFields.contains(field);
+        }
+
         public boolean hasUpdates() {
-            return hasBasicUpdates() || hasRuntimeUpdates() || hasDisplayUpdates();
-        }
-
-        private boolean hasBasicUpdates() {
-            return hasName || hasBaseUrl || hasModel || hasApiKey || hasEnabled;
-        }
-
-        private boolean hasRuntimeUpdates() {
-            return hasContextWindowTokens
-                    || hasTokenizerEncoding
-                    || hasSupportsStream
-                    || hasSupportsTools
-                    || hasSupportsParallelToolCalls
-                    || hasMaxOutputTokens
-                    || hasRequestTimeoutSeconds
-                    || hasExecutionTimeoutSeconds
-                    || hasMaxConcurrency
-                    || hasTemperature;
-        }
-
-        private boolean hasDisplayUpdates() {
-            return hasVisibleToUsers
-                    || hasScenarioLabel
-                    || hasScenarioDescription
-                    || hasSupportsVision;
+            return !presentFields.isEmpty();
         }
 
         /**
@@ -413,65 +413,5 @@ public final class LlmModels {
             String scenarioLabel,
             String scenarioDescription,
             boolean supportsVision) {
-    }
-
-    /**
-     * 校验全部模型配置领域不变量（用于创建与局部编辑合并后统一复核）。
-     */
-    public static ValidatedProfileFields validateProfileFields(
-            String name,
-            String baseUrl,
-            String model,
-            Integer contextWindowTokens,
-            TokenizerEncoding tokenizerEncoding,
-            Boolean supportsStream,
-            Boolean supportsTools,
-            Boolean supportsParallelToolCalls,
-            Integer maxOutputTokens,
-            Integer requestTimeoutSeconds,
-            Integer executionTimeoutSeconds,
-            Integer maxConcurrency,
-            Double temperature,
-            Boolean enabled,
-            Boolean visibleToUsers,
-            String scenarioLabel,
-            String scenarioDescription,
-            Boolean supportsVision,
-            boolean requireOutputStrictlyLessThanContext) {
-        return LlmModelValidator.validateProfileFields(
-                name,
-                baseUrl,
-                model,
-                contextWindowTokens,
-                tokenizerEncoding,
-                supportsStream,
-                supportsTools,
-                supportsParallelToolCalls,
-                maxOutputTokens,
-                requestTimeoutSeconds,
-                executionTimeoutSeconds,
-                maxConcurrency,
-                temperature,
-                enabled,
-                visibleToUsers,
-                scenarioLabel,
-                scenarioDescription,
-                supportsVision,
-                requireOutputStrictlyLessThanContext);
-    }
-
-    /**
-     * 校验 API Key 非空白、无 NUL 且序列化后不超过加密信封上限。
-     */
-    public static void validateApiKey(String apiKey) {
-        LlmModelValidator.validateApiKey(apiKey);
-    }
-
-    public static void validateCompressionPolicy(CompressionPolicyRequest req) {
-        LlmModelValidator.validateCompressionPolicy(req);
-    }
-
-    public static String normalizeOptionalScenarioText(String value, int maxLen) {
-        return LlmModelValidator.normalizeOptionalScenarioText(value, maxLen);
     }
 }

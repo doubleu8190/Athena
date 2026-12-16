@@ -13,7 +13,7 @@ import com.athena.llm.mapper.LlmCompressionPolicyVersionMapper;
 import com.athena.llm.mapper.LlmCurrentCompressionPolicyMapper;
 import com.athena.llm.mapper.LlmDefaultModelProfileMapper;
 import com.athena.llm.mapper.LlmModelProfileVersionMapper;
-import com.athena.llm.model.LlmModels;
+import com.athena.llm.model.LlmModelValidator;
 import com.athena.llm.model.LlmModels.CompressionPolicyRequest;
 import com.athena.llm.model.LlmModels.CompressionPolicyResponse;
 import com.athena.llm.model.LlmModels.ModelProfileCreateRequest;
@@ -153,26 +153,7 @@ public class ModelProfileService {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "llm_model_profile_invalid");
         }
         ModelProfileCreateRequest req = rawRequest.withDefaults();
-        ValidatedProfileFields validated = LlmModels.validateProfileFields(
-                req.name(),
-                req.baseUrl(),
-                req.model(),
-                req.contextWindowTokens(),
-                req.tokenizerEncoding(),
-                req.supportsStream(),
-                req.supportsTools(),
-                req.supportsParallelToolCalls(),
-                req.maxOutputTokens(),
-                req.requestTimeoutSeconds(),
-                req.executionTimeoutSeconds(),
-                req.maxConcurrency(),
-                req.temperature(),
-                true,
-                req.visibleToUsers(),
-                req.scenarioLabel(),
-                req.scenarioDescription(),
-                req.supportsVision(),
-                false);
+        ValidatedProfileFields validated = LlmModelValidator.validateProfileFields(req.toFieldValues(), false);
 
         String profileId = Ids.newId("llmprof");
         SecretCipher.SealedSecrets sealed = ModelProfileSupport.sealApiKey(secretCipher, profileId, req.apiKey());
@@ -210,7 +191,7 @@ public class ModelProfileService {
             throw new DomainException(HttpStatus.NOT_FOUND, "llm_model_profile_not_found");
         }
         if (!enabled) {
-            guardAgainstActiveReferences(profileId, false);
+            guardActiveReferences(profileId, true, true, false);
         }
         row.setEnabled(enabled);
         row.setVersion((row.getVersion() != null ? row.getVersion() : 1) + 1);
@@ -240,7 +221,11 @@ public class ModelProfileService {
         }
 
         ValidatedProfileFields merged = ModelProfileSupport.mergeAndValidatePatch(row, patch);
-        guardUpdateActiveReferences(profileId, merged);
+        guardActiveReferences(
+                profileId,
+                !merged.enabled() || !merged.supportsStream() || !merged.supportsTools(),
+                !merged.enabled(),
+                false);
         resealApiKeyIfProvided(row, patch);
 
         ModelProfileSupport.applyValidatedFields(row, merged);
@@ -261,7 +246,7 @@ public class ModelProfileService {
         if (row == null) {
             throw new DomainException(HttpStatus.NOT_FOUND, "model_profile_not_found");
         }
-        guardAgainstActiveReferences(profileId, true);
+        guardActiveReferences(profileId, true, true, true);
 
         Instant now = clock.instant();
         row.setDeletedAt(now);
@@ -328,7 +313,7 @@ public class ModelProfileService {
                     HttpStatus.UNPROCESSABLE_ENTITY, "llm_compression_policy_invalid");
         }
         CompressionPolicyRequest req = rawRequest.withDefaults(llmProperties);
-        LlmModels.validateCompressionPolicy(req);
+        LlmModelValidator.validateCompressionPolicy(req);
 
         LlmModelProfileVersionEntity profile = profileMapper.selectEnabledByIdForShare(req.compressionModelProfileId());
         if (profile == null
@@ -374,23 +359,10 @@ public class ModelProfileService {
         return runtime;
     }
 
-    private void guardUpdateActiveReferences(String profileId, ValidatedProfileFields merged) {
-        // 活跃引用保护：禁止把默认模型降级为禁用或不支持流式/工具调用；禁止禁用压缩模型
-        if (!merged.enabled() || !merged.supportsStream() || !merged.supportsTools()) {
-            LlmDefaultModelProfileEntity defaultRow = defaultMapper.selectForUpdate();
-            if (defaultRow != null && profileId.equals(defaultRow.getModelProfileId())) {
-                throw new DomainException(HttpStatus.CONFLICT, "model_profile_in_use_as_default");
-            }
-        }
-        if (!merged.enabled()) {
-            guardCompressionPolicyReference(profileId);
-        }
-    }
-
     private void resealApiKeyIfProvided(
             LlmModelProfileVersionEntity row, ModelProfileUpdatePatch patch) {
         // 密钥保留边界：未传 api_key 或传 null 时绝不改动原密文；仅传入非 null 时校验并重加密
-        if (!patch.hasApiKey() || patch.apiKey() == null) {
+        if (!patch.has("api_key") || patch.apiKey() == null) {
             return;
         }
         SecretCipher.SealedSecrets sealed = ModelProfileSupport.sealApiKey(secretCipher, row.getId(), patch.apiKey());
@@ -420,12 +392,18 @@ public class ModelProfileService {
         return row;
     }
 
-    private void guardAgainstActiveReferences(String profileId, boolean checkSubagents) {
-        LlmDefaultModelProfileEntity defaultRow = defaultMapper.selectForUpdate();
-        if (defaultRow != null && profileId.equals(defaultRow.getModelProfileId())) {
-            throw new DomainException(HttpStatus.CONFLICT, "model_profile_in_use_as_default");
+    private void guardActiveReferences(
+            String profileId, boolean checkDefault, boolean checkCompression, boolean checkSubagents) {
+        // 活跃引用保护：禁止把默认模型降级为禁用或不支持流式/工具调用；禁止禁用或删除压缩模型及子智能体引用模型
+        if (checkDefault) {
+            LlmDefaultModelProfileEntity defaultRow = defaultMapper.selectForUpdate();
+            if (defaultRow != null && profileId.equals(defaultRow.getModelProfileId())) {
+                throw new DomainException(HttpStatus.CONFLICT, "model_profile_in_use_as_default");
+            }
         }
-        guardCompressionPolicyReference(profileId);
+        if (checkCompression) {
+            guardCompressionPolicyReference(profileId);
+        }
         if (checkSubagents && profileMapper.countActiveSubagentsByModelProfileId(profileId) > 0) {
             throw new DomainException(HttpStatus.CONFLICT, "model_profile_in_use_by_subagent");
         }

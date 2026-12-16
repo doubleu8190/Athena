@@ -108,54 +108,10 @@ public class OpenAiStreamingClient {
                 Integer maxTokens,
                 Double temperature,
                 Integer timeoutSeconds,
-                Integer totalTimeoutSeconds,
-                Double topP,
-                ReasoningEffort reasoningEffort,
-                Boolean parallelToolCalls) {
-            this(
-                    messages,
-                    tools,
-                    toolChoice,
-                    maxTokens,
-                    temperature,
-                    timeoutSeconds,
-                    totalTimeoutSeconds,
-                    topP,
-                    reasoningEffort,
-                    parallelToolCalls,
-                    null);
-        }
-
-        public ChatCompletionRequest(
-                List<ChatMessage> messages,
-                List<Map<String, Object>> tools,
-                String toolChoice,
-                Integer maxTokens,
-                Double temperature,
-                Integer timeoutSeconds,
                 Integer totalTimeoutSeconds) {
             this(
-                    messages,
-                    tools,
-                    toolChoice,
-                    maxTokens,
-                    temperature,
-                    timeoutSeconds,
-                    totalTimeoutSeconds,
-                    null,
-                    null,
-                    null,
-                    null);
-        }
-
-        public ChatCompletionRequest(
-                List<ChatMessage> messages,
-                List<Map<String, Object>> tools,
-                String toolChoice,
-                Integer maxTokens,
-                Double temperature,
-                Integer timeoutSeconds) {
-            this(messages, tools, toolChoice, maxTokens, temperature, timeoutSeconds, null);
+                    messages, tools, toolChoice, maxTokens, temperature,
+                    timeoutSeconds, totalTimeoutSeconds, null, null, null, null);
         }
     }
 
@@ -375,7 +331,7 @@ public class OpenAiStreamingClient {
                 checkAbortState(cancellationCheck, cancelled, totalTimedOut);
                 accumulator.acceptChunk(it.next());
             }
-            checkFinalAbortState(cancelled, totalTimedOut);
+            checkAbortState(null, cancelled, totalTimedOut);
             return accumulator.toResult();
         }
     }
@@ -386,16 +342,6 @@ public class OpenAiStreamingClient {
             AtomicBoolean totalTimedOut) {
         if (cancelled.get() || (cancellationCheck != null && cancellationCheck.getAsBoolean())) {
             cancelled.set(true);
-            throw new LlmClientException("llm_cancelled", "LLM stream cancelled");
-        }
-        if (totalTimedOut.get()) {
-            throw new LlmClientException("llm_timeout", "LLM stream total timeout");
-        }
-    }
-
-    private static void checkFinalAbortState(
-            AtomicBoolean cancelled, AtomicBoolean totalTimedOut) {
-        if (cancelled.get()) {
             throw new LlmClientException("llm_cancelled", "LLM stream cancelled");
         }
         if (totalTimedOut.get()) {

@@ -185,7 +185,7 @@ class OpenAiStreamingClientTest {
                                 null,
                                 512,
                                 null,
-                                10),
+                                10, null),
                         new StreamListener() {
                             @Override
                             public void onContentDelta(String delta) {
@@ -249,7 +249,7 @@ class OpenAiStreamingClientTest {
                                 null,
                                 128,
                                 0.0,
-                                10));
+                                10, null));
 
         assertEquals("精简标题", res.content());
         assertEquals("stop", res.finishReason());
@@ -277,7 +277,7 @@ class OpenAiStreamingClientTest {
                                 null,
                                 512,
                                 null,
-                                10),
+                                10, null),
                         null);
 
         assertEquals("多行分片", result.content());
@@ -441,7 +441,7 @@ class OpenAiStreamingClientTest {
                                                     null,
                                                     128,
                                                     null,
-                                                    10),
+                                                    10, null),
                                             null));
             assertEquals(expectedCode, streamEx.getErrorCode());
             assertEquals(status, streamEx.getStatusCode());
@@ -459,7 +459,7 @@ class OpenAiStreamingClientTest {
                                                     null,
                                                     128,
                                                     null,
-                                                    10)));
+                                                    10, null)));
             assertEquals(expectedCode, completeEx.getErrorCode());
             assertEquals(status, completeEx.getStatusCode());
         }
@@ -484,7 +484,7 @@ class OpenAiStreamingClientTest {
                                                 null,
                                                 128,
                                                 null,
-                                                10),
+                                                10, null),
                                         null));
         assertEquals("llm_provider_error", errEx.getErrorCode());
 
@@ -503,7 +503,7 @@ class OpenAiStreamingClientTest {
                                 null,
                                 128,
                                 null,
-                                10),
+                                10, null),
                         new StreamListener() {
                             @Override
                             public void onCompleted(StreamResult result) {
@@ -533,7 +533,7 @@ class OpenAiStreamingClientTest {
                                                 null,
                                                 128,
                                                 null,
-                                                10),
+                                                10, null),
                                         null));
         assertEquals("llm_protocol_error", limitEx.getErrorCode());
     }
@@ -605,7 +605,7 @@ class OpenAiStreamingClientTest {
                                                 null,
                                                 128,
                                                 null,
-                                                10),
+                                                10, null),
                                         null));
         assertEquals("llm_provider_error", streamEx.getErrorCode());
         assertEquals(302, streamEx.getStatusCode());
@@ -635,7 +635,7 @@ class OpenAiStreamingClientTest {
                                                 null,
                                                 128,
                                                 null,
-                                                10)));
+                                                10, null)));
         assertEquals("llm_provider_error", completeEx.getErrorCode());
         assertEquals(302, completeEx.getStatusCode());
         assertEquals(1, requestCount.get());
@@ -756,7 +756,7 @@ class OpenAiStreamingClientTest {
                                 null,
                                 512,
                                 null,
-                                10),
+                                10, null),
                         new StreamListener() {
                             @Override
                             public void onReasoningDelta(String delta) {
@@ -799,7 +799,7 @@ class OpenAiStreamingClientTest {
                         30,
                         null,
                         null,
-                        Boolean.TRUE),
+                        Boolean.TRUE, null),
                 null);
         CapturedRequest enabledReq = capturedRequests.poll(2, TimeUnit.SECONDS);
         assertNotNull(enabledReq);
@@ -820,7 +820,7 @@ class OpenAiStreamingClientTest {
                         30,
                         null,
                         null,
-                        Boolean.FALSE),
+                        Boolean.FALSE, null),
                 null);
         CapturedRequest disabledReq = capturedRequests.poll(2, TimeUnit.SECONDS);
         assertNotNull(disabledReq);

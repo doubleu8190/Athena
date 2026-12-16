@@ -172,36 +172,40 @@ final class OpenAiStreamSupport {
 
     static int resolveCompleteTimeoutSeconds(
             RuntimeModelProfile runtime, ChatCompletionRequest request) {
-        int cap = Math.max(runtime.requestTimeoutSeconds(), runtime.executionTimeoutSeconds());
-        if (request.timeoutSeconds() != null && request.timeoutSeconds() > 0) {
-            return Math.max(1, Math.min(request.timeoutSeconds(), cap));
-        }
-        return Math.max(1, runtime.requestTimeoutSeconds());
+        return clampPositiveTimeout(
+                request.timeoutSeconds(), runtime.requestTimeoutSeconds(), profileTimeoutCap(runtime));
     }
 
     static int resolveStreamTotalTimeoutSeconds(
             RuntimeModelProfile modelProfile, ChatCompletionRequest request) {
-        int profileTotalCap = Math.max(
-                modelProfile.requestTimeoutSeconds(),
-                modelProfile.executionTimeoutSeconds());
-        if (request.totalTimeoutSeconds() != null && request.totalTimeoutSeconds() > 0) {
-            return Math.min(request.totalTimeoutSeconds(), profileTotalCap);
-        }
-        if (request.timeoutSeconds() != null && request.timeoutSeconds() > 0) {
-            return Math.min(request.timeoutSeconds(), profileTotalCap);
-        }
-        return profileTotalCap;
+        int cap = profileTimeoutCap(modelProfile);
+        Integer override = isPositive(request.totalTimeoutSeconds())
+                ? request.totalTimeoutSeconds()
+                : request.timeoutSeconds();
+        return isPositive(override) ? Math.min(override, cap) : cap;
     }
 
     static int resolveStreamReadTimeoutSeconds(
             RuntimeModelProfile modelProfile,
             ChatCompletionRequest request,
             int totalTimeoutSec) {
-        int readTimeoutSec = modelProfile.requestTimeoutSeconds();
-        if (request.timeoutSeconds() != null && request.timeoutSeconds() > 0) {
-            readTimeoutSec = Math.min(readTimeoutSec, request.timeoutSeconds());
-        }
+        int base = modelProfile.requestTimeoutSeconds();
+        int readTimeoutSec = isPositive(request.timeoutSeconds())
+                ? Math.min(base, request.timeoutSeconds())
+                : base;
         return Math.max(1, Math.min(readTimeoutSec, totalTimeoutSec));
+    }
+
+    private static int profileTimeoutCap(RuntimeModelProfile profile) {
+        return Math.max(profile.requestTimeoutSeconds(), profile.executionTimeoutSeconds());
+    }
+
+    private static boolean isPositive(Integer value) {
+        return value != null && value > 0;
+    }
+
+    private static int clampPositiveTimeout(Integer override, int fallback, int cap) {
+        return isPositive(override) ? Math.max(1, Math.min(override, cap)) : Math.max(1, fallback);
     }
 
     static LlmClientException mapSdkException(

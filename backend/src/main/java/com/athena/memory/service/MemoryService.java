@@ -88,20 +88,6 @@ public class MemoryService {
     /**
      * 新增一条记忆（同作用域精确文本去重；重复时返回 UNCHANGED）。
      */
-    @Transactional(rollbackFor = Exception.class)
-    public SaveMemoryOutcome saveMemory(
-            String userId,
-            String content,
-            String scope,
-            String projectId,
-            String category,
-            Boolean pinned,
-            UserMemorySource source,
-            String sourceSessionId) {
-        return saveMemory(
-                userId, content, scope, projectId, category, pinned, source, sourceSessionId, null);
-    }
-
     /**
      * 新增一条记忆（支持按 evalTrialId 进行评测隔离；评测记忆不写入 Qdrant 索引）。
      */
@@ -183,18 +169,6 @@ public class MemoryService {
     public UserMemoryResponse updateMemoryInContext(
             String userId,
             String activeProjectId,
-            String memoryId,
-            String content,
-            String category,
-            Boolean pinned) {
-        return updateMemoryInContext(
-                userId, activeProjectId, null, memoryId, content, category, pinned);
-    }
-
-    @Transactional(rollbackFor = Exception.class)
-    public UserMemoryResponse updateMemoryInContext(
-            String userId,
-            String activeProjectId,
             String evalTrialId,
             String memoryId,
             String content,
@@ -222,11 +196,6 @@ public class MemoryService {
     /**
      * 在对话上下文中删除记忆：严格校验项目边界，禁止跨项目或无项目会话删除项目记忆。
      */
-    @Transactional(rollbackFor = Exception.class)
-    public void deleteMemoryInContext(String userId, String activeProjectId, String memoryId) {
-        deleteMemoryInContext(userId, activeProjectId, null, memoryId);
-    }
-
     @Transactional(rollbackFor = Exception.class)
     public void deleteMemoryInContext(
             String userId, String activeProjectId, String evalTrialId, String memoryId) {
@@ -269,29 +238,6 @@ public class MemoryService {
     /**
      * 混合检索记忆（Qdrant 向量 + BM25 优先，异常或超时自动降级到 Postgres 关键词检索）。
      */
-    public SearchMemoriesOutcome searchMemories(
-            String userId,
-            String projectId,
-            String query,
-            String scopeFilter,
-            String category,
-            Boolean pinnedFilter,
-            int limit,
-            long timeoutMs,
-            boolean enforceMemoryEnabled) {
-        return searchMemories(
-                userId,
-                projectId,
-                query,
-                scopeFilter,
-                category,
-                pinnedFilter,
-                limit,
-                timeoutMs,
-                enforceMemoryEnabled,
-                null);
-    }
-
     public SearchMemoriesOutcome searchMemories(
             String userId,
             String projectId,
@@ -347,10 +293,6 @@ public class MemoryService {
     /**
      * 为主 Run 组装常驻记忆（<user_pinned_memories>）与按需自动召回记忆（<user_recalled_memories>）。
      */
-    public String buildMemoryPromptContext(String userId, String projectId, String userQueryText) {
-        return buildMemoryPromptContext(userId, projectId, userQueryText, null);
-    }
-
     public String buildMemoryPromptContext(
             String userId, String projectId, String userQueryText, String evalTrialId) {
         return buildMemoryPromptSections(userId, projectId, userQueryText, evalTrialId).combined();

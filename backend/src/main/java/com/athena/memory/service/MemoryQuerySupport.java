@@ -76,21 +76,14 @@ final class MemoryQuerySupport {
             String category,
             Boolean pinned,
             String query) {
-        LambdaQueryWrapper<UserMemoryEntity> wrapper = new LambdaQueryWrapper<UserMemoryEntity>()
-                .eq(UserMemoryEntity::getUserId, userId);
-        applyTrialScope(wrapper, null);
+        LambdaQueryWrapper<UserMemoryEntity> wrapper = baseUserWrapper(userId, null);
         if (scope != null) {
             wrapper.eq(UserMemoryEntity::getScope, scope);
         }
         if (projectId != null) {
             wrapper.eq(UserMemoryEntity::getProjectId, projectId);
         }
-        if (category != null) {
-            wrapper.eq(UserMemoryEntity::getCategory, category);
-        }
-        if (pinned != null) {
-            wrapper.eq(UserMemoryEntity::getPinned, pinned);
-        }
+        applyOptionalFilters(wrapper, category, pinned);
         if (query != null) {
             wrapper.like(UserMemoryEntity::getContent, query);
         }
@@ -104,24 +97,19 @@ final class MemoryQuerySupport {
             String projectId,
             String normalizedContent,
             String evalTrialId) {
-        LambdaQueryWrapper<UserMemoryEntity> wrapper = new LambdaQueryWrapper<UserMemoryEntity>()
-                .eq(UserMemoryEntity::getUserId, userId)
+        LambdaQueryWrapper<UserMemoryEntity> wrapper = baseUserWrapper(userId, evalTrialId)
                 .eq(UserMemoryEntity::getScope, scope)
                 .eq(UserMemoryEntity::getContent, normalizedContent);
-        applyTrialScope(wrapper, evalTrialId);
         applyProjectIdConstraint(wrapper, projectId);
-        wrapper.last("LIMIT 1");
-        return wrapper;
+        return wrapper.last("LIMIT 1");
     }
 
     @SuppressWarnings("null")
     static LambdaQueryWrapper<UserMemoryEntity> buildPinnedQuotaWrapper(
             String userId, String scope, String projectId, String evalTrialId) {
-        LambdaQueryWrapper<UserMemoryEntity> wrapper = new LambdaQueryWrapper<UserMemoryEntity>()
-                .eq(UserMemoryEntity::getUserId, userId)
+        LambdaQueryWrapper<UserMemoryEntity> wrapper = baseUserWrapper(userId, evalTrialId)
                 .eq(UserMemoryEntity::getScope, scope)
                 .eq(UserMemoryEntity::getPinned, true);
-        applyTrialScope(wrapper, evalTrialId);
         applyProjectIdConstraint(wrapper, projectId);
         return wrapper;
     }
@@ -129,30 +117,22 @@ final class MemoryQuerySupport {
     @SuppressWarnings("null")
     static LambdaQueryWrapper<UserMemoryEntity> buildLockRowWrapper(
             String userId, String memoryId, String evalTrialId) {
-        LambdaQueryWrapper<UserMemoryEntity> wrapper = new LambdaQueryWrapper<UserMemoryEntity>()
+        return baseUserWrapper(userId, evalTrialId)
                 .eq(UserMemoryEntity::getId, memoryId)
-                .eq(UserMemoryEntity::getUserId, userId);
-        applyTrialScope(wrapper, evalTrialId);
-        wrapper.last("FOR UPDATE");
-        return wrapper;
+                .last("FOR UPDATE");
     }
 
     @SuppressWarnings("null")
     static LambdaQueryWrapper<UserMemoryEntity> buildScopedRowsWrapper(
             String userId, String projectId, Boolean pinned, String evalTrialId) {
-        LambdaQueryWrapper<UserMemoryEntity> wrapper = new LambdaQueryWrapper<UserMemoryEntity>()
-                .eq(UserMemoryEntity::getUserId, userId);
-        applyTrialScope(wrapper, evalTrialId);
+        LambdaQueryWrapper<UserMemoryEntity> wrapper = baseUserWrapper(userId, evalTrialId);
         if (projectId != null) {
             applyPersonalOrProjectFilter(wrapper, projectId);
         } else {
             wrapper.eq(UserMemoryEntity::getScope, MemoryScope.PERSONAL.value());
         }
-        if (pinned != null) {
-            wrapper.eq(UserMemoryEntity::getPinned, pinned);
-        }
-        wrapper.orderByDesc(UserMemoryEntity::getUpdatedAt).orderByDesc(UserMemoryEntity::getId);
-        return wrapper;
+        applyOptionalFilters(wrapper, null, pinned);
+        return wrapper.orderByDesc(UserMemoryEntity::getUpdatedAt).orderByDesc(UserMemoryEntity::getId);
     }
 
     @SuppressWarnings("null")
@@ -163,18 +143,9 @@ final class MemoryQuerySupport {
             String category,
             Boolean pinnedFilter,
             List<String> candidateIds) {
-        LambdaQueryWrapper<UserMemoryEntity> wrapper = new LambdaQueryWrapper<UserMemoryEntity>()
-                .eq(UserMemoryEntity::getUserId, userId)
-                .in(UserMemoryEntity::getId, candidateIds);
-        applyTrialScope(wrapper, null);
-        applyScopeFilter(wrapper, projectId, effectiveScope);
-        if (category != null) {
-            wrapper.eq(UserMemoryEntity::getCategory, category);
-        }
-        if (pinnedFilter != null) {
-            wrapper.eq(UserMemoryEntity::getPinned, pinnedFilter);
-        }
-        return wrapper;
+        LambdaQueryWrapper<UserMemoryEntity> wrapper = buildScopedQueryWrapper(
+                userId, projectId, effectiveScope, category, pinnedFilter, null);
+        return wrapper.in(UserMemoryEntity::getId, candidateIds);
     }
 
     @SuppressWarnings("null")
@@ -187,16 +158,8 @@ final class MemoryQuerySupport {
             String query,
             int limit,
             String evalTrialId) {
-        LambdaQueryWrapper<UserMemoryEntity> wrapper = new LambdaQueryWrapper<UserMemoryEntity>()
-                .eq(UserMemoryEntity::getUserId, userId);
-        applyTrialScope(wrapper, evalTrialId);
-        applyScopeFilter(wrapper, projectId, effectiveScope);
-        if (category != null) {
-            wrapper.eq(UserMemoryEntity::getCategory, category);
-        }
-        if (pinnedFilter != null) {
-            wrapper.eq(UserMemoryEntity::getPinned, pinnedFilter);
-        }
+        LambdaQueryWrapper<UserMemoryEntity> wrapper = buildScopedQueryWrapper(
+                userId, projectId, effectiveScope, category, pinnedFilter, evalTrialId);
         String trimmedQuery = query.trim();
         String[] terms = trimmedQuery.split("\\s+");
         wrapper.and(
@@ -208,11 +171,43 @@ final class MemoryQuerySupport {
                         }
                     }
                 });
-        wrapper.orderByDesc(UserMemoryEntity::getPinned)
+        return wrapper.orderByDesc(UserMemoryEntity::getPinned)
                 .orderByDesc(UserMemoryEntity::getUpdatedAt)
                 .orderByDesc(UserMemoryEntity::getId)
                 .last("LIMIT " + limit);
+    }
+
+    @SuppressWarnings("null")
+    private static LambdaQueryWrapper<UserMemoryEntity> baseUserWrapper(
+            String userId, String evalTrialId) {
+        LambdaQueryWrapper<UserMemoryEntity> wrapper = new LambdaQueryWrapper<UserMemoryEntity>()
+                .eq(UserMemoryEntity::getUserId, userId);
+        applyTrialScope(wrapper, evalTrialId);
         return wrapper;
+    }
+
+    private static LambdaQueryWrapper<UserMemoryEntity> buildScopedQueryWrapper(
+            String userId,
+            String projectId,
+            String effectiveScope,
+            String category,
+            Boolean pinnedFilter,
+            String evalTrialId) {
+        LambdaQueryWrapper<UserMemoryEntity> wrapper = baseUserWrapper(userId, evalTrialId);
+        applyScopeFilter(wrapper, projectId, effectiveScope);
+        applyOptionalFilters(wrapper, category, pinnedFilter);
+        return wrapper;
+    }
+
+    @SuppressWarnings("null")
+    private static void applyOptionalFilters(
+            LambdaQueryWrapper<UserMemoryEntity> wrapper, String category, Boolean pinned) {
+        if (category != null) {
+            wrapper.eq(UserMemoryEntity::getCategory, category);
+        }
+        if (pinned != null) {
+            wrapper.eq(UserMemoryEntity::getPinned, pinned);
+        }
     }
 
     @SuppressWarnings("null")

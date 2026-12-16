@@ -79,10 +79,6 @@ public class MemoryIndexService {
         writeExecutor.shutdownNow();
     }
 
-    public boolean isAvailable() {
-        return true;
-    }
-
     public int getTrackedMemoryEpochCount() {
         return memoryEpochs.size();
     }
@@ -93,10 +89,6 @@ public class MemoryIndexService {
         }
         AtomicLong counter = memoryEpochs.get(memoryId);
         return counter != null ? counter.get() : 0L;
-    }
-
-    public long getProjectEpoch() {
-        return projectEpoch.get();
     }
 
     public void indexMemoryAsync(UserMemoryEntity entity) {

@@ -172,7 +172,7 @@ public class DatabaseMaintenanceScheduler {
     }
 
     private int reconcileMemoryVectors() {
-        if (!config.isMemoryReconcileEnabled() || !memoryIndexService.isAvailable()) {
+        if (!config.isMemoryReconcileEnabled()) {
             return 0;
         }
         try {

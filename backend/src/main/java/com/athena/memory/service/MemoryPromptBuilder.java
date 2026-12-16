@@ -13,6 +13,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 
 /**
  * 记忆提示词上下文组装与 Token 预算裁剪辅助类。
@@ -29,46 +30,63 @@ final class MemoryPromptBuilder {
             List<UserMemoryEntity> pinnedRows,
             Map<String, String> projectNames,
             Set<String> injectedIds) {
-        List<String> lines = new ArrayList<>();
-        int usedTokens = 0;
-        for (UserMemoryEntity row : pinnedRows) {
-            String line = formatPromptMemoryLine(
-                    row, MemoryQuerySupport.lookupProjectName(projectNames, row.getProjectId()));
-            if (line == null) {
-                continue;
-            }
-            int cost = estimateTokens(lines.isEmpty() ? line : "\n" + line);
-            if (usedTokens + cost > MemoryModels.PINNED_TOKEN_BUDGET) {
-                break;
-            }
-            lines.add(line);
-            injectedIds.add(row.getId());
-            usedTokens += cost;
-        }
-        return lines;
+        return collectLines(
+                pinnedRows,
+                UserMemoryEntity::getId,
+                row -> formatPromptMemoryLine(
+                        row, MemoryQuerySupport.lookupProjectName(projectNames, row.getProjectId())),
+                Integer.MAX_VALUE,
+                MemoryModels.PINNED_TOKEN_BUDGET,
+                true,
+                false,
+                injectedIds);
     }
 
     static List<String> buildRecalledLines(
             List<UserMemoryResponse> recalledItems, Set<String> injectedIds) {
+        return collectLines(
+                recalledItems,
+                UserMemoryResponse::id,
+                MemoryPromptBuilder::formatPromptMemoryLine,
+                MemoryModels.AUTO_RECALL_MAX_ITEMS,
+                MemoryModels.AUTO_RECALL_TOKEN_BUDGET,
+                false,
+                true,
+                injectedIds);
+    }
+
+    private static <T> List<String> collectLines(
+            List<T> items,
+            Function<T, String> idExtractor,
+            Function<T, String> lineFormatter,
+            int maxItems,
+            int tokenBudget,
+            boolean breakOnOverflow,
+            boolean skipAlreadyInjected,
+            Set<String> injectedIds) {
         List<String> lines = new ArrayList<>();
         int usedTokens = 0;
-        for (UserMemoryResponse item : recalledItems) {
-            if (lines.size() >= MemoryModels.AUTO_RECALL_MAX_ITEMS) {
+        for (T item : items) {
+            if (lines.size() >= maxItems) {
                 break;
             }
-            if (injectedIds.contains(item.id())) {
+            String id = idExtractor.apply(item);
+            if (skipAlreadyInjected && injectedIds.contains(id)) {
                 continue;
             }
-            String line = formatPromptMemoryLine(item);
+            String line = lineFormatter.apply(item);
             if (line == null) {
                 continue;
             }
             int cost = estimateTokens(lines.isEmpty() ? line : "\n" + line);
-            if (usedTokens + cost > MemoryModels.AUTO_RECALL_TOKEN_BUDGET) {
+            if (usedTokens + cost > tokenBudget) {
+                if (breakOnOverflow) {
+                    break;
+                }
                 continue;
             }
             lines.add(line);
-            injectedIds.add(item.id());
+            injectedIds.add(id);
             usedTokens += cost;
         }
         return lines;

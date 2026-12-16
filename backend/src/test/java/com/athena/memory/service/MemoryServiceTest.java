@@ -77,7 +77,7 @@ class MemoryServiceTest {
                                                                         "decision",
                                                                         false,
                                                                         UserMemorySource.MANUAL,
-                                                                        null))
+                                                                        null, null))
                                                 .isInstanceOf(DomainException.class)
                                                 .hasMessage("project_not_found")
                                                 .extracting(e -> ((DomainException) e).getStatus())
@@ -93,7 +93,7 @@ class MemoryServiceTest {
                                                         "preference",
                                                         true,
                                                         UserMemorySource.MANUAL,
-                                                        null);
+                                                        null, null);
                                         assertThat(first.status())
                                                 .isEqualTo(SaveMemoryStatus.CREATED);
 
@@ -106,7 +106,7 @@ class MemoryServiceTest {
                                                         "preference",
                                                         true,
                                                         UserMemorySource.CHAT_EXPLICIT,
-                                                        "sess_1");
+                                                        "sess_1", null);
                                         assertThat(dup.status())
                                                 .isEqualTo(SaveMemoryStatus.UNCHANGED);
                                         assertThat(dup.memory().id()).isEqualTo(first.memory().id());
@@ -121,7 +121,7 @@ class MemoryServiceTest {
                                                         "decision",
                                                         true,
                                                         UserMemorySource.CHAT_EXPLICIT,
-                                                        "sess_1");
+                                                        "sess_1", null);
                                         assertThat(created.status())
                                                 .isEqualTo(SaveMemoryStatus.CREATED);
                                         assertThat(created.memory().scope())
@@ -184,7 +184,7 @@ class MemoryServiceTest {
                                                                         "preference",
                                                                         true,
                                                                         UserMemorySource.MANUAL,
-                                                                        null))
+                                                                        null, null))
                                                 .isInstanceOf(DomainException.class)
                                                 .hasMessage("memory_pinned_limit_reached")
                                                 .extracting(e -> ((DomainException) e).getStatus())
@@ -222,7 +222,7 @@ class MemoryServiceTest {
                                                         "fact",
                                                         false,
                                                         UserMemorySource.MANUAL,
-                                                        null);
+                                                        null, null);
                                         SaveMemoryOutcome m2 =
                                                 service.saveMemory(
                                                         "u1",
@@ -232,7 +232,7 @@ class MemoryServiceTest {
                                                         "decision",
                                                         false,
                                                         UserMemorySource.MANUAL,
-                                                        null);
+                                                        null, null);
                                         indexService.awaitPendingWritesForTest();
 
                                         SearchMemoriesOutcome hit =
@@ -245,7 +245,7 @@ class MemoryServiceTest {
                                                         null,
                                                         8,
                                                         4000,
-                                                        false);
+                                                        false, null);
                                         assertThat(hit.degraded()).isFalse();
                                         assertThat(hit.items())
                                                 .extracting(UserMemoryResponse::id)
@@ -279,7 +279,7 @@ class MemoryServiceTest {
                                                             null,
                                                             8,
                                                             2000,
-                                                            false);
+                                                            false, null);
                                             assertThat(degraded.degraded()).isTrue();
                                             assertThat(degraded.fallbackReason())
                                                     .isEqualTo("qdrant_or_embedding_degraded");
@@ -315,7 +315,7 @@ class MemoryServiceTest {
                                                         true,
                                                         8,
                                                         4000,
-                                                        false);
+                                                        false, null);
                                         assertThat(healed.degraded()).isFalse();
                                         assertThat(healed.items())
                                                 .extracting(UserMemoryResponse::id)
@@ -358,7 +358,7 @@ class MemoryServiceTest {
                                                                 "fact",
                                                                 true,
                                                                 UserMemorySource.MANUAL,
-                                                                null)
+                                                                null, null)
                                                         .memory()
                                                         .id();
                                         indexService.awaitPendingWritesForTest();
@@ -380,7 +380,7 @@ class MemoryServiceTest {
                                                         null,
                                                         8,
                                                         4000,
-                                                        false);
+                                                        false, null);
                                         assertThat(staleCategory.degraded()).isFalse();
                                         assertThat(staleCategory.items()).isEmpty();
 
@@ -394,7 +394,7 @@ class MemoryServiceTest {
                                                         true,
                                                         8,
                                                         4000,
-                                                        false);
+                                                        false, null);
                                         assertThat(stalePinned.degraded()).isFalse();
                                         assertThat(stalePinned.items()).isEmpty();
 
@@ -408,7 +408,7 @@ class MemoryServiceTest {
                                                         false,
                                                         8,
                                                         4000,
-                                                        false);
+                                                        false, null);
                                         assertThat(freshMatched.items())
                                                 .extracting(UserMemoryResponse::id)
                                                 .containsExactly(memoryId);
@@ -441,7 +441,7 @@ class MemoryServiceTest {
                                                 "preference",
                                                 true,
                                                 UserMemorySource.MANUAL,
-                                                null);
+                                                null, null);
 
                                         UserMemoryListResponse list =
                                                 service.listMemories(
@@ -485,7 +485,7 @@ class MemoryServiceTest {
                                                                 "fact",
                                                                 false,
                                                                 UserMemorySource.MANUAL,
-                                                                null)
+                                                                null, null)
                                                         .memory()
                                                         .id();
                                         indexService.awaitPendingWritesForTest();
@@ -495,6 +495,7 @@ class MemoryServiceTest {
                                                         () ->
                                                                 service.updateMemoryInContext(
                                                                         "u1",
+                                                                        null,
                                                                         null,
                                                                         memoryId,
                                                                         "篡改",
@@ -507,6 +508,7 @@ class MemoryServiceTest {
                                                                 service.updateMemoryInContext(
                                                                         "u1",
                                                                         "proj_2",
+                                                                        null,
                                                                         memoryId,
                                                                         "篡改",
                                                                         null,
@@ -516,17 +518,17 @@ class MemoryServiceTest {
                                         assertThatThrownBy(
                                                         () ->
                                                                 service.deleteMemoryInContext(
-                                                                        "u1", "proj_2", memoryId))
+                                                                        "u1", "proj_2", null, memoryId))
                                                 .isInstanceOf(DomainException.class)
                                                 .hasMessage("user_memory_not_found");
 
                                         // 同项目会话允许更新与删除
                                         UserMemoryResponse ok =
                                                 service.updateMemoryInContext(
-                                                        "u1", "proj_1", memoryId, "新事实", null, null);
+                                                        "u1", "proj_1", null, memoryId, "新事实", null, null);
                                         assertThat(ok.content()).isEqualTo("新事实");
 
-                                        service.deleteMemoryInContext("u1", "proj_1", memoryId);
+                                        service.deleteMemoryInContext("u1", "proj_1", null, memoryId);
                                         indexService.awaitPendingWritesForTest();
                                         assertThat(pg.memoryMapper().selectById(memoryId)).isNull();
                                         assertThat(qdrant.qdrantClient().scrollPoints(null, 50).points())
@@ -625,7 +627,7 @@ class MemoryServiceTest {
                                         MemoryService service = createService(pg, indexService);
                                         assertThat(
                                                         service.buildMemoryPromptContext(
-                                                                "u1", "proj_1", "hello"))
+                                                                "u1", "proj_1", "hello", null))
                                                 .isNull();
 
                                         pg.jdbc()
@@ -643,7 +645,7 @@ class MemoryServiceTest {
                                                                 "preference",
                                                                 true,
                                                                 UserMemorySource.MANUAL,
-                                                                null)
+                                                                null, null)
                                                         .memory()
                                                         .id();
                                         String recalledId =
@@ -655,14 +657,14 @@ class MemoryServiceTest {
                                                                 "fact",
                                                                 false,
                                                                 UserMemorySource.MANUAL,
-                                                                null)
+                                                                null, null)
                                                         .memory()
                                                         .id();
                                         indexService.awaitPendingWritesForTest();
 
                                         String ctx =
                                                 service.buildMemoryPromptContext(
-                                                        "u1", "proj_1", "预算多少");
+                                                        "u1", "proj_1", "预算多少", null);
                                         assertThat(ctx)
                                                 .contains("<user_pinned_memories>")
                                                 .contains("[" + pinnedId + " | 2026-12-09 18:00:00]")
@@ -704,7 +706,7 @@ class MemoryServiceTest {
                                                                 "preference",
                                                                 true,
                                                                 UserMemorySource.MANUAL,
-                                                                null)
+                                                                null, null)
                                                         .memory()
                                                         .id();
                                         String projectMemId =
@@ -716,7 +718,7 @@ class MemoryServiceTest {
                                                                 "fact",
                                                                 false,
                                                                 UserMemorySource.MANUAL,
-                                                                null)
+                                                                null, null)
                                                         .memory()
                                                         .id();
                                         indexService.awaitPendingWritesForTest();

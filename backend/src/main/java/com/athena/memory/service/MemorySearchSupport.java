@@ -224,9 +224,6 @@ final class MemorySearchSupport {
                 if (effectiveTrialId != null) {
                         return new IndexSearchResult(List.of(), false, null);
                 }
-                if (!memoryIndexService.isAvailable()) {
-                        return new IndexSearchResult(List.of(), true, "index_unavailable");
-                }
                 SearchCandidatesResult candidates = memoryIndexService.searchCandidates(
                                 userId,
                                 activeProjectId,
@@ -278,7 +275,7 @@ final class MemorySearchSupport {
                 for (UserMemoryEntity row : existingRows) {
                         seenIds.add(row.getId());
                 }
-                boolean canSelfHeal = effectiveTrialId == null && !degraded && memoryIndexService.isAvailable();
+                boolean canSelfHeal = effectiveTrialId == null && !degraded;
                 for (UserMemoryEntity row : pgRows) {
                         if (seenIds.add(row.getId())) {
                                 merged.add(row);

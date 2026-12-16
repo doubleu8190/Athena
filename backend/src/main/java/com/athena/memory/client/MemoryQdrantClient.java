@@ -170,13 +170,8 @@ public class MemoryQdrantClient {
     }
 
     public void deleteByMemoryId(String memoryId) {
-        if (memoryId == null || memoryId.isBlank()) {
-            return;
-        }
-        JsonNode result = rest.request("POST", "/points/delete?wait=true",
-                Map.of("points", List.of(pointId(memoryId))), true, 0);
-        if (result != null) {
-            rest.completed(result);
+        if (memoryId != null && !memoryId.isBlank()) {
+            deletePoints(Map.of("points", List.of(pointId(memoryId))));
         }
     }
 
@@ -185,13 +180,8 @@ public class MemoryQdrantClient {
             return;
         }
         Map<String, Object> filter = Map.of("must", List.of(
-                Map.of("key", "user_id", "match", Map.of("value", userId)),
-                Map.of("key", "scope", "match", Map.of("value", "project")),
-                Map.of("key", "project_id", "match", Map.of("value", projectId))));
-        JsonNode result = rest.request("POST", "/points/delete?wait=true", Map.of("filter", filter), true, 0);
-        if (result != null) {
-            rest.completed(result);
-        }
+                match("user_id", userId), match("scope", "project"), match("project_id", projectId)));
+        deletePoints(Map.of("filter", filter));
     }
 
     public record ScrolledMemoryPoint(String pointId, String memoryId) {
@@ -238,10 +228,13 @@ public class MemoryQdrantClient {
      * 按 Qdrant Point ID 批量删除孤儿记忆点。
      */
     public void deleteByPointIds(List<String> pointIds) {
-        if (pointIds == null || pointIds.isEmpty()) {
-            return;
+        if (pointIds != null && !pointIds.isEmpty()) {
+            deletePoints(Map.of("points", pointIds));
         }
-        JsonNode result = rest.request("POST", "/points/delete?wait=true", Map.of("points", pointIds), true, 0);
+    }
+
+    private void deletePoints(Map<String, Object> body) {
+        JsonNode result = rest.request("POST", "/points/delete?wait=true", body, true, 0);
         if (result != null) {
             rest.completed(result);
         }
@@ -277,29 +270,31 @@ public class MemoryQdrantClient {
     static Map<String, Object> buildScopeFilter(
             String userId, String projectId, String scopeFilter, String category, Boolean pinnedFilter) {
         List<Map<String, Object>> must = new ArrayList<>();
-        must.add(Map.of("key", "user_id", "match", Map.of("value", userId)));
+        must.add(match("user_id", userId));
 
         String normalizedScope = scopeFilter != null ? scopeFilter.trim().toLowerCase() : "all";
         boolean hasProject = projectId != null && !projectId.isBlank();
         if ("personal".equals(normalizedScope) || (!hasProject && !"project".equals(normalizedScope))) {
-            must.add(Map.of("key", "scope", "match", Map.of("value", "personal")));
+            must.add(match("scope", "personal"));
         } else if ("project".equals(normalizedScope)) {
-            must.add(Map.of("key", "scope", "match", Map.of("value", "project")));
-            must.add(Map.of("key", "project_id", "match", Map.of("value", projectId)));
+            must.add(match("scope", "project"));
+            must.add(match("project_id", projectId));
         } else {
             // scopeFilter == all 且存在当前项目：允许 personal 或当前 project
             must.add(Map.of("should", List.of(
-                    Map.of("key", "scope", "match", Map.of("value", "personal")),
-                    Map.of("must", List.of(
-                            Map.of("key", "scope", "match", Map.of("value", "project")),
-                            Map.of("key", "project_id", "match", Map.of("value", projectId)))))));
+                    match("scope", "personal"),
+                    Map.of("must", List.of(match("scope", "project"), match("project_id", projectId))))));
         }
         if (category != null && !category.isBlank()) {
-            must.add(Map.of("key", "category", "match", Map.of("value", category.trim().toLowerCase())));
+            must.add(match("category", category.trim().toLowerCase()));
         }
         if (pinnedFilter != null) {
-            must.add(Map.of("key", "pinned", "match", Map.of("value", pinnedFilter)));
+            must.add(match("pinned", pinnedFilter));
         }
         return Map.of("must", must);
+    }
+
+    private static Map<String, Object> match(String key, Object value) {
+        return Map.of("key", key, "match", Map.of("value", value));
     }
 }

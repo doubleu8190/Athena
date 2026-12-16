@@ -22,7 +22,6 @@ import java.io.InputStream;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Objects;
 import java.util.Set;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
@@ -54,7 +53,7 @@ public class ObjectStorageService {
 
     @Autowired
     public ObjectStorageService(StorageProperties storageProperties) {
-        this.storageProperties = Objects.requireNonNull(storageProperties, "storageProperties must not be null");
+        this.storageProperties = storageProperties;
     }
 
     public void putBytes(String key, byte[] content, String contentType) {
@@ -70,12 +69,11 @@ public class ObjectStorageService {
     }
 
     public void putStream(String key, InputStream stream, long size, String contentType) {
-        validateKey(key);
         if (size < 0) {
+            validateKey(key);
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "file_storage_size_invalid");
         }
-        String bucket = ensureReady();
-        try {
+        executeWithKey(key, "putStream", bucket -> {
             minioClient.putObject(
                     PutObjectArgs.builder()
                             .bucket(bucket)
@@ -83,20 +81,16 @@ public class ObjectStorageService {
                             .stream(stream, size, -1)
                             .contentType(contentType != null ? contentType : "application/octet-stream")
                             .build());
-        } catch (Exception e) {
-            throw storageUnavailable("putStream", e);
-        }
+            return null;
+        });
     }
 
     public InputStream getStream(String key) {
-        validateKey(key);
-        String bucket = ensureReady();
-        try {
-            return minioClient.getObject(
-                    GetObjectArgs.builder().bucket(bucket).object(key).build());
-        } catch (Exception e) {
-            throw storageUnavailable("getStream", e);
-        }
+        return executeWithKey(
+                key,
+                "getStream",
+                bucket -> minioClient.getObject(
+                        GetObjectArgs.builder().bucket(bucket).object(key).build()));
     }
 
     public byte[] getRange(String key, long offset, long length) {
@@ -104,18 +98,17 @@ public class ObjectStorageService {
         if (offset < 0 || length < 1) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "file_storage_range_invalid");
         }
-        String bucket = ensureReady();
-        try (GetObjectResponse response = minioClient.getObject(
-                GetObjectArgs.builder()
-                        .bucket(bucket)
-                        .object(key)
-                        .offset(offset)
-                        .length(length)
-                        .build())) {
-            return response.readNBytes((int) Math.min(length, Integer.MAX_VALUE));
-        } catch (Exception e) {
-            throw storageUnavailable("getRange", e);
-        }
+        return executeWithKey(key, "getRange", bucket -> {
+            try (GetObjectResponse response = minioClient.getObject(
+                    GetObjectArgs.builder()
+                            .bucket(bucket)
+                            .object(key)
+                            .offset(offset)
+                            .length(length)
+                            .build())) {
+                return response.readNBytes((int) Math.min(length, Integer.MAX_VALUE));
+            }
+        });
     }
 
     public byte[] getBytes(String key, int maximumBytes) {
@@ -123,53 +116,46 @@ public class ObjectStorageService {
         if (maximumBytes < 1) {
             throw new IllegalArgumentException("file_storage_read_limit_invalid");
         }
-        String bucket = ensureReady();
-        try (GetObjectResponse response = minioClient.getObject(
-                GetObjectArgs.builder().bucket(bucket).object(key).build())) {
-            byte[] data = response.readNBytes(maximumBytes + 1);
-            if (data.length > maximumBytes) {
-                throw new DomainException(
-                        HttpStatus.UNPROCESSABLE_ENTITY, "file_storage_object_too_large");
+        return executeWithKey(key, "getBytes", bucket -> {
+            try (GetObjectResponse response = minioClient.getObject(
+                    GetObjectArgs.builder().bucket(bucket).object(key).build())) {
+                byte[] data = response.readNBytes(maximumBytes + 1);
+                if (data.length > maximumBytes) {
+                    throw new DomainException(
+                            HttpStatus.UNPROCESSABLE_ENTITY, "file_storage_object_too_large");
+                }
+                return data;
             }
-            return data;
-        } catch (DomainException e) {
-            throw e;
-        } catch (Exception e) {
-            throw storageUnavailable("getBytes", e);
-        }
+        });
     }
 
     public ObjectStat stat(String key) {
-        validateKey(key);
-        String bucket = ensureReady();
-        try {
-            StatObjectResponse stat = minioClient.statObject(
-                    StatObjectArgs.builder().bucket(bucket).object(key).build());
-            return new ObjectStat(stat.size(), stat.contentType());
-        } catch (ErrorResponseException e) {
-            if (isMissingObjectError(e)) {
-                return null;
+        return executeWithKey(key, "stat", bucket -> {
+            try {
+                StatObjectResponse stat = minioClient.statObject(
+                        StatObjectArgs.builder().bucket(bucket).object(key).build());
+                return new ObjectStat(stat.size(), stat.contentType());
+            } catch (ErrorResponseException e) {
+                if (isMissingObjectError(e)) {
+                    return null;
+                }
+                throw e;
             }
-            throw storageUnavailable("stat", e);
-        } catch (Exception e) {
-            throw storageUnavailable("stat", e);
-        }
+        });
     }
 
     public void delete(String key) {
-        validateKey(key);
-        String bucket = ensureReady();
-        try {
-            minioClient.removeObject(
-                    RemoveObjectArgs.builder().bucket(bucket).object(key).build());
-        } catch (ErrorResponseException e) {
-            if (isMissingObjectError(e)) {
-                return;
+        executeWithKey(key, "delete", bucket -> {
+            try {
+                minioClient.removeObject(
+                        RemoveObjectArgs.builder().bucket(bucket).object(key).build());
+            } catch (ErrorResponseException e) {
+                if (!isMissingObjectError(e)) {
+                    throw e;
+                }
             }
-            throw storageUnavailable("delete", e);
-        } catch (Exception e) {
-            throw storageUnavailable("delete", e);
-        }
+            return null;
+        });
     }
 
     public List<ObjectItem> list(String prefix, String startAfter, int maxItems) {
@@ -179,8 +165,7 @@ public class ObjectStorageService {
         if (maxItems < 1 || maxItems > 1000) {
             throw new IllegalArgumentException("file_storage_list_limit_invalid");
         }
-        String bucket = ensureReady();
-        try {
+        return executeInBucket("list", bucket -> {
             ListObjectsArgs.Builder args = ListObjectsArgs.builder()
                     .bucket(bucket)
                     .prefix(prefix)
@@ -199,8 +184,27 @@ public class ObjectStorageService {
                 }
             }
             return items;
+        });
+    }
+
+    @FunctionalInterface
+    private interface BucketAction<T> {
+        T execute(String bucket) throws Exception;
+    }
+
+    private <T> T executeWithKey(String key, String operation, BucketAction<T> action) {
+        validateKey(key);
+        return executeInBucket(operation, action);
+    }
+
+    private <T> T executeInBucket(String operation, BucketAction<T> action) {
+        String bucket = ensureReady();
+        try {
+            return action.execute(bucket);
+        } catch (DomainException e) {
+            throw e;
         } catch (Exception e) {
-            throw storageUnavailable("list", e);
+            throw storageUnavailable(operation, e);
         }
     }
 
@@ -215,8 +219,7 @@ public class ObjectStorageService {
                 throw new IllegalArgumentException("file_storage_key_invalid");
             }
         }
-        boolean allowed = ALLOWED_PREFIXES.stream().anyMatch(key::startsWith);
-        if (!allowed) {
+        if (ALLOWED_PREFIXES.stream().noneMatch(key::startsWith)) {
             throw new IllegalArgumentException("file_storage_key_invalid");
         }
     }
@@ -229,22 +232,31 @@ public class ObjectStorageService {
             if (minioClient != null && verifiedBucket != null) {
                 return verifiedBucket;
             }
-            ResolvedConfig config = resolveConfigOrThrow();
+            String endpoint = CommonUtils.trimToNull(storageProperties.getEndpoint());
+            String accessKey = CommonUtils.trimToNull(storageProperties.getAccessKey());
+            String secretKey = CommonUtils.trimToNull(storageProperties.getSecretKey());
+            String bucket = CommonUtils.trimToNull(storageProperties.getBucket());
+            if (endpoint == null
+                    || accessKey == null
+                    || secretKey == null
+                    || bucket == null
+                    || !isValidBucket(bucket)) {
+                throw new DomainException(HttpStatus.SERVICE_UNAVAILABLE, "file_storage_unavailable");
+            }
+            String fullEndpoint = resolveEndpoint(endpoint, storageProperties.isSecure());
             try {
                 MinioClient client = MinioClient.builder()
-                        .endpoint(config.fullEndpoint())
-                        .credentials(config.accessKey(), config.secretKey())
+                        .endpoint(fullEndpoint)
+                        .credentials(accessKey, secretKey)
                         .build();
-                boolean exists = client.bucketExists(
-                        BucketExistsArgs.builder().bucket(config.bucket()).build());
-                if (!exists) {
-                    log.warn("file_storage_bucket_missing bucket={}", config.bucket());
+                if (!client.bucketExists(BucketExistsArgs.builder().bucket(bucket).build())) {
+                    log.warn("file_storage_bucket_missing bucket={}", bucket);
                     throw new DomainException(
                             HttpStatus.SERVICE_UNAVAILABLE, "file_storage_unavailable");
                 }
                 this.minioClient = client;
-                this.verifiedBucket = config.bucket();
-                return config.bucket();
+                this.verifiedBucket = bucket;
+                return bucket;
             } catch (DomainException e) {
                 throw e;
             } catch (Exception e) {
@@ -253,34 +265,21 @@ public class ObjectStorageService {
         }
     }
 
-    private ResolvedConfig resolveConfigOrThrow() {
-        String endpoint = CommonUtils.trimToNull(storageProperties.getEndpoint());
-        String accessKey = CommonUtils.trimToNull(storageProperties.getAccessKey());
-        String secretKey = CommonUtils.trimToNull(storageProperties.getSecretKey());
-        String bucket = CommonUtils.trimToNull(storageProperties.getBucket());
-        if (endpoint == null
-                || accessKey == null
-                || secretKey == null
-                || bucket == null
-                || !isValidBucket(bucket)) {
-            throw new DomainException(HttpStatus.SERVICE_UNAVAILABLE, "file_storage_unavailable");
-        }
-        String scheme = storageProperties.isSecure() ? "https://" : "http://";
-        String fullEndpoint = endpoint.startsWith("http://") || endpoint.startsWith("https://")
-                ? endpoint
-                : scheme + endpoint;
-        return new ResolvedConfig(fullEndpoint, accessKey, secretKey, bucket);
-    }
-
     private static boolean isMissingObjectError(ErrorResponseException e) {
         String code = e.errorResponse() != null ? e.errorResponse().code() : "";
         return "NoSuchKey".equals(code) || "NoSuchObject".equals(code);
     }
 
+    private static String resolveEndpoint(String endpoint, boolean secure) {
+        if (endpoint.startsWith("http://") || endpoint.startsWith("https://")) {
+            return endpoint;
+        }
+        return (secure ? "https://" : "http://") + endpoint;
+    }
+
     private static boolean isValidBucket(String bucket) {
         return BUCKET_PATTERN.matcher(bucket).matches() && !bucket.contains("..");
     }
-
 
     private static DomainException storageUnavailable(String operation, Exception cause) {
         log.warn(
@@ -288,10 +287,6 @@ public class ObjectStorageService {
                 operation,
                 cause.getClass().getSimpleName());
         return new DomainException(HttpStatus.SERVICE_UNAVAILABLE, "file_storage_unavailable");
-    }
-
-    private record ResolvedConfig(
-            String fullEndpoint, String accessKey, String secretKey, String bucket) {
     }
 
     public record ObjectStat(long sizeBytes, String contentType) {

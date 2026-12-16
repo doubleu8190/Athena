@@ -1,9 +1,8 @@
 package com.athena;
 
 import com.athena.config.AthenaProperties;
-import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.List;
+import java.util.stream.Stream;
 import org.springframework.boot.Banner;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.WebApplicationType;
@@ -27,11 +26,13 @@ public class AthenaApplication {
             // 离线运维 CLI 模式：禁止启动内嵌 Tomcat，并强制关闭全部后台异步 Worker
             app.setWebApplicationType(WebApplicationType.NONE);
             app.setBannerMode(Banner.Mode.OFF);
-            List<String> argList = new ArrayList<>(Arrays.asList(args));
-            argList.add("--athena.workers.run.enabled=false");
-            argList.add("--athena.workers.knowledge.enabled=false");
-            argList.add("--athena.workers.maintenance.enabled=false");
-            effectiveArgs = argList.toArray(String[]::new);
+            effectiveArgs = Stream.concat(
+                            Arrays.stream(args),
+                            Stream.of(
+                                    "--athena.workers.run.enabled=false",
+                                    "--athena.workers.knowledge.enabled=false",
+                                    "--athena.workers.maintenance.enabled=false"))
+                    .toArray(String[]::new);
         }
 
         ConfigurableApplicationContext context = app.run(effectiveArgs);

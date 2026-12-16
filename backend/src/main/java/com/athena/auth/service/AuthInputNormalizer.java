@@ -1,5 +1,6 @@
 package com.athena.auth.service;
 
+import com.athena.common.CommonUtils;
 import com.athena.common.Ids;
 import com.athena.org.entity.UserEntity;
 import com.athena.org.model.OrgModels.FeishuUserIdentity;
@@ -8,7 +9,9 @@ import com.athena.security.enums.UserRole;
 import com.athena.security.enums.UserStatus;
 import com.athena.security.model.AuthUser;
 import com.athena.web.DomainException;
+import java.security.SecureRandom;
 import java.time.Instant;
+import java.util.Base64;
 import java.util.Locale;
 import java.util.function.Predicate;
 import org.springframework.http.HttpStatus;
@@ -22,8 +25,15 @@ final class AuthInputNormalizer {
     static final int MAX_PASSWORD_LENGTH = 128;
     static final int MAX_EMAIL_LENGTH = 320;
     static final int MAX_DISPLAY_NAME_LENGTH = 80;
+    private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
     private AuthInputNormalizer() {
+    }
+
+    static String generateRandomToken() {
+        byte[] bytes = new byte[32];
+        SECURE_RANDOM.nextBytes(bytes);
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
     }
 
     static AuthUser toAuthUser(UserEntity user) {
@@ -52,14 +62,7 @@ final class AuthInputNormalizer {
     }
 
     static String normalizeOptionalEmail(String email) {
-        if (email == null) {
-            return null;
-        }
-        String candidate = email.strip().toLowerCase(Locale.ROOT);
-        if (candidate.isEmpty() || candidate.length() > MAX_EMAIL_LENGTH || !candidate.contains("@")) {
-            return null;
-        }
-        return candidate;
+        return CommonUtils.normalizeOptionalEmail(email);
     }
 
     static String normalizeEmailKeyForLimit(String email) {
@@ -91,15 +94,8 @@ final class AuthInputNormalizer {
         if (normalized.isEmpty()) {
             return null;
         }
-        if (normalized.length() > MAX_DISPLAY_NAME_LENGTH) {
+        if (normalized.length() > MAX_DISPLAY_NAME_LENGTH || CommonUtils.containsControlChar(normalized)) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "display_name_invalid");
-        }
-        for (int i = 0; i < normalized.length();) {
-            int cp = normalized.codePointAt(i);
-            if (Character.getType(cp) == Character.CONTROL) {
-                throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "display_name_invalid");
-            }
-            i += Character.charCount(cp);
         }
         return normalized;
     }

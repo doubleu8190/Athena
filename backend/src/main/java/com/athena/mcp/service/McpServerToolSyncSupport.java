@@ -11,7 +11,6 @@ import com.athena.auth.mapper.AuthSessionMapper;
 import com.athena.common.SecretCipherException;
 import com.athena.common.enums.SecretPurpose;
 import com.athena.common.enums.ToolSideEffectLevel;
-import com.athena.config.properties.McpProperties;
 import com.athena.mcp.entity.McpServerEntity;
 import com.athena.mcp.entity.McpToolEntity;
 import com.athena.mcp.enums.McpTransport;
@@ -88,16 +87,6 @@ final class McpServerToolSyncSupport {
             ToolSideEffectLevel sideEffectLevel) {
     }
 
-    static SecretCipher initCipher(McpProperties mcpProperties) {
-        if (mcpProperties == null) {
-            return null;
-        }
-        String key = mcpProperties.getSecretKey();
-        if (key == null || key.isBlank()) {
-            return null;
-        }
-        return SecretCipher.fromEncodedKey(key, mcpProperties.getSecretKeyVersion());
-    }
 
     List<PreparedTool> prepareTools(List<DiscoveredMcpTool> discovered) {
         Set<String> seenRemoteNames = new HashSet<>();

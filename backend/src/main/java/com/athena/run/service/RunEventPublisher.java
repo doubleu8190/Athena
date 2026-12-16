@@ -1,5 +1,6 @@
 package com.athena.run.service;
 
+import com.athena.common.CommonUtils;
 import com.athena.common.Ids;
 import com.athena.config.properties.RunStreamProperties;
 import com.athena.run.entity.RunEventEntity;
@@ -19,8 +20,6 @@ import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
  * Run 事件持久化发布器：序列单调递增写入 run_events 表，并通过 Redis Streams 实时追加增量与业务通知。
@@ -54,17 +53,7 @@ public class RunEventPublisher {
      * 若当前处于活跃事务中则注册事务提交后回调，否则立即执行。
      */
     public static void afterCommit(Runnable action) {
-        if (TransactionSynchronizationManager.isActualTransactionActive()) {
-            TransactionSynchronizationManager.registerSynchronization(
-                    new TransactionSynchronization() {
-                        @Override
-                        public void afterCommit() {
-                            action.run();
-                        }
-                    });
-        } else {
-            action.run();
-        }
+        CommonUtils.runAfterCommit(action);
     }
 
     /**

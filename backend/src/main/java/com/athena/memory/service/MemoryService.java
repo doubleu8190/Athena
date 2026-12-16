@@ -1,5 +1,6 @@
 package com.athena.memory.service;
 
+import com.athena.common.CommonUtils;
 import com.athena.common.PromptBoundarySanitizer;
 import com.athena.memory.enums.SaveMemoryStatus;
 import com.athena.memory.model.MemoryModels;
@@ -31,8 +32,6 @@ import org.springframework.context.event.EventListener;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
  * 长期记忆核心应用服务：负责个人/项目记忆 CRUD、精确去重、常驻与按需混合检索及上下文组装。
@@ -117,7 +116,7 @@ public class MemoryService {
             UserMemorySource source,
             String sourceSessionId,
             String evalTrialId) {
-        String effectiveTrialId = MemoryQuerySupport.trimToNull(evalTrialId);
+        String effectiveTrialId = CommonUtils.trimToNull(evalTrialId);
         String normalizedContent = PreferenceModels.validateUserMemoryContent(content);
         MemoryScope effectiveScope = MemoryScope.fromValue(scope);
         MemoryCategory effectiveCategory = MemoryCategory.fromValue(category);
@@ -161,7 +160,7 @@ public class MemoryService {
         memoryMapper.insert(entity);
 
         if (effectiveTrialId == null) {
-            runAfterCommit(() -> memoryIndexService.indexMemoryAsync(entity));
+            CommonUtils.runAfterCommit(() -> memoryIndexService.indexMemoryAsync(entity));
         }
 
         return new SaveMemoryOutcome(
@@ -203,9 +202,9 @@ public class MemoryService {
             Boolean pinned) {
         return updateMemoryInternal(
                 userId,
-                MemoryQuerySupport.trimToNull(activeProjectId),
+                CommonUtils.trimToNull(activeProjectId),
                 true,
-                MemoryQuerySupport.trimToNull(evalTrialId),
+                CommonUtils.trimToNull(evalTrialId),
                 memoryId,
                 content,
                 category,
@@ -233,9 +232,9 @@ public class MemoryService {
             String userId, String activeProjectId, String evalTrialId, String memoryId) {
         deleteMemoryInternal(
                 userId,
-                MemoryQuerySupport.trimToNull(activeProjectId),
+                CommonUtils.trimToNull(activeProjectId),
                 true,
-                MemoryQuerySupport.trimToNull(evalTrialId),
+                CommonUtils.trimToNull(evalTrialId),
                 memoryId);
     }
 
@@ -264,7 +263,7 @@ public class MemoryService {
                         .eq(UserMemoryEntity::getUserId, userId)
                         .eq(UserMemoryEntity::getScope, MemoryScope.PROJECT.value())
                         .eq(UserMemoryEntity::getProjectId, projectId));
-        runAfterCommit(() -> memoryIndexService.deleteProjectMemoriesAsync(userId, projectId));
+        CommonUtils.runAfterCommit(() -> memoryIndexService.deleteProjectMemoriesAsync(userId, projectId));
     }
 
     /**
@@ -304,7 +303,7 @@ public class MemoryService {
             long timeoutMs,
             boolean enforceMemoryEnabled,
             String evalTrialId) {
-        String effectiveTrialId = MemoryQuerySupport.trimToNull(evalTrialId);
+        String effectiveTrialId = CommonUtils.trimToNull(evalTrialId);
         if (effectiveTrialId == null && enforceMemoryEnabled && !isMemoryEnabled(userId)) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "user_memory_disabled");
         }
@@ -359,13 +358,13 @@ public class MemoryService {
 
     public MemoryPromptSections buildMemoryPromptSections(
             String userId, String projectId, String userQueryText, String evalTrialId) {
-        String effectiveTrialId = MemoryQuerySupport.trimToNull(evalTrialId);
+        String effectiveTrialId = CommonUtils.trimToNull(evalTrialId);
         if (userId == null
                 || userId.isBlank()
                 || (effectiveTrialId == null && !isMemoryEnabled(userId))) {
             return MemoryPromptSections.empty();
         }
-        String activeProjectId = MemoryQuerySupport.trimToNull(projectId);
+        String activeProjectId = CommonUtils.trimToNull(projectId);
 
         List<UserMemoryEntity> pinnedRows = memoryMapper.selectList(
                 MemoryQuerySupport.buildScopedRowsWrapper(
@@ -423,7 +422,7 @@ public class MemoryService {
         memoryMapper.updateById(row);
 
         if (evalTrialId == null) {
-            runAfterCommit(() -> memoryIndexService.indexMemoryAsync(row));
+            CommonUtils.runAfterCommit(() -> memoryIndexService.indexMemoryAsync(row));
         }
 
         return toMemoryResponse(row, searchSupport.resolveProjectName(userId, row.getProjectId()));
@@ -440,7 +439,7 @@ public class MemoryService {
         memoryMapper.deleteById(row.getId());
         if (evalTrialId == null) {
             String deletedId = row.getId();
-            runAfterCommit(() -> memoryIndexService.deleteMemoryAsync(deletedId));
+            CommonUtils.runAfterCommit(() -> memoryIndexService.deleteMemoryAsync(deletedId));
         }
     }
 
@@ -465,7 +464,7 @@ public class MemoryService {
         if (effectiveScope != MemoryScope.PROJECT) {
             return new ResolvedProjectRef(null, null);
         }
-        String effectiveProjectId = MemoryQuerySupport.trimToNull(projectId);
+        String effectiveProjectId = CommonUtils.trimToNull(projectId);
         if (effectiveProjectId == null) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "memory_project_required");
         }
@@ -534,19 +533,5 @@ public class MemoryService {
                 false,
                 effectiveTrialId);
         return MemoryPromptBuilder.buildRecalledLines(outcome.items(), injectedIds);
-    }
-
-    private static void runAfterCommit(Runnable action) {
-        if (TransactionSynchronizationManager.isSynchronizationActive()) {
-            TransactionSynchronizationManager.registerSynchronization(
-                    new TransactionSynchronization() {
-                        @Override
-                        public void afterCommit() {
-                            action.run();
-                        }
-                    });
-        } else {
-            action.run();
-        }
     }
 }

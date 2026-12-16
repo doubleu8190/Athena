@@ -1,5 +1,6 @@
 package com.athena.org.service;
 
+import com.athena.common.CommonUtils;
 import com.athena.common.Ids;
 import com.athena.org.client.FeishuClient;
 import com.athena.org.entity.DepartmentEntity;
@@ -27,7 +28,6 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import org.springframework.http.HttpStatus;
@@ -392,7 +392,7 @@ final class FeishuDirectorySyncSupport {
 
     private static void applyUniqueEmail(
             UserEntity user, String rawEmail, Map<String, String> emailOwners) {
-        String email = normalizeOptionalEmail(rawEmail);
+        String email = CommonUtils.normalizeOptionalEmail(rawEmail);
         if (email == null) {
             return;
         }
@@ -505,14 +505,4 @@ final class FeishuDirectorySyncSupport {
         return null;
     }
 
-    private static String normalizeOptionalEmail(String email) {
-        if (email == null) {
-            return null;
-        }
-        String candidate = email.strip().toLowerCase(Locale.ROOT);
-        if (candidate.isEmpty() || candidate.length() > 320 || !candidate.contains("@")) {
-            return null;
-        }
-        return candidate;
-    }
 }

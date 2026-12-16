@@ -7,6 +7,7 @@ import com.athena.access.model.AccessModels.VisibilityGrantInput;
 import com.athena.access.enums.ResourceType;
 import com.athena.access.enums.VisibilityScope;
 import com.athena.access.service.AccessPolicyService;
+import com.athena.common.CommonUtils;
 import com.athena.common.Hashes;
 import com.athena.common.Ids;
 import com.athena.knowledge.entity.KnowledgeBaseEntity;
@@ -440,13 +441,8 @@ public class KnowledgeService {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, code);
         }
         String normalized = value.trim();
-        if (normalized.isEmpty() || normalized.length() > maxLen) {
+        if (normalized.isEmpty() || normalized.length() > maxLen || CommonUtils.containsControlChar(normalized)) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, code);
-        }
-        for (int i = 0; i < normalized.length(); i++) {
-            if (Character.getType(normalized.charAt(i)) == Character.CONTROL) {
-                throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, code);
-            }
         }
         return normalized;
     }

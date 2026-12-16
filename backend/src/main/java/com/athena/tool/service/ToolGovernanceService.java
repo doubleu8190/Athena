@@ -1,5 +1,7 @@
 package com.athena.tool.service;
 
+import com.athena.common.CommonUtils;
+
 import com.athena.access.model.AccessModels.ResourceAccessTarget;
 import com.athena.access.service.AccessPolicyService;
 import com.athena.access.enums.ResourceType;
@@ -324,21 +326,13 @@ public class ToolGovernanceService {
         List<String> orderedIds = request.toolIds();
         Set<String> seen = new HashSet<>(orderedIds.size());
         for (String id : orderedIds) {
-            if (id == null || id.isEmpty() || id.length() > 64 || !seen.add(id) || hasControlChar(id)) {
+            if (id == null || id.isEmpty() || id.length() > 64 || !seen.add(id)
+                    || CommonUtils.containsControlChar(id)) {
                 throw new DomainException(
                         HttpStatus.UNPROCESSABLE_ENTITY, "mcp_tool_policy_invalid");
             }
         }
         return orderedIds;
-    }
-
-    private static boolean hasControlChar(String text) {
-        for (int i = 0; i < text.length(); i++) {
-            if (Character.getType(text.charAt(i)) == Character.CONTROL) {
-                return true;
-            }
-        }
-        return false;
     }
 
     // ---------------- 内部权限复核 ----------------

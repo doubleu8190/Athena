@@ -1,5 +1,6 @@
 package com.athena.preference.model;
 
+import com.athena.common.CommonUtils;
 import com.athena.preference.enums.MemoryCategory;
 import com.athena.preference.enums.MemoryScope;
 import com.athena.preference.enums.UserMemorySource;
@@ -90,17 +91,7 @@ public final class PreferenceModels {
      * 检查字符串是否包含除换行、回车与制表符以外的 Unicode Cc 控制字符。
      */
     public static boolean hasForbiddenControlChar(String value) {
-        for (int i = 0; i < value.length();) {
-            int cp = value.codePointAt(i);
-            if (Character.getType(cp) == Character.CONTROL
-                    && cp != '\n'
-                    && cp != '\r'
-                    && cp != '\t') {
-                return true;
-            }
-            i += Character.charCount(cp);
-        }
-        return false;
+        return CommonUtils.containsControlChar(value, true);
     }
 
     public static String validateCustomInstructions(String value) {

@@ -3,6 +3,7 @@ package com.athena.security.crypto;
 import com.athena.common.SecretCipherException;
 import com.athena.common.enums.SecretPurpose;
 import com.athena.config.JacksonConfig;
+import com.athena.config.properties.McpProperties;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.charset.StandardCharsets;
@@ -40,6 +41,20 @@ public class SecretCipher {
         }
         this.key = key.clone();
         this.keyVersion = keyVersion;
+    }
+
+    /**
+     * 从 MCP/LLM 共享密钥配置初始化加密器；未配置密钥时返回 {@code null}。
+     */
+    public static SecretCipher initCipher(McpProperties mcpProperties) {
+        if (mcpProperties == null) {
+            return null;
+        }
+        String key = mcpProperties.getSecretKey();
+        if (key == null || key.isBlank()) {
+            return null;
+        }
+        return fromEncodedKey(key, mcpProperties.getSecretKeyVersion());
     }
 
     /**

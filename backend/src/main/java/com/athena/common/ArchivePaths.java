@@ -24,7 +24,7 @@ public final class ArchivePaths {
             throw new DomainException(
                     HttpStatus.UNPROCESSABLE_ENTITY, "skill_zip_path_invalid", null, rawName);
         }
-        if (containsAnyControlChar(rawName)) {
+        if (CommonUtils.containsControlChar(rawName)) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "skill_zip_path_invalid");
         }
         String trimmed = isDirectory && rawName.endsWith("/")
@@ -53,13 +53,4 @@ public final class ArchivePaths {
         }
     }
 
-    private static boolean containsAnyControlChar(String text) {
-        for (int i = 0; i < text.length(); i++) {
-            char c = text.charAt(i);
-            if (c < 0x20 || c == 0x7F) {
-                return true;
-            }
-        }
-        return false;
-    }
 }

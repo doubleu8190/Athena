@@ -1,5 +1,7 @@
 package com.athena.storage;
 
+import com.athena.common.CommonUtils;
+
 import com.athena.config.properties.StorageProperties;
 import com.athena.web.DomainException;
 import io.minio.BucketExistsArgs;
@@ -252,10 +254,10 @@ public class ObjectStorageService {
     }
 
     private ResolvedConfig resolveConfigOrThrow() {
-        String endpoint = trimToNull(storageProperties.getEndpoint());
-        String accessKey = trimToNull(storageProperties.getAccessKey());
-        String secretKey = trimToNull(storageProperties.getSecretKey());
-        String bucket = trimToNull(storageProperties.getBucket());
+        String endpoint = CommonUtils.trimToNull(storageProperties.getEndpoint());
+        String accessKey = CommonUtils.trimToNull(storageProperties.getAccessKey());
+        String secretKey = CommonUtils.trimToNull(storageProperties.getSecretKey());
+        String bucket = CommonUtils.trimToNull(storageProperties.getBucket());
         if (endpoint == null
                 || accessKey == null
                 || secretKey == null
@@ -279,13 +281,6 @@ public class ObjectStorageService {
         return BUCKET_PATTERN.matcher(bucket).matches() && !bucket.contains("..");
     }
 
-    private static String trimToNull(String value) {
-        if (value == null) {
-            return null;
-        }
-        String trimmed = value.trim();
-        return trimmed.isEmpty() ? null : trimmed;
-    }
 
     private static DomainException storageUnavailable(String operation, Exception cause) {
         log.warn(

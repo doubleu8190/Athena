@@ -76,7 +76,7 @@ public class ModelProfileService {
                 currentPolicyMapper,
                 authSessionMapper,
                 userMapper,
-                ModelProfileSupport.initCipher(mcpProperties),
+                SecretCipher.initCipher(mcpProperties),
                 llmProperties,
                 clock);
     }

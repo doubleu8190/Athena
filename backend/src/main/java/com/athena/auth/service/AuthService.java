@@ -26,11 +26,9 @@ import com.athena.security.model.AuthUser;
 import com.athena.security.model.Authenticator;
 import com.athena.web.DomainException;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.Base64;
 import java.util.List;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Primary;
@@ -67,7 +65,6 @@ public class AuthService implements Authenticator {
     private final AthenaProperties properties;
     private final TransactionTemplate transactionTemplate;
     private final Clock clock;
-    private final SecureRandom secureRandom = new SecureRandom();
 
     @Autowired
     public AuthService(
@@ -246,7 +243,7 @@ public class AuthService implements Authenticator {
         FeishuUserIdentity identity = feishuClient.exchangeCodeForUser(code);
         Instant now = clock.instant();
         int sessionTtlSeconds = Math.toIntExact(properties.getSessionTtlSeconds());
-        String rawToken = generateSessionToken();
+        String rawToken = AuthInputNormalizer.generateRandomToken();
         String tokenHash = AuthModels.sha256Hex(rawToken);
         Instant expiresAt = now.plusSeconds(sessionTtlSeconds);
 
@@ -528,7 +525,7 @@ public class AuthService implements Authenticator {
 
     private IssuedAuthResult issueSessionForUser(UserEntity user, int ttlSeconds) {
         Instant now = clock.instant();
-        String rawToken = generateSessionToken();
+        String rawToken = AuthInputNormalizer.generateRandomToken();
         String tokenHash = AuthModels.sha256Hex(rawToken);
         Instant expiresAt = now.plusSeconds(ttlSeconds);
         insertSession(user.getId(), tokenHash, now, expiresAt);
@@ -575,11 +572,5 @@ public class AuthService implements Authenticator {
         }
         Long count = userMapper.selectCount(query);
         return count != null && count > 0;
-    }
-
-    private String generateSessionToken() {
-        byte[] bytes = new byte[32];
-        secureRandom.nextBytes(bytes);
-        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
     }
 }

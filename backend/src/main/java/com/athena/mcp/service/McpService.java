@@ -74,7 +74,7 @@ public class McpService {
                                 authSessionMapper,
                                 userMapper,
                                 transactionTemplate,
-                                McpServerToolSyncSupport.initCipher(mcpProperties),
+                                SecretCipher.initCipher(mcpProperties),
                                 Ids::newId,
                                 clock);
         }

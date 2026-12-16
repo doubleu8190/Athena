@@ -7,9 +7,8 @@ import java.util.Objects;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import com.athena.common.CommonUtils;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @Service
 public class SessionPurgeService {
@@ -74,18 +73,7 @@ public class SessionPurgeService {
         if (minioKeys == null || minioKeys.isEmpty()) {
             return;
         }
-        Runnable cleanupTask = () -> deleteMinioObjectsBestEffort(minioKeys);
-        if (TransactionSynchronizationManager.isSynchronizationActive()) {
-            TransactionSynchronizationManager.registerSynchronization(
-                    new TransactionSynchronization() {
-                        @Override
-                        public void afterCommit() {
-                            cleanupTask.run();
-                        }
-                    });
-        } else {
-            cleanupTask.run();
-        }
+        CommonUtils.runAfterCommit(() -> deleteMinioObjectsBestEffort(minioKeys));
     }
 
     private void deleteMinioObjectsBestEffort(List<String> minioKeys) {

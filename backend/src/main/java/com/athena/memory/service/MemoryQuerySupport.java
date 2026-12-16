@@ -1,5 +1,6 @@
 package com.athena.memory.service;
 
+import com.athena.common.CommonUtils;
 import com.athena.common.Ids;
 import com.athena.preference.entity.UserMemoryEntity;
 import com.athena.preference.enums.MemoryCategory;
@@ -42,7 +43,7 @@ final class MemoryQuerySupport {
         entity.setPinned(pinned);
         entity.setContent(content);
         entity.setSource(source);
-        entity.setSourceSessionId(trimToNull(sourceSessionId));
+        entity.setSourceSessionId(CommonUtils.trimToNull(sourceSessionId));
         entity.setEvalTrialId(evalTrialId);
         entity.setCreatedAt(now);
         entity.setUpdatedAt(now);
@@ -272,13 +273,7 @@ final class MemoryQuerySupport {
         return projectNames.get(projectId);
     }
 
-    static String trimToNull(String value) {
-        if (value == null) {
-            return null;
-        }
-        String trimmed = value.trim();
-        return trimmed.isEmpty() ? null : trimmed;
-    }
+
 
     @SuppressWarnings("null")
     private static void applyProjectIdConstraint(

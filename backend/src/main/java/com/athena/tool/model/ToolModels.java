@@ -289,11 +289,9 @@ public final class ToolModels {
         if (value == null) {
             return null;
         }
-        for (int i = 0; i < value.length(); i++) {
-            if (Character.getType(value.charAt(i)) == Character.CONTROL) {
-                throw new DomainException(
-                        HttpStatus.UNPROCESSABLE_ENTITY, "mcp_tool_metadata_invalid");
-            }
+        if (CommonUtils.containsControlChar(value)) {
+            throw new DomainException(
+                    HttpStatus.UNPROCESSABLE_ENTITY, "mcp_tool_metadata_invalid");
         }
         String normalized = value.trim();
         if (normalized.isEmpty() || normalized.length() > MAX_TOOL_DISPLAY_NAME_LENGTH) {
@@ -307,15 +305,9 @@ public final class ToolModels {
         if (value == null) {
             return null;
         }
-        for (int i = 0; i < value.length(); i++) {
-            char ch = value.charAt(i);
-            if (Character.getType(ch) == Character.CONTROL
-                    && ch != '\n'
-                    && ch != '\r'
-                    && ch != '\t') {
-                throw new DomainException(
-                        HttpStatus.UNPROCESSABLE_ENTITY, "mcp_tool_metadata_invalid");
-            }
+        if (CommonUtils.containsControlChar(value, true)) {
+            throw new DomainException(
+                    HttpStatus.UNPROCESSABLE_ENTITY, "mcp_tool_metadata_invalid");
         }
         String normalized = value.trim();
         if (normalized.isEmpty()

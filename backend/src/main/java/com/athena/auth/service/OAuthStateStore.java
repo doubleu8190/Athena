@@ -6,10 +6,8 @@ import com.athena.web.DomainException;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.net.URI;
-import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Duration;
-import java.util.Base64;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -54,7 +52,7 @@ public class OAuthStateStore {
     private final Duration stateTtl;
     private final Clock clock;
     private final ObjectMapper objectMapper = JacksonConfig.sharedJsonMapper();
-    private final SecureRandom secureRandom = new SecureRandom();
+
     private final Map<String, MemoryEntry> memoryEntries = new LinkedHashMap<>();
 
     @Autowired
@@ -220,9 +218,7 @@ public class OAuthStateStore {
     }
 
     private String generateToken() {
-        byte[] bytes = new byte[32];
-        secureRandom.nextBytes(bytes);
-        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+        return AuthInputNormalizer.generateRandomToken();
     }
 
     private static boolean isValidStateToken(String state) {

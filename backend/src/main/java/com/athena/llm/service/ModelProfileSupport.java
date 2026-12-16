@@ -2,7 +2,6 @@ package com.athena.llm.service;
 
 import com.athena.common.SecretCipherException;
 import com.athena.common.enums.SecretPurpose;
-import com.athena.config.properties.McpProperties;
 import com.athena.llm.entity.LlmModelProfileVersionEntity;
 import com.athena.llm.model.LlmModels;
 import com.athena.llm.model.LlmModels.ModelProfileUpdatePatch;
@@ -21,16 +20,6 @@ final class ModelProfileSupport {
     private ModelProfileSupport() {
     }
 
-    static SecretCipher initCipher(McpProperties mcpProperties) {
-        if (mcpProperties == null) {
-            return null;
-        }
-        String key = mcpProperties.getSecretKey();
-        if (key == null || key.isBlank()) {
-            return null;
-        }
-        return SecretCipher.fromEncodedKey(key, mcpProperties.getSecretKeyVersion());
-    }
 
     static ValidatedProfileFields mergeAndValidatePatch(
             LlmModelProfileVersionEntity row, ModelProfileUpdatePatch patch) {

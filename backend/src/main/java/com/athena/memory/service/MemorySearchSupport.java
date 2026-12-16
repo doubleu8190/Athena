@@ -1,5 +1,7 @@
 package com.athena.memory.service;
 
+import com.athena.common.CommonUtils;
+
 import com.athena.memory.model.MemoryModels;
 import com.athena.memory.model.MemoryModels.SearchMemoriesOutcome;
 import com.athena.memory.service.MemoryIndexService.SearchCandidatesResult;
@@ -59,9 +61,9 @@ final class MemorySearchSupport {
                         throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "memory_page_invalid");
                 }
                 String normalizedScope = MemoryQuerySupport.normalizeOptionalScopeFilter(scope);
-                String normalizedProjectId = MemoryQuerySupport.trimToNull(projectId);
+                String normalizedProjectId = CommonUtils.trimToNull(projectId);
                 String normalizedCategory = MemoryQuerySupport.normalizeOptionalCategory(category);
-                String normalizedQuery = MemoryQuerySupport.trimToNull(query);
+                String normalizedQuery = CommonUtils.trimToNull(query);
 
                 LambdaQueryWrapper<UserMemoryEntity> wrapper = MemoryQuerySupport.buildListWrapper(
                                 userId,
@@ -121,8 +123,8 @@ final class MemorySearchSupport {
                 String normalizedScope = MemoryQuerySupport.normalizeOptionalScopeFilter(scopeFilter);
                 String effectiveScope = normalizedScope != null ? normalizedScope : "all";
                 String normalizedCategory = MemoryQuerySupport.normalizeOptionalCategory(category);
-                String activeProjectId = MemoryQuerySupport.trimToNull(projectId);
-                String normalizedQuery = MemoryQuerySupport.trimToNull(query);
+                String activeProjectId = CommonUtils.trimToNull(projectId);
+                String normalizedQuery = CommonUtils.trimToNull(query);
                 if (normalizedQuery == null
                                 || ("project".equals(effectiveScope) && activeProjectId == null)) {
                         return new SearchMemoriesOutcome(List.of(), false, null);

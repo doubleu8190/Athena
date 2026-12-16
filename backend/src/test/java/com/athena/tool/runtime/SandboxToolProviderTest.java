@@ -8,7 +8,6 @@ import com.athena.config.properties.SandboxProperties;
 import com.athena.config.properties.StorageProperties;
 import com.athena.sandbox.RemoteHttpSandboxClient;
 import com.athena.sandbox.SandboxToolExecutor;
-import com.athena.sandbox.SandboxWorkspaceService;
 import com.athena.storage.ObjectStorageService;
 import com.athena.tool.runtime.ToolExecutionBridge.PreparedToolCall;
 import com.athena.tool.runtime.ToolExecutionBridge.ToolExecutionContext;
@@ -50,10 +49,8 @@ class SandboxToolProviderTest {
                         .build();
         RemoteHttpSandboxClient client = new RemoteHttpSandboxClient(sandbox, http);
         ObjectStorageService storage = new ObjectStorageService(StorageProperties.defaults());
-        SandboxWorkspaceService workspace =
-                new SandboxWorkspaceService(null, storage, null, sandbox);
         SandboxToolExecutor executor =
-                new SandboxToolExecutor(sandbox, client, workspace, storage);
+                new SandboxToolExecutor(sandbox, client, null, null, storage);
         return new SandboxToolProvider(executor, sandbox, new ToolArgumentsValidator());
     }
 

@@ -86,7 +86,7 @@ public final class SandboxIntegrationTestSupport {
             ObjectStorageService objectStorageService,
             SessionFileMapper sessionFileMapper,
             SessionFileService sessionFileService,
-            SandboxWorkspaceService workspaceService) {}
+            SandboxToolExecutor sandboxToolExecutor) {}
 
     @FunctionalInterface
     public interface PgMinioAction {
@@ -158,13 +158,17 @@ public final class SandboxIntegrationTestSupport {
         }
 
         @Bean
-        SandboxWorkspaceService sandboxWorkspaceService(
+        SandboxToolExecutor sandboxToolExecutor(
+                SandboxProperties sandboxProperties,
                 SessionFileMapper sessionFileMapper,
-                ObjectStorageService objectStorageService,
                 SessionFileService sessionFileService,
-                SandboxProperties sandboxProperties) {
-            return new SandboxWorkspaceService(
-                    sessionFileMapper, objectStorageService, sessionFileService, sandboxProperties);
+                ObjectStorageService objectStorageService) {
+            return new SandboxToolExecutor(
+                    sandboxProperties,
+                    new LocalProcessSandboxClient(sandboxProperties, com.athena.config.properties.SkillProperties.defaults()),
+                    sessionFileMapper,
+                    sessionFileService,
+                    objectStorageService);
         }
     }
 
@@ -259,7 +263,7 @@ public final class SandboxIntegrationTestSupport {
                                 objectStorageService,
                                 appCtx.getBean(SessionFileMapper.class),
                                 appCtx.getBean(SessionFileService.class),
-                                appCtx.getBean(SandboxWorkspaceService.class));
+                                appCtx.getBean(SandboxToolExecutor.class));
                 action.run(ctx);
             }
         } finally {
@@ -290,14 +294,15 @@ public final class SandboxIntegrationTestSupport {
                                         ctx.objectStorageService(),
                                         ctx.sessionFileMapper(),
                                         ctx.sessionFileService(),
-                                        ctx.workspaceService());
+                                        ctx.sandboxToolExecutor());
                         RemoteHttpSandboxClient client =
                                 new RemoteHttpSandboxClient(remoteProps, new OkHttpClient());
                         SandboxToolExecutor executor =
                                 new SandboxToolExecutor(
                                         remoteProps,
                                         client,
-                                        updatedCtx.workspaceService(),
+                                        ctx.sessionFileMapper(),
+                                        ctx.sessionFileService(),
                                         updatedCtx.objectStorageService());
                         action.run(updatedCtx, gateway, executor);
                     }

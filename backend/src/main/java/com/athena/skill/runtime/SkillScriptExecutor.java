@@ -11,7 +11,7 @@ import com.athena.sandbox.SandboxModels.SandboxExecutionRequest;
 import com.athena.sandbox.SandboxModels.SandboxExecutionResult;
 import com.athena.sandbox.SandboxModels.SandboxInputFile;
 import com.athena.sandbox.SandboxModels.SavedArtifactInfo;
-import com.athena.sandbox.SandboxWorkspaceService;
+import com.athena.sandbox.SandboxToolExecutor;
 import com.athena.skill.entity.SkillEntity;
 import com.athena.skill.entity.SkillExecutionEntity;
 import com.athena.skill.entity.SkillVersionEntity;
@@ -57,7 +57,7 @@ public class SkillScriptExecutor {
     private final Duration executionTimeout;
     private final JsonSchemaArgumentsValidator argumentsValidator;
     private final SandboxExecutionClient sandboxExecutionClient;
-    private final SandboxWorkspaceService workspaceService;
+    private final SandboxToolExecutor sandboxToolExecutor;
 
     @Autowired
     public SkillScriptExecutor(
@@ -67,7 +67,7 @@ public class SkillScriptExecutor {
             SkillExecutionMapper executionMapper,
             JsonSchemaArgumentsValidator argumentsValidator,
             SandboxExecutionClient sandboxExecutionClient,
-            SandboxWorkspaceService workspaceService) {
+            SandboxToolExecutor sandboxToolExecutor) {
         this(
                 packageService,
                 objectStorageService,
@@ -75,7 +75,7 @@ public class SkillScriptExecutor {
                 resolveTimeout(skillProperties),
                 argumentsValidator,
                 sandboxExecutionClient,
-                workspaceService);
+                sandboxToolExecutor);
     }
 
     public SkillScriptExecutor(
@@ -85,14 +85,14 @@ public class SkillScriptExecutor {
             Duration executionTimeout,
             JsonSchemaArgumentsValidator argumentsValidator,
             SandboxExecutionClient sandboxExecutionClient,
-            SandboxWorkspaceService workspaceService) {
+            SandboxToolExecutor sandboxToolExecutor) {
         this.packageService = Objects.requireNonNull(packageService, "packageService");
         this.objectStorageService = Objects.requireNonNull(objectStorageService, "objectStorageService");
         this.executionMapper = Objects.requireNonNull(executionMapper, "executionMapper");
         this.executionTimeout = Objects.requireNonNull(executionTimeout, "executionTimeout");
         this.argumentsValidator = Objects.requireNonNull(argumentsValidator, "argumentsValidator");
         this.sandboxExecutionClient = Objects.requireNonNull(sandboxExecutionClient, "sandboxExecutionClient");
-        this.workspaceService = workspaceService;
+        this.sandboxToolExecutor = sandboxToolExecutor;
     }
 
     public Duration getExecutionTimeout() {
@@ -362,12 +362,12 @@ public class SkillScriptExecutor {
         String capturedOutput = "";
         boolean truncated = false;
         List<SavedArtifactInfo> savedArtifacts = List.of();
-        boolean hasWorkspace = workspaceService != null && ownerId != null && !ownerId.isBlank();
+        boolean hasWorkspace = sandboxToolExecutor != null && ownerId != null && !ownerId.isBlank();
 
         try {
             byte[] packageZipBytes = readPackageBytes(version.getObjectKey());
             List<SandboxInputFile> mountedInputs = hasWorkspace
-                    ? workspaceService.loadInputFiles(sessionId, ownerId, inputFileIds)
+                    ? sandboxToolExecutor.loadInputFiles(sessionId, ownerId, inputFileIds)
                     : List.of();
 
             SandboxExecutionRequest request = new SandboxExecutionRequest(
@@ -393,7 +393,7 @@ public class SkillScriptExecutor {
             }
 
             if (hasWorkspace && result.artifacts() != null && !result.artifacts().isEmpty()) {
-                savedArtifacts = workspaceService.persistArtifacts(
+                savedArtifacts = sandboxToolExecutor.persistArtifacts(
                         sessionId, ownerId, toolCallRecordId, result.artifacts());
             }
         } catch (DomainException e) {

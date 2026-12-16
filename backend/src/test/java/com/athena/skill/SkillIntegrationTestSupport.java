@@ -19,7 +19,7 @@ import com.athena.org.mapper.UserDepartmentMapper;
 import com.athena.org.mapper.UserMapper;
 import com.athena.sandbox.LocalProcessSandboxClient;
 import com.athena.sandbox.SandboxExecutionClient;
-import com.athena.sandbox.SandboxWorkspaceService;
+import com.athena.sandbox.SandboxToolExecutor;
 import com.athena.security.enums.AuthProvider;
 import com.athena.security.enums.UserRole;
 import com.athena.security.enums.UserStatus;
@@ -125,7 +125,7 @@ public final class SkillIntegrationTestSupport {
             SkillPackageService packageService,
             SkillService skillService,
             PersonalSkillService personalSkillService,
-            SandboxWorkspaceService workspaceService,
+            SandboxToolExecutor sandboxToolExecutor,
             SkillScriptExecutor scriptExecutor,
             MockMvc mockMvc) {
     }
@@ -187,13 +187,18 @@ public final class SkillIntegrationTestSupport {
         }
 
         @Bean
-        SandboxWorkspaceService sandboxWorkspaceService(
+        SandboxToolExecutor sandboxToolExecutor(
+                SandboxProperties sandboxProperties,
+                SandboxExecutionClient sandboxExecutionClient,
                 SessionFileMapper sessionFileMapper,
-                ObjectStorageService objectStorageService,
                 SessionFileService sessionFileService,
-                SandboxProperties sandboxProperties) {
-            return new SandboxWorkspaceService(
-                    sessionFileMapper, objectStorageService, sessionFileService, sandboxProperties);
+                ObjectStorageService objectStorageService) {
+            return new SandboxToolExecutor(
+                    sandboxProperties,
+                    sandboxExecutionClient,
+                    sessionFileMapper,
+                    sessionFileService,
+                    objectStorageService);
         }
 
         @Bean
@@ -267,7 +272,7 @@ public final class SkillIntegrationTestSupport {
                 SkillExecutionMapper executionMapper,
                 JsonSchemaArgumentsValidator argumentsValidator,
                 SandboxExecutionClient sandboxExecutionClient,
-                SandboxWorkspaceService workspaceService) {
+                SandboxToolExecutor sandboxToolExecutor) {
             return new SkillScriptExecutor(
                     skillProperties,
                     packageService,
@@ -275,7 +280,7 @@ public final class SkillIntegrationTestSupport {
                     executionMapper,
                     argumentsValidator,
                     sandboxExecutionClient,
-                    workspaceService);
+                    sandboxToolExecutor);
         }
     }
 
@@ -427,7 +432,7 @@ public final class SkillIntegrationTestSupport {
                                 appCtx.getBean(SkillPackageService.class),
                                 skillService,
                                 personalSkillService,
-                                appCtx.getBean(SandboxWorkspaceService.class),
+                                appCtx.getBean(SandboxToolExecutor.class),
                                 appCtx.getBean(SkillScriptExecutor.class),
                                 mockMvc);
                 action.run(ctx);

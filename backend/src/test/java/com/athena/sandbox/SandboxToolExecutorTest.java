@@ -36,10 +36,8 @@ class SandboxToolExecutorTest {
         LocalProcessSandboxClient localClient =
                 new LocalProcessSandboxClient(sandboxProps, SkillProperties.defaults());
         ObjectStorageService storage = new ObjectStorageService(StorageProperties.defaults());
-        SandboxWorkspaceService workspace =
-                new SandboxWorkspaceService(null, storage, null, sandboxProps);
         SandboxToolExecutor executor =
-                new SandboxToolExecutor(sandboxProps, localClient, workspace, storage);
+                new SandboxToolExecutor(sandboxProps, localClient, null, null, storage);
 
         assertFalse(executor.isAvailable());
         SandboxToolOutcome res =

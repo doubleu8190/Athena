@@ -50,7 +50,6 @@ import com.athena.sandbox.SandboxExecutionClient;
 import com.athena.sandbox.SandboxModels.SandboxExecutionRequest;
 import com.athena.sandbox.SandboxModels.SandboxExecutionResult;
 import com.athena.sandbox.SandboxToolExecutor;
-import com.athena.sandbox.SandboxWorkspaceService;
 import com.athena.security.crypto.SecretCipher;
 import com.athena.security.enums.AuthProvider;
 import com.athena.security.enums.UserRole;
@@ -511,28 +510,17 @@ public final class ToolIntegrationTestSupport {
         }
 
         @Bean
-        SandboxWorkspaceService sandboxWorkspaceService(
-                SessionFileMapper sessionFileMapper,
-                ObjectStorageService objectStorageService,
-                SessionFileService sessionFileService,
-                SandboxProperties sandboxProperties) {
-            return new SandboxWorkspaceService(
-                    sessionFileMapper,
-                    objectStorageService,
-                    sessionFileService,
-                    sandboxProperties);
-        }
-
-        @Bean
         SandboxToolExecutor sandboxToolExecutor(
                 SandboxProperties sandboxProperties,
                 SandboxExecutionClient sandboxExecutionClient,
-                SandboxWorkspaceService workspaceService,
+                SessionFileMapper sessionFileMapper,
+                SessionFileService sessionFileService,
                 ObjectStorageService objectStorageService) {
             return new SandboxToolExecutor(
                     sandboxProperties,
                     sandboxExecutionClient,
-                    workspaceService,
+                    sessionFileMapper,
+                    sessionFileService,
                     objectStorageService);
         }
 
@@ -575,7 +563,7 @@ public final class ToolIntegrationTestSupport {
                 SkillExecutionMapper executionMapper,
                 JsonSchemaArgumentsValidator argumentsValidator,
                 SandboxExecutionClient sandboxExecutionClient,
-                SandboxWorkspaceService workspaceService) {
+                SandboxToolExecutor sandboxToolExecutor) {
             return new SkillScriptExecutor(
                     skillProperties,
                     packageService,
@@ -583,7 +571,7 @@ public final class ToolIntegrationTestSupport {
                     executionMapper,
                     argumentsValidator,
                     sandboxExecutionClient,
-                    workspaceService);
+                    sandboxToolExecutor);
         }
 
         @Bean

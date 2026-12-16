@@ -221,7 +221,7 @@ class SkillScriptExecutorExtendedTest {
                                         Duration.ofSeconds(5),
                                         new ToolArgumentsValidator(),
                                         remoteClient,
-                                        ctx.workspaceService());
+                                        ctx.sandboxToolExecutor());
                         ScriptExecutionOutcome domTimeout =
                                 timeoutExecutor.executeScript(
                                         "r1",
@@ -248,7 +248,7 @@ class SkillScriptExecutorExtendedTest {
                                     new ToolArgumentsValidator(),
                                     new LocalProcessSandboxClient(
                                             ctx.sandboxProperties(), ctx.skillProperties()),
-                                    ctx.workspaceService());
+                                    ctx.sandboxToolExecutor());
                     ScriptExecutionOutcome logFail =
                             logFailExecutor.executeScript(
                                     "r1", "s1", "tc_crash", skill, ver, "scripts/run.sh", Map.of("x", 1), List.of());
@@ -266,7 +266,7 @@ class SkillScriptExecutorExtendedTest {
                                     new ToolArgumentsValidator(),
                                     new LocalProcessSandboxClient(
                                             ctx.sandboxProperties(), ctx.skillProperties()),
-                                    ctx.workspaceService());
+                                    ctx.sandboxToolExecutor());
                     assertThatThrownBy(
                                     () ->
                                             brokenPkgExecutor.readSkillResource(

@@ -44,7 +44,7 @@ class SandboxWorkspaceServiceTest {
                 props -> props.maxInputTotalBytes(100),
                 ctx -> {
                     Instant now = ctx.clock().instant();
-                    SandboxWorkspaceService service = ctx.workspaceService();
+                    SandboxToolExecutor service = ctx.sandboxToolExecutor();
                     SandboxIntegrationTestSupport.seedUserAndSession(ctx.jdbc(), "u1", "s1", now);
 
                     assertThat(service.loadInputFiles("s1", "u1", null)).isEmpty();
@@ -111,7 +111,7 @@ class SandboxWorkspaceServiceTest {
                 props -> props.maxArtifactBytes(50).maxArtifactsTotalBytes(80).maxArtifacts(3),
                 ctx -> {
                     Instant now = ctx.clock().instant();
-                    SandboxWorkspaceService service = ctx.workspaceService();
+                    SandboxToolExecutor service = ctx.sandboxToolExecutor();
                     SandboxIntegrationTestSupport.seedUserAndSession(ctx.jdbc(), "u1", "s1", now);
                     SandboxIntegrationTestSupport.seedRunAndToolCall(
                             ctx.jdbc(), "u1", "s1", "run_ws_art", "tc1", now);

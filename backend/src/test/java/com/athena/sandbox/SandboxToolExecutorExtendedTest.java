@@ -31,10 +31,8 @@ class SandboxToolExecutorExtendedTest {
         RemoteHttpSandboxClient remoteClient =
                 new RemoteHttpSandboxClient(props, new OkHttpClient());
         ObjectStorageService storage = new ObjectStorageService(StorageProperties.defaults());
-        SandboxWorkspaceService workspace =
-                new SandboxWorkspaceService(null, storage, null, props);
         SandboxToolExecutor executor =
-                new SandboxToolExecutor(props, remoteClient, workspace, storage);
+                new SandboxToolExecutor(props, remoteClient, null, null, storage);
 
         assertThat(executor.execute(null).errorCode()).isEqualTo("tool_context_invalid");
         assertThat(
@@ -178,7 +176,8 @@ class SandboxToolExecutorExtendedTest {
                             new SandboxToolExecutor(
                                     ctx.sandboxProperties(),
                                     client,
-                                    ctx.workspaceService(),
+                                    ctx.sessionFileMapper(),
+                                    ctx.sessionFileService(),
                                     brokenLogStorage);
 
                     SandboxToolOutcome ok =

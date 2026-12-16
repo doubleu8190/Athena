@@ -108,6 +108,9 @@ public class AuthService implements Authenticator {
         return new AuthSessionPort() {
             @Override
             public boolean isSessionActive(String userId, String sessionId, Instant now) {
+                if (userId == null || sessionId == null) {
+                    return false;
+                }
                 return authSessionMapper.findActiveSession(userId, sessionId, now) != null;
             }
 
@@ -168,6 +171,9 @@ public class AuthService implements Authenticator {
      * 在服务边界实时复核指定用户与会话是否依然有效。
      */
     public AuthUser verifyActiveSessionUser(String userId, String sessionId) {
+        if (userId == null || sessionId == null) {
+            return null;
+        }
         if (authSessionMapper.findActiveSession(userId, sessionId, clock.instant()) == null) {
             return null;
         }

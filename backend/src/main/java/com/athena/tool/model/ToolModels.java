@@ -1,6 +1,7 @@
 package com.athena.tool.model;
 
 import com.athena.common.CommonUtils;
+import com.athena.common.StrictJsonNodes;
 import com.athena.mcp.entity.McpToolEntity;
 import com.athena.common.enums.ToolSideEffectLevel;
 import com.athena.web.DomainException;
@@ -132,13 +133,15 @@ public final class ToolModels {
                 "result_labels");
 
         public static ToolMetadataPatch fromJsonNode(JsonNode body) {
-            if (body == null || !body.isObject() || body.isEmpty()) {
+            StrictJsonNodes.validateAllowedFields(body, ALLOWED_FIELDS, "mcp_request_invalid");
+            if (body.isEmpty()) {
                 throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_request_invalid");
             }
-            validateAllowedFields(body);
 
             boolean requiresApprovalSet = body.has("requires_approval");
-            Boolean requiresApproval = requiresApprovalSet ? parseRequiredBoolean(body.get("requires_approval")) : null;
+            Boolean requiresApproval = requiresApprovalSet
+                    ? StrictJsonNodes.requireBoolean(body.get("requires_approval"), "mcp_request_invalid")
+                    : null;
 
             boolean sideEffectLevelSet = body.has("side_effect_level");
             ToolSideEffectLevel sideEffectLevel = sideEffectLevelSet
@@ -146,18 +149,24 @@ public final class ToolModels {
                     : null;
 
             boolean displayNameSet = body.has("display_name");
-            String displayName = displayNameSet ? parseNullableString(body.get("display_name")) : null;
+            String displayName = displayNameSet
+                    ? StrictJsonNodes.optionalText(body.get("display_name"), "mcp_request_invalid")
+                    : null;
 
             boolean templateSet = body.has("approval_summary_template");
             String template = templateSet
-                    ? parseNullableString(body.get("approval_summary_template"))
+                    ? StrictJsonNodes.optionalText(body.get("approval_summary_template"), "mcp_request_invalid")
                     : null;
 
             boolean paramLabelsSet = body.has("parameter_labels");
-            Map<String, String> paramLabels = paramLabelsSet ? parseStringMap(body.get("parameter_labels")) : null;
+            Map<String, String> paramLabels = paramLabelsSet
+                    ? StrictJsonNodes.optionalStringMap(body.get("parameter_labels"), "mcp_request_invalid")
+                    : null;
 
             boolean resultLabelsSet = body.has("result_labels");
-            Map<String, String> resultLabels = resultLabelsSet ? parseStringMap(body.get("result_labels")) : null;
+            Map<String, String> resultLabels = resultLabelsSet
+                    ? StrictJsonNodes.optionalStringMap(body.get("result_labels"), "mcp_request_invalid")
+                    : null;
 
             return new ToolMetadataPatch(
                     requiresApprovalSet,
@@ -174,43 +183,17 @@ public final class ToolModels {
                     resultLabels);
         }
 
-        private static void validateAllowedFields(JsonNode body) {
-            var fieldNames = body.fieldNames();
-            while (fieldNames.hasNext()) {
-                if (!ALLOWED_FIELDS.contains(fieldNames.next())) {
-                    throw new DomainException(
-                            HttpStatus.UNPROCESSABLE_ENTITY, "mcp_request_invalid");
-                }
-            }
-        }
-
-        private static boolean parseRequiredBoolean(JsonNode node) {
-            if (node == null || node.isNull() || !node.isBoolean()) {
-                throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_request_invalid");
-            }
-            return node.asBoolean();
-        }
-
         private static ToolSideEffectLevel parseSideEffectLevel(JsonNode node) {
-            if (node == null || node.isNull() || !node.isTextual() || node.asText().isBlank()) {
+            String raw = StrictJsonNodes.requireText(node, "mcp_request_invalid");
+            if (raw.isBlank()) {
                 throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_request_invalid");
             }
             try {
-                return ToolSideEffectLevel.fromValue(node.asText());
+                return ToolSideEffectLevel.fromValue(raw);
             } catch (IllegalArgumentException e) {
                 throw new DomainException(
                         HttpStatus.UNPROCESSABLE_ENTITY, "mcp_tool_metadata_invalid");
             }
-        }
-
-        private static String parseNullableString(JsonNode node) {
-            if (node == null || node.isNull()) {
-                return null;
-            }
-            if (!node.isTextual()) {
-                throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_request_invalid");
-            }
-            return node.asText();
         }
 
         public boolean hasUpdates() {
@@ -220,26 +203,6 @@ public final class ToolModels {
                     || approvalSummaryTemplateSet
                     || parameterLabelsSet
                     || resultLabelsSet;
-        }
-
-        private static Map<String, String> parseStringMap(JsonNode node) {
-            if (node == null || node.isNull()) {
-                return null;
-            }
-            if (!node.isObject()) {
-                throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_request_invalid");
-            }
-            Map<String, String> map = new LinkedHashMap<>();
-            var fields = node.fields();
-            while (fields.hasNext()) {
-                var e = fields.next();
-                if (!e.getValue().isTextual()) {
-                    throw new DomainException(
-                            HttpStatus.UNPROCESSABLE_ENTITY, "mcp_request_invalid");
-                }
-                map.put(e.getKey(), e.getValue().asText());
-            }
-            return map;
         }
     }
 

@@ -1,6 +1,7 @@
 package com.athena.llm.model;
 
 import com.athena.common.CommonUtils;
+import com.athena.common.StrictJsonNodes;
 import com.athena.llm.enums.TokenizerEncoding;
 import com.athena.llm.model.LlmModels.CompressionPolicyRequest;
 import com.athena.llm.model.LlmModels.ModelProfileUpdatePatch;
@@ -10,7 +11,6 @@ import com.athena.web.DomainException;
 import com.fasterxml.jackson.databind.JsonNode;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
-import java.util.Iterator;
 import java.util.Set;
 import org.springframework.http.HttpStatus;
 
@@ -52,48 +52,52 @@ final class LlmModelValidator {
     }
 
     static ModelProfileUpdatePatch parseUpdatePatch(JsonNode node) {
-        validatePatchEnvelope(node);
-        Integer expectedVersion = parseExpectedVersion(node);
+        String err = "llm_model_profile_invalid";
+        StrictJsonNodes.validateAllowedFields(node, PATCH_ALLOWED_FIELDS, PATCH_NULLABLE_FIELDS, err);
+        Integer expectedVersion = StrictJsonNodes.optionalInt(node.get("expected_version"), err);
+        if (expectedVersion != null && expectedVersion < 1) {
+            throw invalidProfile();
+        }
         ModelProfileUpdatePatch patch = new ModelProfileUpdatePatch(
                 expectedVersion,
                 node.has("name"),
-                optionalText(node.get("name")),
+                StrictJsonNodes.optionalText(node.get("name"), err),
                 node.has("base_url"),
-                optionalText(node.get("base_url")),
+                StrictJsonNodes.optionalText(node.get("base_url"), err),
                 node.has("model"),
-                optionalText(node.get("model")),
+                StrictJsonNodes.optionalText(node.get("model"), err),
                 node.has("api_key"),
-                optionalText(node.get("api_key")),
+                StrictJsonNodes.optionalText(node.get("api_key"), err),
                 node.has("context_window_tokens"),
-                optionalInt(node.get("context_window_tokens")),
+                StrictJsonNodes.optionalInt(node.get("context_window_tokens"), err),
                 node.has("tokenizer_encoding"),
                 optionalTokenizerEncoding(node.get("tokenizer_encoding")),
                 node.has("supports_stream"),
-                optionalBool(node.get("supports_stream")),
+                StrictJsonNodes.optionalBoolean(node.get("supports_stream"), err),
                 node.has("supports_tools"),
-                optionalBool(node.get("supports_tools")),
+                StrictJsonNodes.optionalBoolean(node.get("supports_tools"), err),
                 node.has("supports_parallel_tool_calls"),
-                optionalBool(node.get("supports_parallel_tool_calls")),
+                StrictJsonNodes.optionalBoolean(node.get("supports_parallel_tool_calls"), err),
                 node.has("max_output_tokens"),
-                optionalInt(node.get("max_output_tokens")),
+                StrictJsonNodes.optionalInt(node.get("max_output_tokens"), err),
                 node.has("request_timeout_seconds"),
-                optionalInt(node.get("request_timeout_seconds")),
+                StrictJsonNodes.optionalInt(node.get("request_timeout_seconds"), err),
                 node.has("execution_timeout_seconds"),
-                optionalInt(node.get("execution_timeout_seconds")),
+                StrictJsonNodes.optionalInt(node.get("execution_timeout_seconds"), err),
                 node.has("max_concurrency"),
-                optionalInt(node.get("max_concurrency")),
+                StrictJsonNodes.optionalInt(node.get("max_concurrency"), err),
                 node.has("temperature"),
-                optionalDouble(node.get("temperature")),
+                StrictJsonNodes.optionalDouble(node.get("temperature"), err),
                 node.has("enabled"),
-                optionalBool(node.get("enabled")),
+                StrictJsonNodes.optionalBoolean(node.get("enabled"), err),
                 node.has("visible_to_users"),
-                optionalBool(node.get("visible_to_users")),
+                StrictJsonNodes.optionalBoolean(node.get("visible_to_users"), err),
                 node.has("scenario_label"),
-                optionalText(node.get("scenario_label")),
+                StrictJsonNodes.optionalText(node.get("scenario_label"), err),
                 node.has("scenario_description"),
-                optionalText(node.get("scenario_description")),
+                StrictJsonNodes.optionalText(node.get("scenario_description"), err),
                 node.has("supports_vision"),
-                optionalBool(node.get("supports_vision")));
+                StrictJsonNodes.optionalBoolean(node.get("supports_vision"), err));
         if (!patch.hasUpdates()) {
             throw invalidProfile();
         }
@@ -214,33 +218,6 @@ final class LlmModelValidator {
         return trimmed;
     }
 
-    private static void validatePatchEnvelope(JsonNode node) {
-        if (node == null || !node.isObject()) {
-            throw invalidProfile();
-        }
-        Iterator<String> fieldNames = node.fieldNames();
-        while (fieldNames.hasNext()) {
-            String fieldName = fieldNames.next();
-            if (!PATCH_ALLOWED_FIELDS.contains(fieldName)) {
-                throw invalidProfile();
-            }
-            JsonNode val = node.get(fieldName);
-            if (val.isNull() && !PATCH_NULLABLE_FIELDS.contains(fieldName)) {
-                throw invalidProfile();
-            }
-        }
-    }
-
-    private static Integer parseExpectedVersion(JsonNode node) {
-        if (!node.has("expected_version") || node.get("expected_version").isNull()) {
-            return null;
-        }
-        int expectedVersion = requireInt(node.get("expected_version"));
-        if (expectedVersion < 1) {
-            throw invalidProfile();
-        }
-        return expectedVersion;
-    }
 
     private static void validateBasicProfileMeta(
             String name, String baseUrl, String model, TokenizerEncoding tokenizerEncoding) {
@@ -319,7 +296,7 @@ final class LlmModelValidator {
     }
 
     private static TokenizerEncoding optionalTokenizerEncoding(JsonNode val) {
-        String text = optionalText(val);
+        String text = StrictJsonNodes.optionalText(val, "llm_model_profile_invalid");
         if (text == null) {
             return null;
         }
@@ -328,54 +305,6 @@ final class LlmModelValidator {
         } catch (IllegalArgumentException e) {
             throw invalidProfile();
         }
-    }
-
-    private static String optionalText(JsonNode val) {
-        if (val == null || val.isNull()) {
-            return null;
-        }
-        if (!val.isTextual()) {
-            throw invalidProfile();
-        }
-        return val.asText();
-    }
-
-    private static Integer optionalInt(JsonNode val) {
-        if (val == null || val.isNull()) {
-            return null;
-        }
-        return requireInt(val);
-    }
-
-    private static int requireInt(JsonNode val) {
-        if (!val.isIntegralNumber()) {
-            throw invalidProfile();
-        }
-        long longVal = val.asLong();
-        if (longVal < Integer.MIN_VALUE || longVal > Integer.MAX_VALUE) {
-            throw invalidProfile();
-        }
-        return (int) longVal;
-    }
-
-    private static Boolean optionalBool(JsonNode val) {
-        if (val == null || val.isNull()) {
-            return null;
-        }
-        if (!val.isBoolean()) {
-            throw invalidProfile();
-        }
-        return val.asBoolean();
-    }
-
-    private static Double optionalDouble(JsonNode val) {
-        if (val == null || val.isNull()) {
-            return null;
-        }
-        if (!val.isNumber()) {
-            throw invalidProfile();
-        }
-        return val.asDouble();
     }
 
     private static boolean isValidHttpsBaseUrl(String raw) {

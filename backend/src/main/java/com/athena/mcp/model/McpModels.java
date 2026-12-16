@@ -5,6 +5,7 @@ import com.athena.access.enums.VisibilityScope;
 import com.athena.access.model.AccessModels.VisibilityGrant;
 import com.athena.access.model.AccessModels.VisibilityGrantInput;
 import com.athena.common.enums.SecretPurpose;
+import com.athena.common.StrictJsonNodes;
 import com.athena.common.enums.ToolSideEffectLevel;
 import com.athena.mcp.entity.McpToolEntity;
 import com.athena.mcp.enums.McpTransport;
@@ -297,34 +298,43 @@ public final class McpModels {
             changedFields = Set.copyOf(changedFields);
         }
 
+        private static final String INVALID_CODE = "mcp_request_invalid";
+
         public static McpServerPatchRequest fromJsonNode(JsonNode body) {
-            if (body == null || !body.isObject()) {
-                throw invalidPatch();
-            }
+            StrictJsonNodes.requireObject(body, INVALID_CODE);
             Set<String> changedFields = extractChangedFields(body);
-            int expectedVersion = readExpectedVersion(body);
-            String scope = body.has("visibility_scope") ? readText(body.get("visibility_scope")) : null;
+            int expectedVersion = StrictJsonNodes.requireInt(body.get("expected_config_version"), INVALID_CODE);
+            if (expectedVersion < 1) {
+                throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, INVALID_CODE);
+            }
+            String scope = body.has("visibility_scope")
+                    ? StrictJsonNodes.requireText(body.get("visibility_scope"), INVALID_CODE)
+                    : null;
             return new McpServerPatchRequest(
                     expectedVersion,
-                    body.has("name") ? readText(body.get("name")) : null,
+                    body.has("name") ? StrictJsonNodes.requireText(body.get("name"), INVALID_CODE) : null,
                     body.has("config")
-                            ? McpConfigValidator.jsonObjectToMap(requireObject(body.get("config")))
+                            ? McpConfigValidator.jsonObjectToMap(
+                                    StrictJsonNodes.requireObject(body.get("config"), INVALID_CODE))
                             : null,
                     body.hasNonNull("secrets_upsert")
-                            ? readSecrets(body.get("secrets_upsert"))
+                            ? StrictJsonNodes.readStringMap(body.get("secrets_upsert"), INVALID_CODE)
                             : null,
                     body.hasNonNull("secrets_remove")
-                            ? readNames(body.get("secrets_remove"))
+                            ? StrictJsonNodes.readStringList(body.get("secrets_remove"), INVALID_CODE)
                             : null,
                     scope == null ? null : parseVisibilityScope(scope),
                     body.hasNonNull("owner_department_id")
-                            ? readText(body.get("owner_department_id"))
+                            ? StrictJsonNodes.requireText(body.get("owner_department_id"), INVALID_CODE)
                             : null,
                     body.hasNonNull("visibility_grants")
                             ? readGrants(body.get("visibility_grants"))
                             : null,
-                    body.has("enabled") ? readBoolean(body.get("enabled")) : null,
-                    body.has("rediscover") && readBoolean(body.get("rediscover")),
+                    body.has("enabled")
+                            ? StrictJsonNodes.requireBoolean(body.get("enabled"), INVALID_CODE)
+                            : null,
+                    body.has("rediscover")
+                            && StrictJsonNodes.requireBoolean(body.get("rediscover"), INVALID_CODE),
                     changedFields);
         }
 
@@ -334,17 +344,9 @@ public final class McpModels {
             changedFields.remove("expected_config_version");
             changedFields.remove("rediscover");
             if (!MUTABLE_FIELDS.containsAll(changedFields)) {
-                throw invalidPatch();
+                throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, INVALID_CODE);
             }
             return changedFields;
-        }
-
-        private static int readExpectedVersion(JsonNode body) {
-            JsonNode version = body.path("expected_config_version");
-            if (!version.isIntegralNumber() || version.asInt() < 1) {
-                throw invalidPatch();
-            }
-            return version.asInt();
         }
 
         public boolean hasMutation() {
@@ -359,32 +361,16 @@ public final class McpModels {
             return changedFields.contains("visibility_grants");
         }
 
-        private static Map<String, String> readSecrets(JsonNode node) {
-            Map<String, String> secrets = new LinkedHashMap<>();
-            requireObject(node)
-                    .properties()
-                    .forEach(entry -> secrets.put(entry.getKey(), readText(entry.getValue())));
-            return secrets;
-        }
-
-        private static List<String> readNames(JsonNode node) {
-            List<String> names = new ArrayList<>();
-            for (JsonNode item : requireArray(node)) {
-                names.add(readText(item));
-            }
-            return names;
-        }
-
         private static List<VisibilityGrantInput> readGrants(JsonNode node) {
             List<VisibilityGrantInput> grants = new ArrayList<>();
-            for (JsonNode item : requireArray(node)) {
-                requireObject(item);
+            for (JsonNode item : StrictJsonNodes.requireArray(node, INVALID_CODE)) {
+                StrictJsonNodes.requireObject(item, INVALID_CODE);
                 String rawType = item.path("target_type").textValue();
                 GrantTargetType targetType;
                 try {
                     targetType = rawType != null ? GrantTargetType.fromValue(rawType) : null;
                 } catch (IllegalArgumentException e) {
-                    throw invalidPatch();
+                    throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, INVALID_CODE);
                 }
                 grants.add(
                         new VisibilityGrantRequest(
@@ -394,38 +380,6 @@ public final class McpModels {
                                 .toDomain());
             }
             return grants;
-        }
-
-        private static String readText(JsonNode node) {
-            if (!node.isTextual()) {
-                throw invalidPatch();
-            }
-            return node.textValue();
-        }
-
-        private static boolean readBoolean(JsonNode node) {
-            if (!node.isBoolean()) {
-                throw invalidPatch();
-            }
-            return node.booleanValue();
-        }
-
-        private static JsonNode requireObject(JsonNode node) {
-            if (!node.isObject()) {
-                throw invalidPatch();
-            }
-            return node;
-        }
-
-        private static JsonNode requireArray(JsonNode node) {
-            if (!node.isArray()) {
-                throw invalidPatch();
-            }
-            return node;
-        }
-
-        private static DomainException invalidPatch() {
-            return new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "mcp_request_invalid");
         }
     }
 

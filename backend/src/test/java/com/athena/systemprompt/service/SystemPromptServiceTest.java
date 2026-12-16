@@ -1,5 +1,7 @@
 package com.athena.systemprompt.service;
 
+import com.athena.auth.service.SuperAdminSessionVerifier;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -33,7 +35,11 @@ class SystemPromptServiceTest {
     @Test
     void requireSuperAdmin_rejectsNullOrNonAdminActorOffline() {
         SystemPromptService service =
-                new SystemPromptService(null, null, null, null, Clock.fixed(NOW, ZoneOffset.UTC));
+                new SystemPromptService(
+                        null,
+                        null,
+                        new SuperAdminSessionVerifier(null, null, Clock.fixed(NOW, ZoneOffset.UTC)),
+                        Clock.fixed(NOW, ZoneOffset.UTC));
         AuthContext member = new AuthContext(
                 new AuthUser(
                         "u1",

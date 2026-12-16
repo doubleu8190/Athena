@@ -1,22 +1,17 @@
 package com.athena.tool.service;
 
-import com.athena.common.CommonUtils;
-
+import com.athena.access.enums.ResourceType;
 import com.athena.access.model.AccessModels.ResourceAccessTarget;
 import com.athena.access.service.AccessPolicyService;
-import com.athena.access.enums.ResourceType;
-import com.athena.auth.entity.AuthSessionEntity;
-import com.athena.auth.mapper.AuthSessionMapper;
-import com.athena.mcp.entity.McpServerEntity;
-import com.athena.mcp.mapper.McpServerMapper;
-import com.athena.mcp.entity.McpToolEntity;
-import com.athena.mcp.mapper.McpToolMapper;
-import com.athena.org.entity.UserEntity;
-import com.athena.security.enums.UserStatus;
-import com.athena.org.mapper.UserMapper;
+import com.athena.auth.service.SuperAdminSessionVerifier;
+import com.athena.common.CommonUtils;
 import com.athena.common.enums.ToolSideEffectLevel;
+import com.athena.mcp.entity.McpServerEntity;
+import com.athena.mcp.entity.McpToolEntity;
+import com.athena.mcp.mapper.McpServerMapper;
+import com.athena.mcp.mapper.McpToolMapper;
 import com.athena.security.model.AuthContext;
-import com.athena.security.enums.UserRole;
+import com.athena.tool.model.ToolModels;
 import com.athena.tool.model.ToolModels.AdminToolListResponse;
 import com.athena.tool.model.ToolModels.AdminToolResponse;
 import com.athena.tool.model.ToolModels.PublicToolListResponse;
@@ -25,8 +20,6 @@ import com.athena.tool.model.ToolModels.ToolBatchApprovalRequest;
 import com.athena.tool.model.ToolModels.ToolMetadataPatch;
 import com.athena.web.DomainException;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import java.time.Clock;
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -37,7 +30,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
-import com.athena.tool.model.ToolModels;
 
 /**
  * 工具目录查询与管理员审批治理服务。
@@ -48,27 +40,21 @@ public class ToolGovernanceService {
     private final McpServerMapper serverMapper;
     private final McpToolMapper toolMapper;
     private final AccessPolicyService accessPolicyService;
-    private final AuthSessionMapper authSessionMapper;
-    private final UserMapper userMapper;
+    private final SuperAdminSessionVerifier sessionVerifier;
     private final TransactionTemplate transactionTemplate;
-    private final Clock clock;
 
     @Autowired
     public ToolGovernanceService(
             McpServerMapper serverMapper,
             McpToolMapper toolMapper,
             AccessPolicyService accessPolicyService,
-            AuthSessionMapper authSessionMapper,
-            UserMapper userMapper,
-            TransactionTemplate transactionTemplate,
-            Clock clock) {
+            SuperAdminSessionVerifier sessionVerifier,
+            TransactionTemplate transactionTemplate) {
         this.serverMapper = serverMapper;
         this.toolMapper = toolMapper;
         this.accessPolicyService = accessPolicyService;
-        this.authSessionMapper = authSessionMapper;
-        this.userMapper = userMapper;
+        this.sessionVerifier = sessionVerifier;
         this.transactionTemplate = transactionTemplate;
-        this.clock = clock;
     }
 
     /**
@@ -338,50 +324,16 @@ public class ToolGovernanceService {
     // ---------------- 内部权限复核 ----------------
 
     private void requireActiveUser(AuthContext actor) {
-        verifySessionAndRole(actor, false, HttpStatus.UNAUTHORIZED, "mcp_session_invalid");
+        sessionVerifier.requireActiveUser(actor, "mcp_session_invalid");
     }
 
     private void requireSuperAdmin(AuthContext actor) {
-        if (actor == null || actor.user() == null || actor.user().role() != UserRole.SUPER_ADMIN) {
-            throw new DomainException(HttpStatus.FORBIDDEN, "mcp_admin_required");
-        }
-        verifySessionAndRole(actor, true, HttpStatus.FORBIDDEN, "mcp_admin_required");
+        sessionVerifier.requireSuperAdmin(actor, true, "mcp_session_invalid", "mcp_admin_required", true);
     }
 
     private void requireAdminInTransaction(AuthContext actor) {
-        verifySessionAndRole(actor, true, HttpStatus.FORBIDDEN, "mcp_authorization_changed");
-    }
-
-    @SuppressWarnings("null")
-    private void verifySessionAndRole(
-            AuthContext actor,
-            boolean requireSuperAdmin,
-            HttpStatus forbiddenStatus,
-            String forbiddenCode) {
-        if (actor == null || actor.user() == null || actor.sessionId() == null) {
-            throw new DomainException(HttpStatus.UNAUTHORIZED, "mcp_session_invalid");
-        }
-        Instant now = clock.instant();
-        AuthSessionEntity session = authSessionMapper.selectOne(
-                new LambdaQueryWrapper<AuthSessionEntity>()
-                        .eq(AuthSessionEntity::getId, actor.sessionId())
-                        .eq(AuthSessionEntity::getUserId, actor.user().id())
-                        .isNull(AuthSessionEntity::getRevokedAt)
-                        .gt(AuthSessionEntity::getExpiresAt, now));
-        if (session == null) {
-            throw new DomainException(HttpStatus.UNAUTHORIZED, "mcp_session_invalid");
-        }
-        UserEntity user = userMapper.selectOne(
-                new LambdaQueryWrapper<UserEntity>()
-                        .eq(UserEntity::getId, actor.user().id())
-                        .eq(UserEntity::getStatus, UserStatus.ACTIVE)
-                        .isNull(UserEntity::getDeletedAt));
-        if (user == null) {
-            throw new DomainException(HttpStatus.UNAUTHORIZED, "mcp_session_invalid");
-        }
-        if (requireSuperAdmin && user.getRole() != UserRole.SUPER_ADMIN) {
-            throw new DomainException(forbiddenStatus, forbiddenCode);
-        }
+        sessionVerifier.requireSuperAdmin(
+                actor, false, "mcp_session_invalid", "mcp_authorization_changed", true);
     }
 
     private static void validatePage(int page, int pageSize) {

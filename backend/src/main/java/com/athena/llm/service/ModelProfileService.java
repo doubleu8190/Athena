@@ -1,7 +1,6 @@
 package com.athena.llm.service;
 
-import com.athena.auth.entity.AuthSessionEntity;
-import com.athena.auth.mapper.AuthSessionMapper;
+import com.athena.auth.service.SuperAdminSessionVerifier;
 import com.athena.common.Ids;
 import com.athena.config.properties.LlmProperties;
 import com.athena.config.properties.McpProperties;
@@ -26,11 +25,7 @@ import com.athena.llm.model.LlmModels.RuntimeModelProfile;
 import com.athena.llm.model.LlmModels.UserModelCatalogItemResponse;
 import com.athena.llm.model.LlmModels.UserModelCatalogResponse;
 import com.athena.llm.model.LlmModels.ValidatedProfileFields;
-import com.athena.org.entity.UserEntity;
-import com.athena.org.mapper.UserMapper;
 import com.athena.security.crypto.SecretCipher;
-import com.athena.security.enums.UserRole;
-import com.athena.security.enums.UserStatus;
 import com.athena.security.model.AuthContext;
 import com.athena.web.DomainException;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -52,8 +47,7 @@ public class ModelProfileService {
     private final LlmDefaultModelProfileMapper defaultMapper;
     private final LlmCompressionPolicyVersionMapper policyVersionMapper;
     private final LlmCurrentCompressionPolicyMapper currentPolicyMapper;
-    private final AuthSessionMapper authSessionMapper;
-    private final UserMapper userMapper;
+    private final SuperAdminSessionVerifier sessionVerifier;
     private final SecretCipher secretCipher;
     private final LlmProperties llmProperties;
     private final Clock clock;
@@ -64,8 +58,7 @@ public class ModelProfileService {
             LlmDefaultModelProfileMapper defaultMapper,
             LlmCompressionPolicyVersionMapper policyVersionMapper,
             LlmCurrentCompressionPolicyMapper currentPolicyMapper,
-            AuthSessionMapper authSessionMapper,
-            UserMapper userMapper,
+            SuperAdminSessionVerifier sessionVerifier,
             McpProperties mcpProperties,
             LlmProperties llmProperties,
             Clock clock) {
@@ -74,8 +67,7 @@ public class ModelProfileService {
                 defaultMapper,
                 policyVersionMapper,
                 currentPolicyMapper,
-                authSessionMapper,
-                userMapper,
+                sessionVerifier,
                 SecretCipher.initCipher(mcpProperties),
                 llmProperties,
                 clock);
@@ -86,8 +78,7 @@ public class ModelProfileService {
             LlmDefaultModelProfileMapper defaultMapper,
             LlmCompressionPolicyVersionMapper policyVersionMapper,
             LlmCurrentCompressionPolicyMapper currentPolicyMapper,
-            AuthSessionMapper authSessionMapper,
-            UserMapper userMapper,
+            SuperAdminSessionVerifier sessionVerifier,
             SecretCipher secretCipher,
             LlmProperties llmProperties,
             Clock clock) {
@@ -95,8 +86,7 @@ public class ModelProfileService {
         this.defaultMapper = defaultMapper;
         this.policyVersionMapper = policyVersionMapper;
         this.currentPolicyMapper = currentPolicyMapper;
-        this.authSessionMapper = authSessionMapper;
-        this.userMapper = userMapper;
+        this.sessionVerifier = sessionVerifier;
         this.secretCipher = secretCipher;
         this.llmProperties = llmProperties != null ? llmProperties : new LlmProperties();
         this.clock = clock;
@@ -453,29 +443,8 @@ public class ModelProfileService {
         }
     }
 
-    @SuppressWarnings("null")
     private void requireSuperAdmin(AuthContext actor) {
-        if (actor == null || actor.user() == null || actor.user().role() != UserRole.SUPER_ADMIN) {
-            throw new DomainException(HttpStatus.FORBIDDEN, "llm_model_profile_forbidden");
-        }
-        Instant now = clock.instant();
-        AuthSessionEntity session = authSessionMapper.selectOne(
-                new LambdaQueryWrapper<AuthSessionEntity>()
-                        .eq(AuthSessionEntity::getId, actor.sessionId())
-                        .eq(AuthSessionEntity::getUserId, actor.user().id())
-                        .isNull(AuthSessionEntity::getRevokedAt)
-                        .gt(AuthSessionEntity::getExpiresAt, now));
-        if (session == null) {
-            throw new DomainException(HttpStatus.FORBIDDEN, "llm_model_profile_forbidden");
-        }
-        UserEntity user = userMapper.selectOne(
-                new LambdaQueryWrapper<UserEntity>()
-                        .eq(UserEntity::getId, actor.user().id())
-                        .eq(UserEntity::getStatus, UserStatus.ACTIVE)
-                        .isNull(UserEntity::getDeletedAt));
-        if (user == null || user.getRole() != UserRole.SUPER_ADMIN) {
-            throw new DomainException(HttpStatus.FORBIDDEN, "llm_model_profile_forbidden");
-        }
+        sessionVerifier.requireSuperAdmin(actor, "llm_model_profile_forbidden");
     }
 
     private static void validateProfileId(String profileId) {

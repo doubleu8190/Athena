@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.fail;
 import com.athena.access.mapper.ResourceVisibilityGrantMapper;
 import com.athena.access.service.AccessPolicyService;
 import com.athena.auth.mapper.AuthSessionMapper;
+import com.athena.auth.service.SuperAdminSessionVerifier;
 import com.athena.config.properties.McpProperties;
 import com.athena.mcp.client.McpTransportClient;
 import com.athena.mcp.controller.McpController;
@@ -150,8 +151,7 @@ public final class McpPostgresTestSupport {
                                         toolMapper,
                                         accessPolicyService,
                                         transportClient,
-                                        authSessionMapper,
-                                        userMapper,
+                                        new SuperAdminSessionVerifier(authSessionMapper, userMapper, clock),
                                         transactionTemplate,
                                         mcpProperties,
                                         clock);

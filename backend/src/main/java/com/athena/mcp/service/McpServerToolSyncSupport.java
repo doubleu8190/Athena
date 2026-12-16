@@ -6,8 +6,7 @@ import com.athena.access.model.AccessModels.ResolvedVisibilityConfig;
 import com.athena.access.model.AccessModels.VisibilityGrant;
 import com.athena.access.model.AccessModels.VisibilityGrantInput;
 import com.athena.access.service.AccessPolicyService;
-import com.athena.auth.entity.AuthSessionEntity;
-import com.athena.auth.mapper.AuthSessionMapper;
+import com.athena.auth.service.SuperAdminSessionVerifier;
 import com.athena.common.SecretCipherException;
 import com.athena.common.enums.SecretPurpose;
 import com.athena.common.enums.ToolSideEffectLevel;
@@ -26,15 +25,10 @@ import com.athena.mcp.model.McpModels.McpServerResponse;
 import com.athena.mcp.model.McpModels.McpStdioConfigResponse;
 import com.athena.mcp.model.McpModels.StdioConfig;
 import com.athena.mcp.model.McpModels.StreamableHttpConfig;
-import com.athena.org.entity.UserEntity;
-import com.athena.org.mapper.UserMapper;
 import com.athena.security.crypto.SecretCipher;
-import com.athena.security.enums.UserRole;
-import com.athena.security.enums.UserStatus;
 import com.athena.security.model.AuthContext;
 import com.athena.web.DomainException;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -55,27 +49,21 @@ final class McpServerToolSyncSupport {
 
     private final McpServerMapper serverMapper;
     private final McpToolMapper toolMapper;
-    private final AuthSessionMapper authSessionMapper;
-    private final UserMapper userMapper;
+    private final SuperAdminSessionVerifier sessionVerifier;
     private final SecretCipher secretCipher;
     private final Function<String, String> idFactory;
-    private final Clock clock;
 
     McpServerToolSyncSupport(
             McpServerMapper serverMapper,
             McpToolMapper toolMapper,
-            AuthSessionMapper authSessionMapper,
-            UserMapper userMapper,
+            SuperAdminSessionVerifier sessionVerifier,
             SecretCipher secretCipher,
-            Function<String, String> idFactory,
-            Clock clock) {
+            Function<String, String> idFactory) {
         this.serverMapper = serverMapper;
         this.toolMapper = toolMapper;
-        this.authSessionMapper = authSessionMapper;
-        this.userMapper = userMapper;
+        this.sessionVerifier = sessionVerifier;
         this.secretCipher = secretCipher;
         this.idFactory = idFactory;
-        this.clock = clock;
     }
 
     record PreparedTool(
@@ -250,40 +238,13 @@ final class McpServerToolSyncSupport {
     }
 
     void requireSuperAdmin(AuthContext actor) {
-        if (actor == null || actor.user() == null || actor.user().role() != UserRole.SUPER_ADMIN) {
-            throw new DomainException(HttpStatus.FORBIDDEN, "mcp_admin_required");
-        }
-        verifySessionAndSuperAdmin(actor, HttpStatus.FORBIDDEN, "mcp_admin_required");
+        sessionVerifier.requireSuperAdmin(
+                actor, true, "mcp_session_invalid", "mcp_admin_required", false);
     }
 
     void requireAdminInTransaction(AuthContext actor) {
-        verifySessionAndSuperAdmin(actor, HttpStatus.FORBIDDEN, "mcp_authorization_changed");
-    }
-
-    @SuppressWarnings("null")
-    private void verifySessionAndSuperAdmin(
-            AuthContext actor, HttpStatus forbiddenStatus, String forbiddenCode) {
-        if (actor == null || actor.user() == null || actor.sessionId() == null) {
-            throw new DomainException(HttpStatus.UNAUTHORIZED, "mcp_session_invalid");
-        }
-        Instant now = clock.instant();
-        AuthSessionEntity session = authSessionMapper.selectOne(
-                new LambdaQueryWrapper<AuthSessionEntity>()
-                        .eq(AuthSessionEntity::getId, actor.sessionId())
-                        .eq(AuthSessionEntity::getUserId, actor.user().id())
-                        .isNull(AuthSessionEntity::getRevokedAt)
-                        .gt(AuthSessionEntity::getExpiresAt, now));
-        if (session == null) {
-            throw new DomainException(HttpStatus.UNAUTHORIZED, "mcp_session_invalid");
-        }
-        UserEntity user = userMapper.selectOne(
-                new LambdaQueryWrapper<UserEntity>()
-                        .eq(UserEntity::getId, actor.user().id())
-                        .eq(UserEntity::getStatus, UserStatus.ACTIVE)
-                        .isNull(UserEntity::getDeletedAt));
-        if (user == null || user.getRole() != UserRole.SUPER_ADMIN) {
-            throw new DomainException(forbiddenStatus, forbiddenCode);
-        }
+        sessionVerifier.requireSuperAdmin(
+                actor, false, "mcp_session_invalid", "mcp_authorization_changed", false);
     }
 
     static ResolvedVisibilityConfig resolvePatchVisibility(

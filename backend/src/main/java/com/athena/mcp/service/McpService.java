@@ -4,7 +4,7 @@ import com.athena.access.enums.ResourceType;
 import com.athena.access.model.AccessModels.ResolvedVisibilityConfig;
 import com.athena.access.model.AccessModels.VisibilityGrant;
 import com.athena.access.service.AccessPolicyService;
-import com.athena.auth.mapper.AuthSessionMapper;
+import com.athena.auth.service.SuperAdminSessionVerifier;
 import com.athena.common.Ids;
 import com.athena.config.properties.McpProperties;
 import com.athena.mcp.client.McpTransportClient;
@@ -23,7 +23,6 @@ import com.athena.mcp.model.McpModels.McpServerToolListResponse;
 import com.athena.mcp.model.McpModels.McpServerToolResponse;
 import com.athena.mcp.model.McpModels.McpServerUpdateRequest;
 import com.athena.mcp.service.McpServerToolSyncSupport.PreparedTool;
-import com.athena.org.mapper.UserMapper;
 import com.athena.security.crypto.SecretCipher;
 import com.athena.security.model.AuthContext;
 import com.athena.web.DomainException;
@@ -61,8 +60,7 @@ public class McpService {
                         McpToolMapper toolMapper,
                         AccessPolicyService accessPolicyService,
                         McpTransportClient transportClient,
-                        AuthSessionMapper authSessionMapper,
-                        UserMapper userMapper,
+                        SuperAdminSessionVerifier sessionVerifier,
                         TransactionTemplate transactionTemplate,
                         McpProperties mcpProperties,
                         Clock clock) {
@@ -71,8 +69,7 @@ public class McpService {
                                 toolMapper,
                                 accessPolicyService,
                                 transportClient,
-                                authSessionMapper,
-                                userMapper,
+                                sessionVerifier,
                                 transactionTemplate,
                                 SecretCipher.initCipher(mcpProperties),
                                 Ids::newId,
@@ -84,8 +81,7 @@ public class McpService {
                         McpToolMapper toolMapper,
                         AccessPolicyService accessPolicyService,
                         McpTransportClient transportClient,
-                        AuthSessionMapper authSessionMapper,
-                        UserMapper userMapper,
+                        SuperAdminSessionVerifier sessionVerifier,
                         TransactionTemplate transactionTemplate,
                         SecretCipher secretCipher,
                         Function<String, String> idFactory,
@@ -98,11 +94,9 @@ public class McpService {
                 this.syncSupport = new McpServerToolSyncSupport(
                                 serverMapper,
                                 toolMapper,
-                                authSessionMapper,
-                                userMapper,
+                                sessionVerifier,
                                 secretCipher,
-                                idFactory,
-                                clock);
+                                idFactory);
                 this.idFactory = idFactory;
                 this.clock = clock;
         }

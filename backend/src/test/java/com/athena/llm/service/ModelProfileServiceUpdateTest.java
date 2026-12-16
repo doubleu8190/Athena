@@ -1,5 +1,7 @@
 package com.athena.llm.service;
 
+import com.athena.auth.service.SuperAdminSessionVerifier;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -46,8 +48,8 @@ class ModelProfileServiceUpdateTest {
                                     ctx.defaultMapper(),
                                     ctx.policyVersionMapper(),
                                     ctx.currentPolicyMapper(),
-                                    ctx.authSessionMapper(),
-                                    ctx.userMapper(),
+                                    new SuperAdminSessionVerifier(
+                                            ctx.authSessionMapper(), ctx.userMapper(), ctx.clock()),
                                     blankProps.getMcp(),
                                     blankProps.getLlm(),
                                     ctx.clock());

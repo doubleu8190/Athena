@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.fail;
 import com.athena.access.mapper.ResourceVisibilityGrantMapper;
 import com.athena.access.service.AccessPolicyService;
 import com.athena.auth.mapper.AuthSessionMapper;
+import com.athena.auth.service.SuperAdminSessionVerifier;
 import com.athena.config.AthenaProperties;
 import com.athena.config.JacksonConfig;
 import com.athena.config.RedisStreamConfig.BlockingRedisConnectionProvider;
@@ -664,8 +665,7 @@ public final class RunIntegrationTestSupport {
                     defaultMapper,
                     policyVersionMapper,
                     currentPolicyMapper,
-                    authSessionMapper,
-                    userMapper,
+                    new SuperAdminSessionVerifier(authSessionMapper, userMapper, clock),
                     mcpProperties,
                     llmProperties,
                     clock);

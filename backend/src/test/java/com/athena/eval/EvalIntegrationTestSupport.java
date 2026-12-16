@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.fail;
 import com.athena.access.mapper.ResourceVisibilityGrantMapper;
 import com.athena.access.service.AccessPolicyService;
 import com.athena.auth.mapper.AuthSessionMapper;
+import com.athena.auth.service.SuperAdminSessionVerifier;
 import com.athena.common.SearchTextTokenizer;
 import com.athena.common.TextEmbeddingPort;
 import com.athena.config.AthenaProperties;
@@ -468,8 +469,7 @@ public final class EvalIntegrationTestSupport {
                     defaultMapper,
                     policyVersionMapper,
                     currentPolicyMapper,
-                    authSessionMapper,
-                    userMapper,
+                    new SuperAdminSessionVerifier(authSessionMapper, userMapper, clock),
                     mcpProperties,
                     llmProperties,
                     clock);

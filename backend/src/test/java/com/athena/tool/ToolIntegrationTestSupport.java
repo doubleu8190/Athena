@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.fail;
 import com.athena.access.mapper.ResourceVisibilityGrantMapper;
 import com.athena.access.service.AccessPolicyService;
 import com.athena.auth.mapper.AuthSessionMapper;
+import com.athena.auth.service.SuperAdminSessionVerifier;
 import com.athena.common.JsonSchemaArgumentsValidator;
 import com.athena.common.TextEmbeddingPort;
 import com.athena.config.AthenaProperties;
@@ -355,10 +356,8 @@ public final class ToolIntegrationTestSupport {
                     serverMapper,
                     toolMapper,
                     accessPolicyService,
-                    authSessionMapper,
-                    userMapper,
-                    transactionTemplate,
-                    clock);
+                    new SuperAdminSessionVerifier(authSessionMapper, userMapper, clock),
+                    transactionTemplate);
         }
     }
 
@@ -409,8 +408,7 @@ public final class ToolIntegrationTestSupport {
                     toolMapper,
                     accessPolicyService,
                     transportClient,
-                    authSessionMapper,
-                    userMapper,
+                    new SuperAdminSessionVerifier(authSessionMapper, userMapper, clock),
                     transactionTemplate,
                     mcpProperties,
                     clock);

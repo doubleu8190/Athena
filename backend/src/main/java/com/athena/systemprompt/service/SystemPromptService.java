@@ -1,12 +1,8 @@
 package com.athena.systemprompt.service;
 
-import com.athena.auth.entity.AuthSessionEntity;
-import com.athena.auth.mapper.AuthSessionMapper;
+import com.athena.auth.service.SuperAdminSessionVerifier;
 import com.athena.common.Ids;
-import com.athena.org.entity.UserEntity;
-import com.athena.org.mapper.UserMapper;
 import com.athena.security.model.AuthContext;
-import com.athena.security.enums.UserRole;
 import com.athena.systemprompt.model.SystemPromptModels.SystemPromptRestoreRequest;
 import com.athena.systemprompt.model.SystemPromptModels.SystemPromptSaveRequest;
 import com.athena.systemprompt.model.SystemPromptModels.SystemPromptVersionListResponse;
@@ -23,7 +19,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import com.athena.security.enums.UserStatus;
 import com.athena.systemprompt.entity.SystemPromptSettingEntity;
 import com.athena.systemprompt.entity.SystemPromptVersionEntity;
 import com.athena.systemprompt.enums.SystemPromptKind;
@@ -41,21 +36,18 @@ public class SystemPromptService {
 
     private final SystemPromptVersionMapper versionMapper;
     private final SystemPromptSettingMapper settingMapper;
-    private final AuthSessionMapper authSessionMapper;
-    private final UserMapper userMapper;
+    private final SuperAdminSessionVerifier sessionVerifier;
     private final Clock clock;
 
     @Autowired
     public SystemPromptService(
             SystemPromptVersionMapper versionMapper,
             SystemPromptSettingMapper settingMapper,
-            AuthSessionMapper authSessionMapper,
-            UserMapper userMapper,
+            SuperAdminSessionVerifier sessionVerifier,
             Clock clock) {
         this.versionMapper = versionMapper;
         this.settingMapper = settingMapper;
-        this.authSessionMapper = authSessionMapper;
-        this.userMapper = userMapper;
+        this.sessionVerifier = sessionVerifier;
         this.clock = clock;
     }
 
@@ -210,29 +202,8 @@ public class SystemPromptService {
     /**
      * 实时复核当前登录会话与数据库中的 super_admin 角色，防止降权/注销后残留访问。
      */
-    @SuppressWarnings("null")
     private void requireSuperAdmin(AuthContext actor) {
-        if (actor == null || actor.user() == null || actor.user().role() != UserRole.SUPER_ADMIN) {
-            throw new DomainException(HttpStatus.FORBIDDEN, "admin_required");
-        }
-        Instant now = clock.instant();
-        AuthSessionEntity session = authSessionMapper.selectOne(
-                new LambdaQueryWrapper<AuthSessionEntity>()
-                        .eq(AuthSessionEntity::getId, actor.sessionId())
-                        .eq(AuthSessionEntity::getUserId, actor.user().id())
-                        .isNull(AuthSessionEntity::getRevokedAt)
-                        .gt(AuthSessionEntity::getExpiresAt, now));
-        if (session == null) {
-            throw new DomainException(HttpStatus.FORBIDDEN, "admin_required");
-        }
-        UserEntity user = userMapper.selectOne(
-                new LambdaQueryWrapper<UserEntity>()
-                        .eq(UserEntity::getId, actor.user().id())
-                        .eq(UserEntity::getStatus, UserStatus.ACTIVE)
-                        .isNull(UserEntity::getDeletedAt));
-        if (user == null || user.getRole() != UserRole.SUPER_ADMIN) {
-            throw new DomainException(HttpStatus.FORBIDDEN, "admin_required");
-        }
+        sessionVerifier.requireSuperAdmin(actor, "admin_required");
     }
 
     private static SystemPromptKind normalizeKind(String kind) {

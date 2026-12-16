@@ -296,7 +296,7 @@ class SubagentRoundPgIntegrationTest {
                     null, new SubagentProjectionService(runs, calls, inputs, null, null, snapshots),
                     coordinator, null, null, snapshots, (com.athena.run.service.RunContextSnapshotStore) null);
             var modelProfiles = new ModelProfileService(sql.getMapper(LlmModelProfileVersionMapper.class),
-                    null, null, null, null, null, properties.getMcp(), properties.getLlm(), clock);
+                    null, null, null, null, properties.getMcp(), properties.getLlm(), clock);
             var bridge = new AthenaToolExecutionBridge(List.of(new RecordingTool(jdbc)), new RunEntityToolRunResolver(runs, snapshots));
             var contexts = new RunContextAssembler(
                     null, null, executions, calls, null, null, null, null, modelProfiles,

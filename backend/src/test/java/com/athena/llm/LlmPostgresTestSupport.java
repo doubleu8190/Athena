@@ -3,6 +3,7 @@ package com.athena.llm;
 import static org.junit.jupiter.api.Assertions.fail;
 
 import com.athena.auth.mapper.AuthSessionMapper;
+import com.athena.auth.service.SuperAdminSessionVerifier;
 import com.athena.config.JacksonConfig;
 import com.athena.config.properties.LlmProperties;
 import com.athena.config.properties.McpProperties;
@@ -123,8 +124,7 @@ public final class LlmPostgresTestSupport {
                     defaultMapper,
                     policyVersionMapper,
                     currentPolicyMapper,
-                    authSessionMapper,
-                    userMapper,
+                    new SuperAdminSessionVerifier(authSessionMapper, userMapper, clock),
                     mcpProperties,
                     llmProperties,
                     clock);

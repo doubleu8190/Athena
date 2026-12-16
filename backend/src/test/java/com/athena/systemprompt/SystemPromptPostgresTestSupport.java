@@ -3,6 +3,7 @@ package com.athena.systemprompt;
 import static org.junit.jupiter.api.Assertions.fail;
 
 import com.athena.auth.mapper.AuthSessionMapper;
+import com.athena.auth.service.SuperAdminSessionVerifier;
 import com.athena.security.enums.AuthProvider;
 import com.athena.security.enums.UserStatus;
 import com.athena.org.mapper.UserMapper;
@@ -113,7 +114,10 @@ public final class SystemPromptPostgresTestSupport {
                 UserMapper userMapper,
                 Clock clock) {
             return new SystemPromptService(
-                    versionMapper, settingMapper, authSessionMapper, userMapper, clock);
+                    versionMapper,
+                    settingMapper,
+                    new SuperAdminSessionVerifier(authSessionMapper, userMapper, clock),
+                    clock);
         }
     }
 

@@ -58,7 +58,8 @@ class EvalRunModelsTest {
                         new BigDecimal("2.5"),
                         new BigDecimal("10.0"),
                         6,
-                        12);
+                        12,
+                        null);
         String budgetJson = JSONB.writeValueAsString(budget);
         assertThat(budgetJson)
                 .contains("max_tokens", "max_cost_usd", "input_cost_per_million_tokens");
@@ -83,7 +84,7 @@ class EvalRunModelsTest {
                                 EvalExecutionOverrides.validate(
                                         new ExecutionOverrides(
                                                 null, 2.5, null, null, null, null, null, null, null,
-                                                null, null, null, null)))
+                                                null, null, null, null, null)))
                 .isInstanceOf(DomainException.class);
 
         assertThatThrownBy(() -> ReasoningEffort.fromValue("ultra"))
@@ -101,6 +102,7 @@ class EvalRunModelsTest {
                                                 null,
                                                 null,
                                                 List.of(" "),
+                                                null,
                                                 null,
                                                 null,
                                                 null,

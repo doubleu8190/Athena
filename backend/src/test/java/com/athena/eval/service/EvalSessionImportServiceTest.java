@@ -11,6 +11,8 @@ import com.athena.eval.entity.EvalCaseDraftEntity;
 import com.athena.eval.entity.EvalDatasetEntity;
 import com.athena.eval.enums.EvalCaseSeverity;
 import com.athena.eval.model.EvalModels.DatasetCreateRequest;
+import com.athena.eval.enums.EvalMockStatus;
+import com.athena.eval.model.EvalCaseModels.ToolMockRule;
 import com.athena.eval.model.EvalModels.DatasetResponse;
 import com.athena.eval.model.EvalModels.SessionImportPreviewResponse;
 import com.athena.eval.model.EvalModels.SessionImportRequest;
@@ -323,16 +325,12 @@ class EvalSessionImportServiceTest {
                             ctx.sessionImportService().previewSessionImport(admin, "sess_mcp_1");
 
                     assertEquals(1, preview.suggestedToolMocks().size());
-                    Map<String, Object> rule =
-                            (Map<String, Object>) preview.suggestedToolMocks().getFirst();
-                    assertEquals("mcp_crm_lookup", rule.get("tool_name"));
-                    Map<String, Object> match = (Map<String, Object>) rule.get("match");
-                    Map<String, Object> args = (Map<String, Object>) match.get("args");
-                    assertEquals("[REDACTED_PHONE]", args.get("phone"));
-                    Map<String, Object> response = (Map<String, Object>) rule.get("response");
-                    assertEquals("success", response.get("status"));
-                    assertTrue(response.get("output").toString().contains("[REDACTED_EMAIL]"));
-                    assertFalse(response.get("output").toString().contains("bob@company.com"));
+                    ToolMockRule rule = preview.suggestedToolMocks().getFirst();
+                    assertEquals("mcp_crm_lookup", rule.toolName());
+                    assertEquals("[REDACTED_PHONE]", rule.match().args().get("phone"));
+                    assertEquals(EvalMockStatus.SUCCESS, rule.response().status());
+                    assertTrue(rule.response().output().contains("[REDACTED_EMAIL]"));
+                    assertFalse(rule.response().output().contains("bob@company.com"));
                 });
     }
 

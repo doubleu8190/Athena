@@ -115,19 +115,6 @@ public final class EvalModels {
                         Integer sortOrder) {
         }
 
-        public record CaseUpdateRequest(
-                        String caseKey,
-                        String title,
-                        String category,
-                        EvalCaseSeverity severity,
-                        Boolean enabled,
-                        @Valid ContextSetup contextSetup,
-                        List<@Valid EvalTurn> turns,
-                        List<@Valid ToolMockRule> toolMocks,
-                        @Valid ApprovalPolicy approvalPolicy,
-                        List<@Valid GraderSpec> graders,
-                        Integer sortOrder) {
-        }
 
         public record CaseResponse(
                         String id,
@@ -383,10 +370,10 @@ public final class EvalModels {
                         String sessionId,
                         String suggestedCaseKey,
                         String suggestedTitle,
-                        Map<String, Object> contextSetup,
-                        List<Object> turns,
-                        List<Object> suggestedToolMocks,
-                        List<Object> suggestedGraders,
+                        ContextSetup contextSetup,
+                        List<EvalTurn> turns,
+                        List<ToolMockRule> suggestedToolMocks,
+                        List<GraderSpec> suggestedGraders,
                         List<TrialMessageView> previewMessages,
                         List<String> observedTools,
                         List<RedactionHit> redactions) {
@@ -398,11 +385,11 @@ public final class EvalModels {
                         String title,
                         String category,
                         EvalCaseSeverity severity,
-                        Map<String, Object> contextSetup,
-                        List<Object> turns,
-                        List<Object> toolMocks,
-                        Map<String, Object> approvalPolicy,
-                        List<Object> graders,
+                        @Valid ContextSetup contextSetup,
+                        List<@Valid EvalTurn> turns,
+                        List<@Valid ToolMockRule> toolMocks,
+                        @Valid ApprovalPolicy approvalPolicy,
+                        List<@Valid GraderSpec> graders,
                         Boolean applyRedaction) {
         }
 

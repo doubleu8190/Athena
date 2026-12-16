@@ -503,7 +503,7 @@ public class EvalRunService {
         }
 
         @SuppressWarnings("null")
-        private Map<String, EvalVersionCaseEntity> loadVersionCaseMap(List<EvalTrialEntity> trials) {
+        Map<String, EvalVersionCaseEntity> loadVersionCaseMap(List<EvalTrialEntity> trials) {
                 Set<String> ids = trials.stream()
                                 .map(EvalTrialEntity::getVersionCaseId)
                                 .filter(Objects::nonNull)

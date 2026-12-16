@@ -38,8 +38,7 @@ final class EvalReportExportSupport {
 
         StringBuilder casesXml = new StringBuilder();
         for (EvalTrialEntity t : trials) {
-            long latencyMs = t.getLatencyMs() != null ? t.getLatencyMs() : 0L;
-            totalLatencyMs += latencyMs;
+            totalLatencyMs += t.getLatencyMs() != null ? t.getLatencyMs() : 0L;
             int outcomeKind = appendJUnitTestCase(
                     casesXml, t, versionCaseMap.get(t.getVersionCaseId()), gradersByTrial.get(t.getId()));
             if (outcomeKind == 1) {
@@ -52,20 +51,20 @@ final class EvalReportExportSupport {
         }
 
         String totalTimeSec = formatSeconds(totalLatencyMs);
-        String timestamp = run.getCreatedAt() != null
+        String escapedName = escapeXml(run.getName());
+        String timestamp = escapeXml(run.getCreatedAt() != null
                 ? run.getCreatedAt().toString()
-                : fallbackTimestamp.toString();
-
-        StringBuilder xml = new StringBuilder();
-        xml.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
-        appendSuiteHeader(xml, "<testsuites", run.getName(), tests, failures, errors, skipped, totalTimeSec);
-        xml.append(">\n");
-        appendSuiteHeader(xml, "  <testsuite", run.getName(), tests, failures, errors, skipped, totalTimeSec);
-        xml.append(" timestamp=\"").append(escapeXml(timestamp)).append("\">\n");
-        xml.append(casesXml);
-        xml.append("  </testsuite>\n");
-        xml.append("</testsuites>\n");
-        return xml.toString();
+                : fallbackTimestamp.toString());
+        String suiteAttrs = """
+                name="%s" tests="%d" failures="%d" errors="%d" skipped="%d" time="%s\"""".formatted(
+                escapedName, tests, failures, errors, skipped, totalTimeSec);
+        return """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <testsuites %s>
+                  <testsuite %s timestamp="%s">
+                %s  </testsuite>
+                </testsuites>
+                """.formatted(suiteAttrs, suiteAttrs, timestamp, casesXml);
     }
 
     private static int appendJUnitTestCase(
@@ -77,18 +76,11 @@ final class EvalReportExportSupport {
         String testName = caseKey + " #" + t.getTrialIndex();
         long latencyMs = t.getLatencyMs() != null ? t.getLatencyMs() : 0L;
 
-        casesXml.append("    <testcase classname=\"")
-                .append(escapeXml(caseKey))
-                .append("\" name=\"")
-                .append(escapeXml(testName))
-                .append("\" time=\"")
-                .append(formatSeconds(latencyMs))
-                .append("\">");
-
         int kind = 0;
+        String body = "";
         if (t.getStatus() == EvalTrialStatus.CANCELLED) {
             kind = 1;
-            casesXml.append("<skipped message=\"Trial cancelled\"/>");
+            body = "<skipped message=\"Trial cancelled\"/>";
         } else if (t.getStatus() == EvalTrialStatus.FAILED
                 || t.getStatus() == EvalTrialStatus.TIMEOUT) {
             kind = 2;
@@ -96,51 +88,22 @@ final class EvalReportExportSupport {
             String errMsg = t.getErrorMessage() != null && !t.getErrorMessage().isBlank()
                     ? t.getErrorMessage()
                     : statusStr;
-            casesXml.append("<error type=\"")
-                    .append(escapeXml(statusStr))
-                    .append("\" message=\"")
-                    .append(escapeXml(errMsg))
-                    .append("\">")
-                    .append(escapeXml(buildGraderDetails(results)))
-                    .append("</error>");
+            body = """
+                    <error type="%s" message="%s">%s</error>""".formatted(
+                    escapeXml(statusStr), escapeXml(errMsg), escapeXml(buildGraderDetails(results)));
         } else if (!Boolean.TRUE.equals(t.getFinalPassed())) {
             kind = 3;
             String summaryMsg = "auto_score="
                     + (t.getAutoScore() != null ? t.getAutoScore() : "N/A")
                     + ", final_passed=false";
-            casesXml.append("<failure type=\"assertion_failed\" message=\"")
-                    .append(escapeXml(summaryMsg))
-                    .append("\">")
-                    .append(escapeXml(buildGraderDetails(results)))
-                    .append("</failure>");
+            body = """
+                    <failure type="assertion_failed" message="%s">%s</failure>""".formatted(
+                    escapeXml(summaryMsg), escapeXml(buildGraderDetails(results)));
         }
-        casesXml.append("</testcase>\n");
+        casesXml.append("""
+                    <testcase classname="%s" name="%s" time="%s">%s</testcase>
+                """.formatted(escapeXml(caseKey), escapeXml(testName), formatSeconds(latencyMs), body));
         return kind;
-    }
-
-    private static void appendSuiteHeader(
-            StringBuilder xml,
-            String tagPrefix,
-            String name,
-            int tests,
-            int failures,
-            int errors,
-            int skipped,
-            String totalTimeSec) {
-        xml.append(tagPrefix)
-                .append(" name=\"")
-                .append(escapeXml(name))
-                .append("\" tests=\"")
-                .append(tests)
-                .append("\" failures=\"")
-                .append(failures)
-                .append("\" errors=\"")
-                .append(errors)
-                .append("\" skipped=\"")
-                .append(skipped)
-                .append("\" time=\"")
-                .append(totalTimeSec)
-                .append("\"");
     }
 
     static String renderMarkdownSummary(
@@ -167,15 +130,16 @@ final class EvalReportExportSupport {
             RunSummaryMetrics m,
             Double gatePassRate) {
         double passRate = m.passRate() != null ? m.passRate() : 0.0;
-        md.append("## Athena Eval Summary: ").append(run.getName()).append("\n\n");
-        md.append("- **Run ID**: `").append(run.getId()).append("`\n");
-        md.append("- **Dataset**: ")
-                .append(dataset != null ? dataset.getName() : run.getDatasetId())
-                .append(version != null ? " (v" + version.getVersionNo() + ")" : "")
-                .append("\n");
-        md.append("- **Status**: `")
-                .append(run.getStatus() != null ? run.getStatus().value() : null)
-                .append("`\n");
+        String datasetLabel = (dataset != null ? dataset.getName() : run.getDatasetId())
+                + (version != null ? " (v" + version.getVersionNo() + ")" : "");
+        String statusStr = run.getStatus() != null ? run.getStatus().value() : null;
+        md.append("""
+                ## Athena Eval Summary: %s
+
+                - **Run ID**: `%s`
+                - **Dataset**: %s
+                - **Status**: `%s`
+                """.formatted(run.getName(), run.getId(), datasetLabel, statusStr));
         if (run.getGitCommit() != null && !run.getGitCommit().isBlank()) {
             md.append("- **Git Commit**: `").append(run.getGitCommit()).append("`\n");
         }
@@ -183,11 +147,8 @@ final class EvalReportExportSupport {
             boolean gatePassed = run.getStatus() == EvalRunStatus.COMPLETED
                     && (m.errorTrials() != null ? m.errorTrials() : 0) == 0
                     && passRate >= gatePassRate;
-            md.append("- **CI Gate (threshold ")
-                    .append(formatPct(gatePassRate))
-                    .append(")**: ")
-                    .append(gatePassed ? "PASSED" : "FAILED")
-                    .append("\n");
+            md.append("- **CI Gate (threshold %s)**: %s\n"
+                    .formatted(formatPct(gatePassRate), gatePassed ? "PASSED" : "FAILED"));
         }
     }
 
@@ -202,34 +163,31 @@ final class EvalReportExportSupport {
                 + (m.totalOutputTokens() != null ? m.totalOutputTokens() : 0L);
         BigDecimal totalCost = m.totalCostUsd() != null ? m.totalCostUsd() : BigDecimal.ZERO;
 
-        md.append("\n### Metrics\n\n");
-        md.append("| Metric | Value |\n");
-        md.append("| --- | --- |\n");
-        md.append("| Pass Rate | ")
-                .append(formatPct(passRate))
-                .append(" (")
-                .append(m.passedTrials() != null ? m.passedTrials() : 0)
-                .append("/")
-                .append(m.totalTrials() != null ? m.totalTrials() : 0)
-                .append(") |\n");
-        md.append("| pass@k / pass^k | ")
-                .append(formatPct(passAtK))
-                .append(" / ")
-                .append(formatPct(passPowK))
-                .append(" |\n");
-        md.append("| Mean Score | ")
-                .append(String.format(Locale.US, "%.4f", meanScore))
-                .append(" |\n");
-        md.append("| Latency (P50 / P95) | ")
-                .append(p50)
-                .append(" ms / ")
-                .append(p95)
-                .append(" ms |\n");
-        md.append("| Total Tokens | ").append(totalTokens).append(" |\n");
-        md.append("| Estimated Cost (USD) | $")
-                .append(totalCost.setScale(4, RoundingMode.HALF_UP))
-                .append(" |\n");
-        md.append("| Human Reviewed / Judge Agreement | 0 / — |\n\n");
+        md.append("""
+
+                ### Metrics
+
+                | Metric | Value |
+                | --- | --- |
+                | Pass Rate | %s (%d/%d) |
+                | pass@k / pass^k | %s / %s |
+                | Mean Score | %s |
+                | Latency (P50 / P95) | %d ms / %d ms |
+                | Total Tokens | %d |
+                | Estimated Cost (USD) | $%s |
+                | Human Reviewed / Judge Agreement | 0 / — |
+
+                """.formatted(
+                formatPct(passRate),
+                m.passedTrials() != null ? m.passedTrials() : 0,
+                m.totalTrials() != null ? m.totalTrials() : 0,
+                formatPct(passAtK),
+                formatPct(passPowK),
+                String.format(Locale.US, "%.4f", meanScore),
+                p50,
+                p95,
+                totalTokens,
+                totalCost.setScale(4, RoundingMode.HALF_UP)));
     }
 
     private static void appendMarkdownFailedTrials(
@@ -248,35 +206,22 @@ final class EvalReportExportSupport {
             md.append("All trials passed.\n");
             return;
         }
-        md.append("| Case Key | Trial # | Status | Auto Score | Human Override | Reason |\n");
-        md.append("| --- | --- | --- | --- | --- | --- |\n");
+        md.append("""
+                | Case Key | Trial # | Status | Auto Score | Human Override | Reason |
+                | --- | --- | --- | --- | --- | --- |
+                """);
         for (EvalTrialEntity t : failedTrials) {
-            appendFailedTrialRow(
-                    md, t, versionCaseMap.get(t.getVersionCaseId()), gradersByTrial.get(t.getId()));
+            EvalVersionCaseEntity vc = versionCaseMap.get(t.getVersionCaseId());
+            String caseKey = vc != null ? vc.getCaseKey() : t.getDraftCaseId();
+            String reason = resolveFailureReason(t, gradersByTrial.get(t.getId()));
+            md.append("| `%s` | #%s | %s | %s | %s | %s |\n".formatted(
+                    escapeMdCell(caseKey),
+                    t.getTrialIndex(),
+                    t.getStatus() != null ? t.getStatus().value() : null,
+                    t.getAutoScore() != null ? t.getAutoScore() : "—",
+                    formatHumanOverride(t),
+                    escapeMdCell(reason)));
         }
-    }
-
-    private static void appendFailedTrialRow(
-            StringBuilder md,
-            EvalTrialEntity t,
-            EvalVersionCaseEntity vc,
-            List<EvalGraderResultEntity> graderResults) {
-        String caseKey = vc != null ? vc.getCaseKey() : t.getDraftCaseId();
-        String reason = resolveFailureReason(t, graderResults);
-        String humanCol = formatHumanOverride(t);
-        md.append("| `")
-                .append(escapeMdCell(caseKey))
-                .append("` | #")
-                .append(t.getTrialIndex())
-                .append(" | ")
-                .append(t.getStatus() != null ? t.getStatus().value() : null)
-                .append(" | ")
-                .append(t.getAutoScore() != null ? t.getAutoScore() : "—")
-                .append(" | ")
-                .append(humanCol)
-                .append(" | ")
-                .append(escapeMdCell(reason))
-                .append(" |\n");
     }
 
     private static String formatHumanOverride(EvalTrialEntity t) {

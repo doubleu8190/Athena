@@ -384,16 +384,10 @@ final class EvalTrialContextSupport {
             lastError = "eval_trial_timeout";
         }
         if (lastError != null) {
-            trial.setStatus(
-                    "eval_trial_timeout".equals(lastError)
-                            ? EvalTrialStatus.TIMEOUT
-                            : EvalTrialStatus.FAILED);
-            trial.setAutoScore(BigDecimal.ZERO);
-            trial.setAutoPassed(false);
-            trial.setFinalPassed(false);
-            trial.setErrorMessage(lastError);
-            trial.setFinishedAt(now);
-            evalTrialMapper.updateById(trial);
+            EvalTrialStatus status = "eval_trial_timeout".equals(lastError)
+                    ? EvalTrialStatus.TIMEOUT
+                    : EvalTrialStatus.FAILED;
+            applyTerminalOutcome(evalTrialMapper, trial, status, BigDecimal.ZERO, false, lastError, now);
             return;
         }
         trial.setStatus(EvalTrialStatus.AWAITING_GRADING);
@@ -411,25 +405,15 @@ final class EvalTrialContextSupport {
                         && outcome.graderErrorMessage() != null
                         && outcome.graderErrorMessage().contains("eval_grading_timeout"));
         if (timedOut) {
-            trial.setStatus(EvalTrialStatus.TIMEOUT);
-            trial.setAutoScore(BigDecimal.ZERO);
-            trial.setAutoPassed(false);
-            trial.setFinalPassed(false);
-            trial.setErrorMessage("eval_grading_timeout");
+            applyTerminalOutcome(evalTrialMapper, trial, EvalTrialStatus.TIMEOUT,
+                    BigDecimal.ZERO, false, "eval_grading_timeout", now);
         } else if (outcome.hasGraderError()) {
-            trial.setStatus(EvalTrialStatus.FAILED);
-            trial.setAutoScore(outcome.autoScore());
-            trial.setAutoPassed(false);
-            trial.setFinalPassed(false);
-            trial.setErrorMessage(outcome.graderErrorMessage());
+            applyTerminalOutcome(evalTrialMapper, trial, EvalTrialStatus.FAILED,
+                    outcome.autoScore(), false, outcome.graderErrorMessage(), now);
         } else {
-            trial.setStatus(EvalTrialStatus.COMPLETED);
-            trial.setAutoScore(outcome.autoScore());
-            trial.setAutoPassed(outcome.autoPassed());
-            trial.setFinalPassed(outcome.autoPassed());
+            applyTerminalOutcome(evalTrialMapper, trial, EvalTrialStatus.COMPLETED,
+                    outcome.autoScore(), outcome.autoPassed(), null, now);
         }
-        trial.setFinishedAt(now);
-        evalTrialMapper.updateById(trial);
     }
 
     static boolean isRunAborted(EvalRunEntity evalRun) {
@@ -480,17 +464,31 @@ final class EvalTrialContextSupport {
             long startNs,
             Instant now,
             boolean gradingPhase) {
-        trial.setStatus(EvalTrialStatus.FAILED);
         long elapsedMs = (System.nanoTime() - startNs) / 1_000_000L;
         if (gradingPhase) {
             trial.setGradingLatencyMs(elapsedMs);
         } else {
             trial.setLatencyMs(elapsedMs);
         }
-        trial.setAutoScore(BigDecimal.ZERO);
-        trial.setAutoPassed(false);
-        trial.setFinalPassed(false);
-        trial.setErrorMessage(error);
+        applyTerminalOutcome(evalTrialMapper, trial, EvalTrialStatus.FAILED,
+                BigDecimal.ZERO, false, error, now);
+    }
+
+    private static void applyTerminalOutcome(
+            EvalTrialMapper evalTrialMapper,
+            EvalTrialEntity trial,
+            EvalTrialStatus status,
+            BigDecimal autoScore,
+            boolean passed,
+            String errorMessage,
+            Instant now) {
+        trial.setStatus(status);
+        trial.setAutoScore(autoScore);
+        trial.setAutoPassed(passed);
+        trial.setFinalPassed(passed);
+        if (errorMessage != null) {
+            trial.setErrorMessage(errorMessage);
+        }
         trial.setFinishedAt(now);
         evalTrialMapper.updateById(trial);
     }

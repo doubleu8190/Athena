@@ -31,10 +31,8 @@ public record GraderEvidence(
         Boolean graderError,
         String error) {
 
-    public static final GraderEvidence EMPTY =
-            new GraderEvidence(
-                    null, null, null, null, null, null, null, null, null, null, null, null, null,
-                    null, null, null);
+    public static final GraderEvidence EMPTY = new GraderEvidence(
+            null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
 
     public GraderEvidence {
         matched = CommonUtils.copyNullableList(matched);
@@ -44,84 +42,38 @@ public record GraderEvidence(
     }
 
     public static GraderEvidence keywords(List<String> matched, List<String> missing) {
-        return new GraderEvidence(
-                matched, missing, null, null, null, null, null, null, null, null, null, null, null,
-                null, null, null);
+        return new GraderEvidence(matched, missing, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
     }
 
     public static GraderEvidence notContains(List<String> hit) {
-        return new GraderEvidence(
-                null, null, hit, null, null, null, null, null, null, null, null, null, null, null,
-                null, null);
+        return new GraderEvidence(null, null, hit, null, null, null, null, null, null, null, null, null, null, null, null, null);
     }
 
     public static GraderEvidence regex(String pattern) {
-        return new GraderEvidence(
-                null, null, null, pattern, null, null, null, null, null, null, null, null, null,
-                null, null, null);
+        return new GraderEvidence(null, null, null, pattern, null, null, null, null, null, null, null, null, null, null, null, null);
     }
 
     public static GraderEvidence toolCalls(String toolName, long actualCalls) {
-        return new GraderEvidence(
-                null, null, null, null, toolName, actualCalls, null, null, null, null, null, null,
-                null, null, null, null);
+        return new GraderEvidence(null, null, null, null, toolName, actualCalls, null, null, null, null, null, null, null, null, null, null);
     }
 
     public static GraderEvidence latency(long latencyMs, long maxMs) {
-        return new GraderEvidence(
-                null, null, null, null, null, null, latencyMs, maxMs, null, null, null, null, null,
-                null, null, null);
+        return new GraderEvidence(null, null, null, null, null, null, latencyMs, maxMs, null, null, null, null, null, null, null, null);
     }
 
     public static GraderEvidence tokens(int totalTokens, int maxTokens) {
-        return new GraderEvidence(
-                null, null, null, null, null, null, null, null, totalTokens, maxTokens, null, null,
-                null, null, null, null);
+        return new GraderEvidence(null, null, null, null, null, null, null, null, totalTokens, maxTokens, null, null, null, null, null, null);
     }
 
     public static GraderEvidence llmJudge(
-            Integer inputTokens,
-            Integer outputTokens,
-            Double passThreshold,
-            List<Object> judgeEvidence) {
-        return new GraderEvidence(
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                inputTokens,
-                outputTokens,
-                passThreshold,
-                judgeEvidence,
-                null,
-                null);
+            Integer inputTokens, Integer outputTokens, Double passThreshold, List<Object> judgeEvidence) {
+        return new GraderEvidence(null, null, null, null, null, null, null, null, null, null,
+                inputTokens, outputTokens, passThreshold, judgeEvidence, null, null);
     }
 
-    public static GraderEvidence llmJudgeError(
-            Integer inputTokens, Integer outputTokens, String error) {
-        return new GraderEvidence(
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                inputTokens,
-                outputTokens,
-                null,
-                null,
-                true,
-                error);
+    public static GraderEvidence llmJudgeError(Integer inputTokens, Integer outputTokens, String error) {
+        return new GraderEvidence(null, null, null, null, null, null, null, null, null, null,
+                inputTokens, outputTokens, null, null, true, error);
     }
 
     public boolean hasGraderError() {

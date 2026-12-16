@@ -8,7 +8,6 @@ import com.athena.eval.model.EvalCaseModels.EvalCasePayload;
 import com.athena.eval.model.EvalCaseValidator;
 import com.athena.eval.model.EvalModels.CaseCreateRequest;
 import com.athena.eval.model.EvalModels.CaseResponse;
-import com.athena.eval.model.EvalModels.CaseUpdateRequest;
 import com.athena.eval.model.EvalModels.DatasetCreateRequest;
 import com.athena.eval.model.EvalModels.DatasetResponse;
 import com.athena.eval.model.EvalModels.DatasetUpdateRequest;
@@ -152,24 +151,9 @@ public class EvalDatasetExchangeService {
             if (caseId == null) {
                 datasets.createCase(actor, datasetId, item);
             } else {
-                datasets.updateCase(actor, caseId, toCaseUpdateRequest(item));
+                datasets.updateCase(actor, caseId, item);
             }
         }
-    }
-
-    private static CaseUpdateRequest toCaseUpdateRequest(CaseCreateRequest item) {
-        return new CaseUpdateRequest(
-                item.caseKey(),
-                item.title(),
-                item.category(),
-                item.severity(),
-                item.enabled(),
-                item.contextSetup(),
-                item.turns(),
-                item.toolMocks(),
-                item.approvalPolicy(),
-                item.graders(),
-                item.sortOrder());
     }
 
     private List<CaseCreateRequest> loadDraftCasesForExport(AuthContext actor, String datasetId) {

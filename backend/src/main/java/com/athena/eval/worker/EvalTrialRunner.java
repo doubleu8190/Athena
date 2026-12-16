@@ -68,7 +68,7 @@ public class EvalTrialRunner {
     private final SessionMapper sessionMapper;
     private final RunService runService;
     private final RunMapper runMapper;
-    private final EvalRunExecutorPort runExecutor;
+    private EvalRunExecutorPort runExecutor;
     private final ConversationMessageMapper messageMapper;
     private final RunToolCallMapper toolCallMapper;
     private final UserMemoryMapper userMemoryMapper;
@@ -101,32 +101,6 @@ public class EvalTrialRunner {
             EvalProperties evalProperties,
             Clock clock,
             EvalInterruptHandler interrupts) {
-        this(evalRunMapper, evalTrialMapper, versionCaseMapper, evalRunService, graderEngine,
-                sessionMapper, runService, runMapper, runExecutor::execute, messageMapper,
-                toolCallMapper, userMemoryMapper, sessionFileMapper, objectStorageService,
-                memoryService, runSnapshotService, evalProperties, clock, interrupts);
-    }
-
-    EvalTrialRunner(
-            EvalRunMapper evalRunMapper,
-            EvalTrialMapper evalTrialMapper,
-            EvalVersionCaseMapper versionCaseMapper,
-            EvalRunService evalRunService,
-            EvalGraderEngine graderEngine,
-            SessionMapper sessionMapper,
-            RunService runService,
-            RunMapper runMapper,
-            EvalRunExecutorPort runExecutor,
-            ConversationMessageMapper messageMapper,
-            RunToolCallMapper toolCallMapper,
-            UserMemoryMapper userMemoryMapper,
-            SessionFileMapper sessionFileMapper,
-            ObjectStorageService objectStorageService,
-            MemoryService memoryService,
-            RunSnapshotService runSnapshotService,
-            EvalProperties evalProperties,
-            Clock clock,
-            EvalInterruptHandler interrupts) {
         this.evalRunMapper = evalRunMapper;
         this.evalTrialMapper = evalTrialMapper;
         this.versionCaseMapper = versionCaseMapper;
@@ -135,7 +109,7 @@ public class EvalTrialRunner {
         this.sessionMapper = sessionMapper;
         this.runService = runService;
         this.runMapper = runMapper;
-        this.runExecutor = runExecutor;
+        this.runExecutor = runExecutor != null ? runExecutor::execute : null;
         this.messageMapper = messageMapper;
         this.toolCallMapper = toolCallMapper;
         this.userMemoryMapper = userMemoryMapper;
@@ -146,6 +120,11 @@ public class EvalTrialRunner {
         this.evalProperties = evalProperties != null ? evalProperties : new EvalProperties();
         this.clock = clock;
         this.interrupts = interrupts;
+    }
+
+    EvalTrialRunner withExecutorPort(EvalRunExecutorPort port) {
+        this.runExecutor = port;
+        return this;
     }
 
     public EvalProperties getConfig() {

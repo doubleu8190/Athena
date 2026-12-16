@@ -376,7 +376,7 @@ final class EvalRunSummarySupport {
         return sorted.get(idx);
     }
 
-    private static double round4(double value) {
+    static double round4(double value) {
         return BigDecimal.valueOf(value).setScale(4, RoundingMode.HALF_UP).doubleValue();
     }
 

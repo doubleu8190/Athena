@@ -41,7 +41,7 @@ final class EvalWorkerTestHelper {
                 ctx.sessionMapper(),
                 ctx.runService(),
                 ctx.runMapper(),
-                executorPort,
+                null,
                 ctx.messageMapper(),
                 ctx.toolCallMapper(),
                 ctx.userMemoryMapper(),
@@ -51,6 +51,6 @@ final class EvalWorkerTestHelper {
                 ctx.runSnapshotService(),
                 evalProperties != null ? evalProperties : ctx.properties().getEval(),
                 effectiveClock,
-                newInterruptHandler(ctx));
+                newInterruptHandler(ctx)).withExecutorPort(executorPort);
     }
 }

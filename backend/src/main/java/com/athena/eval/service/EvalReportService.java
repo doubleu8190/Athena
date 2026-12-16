@@ -5,7 +5,6 @@ import com.athena.eval.entity.EvalDatasetVersionEntity;
 import com.athena.eval.entity.EvalGraderResultEntity;
 import com.athena.eval.entity.EvalRunEntity;
 import com.athena.eval.entity.EvalTrialEntity;
-import com.athena.eval.entity.EvalVersionCaseEntity;
 import com.athena.eval.mapper.EvalDatasetMapper;
 import com.athena.eval.mapper.EvalDatasetVersionMapper;
 import com.athena.eval.mapper.EvalGraderResultMapper;
@@ -52,7 +51,6 @@ public class EvalReportService {
         private final EvalDatasetVersionMapper versionMapper;
         private final EvalRunMapper evalRunMapper;
         private final EvalTrialMapper evalTrialMapper;
-        private final EvalVersionCaseMapper versionCaseMapper;
         private final EvalGraderResultMapper graderResultMapper;
         private final Clock clock;
 
@@ -71,7 +69,6 @@ public class EvalReportService {
                 this.versionMapper = versionMapper;
                 this.evalRunMapper = evalRunMapper;
                 this.evalTrialMapper = evalTrialMapper;
-                this.versionCaseMapper = versionCaseMapper;
                 this.graderResultMapper = graderResultMapper;
                 this.clock = clock;
         }
@@ -90,21 +87,23 @@ public class EvalReportService {
                 List<EvalCostDatasetBreakdown> byDataset = buildDatasetBreakdown(agg.datasetMap);
 
                 int runCount = runs.size();
-                long totalTokens = agg.totalInputTokens + agg.totalOutputTokens;
-                BigDecimal scaledTotalCost = agg.totalCost.setScale(6, RoundingMode.HALF_UP);
+                long totalTokens = agg.total.inputTokens + agg.total.outputTokens;
+                BigDecimal scaledTotalCost = agg.total.totalCost.setScale(6, RoundingMode.HALF_UP);
                 BigDecimal avgCostPerRun = runCount > 0
                                 ? scaledTotalCost.divide(
                                                 BigDecimal.valueOf(runCount), 6, RoundingMode.HALF_UP)
                                 : BigDecimal.ZERO.setScale(6, RoundingMode.HALF_UP);
-                double avgTokensPerTrial = agg.totalTrials > 0 ? round2((double) totalTokens / agg.totalTrials) : 0.0;
+                double avgTokensPerTrial = agg.total.trialCount > 0
+                                ? round2((double) totalTokens / agg.total.trialCount)
+                                : 0.0;
 
                 return new EvalCostReportResponse(
                                 days,
                                 normalizedDatasetId,
                                 runCount,
-                                agg.totalTrials,
-                                agg.totalInputTokens,
-                                agg.totalOutputTokens,
+                                agg.total.trialCount,
+                                agg.total.inputTokens,
+                                agg.total.outputTokens,
                                 totalTokens,
                                 scaledTotalCost,
                                 avgCostPerRun,
@@ -118,7 +117,11 @@ public class EvalReportService {
                 EvalRunEntity run = evalRunService.requireRun(runId);
                 List<EvalTrialEntity> trials = loadTrials(run.getId());
                 return EvalReportExportSupport.renderJUnitXml(
-                                run, trials, loadVersionCaseMap(trials), loadGradersByTrial(trials), clock.instant());
+                                run,
+                                trials,
+                                evalRunService.loadVersionCaseMap(trials),
+                                loadGradersByTrial(trials),
+                                clock.instant());
         }
 
         public String generateMarkdownSummary(
@@ -136,7 +139,7 @@ public class EvalReportService {
                                 dataset,
                                 version,
                                 trials,
-                                loadVersionCaseMap(trials),
+                                evalRunService.loadVersionCaseMap(trials),
                                 loadGradersByTrial(trials),
                                 gatePassRate);
         }
@@ -192,30 +195,24 @@ public class EvalReportService {
                 long outTok = m.totalOutputTokens() != null ? m.totalOutputTokens() : 0L;
                 BigDecimal runCost = m.totalCostUsd() != null ? m.totalCostUsd() : BigDecimal.ZERO;
 
-                agg.totalTrials += runTrials;
-                agg.totalInputTokens += inTok;
-                agg.totalOutputTokens += outTok;
-                agg.totalCost = agg.totalCost.add(runCost);
+                agg.total.record(runTrials, completedTrials, passedTrials, inTok, outTok, runCost);
 
                 String dateKey = UTC_DATE.format(run.getCreatedAt() != null ? run.getCreatedAt() : clock.instant());
-                DailyAccumulator dAcc = agg.dailyMap.computeIfAbsent(dateKey, k -> new DailyAccumulator());
-                dAcc.record(runTrials, completedTrials, passedTrials, inTok, outTok, runCost);
+                agg.dailyMap.computeIfAbsent(dateKey, k -> new CostBucket(dateKey, dateKey))
+                                .record(runTrials, completedTrials, passedTrials, inTok, outTok, runCost);
 
                 String dsId = run.getDatasetId() != null ? run.getDatasetId() : "unknown";
-                DatasetAccumulator dsAcc = agg.datasetMap.computeIfAbsent(
-                                dsId,
-                                k -> new DatasetAccumulator(
-                                                dsId, datasetNames.getOrDefault(dsId, dsId)));
-                dsAcc.record(runTrials, inTok, outTok, runCost);
+                agg.datasetMap.computeIfAbsent(
+                                dsId, k -> new CostBucket(dsId, datasetNames.getOrDefault(dsId, dsId)))
+                                .record(runTrials, completedTrials, passedTrials, inTok, outTok, runCost);
         }
 
-        private static List<EvalCostDailyPoint> buildDailyPoints(
-                        Map<String, DailyAccumulator> dailyMap) {
+        private static List<EvalCostDailyPoint> buildDailyPoints(Map<String, CostBucket> dailyMap) {
                 List<EvalCostDailyPoint> daily = new ArrayList<>(dailyMap.size());
-                for (Map.Entry<String, DailyAccumulator> entry : dailyMap.entrySet()) {
-                        DailyAccumulator acc = entry.getValue();
+                for (Map.Entry<String, CostBucket> entry : dailyMap.entrySet()) {
+                        CostBucket acc = entry.getValue();
                         double passRate = acc.completedTrials > 0
-                                        ? round4((double) acc.passedTrials / acc.completedTrials)
+                                        ? EvalRunSummarySupport.round4((double) acc.passedTrials / acc.completedTrials)
                                         : 0.0;
                         daily.add(
                                         new EvalCostDailyPoint(
@@ -230,20 +227,19 @@ public class EvalReportService {
                 return daily;
         }
 
-        private static List<EvalCostDatasetBreakdown> buildDatasetBreakdown(
-                        Map<String, DatasetAccumulator> datasetMap) {
+        private static List<EvalCostDatasetBreakdown> buildDatasetBreakdown(Map<String, CostBucket> datasetMap) {
                 return datasetMap.values().stream()
                                 .sorted(
-                                                Comparator.comparing((DatasetAccumulator a) -> a.totalCost)
+                                                Comparator.comparing((CostBucket a) -> a.totalCost)
                                                                 .reversed()
                                                                 .thenComparing(
-                                                                                (DatasetAccumulator a) -> a.inputTokens
+                                                                                (CostBucket a) -> a.inputTokens
                                                                                                 + a.outputTokens,
                                                                                 Comparator.reverseOrder()))
                                 .map(
                                                 a -> new EvalCostDatasetBreakdown(
-                                                                a.datasetId,
-                                                                a.datasetName,
+                                                                a.key,
+                                                                a.label,
                                                                 a.runCount,
                                                                 a.trialCount,
                                                                 a.inputTokens,
@@ -259,19 +255,6 @@ public class EvalReportService {
                                                 .eq(EvalTrialEntity::getEvalRunId, runId)
                                                 .orderByAsc(EvalTrialEntity::getCreatedAt)
                                                 .orderByAsc(EvalTrialEntity::getId));
-        }
-
-        @SuppressWarnings("null")
-        private Map<String, EvalVersionCaseEntity> loadVersionCaseMap(List<EvalTrialEntity> trials) {
-                Set<String> ids = trials.stream()
-                                .map(EvalTrialEntity::getVersionCaseId)
-                                .filter(Objects::nonNull)
-                                .collect(Collectors.toSet());
-                if (ids.isEmpty()) {
-                        return Map.of();
-                }
-                return versionCaseMapper.selectByIds(ids).stream()
-                                .collect(Collectors.toMap(EvalVersionCaseEntity::getId, v -> v));
         }
 
         @SuppressWarnings("null")
@@ -291,24 +274,19 @@ public class EvalReportService {
                 return rows.stream().collect(Collectors.groupingBy(EvalGraderResultEntity::getTrialId));
         }
 
-        private static double round4(double value) {
-                return BigDecimal.valueOf(value).setScale(4, RoundingMode.HALF_UP).doubleValue();
-        }
-
         private static double round2(double value) {
                 return BigDecimal.valueOf(value).setScale(2, RoundingMode.HALF_UP).doubleValue();
         }
 
         private static final class CostAggregation {
-                int totalTrials;
-                long totalInputTokens;
-                long totalOutputTokens;
-                BigDecimal totalCost = BigDecimal.ZERO;
-                final Map<String, DailyAccumulator> dailyMap = new TreeMap<>();
-                final Map<String, DatasetAccumulator> datasetMap = new LinkedHashMap<>();
+                final CostBucket total = new CostBucket("total", "total");
+                final Map<String, CostBucket> dailyMap = new TreeMap<>();
+                final Map<String, CostBucket> datasetMap = new LinkedHashMap<>();
         }
 
-        private static final class DailyAccumulator {
+        private static final class CostBucket {
+                final String key;
+                final String label;
                 int runCount;
                 int trialCount;
                 int completedTrials;
@@ -316,6 +294,11 @@ public class EvalReportService {
                 long inputTokens;
                 long outputTokens;
                 BigDecimal totalCost = BigDecimal.ZERO;
+
+                CostBucket(String key, String label) {
+                        this.key = key;
+                        this.label = label;
+                }
 
                 void record(
                                 int trials,
@@ -328,29 +311,6 @@ public class EvalReportService {
                         this.trialCount += trials;
                         this.completedTrials += completed;
                         this.passedTrials += passed;
-                        this.inputTokens += inTok;
-                        this.outputTokens += outTok;
-                        this.totalCost = this.totalCost.add(cost);
-                }
-        }
-
-        private static final class DatasetAccumulator {
-                final String datasetId;
-                final String datasetName;
-                int runCount;
-                int trialCount;
-                long inputTokens;
-                long outputTokens;
-                BigDecimal totalCost = BigDecimal.ZERO;
-
-                DatasetAccumulator(String datasetId, String datasetName) {
-                        this.datasetId = datasetId;
-                        this.datasetName = datasetName;
-                }
-
-                void record(int trials, long inTok, long outTok, BigDecimal cost) {
-                        this.runCount++;
-                        this.trialCount += trials;
                         this.inputTokens += inTok;
                         this.outputTokens += outTok;
                         this.totalCost = this.totalCost.add(cost);

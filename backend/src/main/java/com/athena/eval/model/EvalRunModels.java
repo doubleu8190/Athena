@@ -50,39 +50,8 @@ public final class EvalRunModels {
                 null, null, null, null, null, null, null, null, null, null, null, null,
                 null, null);
 
-        public ExecutionOverrides(
-                String modelProfileId,
-                Double temperature,
-                Double topP,
-                Integer maxTokens,
-                ReasoningEffort reasoningEffort,
-                String systemPromptOverride,
-                String projectInstructionsOverride,
-                List<String> skillIds,
-                List<String> mcpServerIds,
-                List<String> subagentIds,
-                Integer topK,
-                Boolean rerankEnabled,
-                Double scoreThreshold) {
-            this(
-                    modelProfileId,
-                    temperature,
-                    topP,
-                    maxTokens,
-                    reasoningEffort,
-                    systemPromptOverride,
-                    projectInstructionsOverride,
-                    skillIds,
-                    mcpServerIds,
-                    subagentIds,
-                    topK,
-                    rerankEnabled,
-                    scoreThreshold,
-                    null);
-        }
-
         public ExecutionOverrides {
-            modelProfileId = normalizeBlank(modelProfileId);
+            modelProfileId = CommonUtils.trimToNull(modelProfileId);
             skillIds = CommonUtils.copyNullableList(skillIds);
             mcpServerIds = CommonUtils.copyNullableList(mcpServerIds);
             subagentIds = CommonUtils.copyNullableList(subagentIds);
@@ -100,7 +69,7 @@ public final class EvalRunModels {
         public static final JudgeConfig EMPTY = new JudgeConfig(null);
 
         public JudgeConfig {
-            modelProfileId = normalizeBlank(modelProfileId);
+            modelProfileId = CommonUtils.trimToNull(modelProfileId);
         }
     }
 
@@ -123,24 +92,6 @@ public final class EvalRunModels {
         public static final BudgetConfig EMPTY =
                 new BudgetConfig(null, null, null, null, null, null, null, null);
 
-        public BudgetConfig(
-                Long maxTokens,
-                BigDecimal maxCostUsd,
-                Integer trialTimeoutSeconds,
-                BigDecimal inputCostPerMillionTokens,
-                BigDecimal outputCostPerMillionTokens,
-                Integer maxTurns,
-                Integer maxToolCalls) {
-            this(
-                    maxTokens,
-                    maxCostUsd,
-                    trialTimeoutSeconds,
-                    inputCostPerMillionTokens,
-                    outputCostPerMillionTokens,
-                    maxTurns,
-                    maxToolCalls,
-                    null);
-        }
     }
 
     /**
@@ -190,12 +141,5 @@ public final class EvalRunModels {
         }
     }
 
-    private static String normalizeBlank(String raw) {
-        if (raw == null) {
-            return null;
-        }
-        String trimmed = raw.trim();
-        return trimmed.isEmpty() ? null : trimmed;
-    }
 
 }

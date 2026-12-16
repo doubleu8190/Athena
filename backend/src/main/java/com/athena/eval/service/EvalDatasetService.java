@@ -22,7 +22,6 @@ import com.athena.eval.model.EvalCaseValidator;
 import com.athena.eval.model.EvalModels.CaseCreateRequest;
 import com.athena.eval.model.EvalModels.CaseListResponse;
 import com.athena.eval.model.EvalModels.CaseResponse;
-import com.athena.eval.model.EvalModels.CaseUpdateRequest;
 import com.athena.eval.model.EvalModels.DatasetCreateRequest;
 import com.athena.eval.model.EvalModels.DatasetListResponse;
 import com.athena.eval.model.EvalModels.DatasetPublishRequest;
@@ -321,7 +320,7 @@ public class EvalDatasetService {
     @SuppressWarnings("null")
     @Transactional(rollbackFor = Exception.class)
     public CaseResponse updateCase(
-            AuthContext actor, String caseId, CaseUpdateRequest request) {
+            AuthContext actor, String caseId, CaseCreateRequest request) {
         EvalAuthHelper.requireSuperAdmin(actor);
         EvalCaseDraftEntity entity = caseDraftMapper.selectById(caseId);
         if (entity == null) {
@@ -469,7 +468,7 @@ public class EvalDatasetService {
     }
 
     @SuppressWarnings("null")
-    private void ensureCaseKeyUnique(String datasetId, String caseKey) {
+    void ensureCaseKeyUnique(String datasetId, String caseKey) {
         Long dup = caseDraftMapper.selectCount(
                 new LambdaQueryWrapper<EvalCaseDraftEntity>()
                         .eq(EvalCaseDraftEntity::getDatasetId, datasetId)
@@ -479,7 +478,7 @@ public class EvalDatasetService {
         }
     }
 
-    private static EvalCaseDraftEntity buildDraftEntity(
+    static EvalCaseDraftEntity buildDraftEntity(
             String datasetId, String caseKey, CaseCreateRequest req, Instant now) {
         EvalCaseDraftEntity entity = new EvalCaseDraftEntity();
         entity.setId(Ids.newId("ecase"));
@@ -502,7 +501,7 @@ public class EvalDatasetService {
         return entity;
     }
 
-    private void applyCaseMetadataUpdates(EvalCaseDraftEntity entity, CaseUpdateRequest req) {
+    private void applyCaseMetadataUpdates(EvalCaseDraftEntity entity, CaseCreateRequest req) {
         if (req.caseKey() != null && !req.caseKey().isBlank()) {
             EvalCaseValidator.validateCaseKey(req.caseKey(), null);
             String newKey = req.caseKey().trim();
@@ -530,7 +529,7 @@ public class EvalDatasetService {
         }
     }
 
-    private static void applyCasePayloadUpdates(EvalCaseDraftEntity entity, CaseUpdateRequest req) {
+    private static void applyCasePayloadUpdates(EvalCaseDraftEntity entity, CaseCreateRequest req) {
         if (req.contextSetup() != null) {
             EvalCaseValidator.validateContextSetup(req.contextSetup());
             entity.setContextSetup(req.contextSetup());

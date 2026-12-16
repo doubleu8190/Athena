@@ -6,7 +6,6 @@ import com.athena.eval.model.EvalModels.BaselineRequest;
 import com.athena.eval.model.EvalModels.CaseCreateRequest;
 import com.athena.eval.model.EvalModels.CaseListResponse;
 import com.athena.eval.model.EvalModels.CaseResponse;
-import com.athena.eval.model.EvalModels.CaseUpdateRequest;
 import com.athena.eval.model.EvalModels.DatasetCreateRequest;
 import com.athena.eval.model.EvalModels.DatasetListResponse;
 import com.athena.eval.model.EvalModels.DatasetPublishRequest;
@@ -144,7 +143,7 @@ public class EvalAdminController {
     public CaseResponse updateCase(
             HttpServletRequest request,
             @PathVariable("case_id") String caseId,
-            @Valid @RequestBody CaseUpdateRequest body) {
+            @Valid @RequestBody CaseCreateRequest body) {
         return datasetService.updateCase(AuthPrecheckFilter.requireAuth(request), caseId, body);
     }
 

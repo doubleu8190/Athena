@@ -13,6 +13,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -149,7 +150,7 @@ public class FeishuClient {
             if (!forceRefresh && current != null && now < current.expiresAtMillis()) {
                 return current.value();
             }
-            Map<String, Object> payload = executePost(
+            Map<String, Object> payload = executeRequest(
                     "/open-apis/auth/v3/tenant_access_token/internal",
                     null,
                     Map.of(
@@ -186,16 +187,17 @@ public class FeishuClient {
         if (code == null || code.isBlank() || code.length() > 512) {
             throw new DomainException(HttpStatus.BAD_GATEWAY, "feishu_auth_failed");
         }
-        Map<String, Object> oidcResp = executeTenantPost(
+        Map<String, Object> oidcResp = executeTenantRequest(
                 "/open-apis/authen/v1/oidc/access_token",
-                Map.of("grant_type", "authorization_code", "code", code.trim()));
+                Map.of("grant_type", "authorization_code", "code", code.trim()),
+                "feishu_auth_failed");
         Map<String, Object> oidcData = asMap(oidcResp.get("data"));
         String userToken = oidcData != null ? asText(oidcData.get("access_token")) : null;
         if (userToken == null) {
             throw new DomainException(HttpStatus.BAD_GATEWAY, "feishu_auth_failed");
         }
 
-        Map<String, Object> userResp = executeGet("/open-apis/authen/v1/user_info", userToken);
+        Map<String, Object> userResp = executeRequest("/open-apis/authen/v1/user_info", userToken, null);
         Map<String, Object> userData = asMap(userResp.get("data"));
         if (userData == null) {
             throw new DomainException(HttpStatus.BAD_GATEWAY, "feishu_auth_failed");
@@ -221,39 +223,12 @@ public class FeishuClient {
      */
     public List<RemoteDepartment> listDepartments() {
         ensureEnabled();
-        List<RemoteDepartment> results = new ArrayList<>();
-        String pageToken = null;
-        Set<String> seenTokens = new HashSet<>();
-
-        for (int page = 0; page < MAX_PAGES; page++) {
-            UriComponentsBuilder builder = UriComponentsBuilder.fromPath(
-                    "/open-apis/contact/v3/departments/0/children")
-                    .queryParam("department_id_type", "open_department_id")
-                    .queryParam("fetch_child", "true")
-                    .queryParam("page_size", pageSize);
-            if (pageToken != null) {
-                builder.queryParam("page_token", pageToken);
-            }
-            Map<String, Object> resp = executeTenantGet(builder.toUriString());
-            Map<String, Object> data = asMap(resp.get("data"));
-            if (data == null) {
-                throw new DomainException(HttpStatus.BAD_GATEWAY, "feishu_upstream_error");
-            }
-            List<Map<String, Object>> items = asMapList(data.get("items"));
-            for (Map<String, Object> item : items) {
-                results.add(parseRemoteDepartment(item));
-            }
-            String nextToken = optionalText(data.get("page_token"), 512);
-            boolean hasMore = Boolean.TRUE.equals(data.get("has_more"));
-            if (!hasMore || nextToken == null) {
-                return results;
-            }
-            if (!seenTokens.add(nextToken)) {
-                throw new DomainException(HttpStatus.BAD_GATEWAY, "feishu_upstream_error");
-            }
-            pageToken = nextToken;
-        }
-        throw new DomainException(HttpStatus.BAD_GATEWAY, "feishu_upstream_error");
+        return fetchAllPages(
+                () -> UriComponentsBuilder.fromPath("/open-apis/contact/v3/departments/0/children")
+                        .queryParam("department_id_type", "open_department_id")
+                        .queryParam("fetch_child", "true")
+                        .queryParam("page_size", pageSize),
+                FeishuClient::parseRemoteDepartment);
     }
 
     /**
@@ -264,28 +239,34 @@ public class FeishuClient {
         if (departmentExternalId == null || departmentExternalId.isBlank()) {
             throw new DomainException(HttpStatus.BAD_GATEWAY, "feishu_upstream_error");
         }
-        List<RemoteEmployee> results = new ArrayList<>();
+        return fetchAllPages(
+                () -> UriComponentsBuilder.fromPath("/open-apis/contact/v3/users/find_by_department")
+                        .queryParam("department_id", departmentExternalId)
+                        .queryParam("department_id_type", "open_department_id")
+                        .queryParam("user_id_type", "open_id")
+                        .queryParam("page_size", pageSize),
+                item -> parseRemoteEmployee(item, departmentExternalId));
+    }
+
+    private <T> List<T> fetchAllPages(
+            java.util.function.Supplier<UriComponentsBuilder> uriFactory,
+            Function<Map<String, Object>, T> itemMapper) {
+        List<T> results = new ArrayList<>();
         String pageToken = null;
         Set<String> seenTokens = new HashSet<>();
 
         for (int page = 0; page < MAX_PAGES; page++) {
-            UriComponentsBuilder builder = UriComponentsBuilder.fromPath(
-                    "/open-apis/contact/v3/users/find_by_department")
-                    .queryParam("department_id", departmentExternalId)
-                    .queryParam("department_id_type", "open_department_id")
-                    .queryParam("user_id_type", "open_id")
-                    .queryParam("page_size", pageSize);
+            UriComponentsBuilder builder = uriFactory.get();
             if (pageToken != null) {
                 builder.queryParam("page_token", pageToken);
             }
-            Map<String, Object> resp = executeTenantGet(builder.toUriString());
+            Map<String, Object> resp = executeTenantRequest(builder.toUriString(), null, "feishu_upstream_error");
             Map<String, Object> data = asMap(resp.get("data"));
             if (data == null) {
                 throw new DomainException(HttpStatus.BAD_GATEWAY, "feishu_upstream_error");
             }
-            List<Map<String, Object>> items = asMapList(data.get("items"));
-            for (Map<String, Object> item : items) {
-                results.add(parseRemoteEmployee(item, departmentExternalId));
+            for (Map<String, Object> item : asMapList(data.get("items"))) {
+                results.add(itemMapper.apply(item));
             }
             String nextToken = optionalText(data.get("page_token"), 512);
             boolean hasMore = Boolean.TRUE.equals(data.get("has_more"));
@@ -300,40 +281,26 @@ public class FeishuClient {
         throw new DomainException(HttpStatus.BAD_GATEWAY, "feishu_upstream_error");
     }
 
-    private Map<String, Object> executeTenantGet(String uri) {
+    private Map<String, Object> executeTenantRequest(
+            String uri, Map<String, Object> payload, String errorCode) {
         for (int attempt = 0; attempt < 2; attempt++) {
             String token = getTenantAccessToken(attempt > 0);
-            Map<String, Object> resp = executeGetRaw(uri, token);
+            Map<String, Object> resp = executeRaw(uri, token, payload);
             Integer apiCode = extractApiCode(resp);
             if (apiCode != null && apiCode != 0) {
                 if (attempt == 0 && TOKEN_EXPIRED_CODES.contains(apiCode)) {
                     continue;
                 }
-                throw new DomainException(HttpStatus.BAD_GATEWAY, "feishu_upstream_error");
+                throw new DomainException(HttpStatus.BAD_GATEWAY, errorCode);
             }
             return resp;
         }
-        throw new DomainException(HttpStatus.BAD_GATEWAY, "feishu_upstream_error");
+        throw new DomainException(HttpStatus.BAD_GATEWAY, errorCode);
     }
 
-    private Map<String, Object> executeTenantPost(String uri, Map<String, Object> body) {
-        for (int attempt = 0; attempt < 2; attempt++) {
-            String token = getTenantAccessToken(attempt > 0);
-            Map<String, Object> resp = executePostRaw(uri, token, body);
-            Integer apiCode = extractApiCode(resp);
-            if (apiCode != null && apiCode != 0) {
-                if (attempt == 0 && TOKEN_EXPIRED_CODES.contains(apiCode)) {
-                    continue;
-                }
-                throw new DomainException(HttpStatus.BAD_GATEWAY, "feishu_auth_failed");
-            }
-            return resp;
-        }
-        throw new DomainException(HttpStatus.BAD_GATEWAY, "feishu_auth_failed");
-    }
-
-    private Map<String, Object> executeGet(String uri, String bearerToken) {
-        Map<String, Object> resp = executeGetRaw(uri, bearerToken);
+    private Map<String, Object> executeRequest(
+            String uri, String bearerToken, Map<String, Object> payload) {
+        Map<String, Object> resp = executeRaw(uri, bearerToken, payload);
         Integer apiCode = extractApiCode(resp);
         if (apiCode != null && apiCode != 0) {
             throw new DomainException(HttpStatus.BAD_GATEWAY, "feishu_auth_failed");
@@ -341,18 +308,13 @@ public class FeishuClient {
         return resp;
     }
 
-    private Map<String, Object> executePost(String uri, String bearerToken, Map<String, Object> body) {
-        Map<String, Object> resp = executePostRaw(uri, bearerToken, body);
-        Integer apiCode = extractApiCode(resp);
-        if (apiCode != null && apiCode != 0) {
-            throw new DomainException(HttpStatus.BAD_GATEWAY, "feishu_auth_failed");
-        }
-        return resp;
-    }
-
-    private Map<String, Object> executeGetRaw(String uri, String bearerToken) {
+    private Map<String, Object> executeRaw(
+            String uri, String bearerToken, Map<String, Object> payload) {
+        boolean isPost = payload != null;
         try {
-            RestClient.RequestHeadersSpec<?> spec = restClient.get().uri(uri);
+            RestClient.RequestHeadersSpec<?> spec = isPost
+                    ? restClient.post().uri(uri).contentType(MediaType.APPLICATION_JSON).body(payload)
+                    : restClient.get().uri(uri);
             if (bearerToken != null) {
                 spec = spec.header(HttpHeaders.AUTHORIZATION, "Bearer " + bearerToken);
             }
@@ -362,25 +324,10 @@ public class FeishuClient {
             }
             return body;
         } catch (RestClientException e) {
-            log.warn("feishu_http_get_failed uri={} type={}", uri, e.getClass().getSimpleName());
-            throw new DomainException(HttpStatus.BAD_GATEWAY, "feishu_upstream_error");
-        }
-    }
-
-    private Map<String, Object> executePostRaw(
-            String uri, String bearerToken, Map<String, Object> payload) {
-        try {
-            RestClient.RequestBodySpec spec = restClient.post().uri(uri).contentType(MediaType.APPLICATION_JSON);
-            if (bearerToken != null) {
-                spec = spec.header(HttpHeaders.AUTHORIZATION, "Bearer " + bearerToken);
-            }
-            Map<String, Object> body = spec.body(payload).retrieve().body(MAP_TYPE);
-            if (body == null) {
-                throw new DomainException(HttpStatus.BAD_GATEWAY, "feishu_upstream_error");
-            }
-            return body;
-        } catch (RestClientException e) {
-            log.warn("feishu_http_post_failed uri={} type={}", uri, e.getClass().getSimpleName());
+            log.warn(
+                    isPost ? "feishu_http_post_failed uri={} type={}" : "feishu_http_get_failed uri={} type={}",
+                    uri,
+                    e.getClass().getSimpleName());
             throw new DomainException(HttpStatus.BAD_GATEWAY, "feishu_upstream_error");
         }
     }

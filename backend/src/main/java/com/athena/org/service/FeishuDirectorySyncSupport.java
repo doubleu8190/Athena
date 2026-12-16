@@ -469,27 +469,27 @@ final class FeishuDirectorySyncSupport {
     }
 
     private static RemoteEmployee combineEmployees(RemoteEmployee base, RemoteEmployee incoming) {
-        List<String> combinedDepts = new ArrayList<>();
+        Set<String> combinedDepts = new LinkedHashSet<>();
         if (base.departmentExternalIds() != null) {
             combinedDepts.addAll(base.departmentExternalIds());
         }
         if (incoming.departmentExternalIds() != null) {
-            for (String deptExtId : incoming.departmentExternalIds()) {
-                if (!combinedDepts.contains(deptExtId)) {
-                    combinedDepts.add(deptExtId);
-                }
-            }
+            combinedDepts.addAll(incoming.departmentExternalIds());
         }
         return new RemoteEmployee(
-                base.unionId() != null ? base.unionId() : incoming.unionId(),
-                base.openId() != null ? base.openId() : incoming.openId(),
-                base.name() != null ? base.name() : incoming.name(),
-                base.email() != null ? base.email() : incoming.email(),
-                base.employeeNo() != null ? base.employeeNo() : incoming.employeeNo(),
-                base.avatarUrl() != null ? base.avatarUrl() : incoming.avatarUrl(),
-                base.jobTitle() != null ? base.jobTitle() : incoming.jobTitle(),
-                combinedDepts,
+                firstNonNull(base.unionId(), incoming.unionId()),
+                firstNonNull(base.openId(), incoming.openId()),
+                firstNonNull(base.name(), incoming.name()),
+                firstNonNull(base.email(), incoming.email()),
+                firstNonNull(base.employeeNo(), incoming.employeeNo()),
+                firstNonNull(base.avatarUrl(), incoming.avatarUrl()),
+                firstNonNull(base.jobTitle(), incoming.jobTitle()),
+                new ArrayList<>(combinedDepts),
                 base.isActive() && incoming.isActive());
+    }
+
+    private static <T> T firstNonNull(T first, T second) {
+        return first != null ? first : second;
     }
 
     private static UserEntity matchEmployee(

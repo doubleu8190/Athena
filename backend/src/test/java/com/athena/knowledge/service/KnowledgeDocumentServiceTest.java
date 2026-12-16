@@ -506,29 +506,20 @@ class KnowledgeDocumentServiceTest {
                     String ownerId = "u_unk_" + UUID.randomUUID().toString().replace("-", "");
                     KnowledgeIntegrationTestSupport.seedUser(
                             ctx.jdbc(), ownerId, UserRole.MEMBER, ctx.clock().instant());
-                    KnowledgeDocumentPersistenceSupport support =
-                            new KnowledgeDocumentPersistenceSupport(
-                                    ctx.knowledgeService(),
-                                    ctx.sourceMapper(),
-                                    ctx.documentMapper(),
-                                    ctx.versionMapper(),
-                                    ctx.requestMapper(),
-                                    ctx.objectStorageService(),
-                                    ctx.embeddingClient());
-
                     byte[] bytes = "unknown status content".getBytes(StandardCharsets.UTF_8);
                     String sha = KnowledgeService.sha256Hex(bytes);
                     TransactionSynchronizationManager.initSynchronization();
                     String storageKey = null;
                     try {
                         String sourceId =
-                                support.storeFileSource(
-                                        ownerId,
-                                        "unknown.md",
-                                        "text/markdown",
-                                        bytes,
-                                        sha,
-                                        ctx.clock().instant());
+                                ctx.documentService()
+                                        .storeFileSource(
+                                                ownerId,
+                                                "unknown.md",
+                                                "text/markdown",
+                                                bytes,
+                                                sha,
+                                                ctx.clock().instant());
                         storageKey = ctx.sourceMapper().selectById(sourceId).getObjectKey();
                         List<TransactionSynchronization> cleanupSyncs =
                                 TransactionSynchronizationManager.getSynchronizations().stream()
@@ -537,7 +528,7 @@ class KnowledgeDocumentServiceTest {
                                                         sync.getClass()
                                                                 .getName()
                                                                 .startsWith(
-                                                                        KnowledgeDocumentPersistenceSupport
+                                                                        KnowledgeDocumentService
                                                                                 .class
                                                                                 .getName()))
                                         .toList();

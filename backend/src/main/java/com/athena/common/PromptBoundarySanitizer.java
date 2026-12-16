@@ -43,16 +43,12 @@ public final class PromptBoundarySanitizer {
      * 使用指定 XML 风格边界标签包裹不可信文本，并转义内容中可能逃逸边界的保留标签及目标标签。
      */
     public static String wrapTag(String tagName, String rawContent) {
-        if (tagName == null || tagName.isBlank() || rawContent == null) {
+        if (tagName == null || tagName.isBlank()) {
             return "";
         }
         String normalizedTag = tagName.trim();
-        String cleaned = stripDisallowedControlChars(normalizeLineEndings(rawContent)).strip();
-        if (cleaned.isEmpty()) {
-            return "";
-        }
-        String escaped = escapeBoundaryTags(cleaned, normalizedTag);
-        return "<" + normalizedTag + ">\n" + escaped + "\n</" + normalizedTag + ">";
+        String escaped = sanitizeTagContent(normalizedTag, rawContent);
+        return escaped.isEmpty() ? "" : "<" + normalizedTag + ">\n" + escaped + "\n</" + normalizedTag + ">";
     }
 
     /**
@@ -135,19 +131,7 @@ public final class PromptBoundarySanitizer {
             alt.append(Pattern.quote(tag.trim()));
         }
         Pattern pattern = Pattern.compile("(?i)<\\s*/?\\s*(?:" + alt + ")\\b[^>]*>");
-        Matcher matcher = pattern.matcher(text);
-        if (!matcher.find()) {
-            return text;
-        }
-        StringBuilder out = new StringBuilder(text.length() + 16);
-        int lastEnd = 0;
-        do {
-            out.append(text, lastEnd, matcher.start());
-            String matched = matcher.group();
-            out.append(matched.replace("<", "&lt;").replace(">", "&gt;"));
-            lastEnd = matcher.end();
-        } while (matcher.find());
-        out.append(text, lastEnd, text.length());
-        return out.toString();
+        return pattern.matcher(text)
+                .replaceAll(m -> Matcher.quoteReplacement(m.group().replace("<", "&lt;").replace(">", "&gt;")));
     }
 }

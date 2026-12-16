@@ -21,7 +21,7 @@ import com.athena.skill.model.SkillModels.SkillPersonalCreateRequest;
 import com.athena.skill.model.SkillModels.SkillPersonalToggleRequest;
 import com.athena.skill.model.SkillModels.SkillPersonalVersionRequest;
 import com.athena.skill.model.SkillModels.SkillVersionListResponse;
-import com.athena.skill.model.SkillModels.VisibilityGrantRequestDto;
+import com.athena.access.model.AccessModels.VisibilityGrantRequestDto;
 import com.athena.web.DomainException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;

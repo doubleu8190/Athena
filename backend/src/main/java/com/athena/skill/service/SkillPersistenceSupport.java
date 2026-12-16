@@ -5,7 +5,6 @@ import com.athena.access.enums.VisibilityScope;
 import com.athena.access.model.AccessModels.ResolvedVisibilityConfig;
 import com.athena.access.model.AccessModels.ResourceAccessTarget;
 import com.athena.access.model.AccessModels.VisibilityGrant;
-import com.athena.access.model.AccessModels.VisibilityGrantInput;
 import com.athena.access.service.AccessPolicyService;
 import com.athena.access.service.ScopedResourceSupport;
 import com.athena.config.JacksonConfig;
@@ -26,7 +25,6 @@ import com.athena.skill.model.SkillModels.SkillSummaryResponse;
 import com.athena.skill.model.SkillModels.SkillVersionListResponse;
 import com.athena.skill.model.SkillModels.SkillVersionResponse;
 import com.athena.skill.model.SkillModels.ValidatedSkillPackage;
-import com.athena.skill.model.SkillModels.VisibilityGrantRequestDto;
 import com.athena.skill.runtime.MarkdownSkillParser;
 import com.athena.web.DomainException;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -120,15 +118,6 @@ final class SkillPersistenceSupport {
         return locked != null ? locked : skillMapper.selectById(skillId);
     }
 
-    void verifyCanCreateInScope(String userId, ResolvedVisibilityConfig resolvedVis) {
-        if (!accessPolicyService.canCreateResource(
-                userId,
-                ResourceType.SKILL,
-                resolvedVis.visibilityScope(),
-                resolvedVis.ownerDepartmentId())) {
-            throw new DomainException(HttpStatus.FORBIDDEN, "permission_denied");
-        }
-    }
 
     @SuppressWarnings("null")
     void ensureActiveSlugAvailable(VisibilityScope scope, String ownerDeptId, String slug) {
@@ -156,20 +145,12 @@ final class SkillPersistenceSupport {
     }
 
     ResourceAccessTarget toAccessTarget(SkillEntity skill) {
-        return ScopedResourceSupport.accessTarget(
+        return new ResourceAccessTarget(
                 ResourceType.SKILL,
                 skill.getId(),
                 skill.getVisibilityScope(),
                 skill.getOwnerId(),
                 skill.getOwnerDepartmentId());
-    }
-
-    void replaceDepartmentGrantsIfNeeded(ResolvedVisibilityConfig resolvedVis, String skillId) {
-        if (resolvedVis.visibilityScope() == VisibilityScope.DEPARTMENT
-                && resolvedVis.grants() != null) {
-            accessPolicyService.replaceResourceGrants(
-                    ResourceType.SKILL, skillId, resolvedVis.grants());
-        }
     }
 
     @SuppressWarnings("null")
@@ -364,12 +345,6 @@ final class SkillPersistenceSupport {
     }
 
     @SuppressWarnings("null")
-    static List<VisibilityGrantInput> toDomainGrants(List<VisibilityGrantRequestDto> dtos) {
-        if (dtos == null) {
-            return null;
-        }
-        return dtos.stream().map(VisibilityGrantRequestDto::toDomain).toList();
-    }
 
     static String importFingerprint(ValidatedSkillPackage pkg, ResolvedVisibilityConfig vis) {
         return computeFingerprint(

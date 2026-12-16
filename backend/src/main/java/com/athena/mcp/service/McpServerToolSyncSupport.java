@@ -6,6 +6,7 @@ import com.athena.access.model.AccessModels.ResolvedVisibilityConfig;
 import com.athena.access.model.AccessModels.VisibilityGrant;
 import com.athena.access.model.AccessModels.VisibilityGrantInput;
 import com.athena.access.service.AccessPolicyService;
+import com.athena.access.service.ScopedResourceSupport;
 import com.athena.auth.service.SuperAdminSessionVerifier;
 import com.athena.common.SecretCipherException;
 import com.athena.common.enums.SecretPurpose;
@@ -267,15 +268,15 @@ final class McpServerToolSyncSupport {
                         ? existing.getOwnerDepartmentId()
                         : null);
         List<VisibilityGrantInput> targetGrants = patch.visibilityGrantsSet() ? patch.visibilityGrants() : null;
-        return accessPolicyService.resolveAndValidateVisibility(
+        return ScopedResourceSupport.resolveUpdatedVisibility(
+                accessPolicyService,
                 actor.user().id(),
                 ResourceType.MCP_SERVER,
+                existing.toAccessTarget(),
                 targetScope,
                 targetDept,
-                targetGrants,
-                false,
-                existing.toAccessTarget(),
-                !patch.visibilityGrantsSet());
+                patch.visibilityGrantsSet(),
+                targetGrants);
     }
 
     static McpServerResponse toServerResponse(

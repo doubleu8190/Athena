@@ -5,8 +5,10 @@ import com.athena.access.enums.VisibilityScope;
 import com.athena.access.model.AccessModels.ResolvedVisibilityConfig;
 import com.athena.access.model.AccessModels.UserAccessSnapshot;
 import com.athena.access.model.AccessModels.VisibilityGrantInput;
+import com.athena.access.model.AccessModels.VisibilityGrantRequestDto;
 import com.athena.access.service.AccessPolicyEvaluator;
 import com.athena.access.service.AccessPolicyService;
+import com.athena.access.service.ScopedResourceSupport;
 import com.athena.common.Ids;
 import com.athena.security.model.AuthContext;
 import com.athena.skill.entity.SkillEntity;
@@ -30,7 +32,6 @@ import com.athena.skill.model.SkillModels.SkillSummaryResponse;
 import com.athena.skill.model.SkillModels.SkillVersionListResponse;
 import com.athena.skill.model.SkillModels.SkillVersionResponse;
 import com.athena.skill.model.SkillModels.ValidatedSkillPackage;
-import com.athena.skill.model.SkillModels.VisibilityGrantRequestDto;
 import com.athena.skill.runtime.MarkdownSkillParser;
 import com.athena.skill.runtime.SkillPackageService;
 import com.athena.storage.ObjectStorageService;
@@ -170,7 +171,7 @@ public class SkillService {
                 ResourceType.SKILL,
                 targetScope,
                 ownerDepartmentId,
-                SkillPersistenceSupport.toDomainGrants(grantsDto),
+                ScopedResourceSupport.toDomainGrants(grantsDto),
                 true,
                 null,
                 false);
@@ -182,9 +183,6 @@ public class SkillService {
             return support.buildAdminDetails(
                     support.requireManageableAdminSkill(userId, existingOp.getSkillId()));
         }
-
-        // 事务内再次核对管理权限，防止权限在校验后被撤销
-        support.verifyCanCreateInScope(userId, resolvedVis);
         support.ensureActiveSlugAvailable(
                 resolvedVis.visibilityScope(), resolvedVis.ownerDepartmentId(), pkg.slug());
 
@@ -205,7 +203,7 @@ public class SkillService {
                     SkillRequestOperation.IMPORT, normKey, fingerprint, null, now);
             skill.setCurrentVersionId(version.getId());
             skillMapper.updateById(skill);
-            support.replaceDepartmentGrantsIfNeeded(resolvedVis, skillId);
+            ScopedResourceSupport.syncResourceGrants(accessPolicyService, ResourceType.SKILL, skillId, resolvedVis);
             return support.buildAdminDetails(skill);
         } catch (RuntimeException e) {
             packageService.deletePackageQuietly(objectKey);
@@ -233,7 +231,7 @@ public class SkillService {
                 ResourceType.SKILL,
                 targetScope,
                 req.ownerDepartmentId(),
-                SkillPersistenceSupport.toDomainGrants(req.visibilityGrants()),
+                ScopedResourceSupport.toDomainGrants(req.visibilityGrants()),
                 true,
                 null,
                 false);
@@ -246,8 +244,6 @@ public class SkillService {
             return support.buildAdminDetails(
                     support.requireManageableAdminSkill(userId, existingOp.getSkillId()));
         }
-
-        support.verifyCanCreateInScope(userId, resolvedVis);
         Instant now = Instant.now();
         String skillId = Ids.newId("skill");
         String slug = optionalSlug != null ? optionalSlug : buildGeneratedSlug(draft.name(), skillId);
@@ -275,7 +271,7 @@ public class SkillService {
                 SkillRequestOperation.IMPORT, normKey, fingerprint, null, now);
         skill.setCurrentVersionId(version.getId());
         skillMapper.updateById(skill);
-        support.replaceDepartmentGrantsIfNeeded(resolvedVis, skillId);
+        ScopedResourceSupport.syncResourceGrants(accessPolicyService, ResourceType.SKILL, skillId, resolvedVis);
         return support.buildAdminDetails(skill);
     }
 
@@ -416,16 +412,16 @@ public class SkillService {
         }
 
         VisibilityScope currentScope = skill.getVisibilityScope();
-        List<VisibilityGrantInput> grantInputs = SkillPersistenceSupport.toDomainGrants(req.visibilityGrants());
-        ResolvedVisibilityConfig resolvedVis = accessPolicyService.resolveAndValidateVisibility(
+        List<VisibilityGrantInput> grantInputs = ScopedResourceSupport.toDomainGrants(req.visibilityGrants());
+        ResolvedVisibilityConfig resolvedVis = ScopedResourceSupport.resolveUpdatedVisibility(
+                accessPolicyService,
                 userId,
                 ResourceType.SKILL,
+                support.toAccessTarget(skill),
                 currentScope,
                 skill.getOwnerDepartmentId(),
-                grantInputs,
-                false,
-                support.toAccessTarget(skill),
-                true);
+                grantInputs != null,
+                grantInputs);
 
         String starterPrompt = req.starterPromptPresent()
                 ? markdownParser.validateStarterPrompt(req.starterPrompt())
@@ -441,7 +437,7 @@ public class SkillService {
         skill.setVersion(skill.getVersion() + 1);
         skill.setUpdatedAt(now);
         skillMapper.updateById(skill);
-        support.replaceDepartmentGrantsIfNeeded(resolvedVis, skillId);
+        ScopedResourceSupport.syncResourceGrants(accessPolicyService, ResourceType.SKILL, skillId, resolvedVis);
         return support.buildAdminDetails(skill);
     }
 

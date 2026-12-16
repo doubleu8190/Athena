@@ -103,7 +103,9 @@ class DelegatingSandboxExecutionClientTest {
         VisibilityGrant g = new VisibilityGrant("g_1", resType, "res_1", targetType, "usr_1", false, now);
         assertThat(KnowledgeModels.VisibilityGrantResponse.fromDomain(g).targetId()).isEqualTo("usr_1");
         assertThat(SkillModels.VisibilityGrantDto.fromDomain(g).targetId()).isEqualTo("usr_1");
-        assertThat(new SkillModels.VisibilityGrantRequestDto(targetType, "usr_1", false).toDomain().targetId())
+        assertThat(new com.athena.access.model.AccessModels.VisibilityGrantRequestDto(targetType, "usr_1", false)
+                .toDomain()
+                .targetId())
                 .isEqualTo("usr_1");
 
         // LlmModels scenario normalization

@@ -2,7 +2,7 @@ package com.athena.skill.model;
 
 import com.athena.common.BuiltinToolIds;
 import com.athena.access.model.AccessModels.VisibilityGrant;
-import com.athena.access.model.AccessModels.VisibilityGrantInput;
+import com.athena.access.model.AccessModels.VisibilityGrantRequestDto;
 import com.athena.access.enums.GrantTargetType;
 import com.athena.access.enums.VisibilityScope;
 import com.athena.sandbox.SandboxModels.SavedArtifactInfo;
@@ -101,18 +101,6 @@ public final class SkillModels {
                 }
         }
 
-        public record VisibilityGrantRequestDto(
-                        @NotNull GrantTargetType targetType,
-                        @NotBlank String targetId,
-                        Boolean includeSubdepartments) {
-
-                public VisibilityGrantInput toDomain() {
-                        return new VisibilityGrantInput(
-                                        targetType,
-                                        targetId,
-                                        Boolean.TRUE.equals(includeSubdepartments));
-                }
-        }
 
         @JsonIgnoreProperties(ignoreUnknown = true)
         @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)

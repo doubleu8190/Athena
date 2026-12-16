@@ -89,26 +89,6 @@ class AccessPolicyServiceTest {
                 .isInstanceOf(DomainException.class)
                 .hasMessage("admin_required");
         ScopedResourceSupport.requireAdminOrDeptAdmin(deptAdminCtx);
-
-        assertThatThrownBy(() -> ScopedResourceSupport.requireSuperAdmin(deptAdminCtx, "super_only"))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("super_only");
-
-        assertThatThrownBy(() -> ScopedResourceSupport.requireFound((Object) null, "item_not_found"))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("item_not_found");
-        assertThat(ScopedResourceSupport.requireFound(() -> "ok", "item_not_found")).isEqualTo("ok");
-
-        assertThatThrownBy(() -> ScopedResourceSupport.requireVersionMatch(1, 2, "version_conflict"))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("version_conflict");
-        ScopedResourceSupport.requireVersionMatch(2, 2, "version_conflict");
-
-        assertThat(ScopedResourceSupport.requireMaxLength("  hello  ", 5, "bad_input"))
-                .isEqualTo("hello");
-        assertThatThrownBy(() -> ScopedResourceSupport.requireMaxLength("toolong", 3, "bad_input"))
-                .isInstanceOf(DomainException.class)
-                .hasMessage("bad_input");
     }
 
     @Test

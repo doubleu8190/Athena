@@ -299,13 +299,9 @@ public class AccessPolicyService {
                         .eq(ResourceVisibilityGrantEntity::getResourceId, resourceId));
     }
 
-    @SuppressWarnings("null")
     public List<VisibilityGrant> listGrants(ResourceType resourceType, String resourceId) {
-        List<ResourceVisibilityGrantEntity> rows = grantMapper.selectList(
-                new LambdaQueryWrapper<ResourceVisibilityGrantEntity>()
-                        .eq(ResourceVisibilityGrantEntity::getResourceType, resourceType)
-                        .eq(ResourceVisibilityGrantEntity::getResourceId, resourceId));
-        return rows.stream().map(AccessPolicyService::toModel).toList();
+        return listGrantsForResources(resourceType, List.of(resourceId))
+                .getOrDefault(resourceId, List.of());
     }
 
     @SuppressWarnings("null")
@@ -339,10 +335,7 @@ public class AccessPolicyService {
             return DepartmentMembership.EMPTY;
         }
 
-        List<DepartmentEntity> activeMemberDepts = departmentMapper.selectList(
-                new LambdaQueryWrapper<DepartmentEntity>()
-                        .in(DepartmentEntity::getId, memberDeptIds)
-                        .eq(DepartmentEntity::getStatus, DepartmentStatus.ACTIVE));
+        List<DepartmentEntity> activeMemberDepts = listActiveDepartments(memberDeptIds);
         Set<String> directIds = new HashSet<>();
         Set<String> candidateAncestors = new HashSet<>();
         for (DepartmentEntity dept : activeMemberDepts) {
@@ -374,10 +367,7 @@ public class AccessPolicyService {
         for (DeptAdminScopeEntity scope : scopes) {
             scopeFlags.put(scope.getDepartmentId(), Boolean.TRUE.equals(scope.getIncludeSubdepartments()));
         }
-        List<DepartmentEntity> activeScopedDepts = departmentMapper.selectList(
-                new LambdaQueryWrapper<DepartmentEntity>()
-                        .in(DepartmentEntity::getId, scopeFlags.keySet())
-                        .eq(DepartmentEntity::getStatus, DepartmentStatus.ACTIVE));
+        List<DepartmentEntity> activeScopedDepts = listActiveDepartments(scopeFlags.keySet());
 
         Set<String> managedIds = new HashSet<>();
         Set<String> subtreeManagedIds = new HashSet<>();
@@ -453,15 +443,19 @@ public class AccessPolicyService {
     }
 
     @SuppressWarnings("null")
-    private Set<String> listActiveDepartmentIds(Collection<String> deptIds) {
+    private List<DepartmentEntity> listActiveDepartments(Collection<String> deptIds) {
         if (deptIds == null || deptIds.isEmpty()) {
-            return Set.of();
+            return List.of();
         }
-        List<DepartmentEntity> rows = departmentMapper.selectList(
+        return departmentMapper.selectList(
                 new LambdaQueryWrapper<DepartmentEntity>()
                         .in(DepartmentEntity::getId, deptIds)
                         .eq(DepartmentEntity::getStatus, DepartmentStatus.ACTIVE));
-        Set<String> active = new HashSet<>();
+    }
+
+    private Set<String> listActiveDepartmentIds(Collection<String> deptIds) {
+        List<DepartmentEntity> rows = listActiveDepartments(deptIds);
+        Set<String> active = new HashSet<>(rows.size());
         for (DepartmentEntity row : rows) {
             active.add(row.getId());
         }

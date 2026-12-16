@@ -7,6 +7,7 @@ import com.athena.access.model.AccessModels.VisibilityGrantInput;
 import com.athena.access.enums.ResourceType;
 import com.athena.access.enums.VisibilityScope;
 import com.athena.access.service.AccessPolicyService;
+import com.athena.access.service.ScopedResourceSupport;
 import com.athena.common.CommonUtils;
 import com.athena.common.Hashes;
 import com.athena.common.Ids;
@@ -232,24 +233,22 @@ public class KnowledgeService {
                         .map(VisibilityGrantRequest::toInput)
                         .toList();
 
-        ResolvedVisibilityConfig resolved = accessPolicyService.resolveAndValidateVisibility(
+        ResolvedVisibilityConfig resolved = ScopedResourceSupport.resolveUpdatedVisibility(
+                accessPolicyService,
                 owner,
                 ResourceType.KNOWLEDGE_BASE,
+                toAccessTarget(current),
                 targetScope,
                 targetDept,
-                explicitGrants,
-                false,
-                toAccessTarget(current),
-                !req.isVisibilityGrantsSet());
+                req.isVisibilityGrantsSet(),
+                explicitGrants);
 
         current.setVisibilityScope(resolved.visibilityScope());
         current.setOwnerDepartmentId(resolved.ownerDepartmentId());
         baseMapper.updateById(current);
 
-        List<VisibilityGrant> grants = resolved.grants() != null
-                ? accessPolicyService.replaceResourceGrants(
-                        ResourceType.KNOWLEDGE_BASE, baseId, resolved.grants())
-                : accessPolicyService.listGrants(ResourceType.KNOWLEDGE_BASE, baseId);
+        List<VisibilityGrant> grants = ScopedResourceSupport.syncResourceGrants(
+                accessPolicyService, ResourceType.KNOWLEDGE_BASE, baseId, resolved);
         return KnowledgeBaseResponse.fromEntity(current, grants);
     }
 
@@ -421,7 +420,7 @@ public class KnowledgeService {
     }
 
     private static ResourceAccessTarget toAccessTarget(KnowledgeBaseEntity entity) {
-        return com.athena.access.service.ScopedResourceSupport.accessTarget(
+        return new ResourceAccessTarget(
                 ResourceType.KNOWLEDGE_BASE,
                 entity.getId(),
                 entity.getVisibilityScope(),

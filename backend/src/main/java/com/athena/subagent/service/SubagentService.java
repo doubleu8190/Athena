@@ -6,8 +6,6 @@ import com.athena.access.model.AccessModels.ResolvedVisibilityConfig;
 import com.athena.access.model.AccessModels.ResourceAccessTarget;
 import com.athena.access.model.AccessModels.UserAccessSnapshot;
 import com.athena.access.model.AccessModels.VisibilityGrant;
-import com.athena.access.model.AccessModels.VisibilityGrantInput;
-import com.athena.access.model.AccessModels.VisibilityGrantRequestDto;
 import com.athena.access.service.AccessPolicyEvaluator;
 import com.athena.access.service.AccessPolicyService;
 import com.athena.access.service.ScopedResourceSupport;
@@ -138,18 +136,10 @@ public class SubagentService {
                 ResourceType.SUBAGENT,
                 scope,
                 req.ownerDepartmentId(),
-                toDomainGrants(req.visibilityGrants()),
+                ScopedResourceSupport.toDomainGrants(req.visibilityGrants()),
                 true,
                 null,
                 false);
-
-        if (!accessPolicyService.canCreateResource(
-                userId,
-                ResourceType.SUBAGENT,
-                resolvedVis.visibilityScope(),
-                resolvedVis.ownerDepartmentId())) {
-            throw new DomainException(HttpStatus.FORBIDDEN, "permission_denied");
-        }
         ensureActiveSlugAvailable(slug, null);
 
         Instant now = Instant.now();
@@ -179,12 +169,8 @@ public class SubagentService {
             throw new DomainException(HttpStatus.CONFLICT, "subagent_slug_conflict");
         }
 
-        List<VisibilityGrant> grants = List.of();
-        if (resolvedVis.visibilityScope() == VisibilityScope.DEPARTMENT
-                && resolvedVis.grants() != null) {
-            grants = accessPolicyService.replaceResourceGrants(
-                    ResourceType.SUBAGENT, id, resolvedVis.grants());
-        }
+        List<VisibilityGrant> grants = ScopedResourceSupport.syncResourceGrants(
+                accessPolicyService, ResourceType.SUBAGENT, id, resolvedVis);
         return SubagentResponse.fromEntity(entity, grants);
     }
 
@@ -410,24 +396,20 @@ public class SubagentService {
         String targetDeptId = req.ownerDepartmentId() != null
                 ? req.ownerDepartmentId()
                 : (targetScope == VisibilityScope.COMPANY ? null : entity.getOwnerDepartmentId());
-        return accessPolicyService.resolveAndValidateVisibility(
+        return ScopedResourceSupport.resolveUpdatedVisibility(
+                accessPolicyService,
                 userId,
                 ResourceType.SUBAGENT,
+                toAccessTarget(entity),
                 targetScope,
                 targetDeptId,
-                toDomainGrants(req.visibilityGrants()),
-                false,
-                toAccessTarget(entity),
-                true);
+                req.visibilityGrants() != null,
+                ScopedResourceSupport.toDomainGrants(req.visibilityGrants()));
     }
 
     private void syncUpdatedGrants(String subagentId, ResolvedVisibilityConfig resolvedVis) {
-        if (resolvedVis.visibilityScope() == VisibilityScope.COMPANY) {
-            accessPolicyService.deleteResourceGrants(ResourceType.SUBAGENT, subagentId);
-        } else if (resolvedVis.grants() != null) {
-            accessPolicyService.replaceResourceGrants(
-                    ResourceType.SUBAGENT, subagentId, resolvedVis.grants());
-        }
+        ScopedResourceSupport.syncResourceGrants(
+                accessPolicyService, ResourceType.SUBAGENT, subagentId, resolvedVis);
     }
 
     private String validateAndVerifyModelProfile(String raw) {
@@ -490,18 +472,11 @@ public class SubagentService {
     }
 
     private ResourceAccessTarget toAccessTarget(SubagentEntity e) {
-        return ScopedResourceSupport.accessTarget(
+        return new ResourceAccessTarget(
                 ResourceType.SUBAGENT,
                 e.getId(),
                 e.getVisibilityScope(),
                 null,
                 e.getOwnerDepartmentId());
-    }
-
-    private static List<VisibilityGrantInput> toDomainGrants(List<VisibilityGrantRequestDto> dtos) {
-        if (dtos == null) {
-            return null;
-        }
-        return dtos.stream().map(VisibilityGrantRequestDto::toDomain).toList();
     }
 }

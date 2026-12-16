@@ -51,9 +51,7 @@ public class AuthController {
 
     @GetMapping("/providers")
     public ResponseEntity<AuthProvidersResponse> providers() {
-        return ResponseEntity.ok()
-                .header(HttpHeaders.CACHE_CONTROL, "no-store")
-                .body(authService.getProviders());
+        return noStoreOk(authService.getProviders());
     }
 
     @PostMapping("/login")
@@ -61,14 +59,8 @@ public class AuthController {
             @Valid @RequestBody LoginRequest body,
             HttpServletRequest request) {
         String clientKey = request.getRemoteAddr() != null ? request.getRemoteAddr() : "unknown";
-        IssuedAuthResult issued = authService.login(
-                body.email(), body.password(), body.rememberMe(), clientKey);
-        UserOrgMembership membership = orgService.getUserOrgMembership(issued.user().id());
-        UserResponse userResponse = authService.toUserResponse(issued.user(), membership);
-        return ResponseEntity.ok()
-                .header(HttpHeaders.SET_COOKIE, buildSessionCookie(issued.token(), issued.maxAgeSeconds()))
-                .header(HttpHeaders.CACHE_CONTROL, "no-store")
-                .body(userResponse);
+        return okWithSession(authService.login(
+                body.email(), body.password(), body.rememberMe(), clientKey));
     }
 
     @GetMapping("/feishu/authorize")
@@ -108,27 +100,22 @@ public class AuthController {
             authService.logout(token);
         }
         return ResponseEntity.noContent()
-                .header(HttpHeaders.SET_COOKIE, clearSessionCookie())
+                .header(HttpHeaders.SET_COOKIE, buildSessionCookie("", 0))
                 .header(HttpHeaders.CACHE_CONTROL, "no-store")
                 .build();
     }
 
     @GetMapping("/me")
     public ResponseEntity<UserResponse> me(HttpServletRequest request) {
-        AuthContext auth = AuthPrecheckFilter.requireAuth(request);
-        return ResponseEntity.ok()
-                .header(HttpHeaders.CACHE_CONTROL, "no-store")
-                .body(authService.getMe(auth));
+        return noStoreOk(authService.getMe(AuthPrecheckFilter.requireAuth(request)));
     }
 
     @PatchMapping("/me")
     public ResponseEntity<UserResponse> updateMe(
             @Valid @RequestBody UpdateCurrentUserRequest body,
             HttpServletRequest request) {
-        AuthContext auth = AuthPrecheckFilter.requireAuth(request);
-        return ResponseEntity.ok()
-                .header(HttpHeaders.CACHE_CONTROL, "no-store")
-                .body(authService.updateMe(auth, body.displayName()));
+        return noStoreOk(authService.updateMe(
+                AuthPrecheckFilter.requireAuth(request), body.displayName()));
     }
 
     @PostMapping("/password")
@@ -144,14 +131,19 @@ public class AuthController {
 
     @GetMapping("/mock/users")
     public ResponseEntity<MockUserListResponse> mockUsers() {
-        return ResponseEntity.ok()
-                .header(HttpHeaders.CACHE_CONTROL, "no-store")
-                .body(authService.listMockUsers());
+        return noStoreOk(authService.listMockUsers());
     }
 
     @PostMapping("/mock/login")
     public ResponseEntity<UserResponse> mockLogin(@Valid @RequestBody MockLoginRequest body) {
-        IssuedAuthResult issued = authService.mockLogin(body.userId());
+        return okWithSession(authService.mockLogin(body.userId()));
+    }
+
+    private static <T> ResponseEntity<T> noStoreOk(T body) {
+        return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, "no-store").body(body);
+    }
+
+    private ResponseEntity<UserResponse> okWithSession(IssuedAuthResult issued) {
         UserOrgMembership membership = orgService.getUserOrgMembership(issued.user().id());
         UserResponse userResponse = authService.toUserResponse(issued.user(), membership);
         return ResponseEntity.ok()
@@ -167,17 +159,6 @@ public class AuthController {
                 .path("/")
                 .sameSite("Lax")
                 .maxAge(maxAgeSeconds)
-                .build()
-                .toString();
-    }
-
-    private String clearSessionCookie() {
-        return ResponseCookie.from(properties.getSessionCookieName(), "")
-                .httpOnly(true)
-                .secure(properties.isCookieSecure())
-                .path("/")
-                .sameSite("Lax")
-                .maxAge(0)
                 .build()
                 .toString();
     }

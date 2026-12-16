@@ -137,22 +137,18 @@ public class OAuthStateStore {
      */
     public String issue(String provider, String returnTo) {
         String safeReturnTo = validateSafeReturnTo(returnTo);
-        String state = generateToken();
+        String state = AuthInputNormalizer.generateRandomToken();
         StatePayload payload = new StatePayload(provider, safeReturnTo);
 
         if (redisTemplate != null) {
-            try {
+            executeRedis("issue", () -> {
                 String json = objectMapper.writeValueAsString(payload);
                 redisTemplate.opsForValue().set(KEY_PREFIX + state, json, stateTtl);
-                return state;
-            } catch (JsonProcessingException | DataAccessException | IllegalStateException e) {
-                log.warn("oauth_state_unavailable operation=issue type={}", e.getClass().getSimpleName());
-                throw new DomainException(HttpStatus.SERVICE_UNAVAILABLE, "oauth_state_unavailable");
-            }
+                return null;
+            });
+            return state;
         }
-        if (production) {
-            throw new DomainException(HttpStatus.SERVICE_UNAVAILABLE, "oauth_state_unavailable");
-        }
+        requireNonProdFallback();
         issueInMemory(state, payload);
         return state;
     }
@@ -165,30 +161,40 @@ public class OAuthStateStore {
             return null;
         }
         if (redisTemplate != null) {
-            String raw;
-            try {
-                raw = redisTemplate.execute(GET_AND_DEL_SCRIPT, List.of(KEY_PREFIX + state));
-            } catch (DataAccessException | IllegalStateException e) {
-                log.warn("oauth_state_unavailable operation=consume type={}", e.getClass().getSimpleName());
-                throw new DomainException(HttpStatus.SERVICE_UNAVAILABLE, "oauth_state_unavailable");
-            }
+            String raw = executeRedis(
+                    "consume", () -> redisTemplate.execute(GET_AND_DEL_SCRIPT, List.of(KEY_PREFIX + state)));
             if (raw == null || raw.isBlank()) {
                 return null;
             }
             try {
                 StatePayload payload = objectMapper.readValue(raw, StatePayload.class);
-                if (payload == null || !provider.equals(payload.provider())) {
-                    return null;
-                }
-                return payload;
+                return payload != null && provider.equals(payload.provider()) ? payload : null;
             } catch (JsonProcessingException e) {
                 return null;
             }
         }
+        requireNonProdFallback();
+        return consumeInMemory(state, provider);
+    }
+
+    @FunctionalInterface
+    private interface RedisAction<T> {
+        T run() throws JsonProcessingException;
+    }
+
+    private <T> T executeRedis(String operation, RedisAction<T> action) {
+        try {
+            return action.run();
+        } catch (JsonProcessingException | DataAccessException | IllegalStateException e) {
+            log.warn("oauth_state_unavailable operation={} type={}", operation, e.getClass().getSimpleName());
+            throw new DomainException(HttpStatus.SERVICE_UNAVAILABLE, "oauth_state_unavailable");
+        }
+    }
+
+    private void requireNonProdFallback() {
         if (production) {
             throw new DomainException(HttpStatus.SERVICE_UNAVAILABLE, "oauth_state_unavailable");
         }
-        return consumeInMemory(state, provider);
     }
 
     private synchronized void issueInMemory(String state, StatePayload payload) {
@@ -215,10 +221,6 @@ public class OAuthStateStore {
 
     private void purgeExpired(long now) {
         memoryEntries.entrySet().removeIf(entry -> now >= entry.getValue().expiresAtMillis());
-    }
-
-    private String generateToken() {
-        return AuthInputNormalizer.generateRandomToken();
     }
 
     private static boolean isValidStateToken(String state) {

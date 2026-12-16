@@ -139,19 +139,8 @@ public class AuthService implements Authenticator {
     /**
      * 在服务边界实时复核指定用户与会话是否依然有效。
      */
-    @SuppressWarnings("null")
     public AuthUser verifyActiveSessionUser(String userId, String sessionId) {
-        if (userId == null || sessionId == null) {
-            return null;
-        }
-        Instant now = clock.instant();
-        AuthSessionEntity session = authSessionMapper.selectOne(
-                new LambdaQueryWrapper<AuthSessionEntity>()
-                        .eq(AuthSessionEntity::getId, sessionId)
-                        .eq(AuthSessionEntity::getUserId, userId)
-                        .isNull(AuthSessionEntity::getRevokedAt)
-                        .gt(AuthSessionEntity::getExpiresAt, now));
-        if (session == null) {
+        if (authSessionMapper.findActiveSession(userId, sessionId, clock.instant()) == null) {
             return null;
         }
         UserEntity user = findActiveUser(userId);

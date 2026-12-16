@@ -51,18 +51,11 @@ final class AuthInputNormalizer {
     }
 
     static String normalizeEmail(String email) {
-        if (email == null) {
-            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "invalid_email");
-        }
-        String candidate = email.strip().toLowerCase(Locale.ROOT);
-        if (candidate.isEmpty() || candidate.length() > MAX_EMAIL_LENGTH || !candidate.contains("@")) {
+        String candidate = CommonUtils.normalizeOptionalEmail(email);
+        if (candidate == null) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "invalid_email");
         }
         return candidate;
-    }
-
-    static String normalizeOptionalEmail(String email) {
-        return CommonUtils.normalizeOptionalEmail(email);
     }
 
     static String normalizeEmailKeyForLimit(String email) {
@@ -144,7 +137,7 @@ final class AuthInputNormalizer {
         if (safeName != null) {
             existing.setDisplayName(safeName);
         }
-        String safeEmail = normalizeOptionalEmail(identity.email());
+        String safeEmail = CommonUtils.normalizeOptionalEmail(identity.email());
         if (safeEmail != null && emailAvailable.test(safeEmail)) {
             existing.setEmail(safeEmail);
         }
@@ -163,25 +156,13 @@ final class AuthInputNormalizer {
 
     static UserEntity buildNewFeishuUser(
             FeishuUserIdentity identity, Predicate<String> emailAvailable, Instant now) {
-        String safeEmail = normalizeOptionalEmail(identity.email());
-        if (safeEmail != null && !emailAvailable.test(safeEmail)) {
-            safeEmail = null;
-        }
         UserEntity created = new UserEntity();
         created.setId(Ids.newId("usr"));
-        created.setEmail(safeEmail);
-        created.setDisplayName(normalizeOptionalDisplayName(identity.name()));
         created.setStatus(UserStatus.ACTIVE);
         created.setRole(UserRole.MEMBER);
         created.setAuthProvider(AuthProvider.FEISHU);
-        created.setExternalUnionId(identity.unionId());
-        created.setExternalOpenId(identity.openId());
-        created.setEmployeeNo(identity.employeeNo());
-        created.setAvatarUrl(identity.avatarUrl());
-        created.setJobTitle(identity.jobTitle());
-        created.setLastSyncedAt(now);
         created.setCreatedAt(now);
-        created.setUpdatedAt(now);
+        applyFeishuProfileUpdates(created, identity, emailAvailable, now);
         return created;
     }
 }

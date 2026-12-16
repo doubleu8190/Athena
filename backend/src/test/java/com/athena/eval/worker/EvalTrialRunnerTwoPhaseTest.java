@@ -215,7 +215,7 @@ class EvalTrialRunnerTwoPhaseTest {
                     assertTrue(lockAcquired.await(5, TimeUnit.SECONDS));
                     try {
                         Instant deadline = Instant.now().plusMillis(120L);
-                        EvalTrialContextSupport.finalizeExecutionPhase(
+                        EvalTrialRunner.finalizeExecutionPhase(
                                 ctx.evalTrialMapper(),
                                 ctx.toolCallMapper(),
                                 trial,

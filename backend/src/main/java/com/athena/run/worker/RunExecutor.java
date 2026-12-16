@@ -20,6 +20,7 @@ import com.athena.message.enums.ConversationMessageStatus;
 import com.athena.message.mapper.ConversationMessageMapper;
 import com.athena.message.model.MessageModels;
 import com.athena.message.model.MessagePart;
+import com.athena.message.enums.ExecutionMessageRole;
 import com.athena.message.service.ExecutionMessageWriter;
 import com.athena.run.entity.RunEntity;
 import com.athena.run.entity.RunToolCallEntity;
@@ -685,7 +686,7 @@ public class RunExecutor {
             insertAssistantConversationMessage(lockedSession, run, assistantMsgId, parts, now);
         }
         executionMessageWriter.writeParts(
-                null, sessionId, runId, "assistant", parts, null, assistantMsgId, now);
+                null, sessionId, runId, ExecutionMessageRole.ASSISTANT, parts, null, assistantMsgId, now);
         return true;
     }
 

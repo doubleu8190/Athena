@@ -9,6 +9,7 @@ import com.athena.llm.client.OpenAiStreamingClient.MergedToolCall;
 import com.athena.llm.client.OpenAiStreamingClient.StreamResult;
 import com.athena.message.model.MessagePart;
 import com.athena.message.model.MessagePart.OpenAiToolCall;
+import com.athena.message.enums.ExecutionMessageRole;
 import com.athena.message.service.ExecutionMessageWriter;
 import com.athena.message.service.ExecutionMessageWriter.WrittenExecutionMessage;
 import com.athena.run.entity.RunEntity;
@@ -262,7 +263,7 @@ public class ToolRoundCoordinator {
                 return null;
             }
             return executionMessageWriter.writePartsWithSequence(
-                    null, run.getSessionId(), run.getId(), "assistant",
+                    null, run.getSessionId(), run.getId(), ExecutionMessageRole.ASSISTANT,
                     List.of(MessagePart.toolCalls(toolCallItems)), null, null, now);
         });
         if (writtenCallMsg != null) {

@@ -8,7 +8,6 @@ import com.athena.message.model.MessagePart;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -26,10 +25,8 @@ public class ExecutionMessageWriter {
     public ExecutionMessageWriter(
             ExecutionMessageMapper executionMessageMapper,
             TransactionTemplate transactionTemplate) {
-        this.executionMessageMapper = Objects.requireNonNull(
-                executionMessageMapper, "executionMessageMapper must not be null");
-        this.transactionTemplate = Objects.requireNonNull(
-                transactionTemplate, "transactionTemplate must not be null");
+        this.executionMessageMapper = executionMessageMapper;
+        this.transactionTemplate = transactionTemplate;
     }
 
     public record WrittenExecutionMessage(String id, long sequence) {
@@ -64,25 +61,6 @@ public class ExecutionMessageWriter {
         return new WrittenExecutionMessage(msgId, seq);
     }
 
-    public WrittenExecutionMessage writePartsWithSequence(
-            String id,
-            String sessionId,
-            String runId,
-            String role,
-            List<MessagePart> parts,
-            String toolCallId,
-            String sourceMessageId,
-            Instant now) {
-        return writePartsWithSequence(
-                id,
-                sessionId,
-                runId,
-                ExecutionMessageRole.fromValue(role),
-                parts,
-                toolCallId,
-                sourceMessageId,
-                now);
-    }
 
     /**
      * 在事务级咨询锁下为会话分配唯一递增的 execution_messages.sequence 并落库。
@@ -101,25 +79,6 @@ public class ExecutionMessageWriter {
                 .id();
     }
 
-    public String writeParts(
-            String id,
-            String sessionId,
-            String runId,
-            String role,
-            List<MessagePart> parts,
-            String toolCallId,
-            String sourceMessageId,
-            Instant now) {
-        return writeParts(
-                id,
-                sessionId,
-                runId,
-                ExecutionMessageRole.fromValue(role),
-                parts,
-                toolCallId,
-                sourceMessageId,
-                now);
-    }
 
     public String writeText(
             String sessionId, String runId, ExecutionMessageRole role, String text, Instant now) {
@@ -134,10 +93,6 @@ public class ExecutionMessageWriter {
                 now);
     }
 
-    public String writeText(
-            String sessionId, String runId, String role, String text, Instant now) {
-        return writeText(sessionId, runId, ExecutionMessageRole.fromValue(role), text, now);
-    }
 
     public String writeToolResult(
             String id,
@@ -158,9 +113,6 @@ public class ExecutionMessageWriter {
     }
 
     private void insertAtomically(ExecutionMessageEntity entity) {
-        if (entity == null) {
-            return;
-        }
         transactionTemplate.executeWithoutResult(status -> insertInternal(entity));
     }
 

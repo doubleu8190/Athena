@@ -17,6 +17,8 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.stream.Stream;
 import org.springframework.http.HttpStatus;
 
 /**
@@ -162,41 +164,35 @@ public final class MessageModels {
      * 顺序提取消息 parts 中所有 tool_calls 块携带的工具调用对象（OpenAI 兼容 Map 结构）。
      */
     public static List<Map<String, Object>> extractToolCalls(List<MessagePart> parts) {
-        if (parts == null || parts.isEmpty()) {
-            return List.of();
-        }
-        List<Map<String, Object>> result = new ArrayList<>();
-        for (MessagePart part : parts) {
-            if (part instanceof ToolCallsPart tcp && tcp.toolCalls() != null) {
-                for (OpenAiToolCall tc : tcp.toolCalls()) {
-                    if (tc != null) {
-                        result.add(tc.toMap());
-                    }
-                }
-            }
-        }
-        return result;
+        return streamToolCalls(parts).map(OpenAiToolCall::toMap).toList();
     }
 
     /**
      * 在消息 parts 中按 toolCallId 查找对应的 arguments JSON 字符串。
      */
     public static String findToolCallArgumentsJson(List<MessagePart> parts, String toolCallId) {
-        if (parts == null || toolCallId == null) {
+        if (toolCallId == null) {
             return null;
         }
-        for (MessagePart part : parts) {
-            if (part instanceof ToolCallsPart tcp && tcp.toolCalls() != null) {
-                for (OpenAiToolCall tc : tcp.toolCalls()) {
-                    if (tc != null
-                            && toolCallId.equals(tc.id())
-                            && tc.function() != null
-                            && tc.function().arguments() != null) {
-                        return tc.function().arguments();
-                    }
-                }
-            }
+        return streamToolCalls(parts)
+                .filter(tc -> toolCallId.equals(tc.id())
+                        && tc.function() != null
+                        && tc.function().arguments() != null)
+                .map(tc -> tc.function().arguments())
+                .findFirst()
+                .orElse(null);
+    }
+
+    private static Stream<OpenAiToolCall> streamToolCalls(List<MessagePart> parts) {
+        if (parts == null || parts.isEmpty()) {
+            return Stream.empty();
         }
-        return null;
+        return parts.stream()
+                .filter(ToolCallsPart.class::isInstance)
+                .map(ToolCallsPart.class::cast)
+                .map(ToolCallsPart::toolCalls)
+                .filter(Objects::nonNull)
+                .flatMap(List::stream)
+                .filter(Objects::nonNull);
     }
 }

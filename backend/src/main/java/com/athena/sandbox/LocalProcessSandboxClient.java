@@ -1,6 +1,7 @@
 package com.athena.sandbox;
 
 import com.athena.common.ArchivePaths;
+import com.athena.common.CommonUtils;
 import com.athena.config.properties.SandboxProperties;
 import com.athena.config.properties.SkillProperties;
 import com.athena.sandbox.SandboxModels.SandboxArtifactFile;
@@ -22,9 +23,7 @@ import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -55,8 +54,8 @@ public class LocalProcessSandboxClient implements SandboxExecutionClient {
             SandboxProperties sandboxProperties,
             SkillProperties skillProperties,
             Duration defaultTimeoutOverride) {
-        this.sandboxProperties = Objects.requireNonNull(sandboxProperties, "sandboxProperties must not be null");
-        this.skillProperties = Objects.requireNonNull(skillProperties, "skillProperties must not be null");
+        this.sandboxProperties = sandboxProperties;
+        this.skillProperties = skillProperties;
         this.defaultTimeoutOverride = defaultTimeoutOverride;
     }
 
@@ -120,9 +119,10 @@ public class LocalProcessSandboxClient implements SandboxExecutionClient {
             throw new DomainException(
                     HttpStatus.UNPROCESSABLE_ENTITY, "sandbox_request_invalid");
         }
-        String executionId = request.executionId() != null && !request.executionId().isBlank()
-                ? request.executionId().trim()
-                : "sbxexec_local";
+        String executionId = CommonUtils.trimToNull(request.executionId());
+        if (executionId == null) {
+            executionId = "sbxexec_local";
+        }
         String runtime = SandboxModels.normalizeRuntime(request.runtime());
         boolean hasPackage = request.packageZipBytes() != null && request.packageZipBytes().length > 0;
         boolean hasInline = request.inlineScript() != null && !request.inlineScript().isEmpty();
@@ -163,8 +163,8 @@ public class LocalProcessSandboxClient implements SandboxExecutionClient {
             if (input == null || input.filename() == null || input.content() == null) {
                 continue;
             }
-            String safeName = dedupeFilename(
-                    sanitizeFlatFilename(input.filename()),
+            String safeName = SandboxModels.dedupeFilename(
+                    SandboxModels.sanitizeFlatFilename(input.filename(), false),
                     allocatedInputNames,
                     nextInputSuffix);
             Path dest = inputsDir.resolve(safeName).normalize();
@@ -177,7 +177,7 @@ public class LocalProcessSandboxClient implements SandboxExecutionClient {
     }
 
     private static String resolveParamsJson(String rawParamsJson) {
-        return rawParamsJson != null && !rawParamsJson.isBlank() ? rawParamsJson : "{}";
+        return CommonUtils.isBlank(rawParamsJson) ? "{}" : rawParamsJson;
     }
 
     private static Path resolveEntrypointFile(Path workDir, String effectiveEntrypoint) {
@@ -189,10 +189,10 @@ public class LocalProcessSandboxClient implements SandboxExecutionClient {
     }
 
     private Duration resolveEffectiveTimeout(Duration requested) {
-        if (isPositiveDuration(requested)) {
+        if (SandboxModels.isPositiveDuration(requested)) {
             return requested;
         }
-        if (isPositiveDuration(defaultTimeoutOverride)) {
+        if (SandboxModels.isPositiveDuration(defaultTimeoutOverride)) {
             return defaultTimeoutOverride;
         }
         int configuredSec = sandboxProperties.getTimeoutSeconds();
@@ -203,14 +203,10 @@ public class LocalProcessSandboxClient implements SandboxExecutionClient {
         return Duration.ofSeconds(configuredSec);
     }
 
-    private static boolean isPositiveDuration(Duration d) {
-        return d != null && !d.isZero() && !d.isNegative();
-    }
-
     private Path createIsolatedWorkDir(String executionId) throws IOException {
-        String configuredRoot = skillProperties.getTempRoot();
-        Path baseRoot = (configuredRoot != null && !configuredRoot.isBlank())
-                ? Path.of(configuredRoot.trim())
+        String configuredRoot = CommonUtils.trimToNull(skillProperties.getTempRoot());
+        Path baseRoot = configuredRoot != null
+                ? Path.of(configuredRoot)
                 : Path.of(System.getProperty("java.io.tmpdir"), "athena-skill-runtime");
         Files.createDirectories(baseRoot);
         return Files.createTempDirectory(baseRoot, executionId + "_");
@@ -361,8 +357,8 @@ public class LocalProcessSandboxClient implements SandboxExecutionClient {
                 continue;
             }
             String rel = outputsDir.relativize(p).toString().replace('\\', '/');
-            String flat = sanitizeFlatFilename(rel.replace('/', '_'));
-            String unique = dedupeFilename(flat, allocatedNames, nextSuffix);
+            String flat = SandboxModels.sanitizeFlatFilename(rel.replace('/', '_'), false);
+            String unique = SandboxModels.dedupeFilename(flat, allocatedNames, nextSuffix);
             byte[] bytes = Files.readAllBytes(p);
             totalBytes += bytes.length;
             result.add(new SandboxArtifactFile(unique, bytes, bytes.length));
@@ -391,37 +387,8 @@ public class LocalProcessSandboxClient implements SandboxExecutionClient {
     }
 
     private String resolvePythonExecutable() {
-        String configured = skillProperties.getPythonExecutable();
-        return (configured != null && !configured.isBlank()) ? configured.trim() : "python3";
-    }
-
-    private static String sanitizeFlatFilename(String raw) {
-        String base = Path.of(raw.replace('\\', '/')).getFileName().toString().trim();
-        if (base.isEmpty() || ".".equals(base) || "..".equals(base) || base.length() > 255) {
-            throw new DomainException(
-                    HttpStatus.UNPROCESSABLE_ENTITY, "sandbox_request_invalid");
-        }
-        return base;
-    }
-
-    private static String dedupeFilename(
-            String filename, Set<String> allocatedLower, Map<String, Integer> nextSuffix) {
-        String baseKey = filename.toLowerCase(Locale.ROOT);
-        if (allocatedLower.add(baseKey)) {
-            return filename;
-        }
-        int dot = filename.lastIndexOf('.');
-        String stem = dot > 0 ? filename.substring(0, dot) : filename;
-        String ext = dot > 0 ? filename.substring(dot) : "";
-        int idx = Math.max(2, nextSuffix.getOrDefault(baseKey, 2));
-        while (true) {
-            String candidate = stem + "_" + idx + ext;
-            idx++;
-            if (allocatedLower.add(candidate.toLowerCase(Locale.ROOT))) {
-                nextSuffix.put(baseKey, idx);
-                return candidate;
-            }
-        }
+        String configured = CommonUtils.trimToNull(skillProperties.getPythonExecutable());
+        return configured != null ? configured : "python3";
     }
 
     private static void cleanupWorkDirQuietly(Path workDir) {

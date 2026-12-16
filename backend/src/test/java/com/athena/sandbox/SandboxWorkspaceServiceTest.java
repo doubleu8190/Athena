@@ -24,15 +24,15 @@ class SandboxWorkspaceServiceTest {
     void dedupeFilenameHandlesExtensionAndNoExtensionCollisionsOffline() {
         Set<String> seen = new HashSet<>();
         Map<String, Integer> suffixes = new LinkedHashMap<>();
-        assertThat(SandboxWorkspaceService.dedupeFilename("README", seen, suffixes))
+        assertThat(SandboxModels.dedupeFilename("README", seen, suffixes))
                 .isEqualTo("README");
-        assertThat(SandboxWorkspaceService.dedupeFilename("readme", seen, suffixes))
+        assertThat(SandboxModels.dedupeFilename("readme", seen, suffixes))
                 .isEqualTo("readme_2");
-        assertThat(SandboxWorkspaceService.dedupeFilename("readme", seen, suffixes))
+        assertThat(SandboxModels.dedupeFilename("readme", seen, suffixes))
                 .isEqualTo("readme_3");
-        assertThat(SandboxWorkspaceService.dedupeFilename("report.csv", seen, suffixes))
+        assertThat(SandboxModels.dedupeFilename("report.csv", seen, suffixes))
                 .isEqualTo("report.csv");
-        assertThat(SandboxWorkspaceService.dedupeFilename("REPORT.csv", seen, suffixes))
+        assertThat(SandboxModels.dedupeFilename("REPORT.csv", seen, suffixes))
                 .isEqualTo("REPORT_2.csv");
     }
 

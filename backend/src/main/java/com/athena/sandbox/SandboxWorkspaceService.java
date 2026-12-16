@@ -14,15 +14,11 @@ import com.athena.web.DomainException;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -52,7 +48,7 @@ public class SandboxWorkspaceService {
         this.sessionFileMapper = sessionFileMapper;
         this.objectStorageService = objectStorageService;
         this.sessionFileService = sessionFileService;
-        this.sandboxProperties = Objects.requireNonNull(sandboxProperties, "sandboxProperties must not be null");
+        this.sandboxProperties = sandboxProperties;
     }
 
     /**
@@ -63,7 +59,7 @@ public class SandboxWorkspaceService {
         if (CommonUtils.isBlank(sessionId) || CommonUtils.isBlank(ownerId)) {
             return List.of();
         }
-        Set<String> uniqueIds = normalizeUniqueIds(inputFileIds);
+        List<String> uniqueIds = SandboxModels.mergeInputFileIds(inputFileIds, null);
         if (uniqueIds.isEmpty()) {
             return List.of();
         }
@@ -143,8 +139,10 @@ public class SandboxWorkspaceService {
                     HttpStatus.UNPROCESSABLE_ENTITY, "sandbox_input_files_too_large");
         }
         byte[] content = readBoundedStream(entity.getObjectKey(), maxTotalBytes - totalRead);
-        String safeName = dedupeFilename(
-                sanitizeFlatFilename(entity.getFilename()), allocatedLower, nextSuffix);
+        String safeName = SandboxModels.dedupeFilename(
+                SandboxModels.sanitizeFlatFilename(entity.getFilename(), true),
+                allocatedLower,
+                nextSuffix);
         return new SandboxInputFile(safeName, content);
     }
 
@@ -196,19 +194,6 @@ public class SandboxWorkspaceService {
         }
     }
 
-    private static Set<String> normalizeUniqueIds(List<String> inputFileIds) {
-        if (inputFileIds == null || inputFileIds.isEmpty()) {
-            return Set.of();
-        }
-        Set<String> uniqueIds = new LinkedHashSet<>();
-        for (String id : inputFileIds) {
-            if (!CommonUtils.isBlank(id)) {
-                uniqueIds.add(id.trim());
-            }
-        }
-        return uniqueIds;
-    }
-
     private byte[] readBoundedStream(String objectKey, long maxBytes) {
         try (InputStream in = objectStorageService.getStream(objectKey)) {
             ByteArrayOutputStream out = new ByteArrayOutputStream();
@@ -229,38 +214,6 @@ public class SandboxWorkspaceService {
         } catch (IOException e) {
             throw new DomainException(
                     HttpStatus.SERVICE_UNAVAILABLE, "file_storage_unavailable");
-        }
-    }
-
-
-    private static String sanitizeFlatFilename(String raw) {
-        if (CommonUtils.isBlank(raw)) {
-            return "input_file";
-        }
-        String base = Path.of(raw.replace('\\', '/')).getFileName().toString().trim();
-        if (base.isEmpty() || ".".equals(base) || "..".equals(base)) {
-            return "input_file";
-        }
-        return base.length() > 255 ? base.substring(0, 255) : base;
-    }
-
-    static String dedupeFilename(
-            String filename, Set<String> allocatedLower, Map<String, Integer> nextSuffix) {
-        String baseKey = filename.toLowerCase(Locale.ROOT);
-        if (allocatedLower.add(baseKey)) {
-            return filename;
-        }
-        int dot = filename.lastIndexOf('.');
-        String stem = dot > 0 ? filename.substring(0, dot) : filename;
-        String ext = dot > 0 ? filename.substring(dot) : "";
-        int idx = Math.max(2, nextSuffix.getOrDefault(baseKey, 2));
-        while (true) {
-            String candidate = stem + "_" + idx + ext;
-            idx++;
-            if (allocatedLower.add(candidate.toLowerCase(Locale.ROOT))) {
-                nextSuffix.put(baseKey, idx);
-                return candidate;
-            }
         }
     }
 }

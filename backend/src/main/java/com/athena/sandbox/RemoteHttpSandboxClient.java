@@ -1,5 +1,6 @@
 package com.athena.sandbox;
 
+import com.athena.common.CommonUtils;
 import com.athena.config.HttpClientConfig;
 import com.athena.config.JacksonConfig;
 import com.athena.config.properties.SandboxProperties;
@@ -18,7 +19,6 @@ import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.RequestBody;
@@ -43,17 +43,12 @@ public class RemoteHttpSandboxClient implements SandboxExecutionClient {
     private final ObjectMapper responseMapper;
 
     public RemoteHttpSandboxClient(SandboxProperties sandboxProperties, OkHttpClient okHttpClient) {
-        this(
-                Objects.requireNonNull(sandboxProperties, "sandboxProperties must not be null"),
-                okHttpClient,
-                resolveDefaultMaxResponseBytes(sandboxProperties));
+        this(sandboxProperties, okHttpClient, resolveDefaultMaxResponseBytes(sandboxProperties));
     }
 
     static int resolveDefaultMaxResponseBytes(SandboxProperties sandboxProperties) {
-        SandboxProperties requiredProps = Objects.requireNonNull(sandboxProperties,
-                "sandboxProperties must not be null");
-        long configuredBase = Math.max(0L, requiredProps.getMaxResponseBytes());
-        long rawArtifactsQuota = Math.max(0L, requiredProps.getMaxArtifactsTotalBytes());
+        long configuredBase = Math.max(0L, sandboxProperties.getMaxResponseBytes());
+        long rawArtifactsQuota = Math.max(0L, sandboxProperties.getMaxArtifactsTotalBytes());
         long base64ArtifactsBytes = ((rawArtifactsQuota + 2L) / 3L) * 4L;
         long required = base64ArtifactsBytes + RESPONSE_ENVELOPE_OVERHEAD_BYTES;
         long effective = Math.max(configuredBase, required);
@@ -62,7 +57,7 @@ public class RemoteHttpSandboxClient implements SandboxExecutionClient {
 
     RemoteHttpSandboxClient(
             SandboxProperties sandboxProperties, OkHttpClient okHttpClient, int maxResponseBytes) {
-        this.sandboxProperties = Objects.requireNonNull(sandboxProperties, "sandboxProperties must not be null");
+        this.sandboxProperties = sandboxProperties;
         this.httpClient = (okHttpClient != null ? okHttpClient : new OkHttpClient())
                 .newBuilder()
                 .followRedirects(false)
@@ -89,14 +84,14 @@ public class RemoteHttpSandboxClient implements SandboxExecutionClient {
             throw new DomainException(
                     HttpStatus.UNPROCESSABLE_ENTITY, "sandbox_request_invalid");
         }
-        String endpoint = trimOrEmpty(sandboxProperties.getEndpoint());
-        String authToken = trimOrEmpty(sandboxProperties.getAuthToken());
-        if (endpoint.isEmpty() || authToken.isEmpty()) {
+        String endpoint = CommonUtils.trimToNull(sandboxProperties.getEndpoint());
+        String authToken = CommonUtils.trimToNull(sandboxProperties.getAuthToken());
+        if (endpoint == null || authToken == null) {
             throw new DomainException(HttpStatus.SERVICE_UNAVAILABLE, "sandbox_unavailable");
         }
 
-        String url = stripTrailingSlash(endpoint) + "/v1/execute";
-        int timeoutSec = resolveTimeoutSeconds(request.timeout(), sandboxProperties);
+        String url = endpoint.replaceAll("/+$", "") + "/v1/execute";
+        int timeoutSec = SandboxModels.resolveTimeoutSeconds(request.timeout(), sandboxProperties);
         Duration callTimeout = Duration.ofSeconds(timeoutSec).plus(GATEWAY_OVERHEAD_BUFFER);
 
         try {
@@ -261,26 +256,5 @@ public class RemoteHttpSandboxClient implements SandboxExecutionClient {
             }
         }
         return out.readByteArray();
-    }
-
-    private static int resolveTimeoutSeconds(Duration requested, SandboxProperties cfg) {
-        int defaultSec = Math.max(1, cfg.getTimeoutSeconds());
-        int maxSec = Math.max(defaultSec, cfg.getMaxTimeoutSeconds());
-        int target = requested != null && !requested.isZero() && !requested.isNegative()
-                ? (int) Math.max(1L, requested.toSeconds())
-                : defaultSec;
-        return Math.min(Math.max(1, target), maxSec);
-    }
-
-    private static String trimOrEmpty(String value) {
-        return value != null ? value.trim() : "";
-    }
-
-    private static String stripTrailingSlash(String url) {
-        int end = url.length();
-        while (end > 0 && url.charAt(end - 1) == '/') {
-            end--;
-        }
-        return url.substring(0, end);
     }
 }

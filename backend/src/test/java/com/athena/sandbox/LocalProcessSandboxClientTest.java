@@ -70,13 +70,13 @@ class LocalProcessSandboxClientTest {
         java.util.Map<String, Integer> nextSuffix = new java.util.LinkedHashMap<>();
         assertEquals(
                 "report.csv",
-                SandboxWorkspaceService.dedupeFilename("report.csv", allocated, nextSuffix));
+                SandboxModels.dedupeFilename("report.csv", allocated, nextSuffix));
         assertEquals(
                 "report_2.csv",
-                SandboxWorkspaceService.dedupeFilename("report.csv", allocated, nextSuffix));
+                SandboxModels.dedupeFilename("report.csv", allocated, nextSuffix));
         assertEquals(
                 "report_2_2.csv",
-                SandboxWorkspaceService.dedupeFilename("report_2.csv", allocated, nextSuffix));
+                SandboxModels.dedupeFilename("report_2.csv", allocated, nextSuffix));
 
         AthenaProperties props = new AthenaProperties();
         props.getSkill().setTempRoot(tempDir.toString());

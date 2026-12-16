@@ -1,11 +1,11 @@
 package com.athena.sandbox;
 
+import com.athena.common.CommonUtils;
 import com.athena.common.enums.SandboxMode;
 import com.athena.config.properties.SandboxProperties;
 import com.athena.config.properties.SkillProperties;
 import com.athena.sandbox.SandboxModels.SandboxExecutionRequest;
 import com.athena.sandbox.SandboxModels.SandboxExecutionResult;
-import java.util.Objects;
 import okhttp3.OkHttpClient;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Primary;
@@ -27,13 +27,9 @@ public class DelegatingSandboxExecutionClient implements SandboxExecutionClient 
             SandboxProperties sandboxProperties,
             SkillProperties skillProperties,
             OkHttpClient okHttpClient) {
-        this.sandboxProperties =
-                Objects.requireNonNull(sandboxProperties, "sandboxProperties must not be null");
-        SkillProperties requiredSkillProperties =
-                Objects.requireNonNull(skillProperties, "skillProperties must not be null");
-        this.localClient =
-                new LocalProcessSandboxClient(this.sandboxProperties, requiredSkillProperties);
-        this.remoteClient = new RemoteHttpSandboxClient(this.sandboxProperties, okHttpClient);
+        this.sandboxProperties = sandboxProperties;
+        this.localClient = new LocalProcessSandboxClient(sandboxProperties, skillProperties);
+        this.remoteClient = new RemoteHttpSandboxClient(sandboxProperties, okHttpClient);
     }
 
     @Override
@@ -43,15 +39,9 @@ public class DelegatingSandboxExecutionClient implements SandboxExecutionClient 
 
     @Override
     public boolean isIsolatedRuntimeAvailable() {
-        if (!isRemote()) {
-            return false;
-        }
-        String endpoint = sandboxProperties.getEndpoint();
-        String authToken = sandboxProperties.getAuthToken();
-        return endpoint != null
-                && !endpoint.isBlank()
-                && authToken != null
-                && !authToken.isBlank();
+        return isRemote()
+                && !CommonUtils.isBlank(sandboxProperties.getEndpoint())
+                && !CommonUtils.isBlank(sandboxProperties.getAuthToken());
     }
 
     @Override

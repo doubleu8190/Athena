@@ -1,5 +1,6 @@
 package com.athena.sandbox;
 
+import com.athena.common.CommonUtils;
 import com.athena.common.Ids;
 import com.athena.config.properties.SandboxProperties;
 import com.athena.sandbox.SandboxModels.SandboxExecutionRequest;
@@ -15,7 +16,6 @@ import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -40,12 +40,10 @@ public class SandboxToolExecutor {
             SandboxExecutionClient sandboxExecutionClient,
             SandboxWorkspaceService workspaceService,
             ObjectStorageService objectStorageService) {
-        this.sandboxProperties = Objects.requireNonNull(sandboxProperties, "sandboxProperties must not be null");
-        this.sandboxExecutionClient = Objects.requireNonNull(
-                sandboxExecutionClient, "sandboxExecutionClient must not be null");
-        this.workspaceService = Objects.requireNonNull(workspaceService, "workspaceService must not be null");
-        this.objectStorageService = Objects.requireNonNull(objectStorageService,
-                "objectStorageService must not be null");
+        this.sandboxProperties = sandboxProperties;
+        this.sandboxExecutionClient = sandboxExecutionClient;
+        this.workspaceService = workspaceService;
+        this.objectStorageService = objectStorageService;
     }
 
     /**
@@ -80,8 +78,9 @@ public class SandboxToolExecutor {
         }
         String script = (String) safeArgs.get("script");
 
-        Duration timeout = resolveTimeout(
-                SandboxModels.extractExplicitTimeoutSeconds(safeArgs.get("timeout_seconds")));
+        Duration timeout = Duration.ofSeconds(SandboxModels.resolveTimeoutSeconds(
+                SandboxModels.extractExplicitTimeoutSeconds(safeArgs.get("timeout_seconds")),
+                sandboxProperties));
         List<String> mergedInputIds = SandboxModels.mergeInputFileIds(
                 invocation.runInputFileIds(), safeArgs.get("input_file_ids"));
 
@@ -127,9 +126,7 @@ public class SandboxToolExecutor {
             return SandboxToolOutcome.error(
                     "sandbox_isolation_required", "即时脚本执行仅在远程隔离沙盒可用时启用。");
         }
-        if (invocation == null
-                || invocation.ownerId() == null
-                || invocation.ownerId().isBlank()) {
+        if (invocation == null || CommonUtils.isBlank(invocation.ownerId())) {
             return SandboxToolOutcome.error("tool_context_invalid", "执行上下文缺少有效用户标识。");
         }
         return null;
@@ -190,15 +187,8 @@ public class SandboxToolExecutor {
         return SandboxToolOutcome.ok(outputText, outcome);
     }
 
-    private Duration resolveTimeout(Integer explicitTimeoutSeconds) {
-        int defaultSec = Math.max(1, sandboxProperties.getTimeoutSeconds());
-        int maxSec = Math.max(defaultSec, sandboxProperties.getMaxTimeoutSeconds());
-        int target = explicitTimeoutSeconds != null ? Math.max(1, explicitTimeoutSeconds) : defaultSec;
-        return Duration.ofSeconds(Math.min(target, maxSec));
-    }
-
     private void uploadExecutionLogQuietly(String runId, String executionId, String output) {
-        if (runId == null || runId.isBlank() || output == null || output.isEmpty()) {
+        if (CommonUtils.isBlank(runId) || output == null || output.isEmpty()) {
             return;
         }
         String logKey = "skill-logs/" + runId + "/" + executionId + ".log";

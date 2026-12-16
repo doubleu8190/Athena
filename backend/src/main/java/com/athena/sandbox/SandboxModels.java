@@ -1,11 +1,16 @@
 package com.athena.sandbox;
 
 import com.athena.common.ArchivePaths;
+import com.athena.common.CommonUtils;
 import com.athena.common.Hashes;
+import com.athena.config.JacksonConfig;
+import com.athena.config.properties.SandboxProperties;
 import com.athena.web.DomainException;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
 import com.fasterxml.jackson.databind.annotation.JsonNaming;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -20,6 +25,9 @@ import org.springframework.http.HttpStatus;
  * 沙盒执行领域常量、路径/运行时规范化辅助函数及请求响应 DTO。
  */
 public final class SandboxModels {
+
+    private static final TypeReference<LinkedHashMap<String, Object>> LINKED_MAP_TYPE =
+            new TypeReference<>() {};
 
     private SandboxModels() {
     }
@@ -39,7 +47,7 @@ public final class SandboxModels {
      * 判断技能包内脚本路径是否合法且为受支持脚本后缀。
      */
     public static boolean isSupportedScriptPath(String path) {
-        if (path == null || path.isBlank()) {
+        if (CommonUtils.isBlank(path)) {
             return false;
         }
         try {
@@ -83,10 +91,11 @@ public final class SandboxModels {
      * 校验并规范化运行时标识。
      */
     public static String normalizeRuntime(String raw) {
-        if (raw == null || raw.isBlank()) {
+        String trimmed = CommonUtils.trimToNull(raw);
+        if (trimmed == null) {
             return "auto";
         }
-        String normalized = raw.trim().toLowerCase(Locale.ROOT);
+        String normalized = trimmed.toLowerCase(Locale.ROOT);
         if (!ALLOWED_RUNTIMES.contains(normalized)) {
             throw new DomainException(
                     HttpStatus.UNPROCESSABLE_ENTITY, "sandbox_runtime_unsupported");
@@ -118,7 +127,7 @@ public final class SandboxModels {
         }
         if (runInputFileIds != null) {
             for (String id : runInputFileIds) {
-                if (id != null && !id.isBlank()) {
+                if (!CommonUtils.isBlank(id)) {
                     merged.add(id.trim());
                 }
             }
@@ -134,6 +143,69 @@ public final class SandboxModels {
             return Math.max(1, num.intValue());
         }
         return null;
+    }
+
+    static boolean isPositiveDuration(Duration duration) {
+        return duration != null && !duration.isZero() && !duration.isNegative();
+    }
+
+    static int resolveTimeoutSeconds(Integer explicitTimeoutSeconds, SandboxProperties cfg) {
+        int defaultSec = Math.max(1, cfg.getTimeoutSeconds());
+        int maxSec = Math.max(defaultSec, cfg.getMaxTimeoutSeconds());
+        int target = explicitTimeoutSeconds != null ? Math.max(1, explicitTimeoutSeconds) : defaultSec;
+        return Math.min(target, maxSec);
+    }
+
+    static int resolveTimeoutSeconds(Duration requested, SandboxProperties cfg) {
+        Integer explicit = isPositiveDuration(requested) ? (int) Math.max(1L, requested.toSeconds()) : null;
+        return resolveTimeoutSeconds(explicit, cfg);
+    }
+
+    static String sanitizeFlatFilename(String raw, boolean fallbackToDefault) {
+        if (CommonUtils.isBlank(raw)) {
+            if (fallbackToDefault) {
+                return "input_file";
+            }
+            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "sandbox_request_invalid");
+        }
+        String base = Path.of(raw.replace('\\', '/')).getFileName().toString().trim();
+        if (base.isEmpty() || ".".equals(base) || "..".equals(base)) {
+            if (fallbackToDefault) {
+                return "input_file";
+            }
+            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "sandbox_request_invalid");
+        }
+        if (base.length() > 255) {
+            if (fallbackToDefault) {
+                return base.substring(0, 255);
+            }
+            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "sandbox_request_invalid");
+        }
+        return base;
+    }
+
+    static String dedupeFilename(
+            String filename, Set<String> allocatedLower, Map<String, Integer> nextSuffix) {
+        String baseKey = filename.toLowerCase(Locale.ROOT);
+        if (allocatedLower.add(baseKey)) {
+            return filename;
+        }
+        int dot = filename.lastIndexOf('.');
+        String stem = dot > 0 ? filename.substring(0, dot) : filename;
+        String ext = dot > 0 ? filename.substring(dot) : "";
+        int idx = Math.max(2, nextSuffix.getOrDefault(baseKey, 2));
+        while (true) {
+            String candidate = stem + "_" + idx + ext;
+            idx++;
+            if (allocatedLower.add(candidate.toLowerCase(Locale.ROOT))) {
+                nextSuffix.put(baseKey, idx);
+                return candidate;
+            }
+        }
+    }
+
+    private static Map<String, Object> toSnakeCaseMap(Object value) {
+        return JacksonConfig.sharedJsonMapper().convertValue(value, LINKED_MAP_TYPE);
     }
 
     /**
@@ -180,6 +252,7 @@ public final class SandboxModels {
     /**
      * 面向审批卡片与步骤详情的沙盒脚本安全审阅投影（完整保留换行与缩进，绝不截断）。
      */
+    @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     public record SafeSandboxApprovalProjection(
             boolean canApprove,
             String runtime,
@@ -191,18 +264,12 @@ public final class SandboxModels {
             List<String> inputFileIds,
             Integer timeoutSeconds) {
 
+        public SafeSandboxApprovalProjection {
+            inputFileIds = inputFileIds != null ? List.copyOf(inputFileIds) : List.of();
+        }
+
         public Map<String, Object> toMap() {
-            Map<String, Object> map = new LinkedHashMap<>();
-            map.put("can_approve", canApprove);
-            map.put("runtime", runtime);
-            map.put("purpose", purpose);
-            map.put("script", script);
-            map.put("script_sha256", scriptSha256);
-            map.put("line_count", lineCount);
-            map.put("char_count", charCount);
-            map.put("input_file_ids", inputFileIds != null ? inputFileIds : List.of());
-            map.put("timeout_seconds", timeoutSeconds);
-            return Collections.unmodifiableMap(map);
+            return Collections.unmodifiableMap(toSnakeCaseMap(this));
         }
     }
 
@@ -250,13 +317,7 @@ public final class SandboxModels {
             String fileId, String filename, String mimeType, long sizeBytes, int outputIndex) {
 
         public Map<String, Object> toMap() {
-            Map<String, Object> map = new LinkedHashMap<>();
-            map.put("file_id", fileId);
-            map.put("filename", filename);
-            map.put("mime_type", mimeType);
-            map.put("size_bytes", sizeBytes);
-            map.put("output_index", outputIndex);
-            return map;
+            return toSnakeCaseMap(this);
         }
     }
 

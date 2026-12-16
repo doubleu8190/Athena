@@ -20,38 +20,32 @@ public interface KnowledgeSourceMapper extends BaseMapper<KnowledgeSourceEntity>
     long sumBytesByOwnerId(@Param("ownerId") String ownerId);
 
     /**
-     * 查询仅被指定文档引用、未被其他文档复用的原件 object_key（供清理任务回收 MinIO 对象）。
+     * 查询仅被指定文档或知识库引用、未被其他对象复用的原件 object_key（供清理任务回收 MinIO 对象）。
      */
     @Select("""
+            <script>
             SELECT DISTINCT ks.object_key
             FROM knowledge_sources ks
             JOIN knowledge_document_versions v ON v.source_id = ks.id
             JOIN knowledge_documents d ON d.id = v.document_id
-            WHERE d.id = #{documentId}
+            WHERE <choose><when test="byBase">d.knowledge_base_id</when><otherwise>d.id</otherwise></choose> = #{targetId}
               AND NOT EXISTS (
                   SELECT 1
                   FROM knowledge_document_versions v2
                   JOIN knowledge_documents d2 ON d2.id = v2.document_id
-                  WHERE v2.source_id = ks.id AND d2.id <> #{documentId}
+                  WHERE v2.source_id = ks.id
+                    AND <choose><when test="byBase">d2.knowledge_base_id</when><otherwise>d2.id</otherwise></choose> &lt;&gt; #{targetId}
               )
+            </script>
             """)
-    List<String> findExclusiveStorageKeysByDocument(@Param("documentId") String documentId);
+    List<String> findExclusiveStorageKeys(
+            @Param("byBase") boolean byBase, @Param("targetId") String targetId);
 
-    /**
-     * 查询仅被指定知识库引用、未被其他知识库复用的原件 object_key。
-     */
-    @Select("""
-            SELECT DISTINCT ks.object_key
-            FROM knowledge_sources ks
-            JOIN knowledge_document_versions v ON v.source_id = ks.id
-            JOIN knowledge_documents d ON d.id = v.document_id
-            WHERE d.knowledge_base_id = #{baseId}
-              AND NOT EXISTS (
-                  SELECT 1
-                  FROM knowledge_document_versions v2
-                  JOIN knowledge_documents d2 ON d2.id = v2.document_id
-                  WHERE v2.source_id = ks.id AND d2.knowledge_base_id <> #{baseId}
-              )
-            """)
-    List<String> findExclusiveStorageKeysByBase(@Param("baseId") String baseId);
+    default List<String> findExclusiveStorageKeysByDocument(String documentId) {
+        return findExclusiveStorageKeys(false, documentId);
+    }
+
+    default List<String> findExclusiveStorageKeysByBase(String baseId) {
+        return findExclusiveStorageKeys(true, baseId);
+    }
 }

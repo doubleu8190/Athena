@@ -6,19 +6,16 @@ import com.athena.knowledge.model.KnowledgeModels.TextBlock;
 import com.athena.knowledge.pipeline.DocumentParserService.OcrEngine;
 import com.athena.web.DomainException;
 import com.fasterxml.jackson.databind.JsonNode;
-import java.io.IOException;
-import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BiFunction;
 import java.util.stream.Collectors;
 import okhttp3.MediaType;
 import okhttp3.MultipartBody;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.RequestBody;
-import okhttp3.Response;
-import okhttp3.ResponseBody;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
@@ -111,26 +108,11 @@ public class RemoteOcrClient implements OcrEngine {
         KnowledgeHttpSupport.addBearerAuth(reqBuilder, config.getApiKey());
 
         long timeoutMs = Math.max(1000L, Math.round(config.getTimeoutSeconds() * 1000.0));
-        OkHttpClient callClient = httpClient
-                .newBuilder()
-                .callTimeout(Duration.ofMillis(timeoutMs))
-                .readTimeout(Duration.ofMillis(timeoutMs))
-                .build();
-
-        try (Response response = callClient.newCall(reqBuilder.build()).execute()) {
-            ResponseBody body = response.body();
-            String bodyText = body != null ? body.string() : "";
-            if (!response.isSuccessful()) {
-                throw new DomainException(
-                        HttpStatus.BAD_GATEWAY, "knowledge_ocr_upstream_error");
-            }
-            return KnowledgeHttpSupport.JSON_MAPPER.readTree(bodyText);
-        } catch (DomainException e) {
-            throw e;
-        } catch (IOException e) {
-            throw new DomainException(
-                    HttpStatus.BAD_GATEWAY, "knowledge_ocr_upstream_error");
-        }
+        BiFunction<String, Boolean, RuntimeException> errorFactory = (code, retryable) -> new DomainException(
+                HttpStatus.BAD_GATEWAY, "knowledge_ocr_upstream_error");
+        String bodyText = KnowledgeHttpSupport.executeRequest(
+                httpClient, reqBuilder.build(), timeoutMs, timeoutMs, "knowledge_ocr", false, errorFactory);
+        return KnowledgeHttpSupport.readTree(bodyText, "knowledge_ocr_upstream_error", errorFactory);
     }
 
     private static String extensionForMediaType(String mediaType) {

@@ -36,22 +36,9 @@ public class RemoteEmbeddingClient implements TextEmbeddingPort {
     /**
      * 远程 Embedding 服务异常（不含敏感凭据或原始响应）。
      */
-    public static class EmbeddingException extends RuntimeException {
-        private final String code;
-        private final boolean retryable;
-
+    public static class EmbeddingException extends KnowledgeHttpSupport.RemoteClientException {
         public EmbeddingException(String code, boolean retryable) {
-            super(code);
-            this.code = code;
-            this.retryable = retryable;
-        }
-
-        public String getCode() {
-            return code;
-        }
-
-        public boolean isRetryable() {
-            return retryable;
+            super(code, retryable);
         }
     }
 

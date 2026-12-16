@@ -452,11 +452,26 @@ public class TextChunker {
         return -1;
     }
 
-    private int countTokens(String text) {
-        if (text == null || text.isEmpty()) {
-            return 0;
+    public static int countTokens(TokenCounter counter, String text) {
+        return text == null || text.isEmpty() ? 0 : counter.countTokens(text);
+    }
+
+    public static int largestTokenPrefix(TokenCounter counter, String text, int budget) {
+        int low = 0;
+        int high = text.length();
+        while (low < high) {
+            int mid = (low + high + 1) >>> 1;
+            if (countTokens(counter, text.substring(0, mid)) <= budget) {
+                low = mid;
+            } else {
+                high = mid - 1;
+            }
         }
-        return tokenCounter.countTokens(text);
+        return low;
+    }
+
+    private int countTokens(String text) {
+        return countTokens(tokenCounter, text);
     }
 
     private static boolean isAsciiAlphaNum(char ch) {

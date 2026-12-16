@@ -47,22 +47,9 @@ public class RemoteRerankClient {
     /**
      * 远程 Rerank 服务异常（不含敏感凭据或原始响应）。
      */
-    public static class RerankException extends RuntimeException {
-        private final String code;
-        private final boolean retryable;
-
+    public static class RerankException extends KnowledgeHttpSupport.RemoteClientException {
         public RerankException(String code, boolean retryable) {
-            super(code);
-            this.code = code;
-            this.retryable = retryable;
-        }
-
-        public String getCode() {
-            return code;
-        }
-
-        public boolean isRetryable() {
-            return retryable;
+            super(code, retryable);
         }
     }
 

@@ -125,51 +125,44 @@ public interface KnowledgeJobMapper extends BaseMapper<KnowledgeJobEntity> {
             @Param("leaseSeconds") int leaseSeconds);
 
     /**
-     * 显式将任务置为 done 并清空 lease_expires_at 与 error_code。
+     * 显式更新任务终态/重试状态并清空 lease_expires_at。
      */
     @Update("""
             UPDATE knowledge_jobs
-            SET status = 'done',
+            SET status = #{status},
                 lease_expires_at = NULL,
-                error_code = NULL,
-                updated_at = #{updatedAt}
-            WHERE id = #{id}
-            """)
-    int markDone(@Param("id") String id, @Param("updatedAt") Instant updatedAt);
-
-    /**
-     * 显式将任务置为 retry 并清空 lease_expires_at。
-     */
-    @Update("""
-            UPDATE knowledge_jobs
-            SET status = 'retry',
-                lease_expires_at = NULL,
-                next_attempt_at = #{nextAttemptAt},
+                next_attempt_at = COALESCE(#{nextAttemptAt}, next_attempt_at),
                 error_code = #{errorCode},
                 updated_at = #{updatedAt}
             WHERE id = #{id}
             """)
-    int markRetry(
+    int updateJobStatus(
             @Param("id") String id,
+            @Param("status") String status,
             @Param("nextAttemptAt") Instant nextAttemptAt,
             @Param("errorCode") String errorCode,
             @Param("updatedAt") Instant updatedAt);
 
     /**
+     * 显式将任务置为 done 并清空 lease_expires_at 与 error_code。
+     */
+    default int markDone(String id, Instant updatedAt) {
+        return updateJobStatus(id, "done", null, null, updatedAt);
+    }
+
+    /**
+     * 显式将任务置为 retry 并清空 lease_expires_at。
+     */
+    default int markRetry(String id, Instant nextAttemptAt, String errorCode, Instant updatedAt) {
+        return updateJobStatus(id, "retry", nextAttemptAt, errorCode, updatedAt);
+    }
+
+    /**
      * 显式将任务置为 failed 并清空 lease_expires_at。
      */
-    @Update("""
-            UPDATE knowledge_jobs
-            SET status = 'failed',
-                lease_expires_at = NULL,
-                error_code = #{errorCode},
-                updated_at = #{updatedAt}
-            WHERE id = #{id}
-            """)
-    int markFailed(
-            @Param("id") String id,
-            @Param("errorCode") String errorCode,
-            @Param("updatedAt") Instant updatedAt);
+    default int markFailed(String id, String errorCode, Instant updatedAt) {
+        return updateJobStatus(id, "failed", null, errorCode, updatedAt);
+    }
 
     /**
      * 显式重新入队任务（如标题变更触发重索引）并清空 lease_expires_at。

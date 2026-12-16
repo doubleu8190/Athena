@@ -143,10 +143,7 @@ public class KnowledgeReindexService {
         if (embeddingIndices.isEmpty()) {
             return 0;
         }
-        List<float[]> vectors = embeddings.embed(embeddingTexts);
-        if (vectors.size() != embeddingIndices.size()) {
-            throw new IllegalStateException("embedding_count_mismatch");
-        }
+        List<float[]> vectors = KnowledgeIndexService.embedBatch(embeddings, embeddingTexts);
         for (int i = 0; i < embeddingIndices.size(); i++) {
             int at = embeddingIndices.get(i);
             var p = points.get(at);

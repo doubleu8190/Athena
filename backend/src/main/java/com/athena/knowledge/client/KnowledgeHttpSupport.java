@@ -15,11 +15,30 @@ import okhttp3.RequestBody;
 import okhttp3.Response;
 import okhttp3.ResponseBody;
 
-final class KnowledgeHttpSupport {
+public final class KnowledgeHttpSupport {
 
     static final ObjectMapper JSON_MAPPER = JacksonConfig.sharedJsonMapper();
 
     private KnowledgeHttpSupport() {
+    }
+
+    public static class RemoteClientException extends RuntimeException {
+        private final String code;
+        private final boolean retryable;
+
+        public RemoteClientException(String code, boolean retryable) {
+            super(code);
+            this.code = code;
+            this.retryable = retryable;
+        }
+
+        public String getCode() {
+            return code;
+        }
+
+        public boolean isRetryable() {
+            return retryable;
+        }
     }
 
     static OkHttpClient noRedirectClient(OkHttpClient base) {

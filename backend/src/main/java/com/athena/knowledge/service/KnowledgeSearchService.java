@@ -487,7 +487,7 @@ public class KnowledgeSearchService {
         int remaining = budget;
         List<SearchHit> result = new ArrayList<>();
         for (SearchHit hit : hits) {
-            int tokens = countTokens(hit.text());
+            int tokens = TextChunker.countTokens(tokenCounter, hit.text());
             if (tokens <= remaining) {
                 result.add(hit);
                 remaining -= tokens;
@@ -505,7 +505,7 @@ public class KnowledgeSearchService {
     }
 
     private void appendTruncatedHit(SearchHit hit, int remaining, List<SearchHit> result) {
-        int prefixLen = largestTokenPrefix(hit.text(), remaining);
+        int prefixLen = TextChunker.largestTokenPrefix(tokenCounter, hit.text(), remaining);
         if (prefixLen > 0) {
             result.add(
                     new SearchHit(
@@ -521,27 +521,6 @@ public class KnowledgeSearchService {
                             hit.chunkIds(),
                             hit.knowledgeBaseId()));
         }
-    }
-
-    private int largestTokenPrefix(String text, int budget) {
-        int low = 0;
-        int high = text.length();
-        while (low < high) {
-            int mid = (low + high + 1) >>> 1;
-            if (countTokens(text.substring(0, mid)) <= budget) {
-                low = mid;
-            } else {
-                high = mid - 1;
-            }
-        }
-        return low;
-    }
-
-    private int countTokens(String text) {
-        if (text == null || text.isEmpty()) {
-            return 0;
-        }
-        return tokenCounter.countTokens(text);
     }
 
     private static ChunkLocator primaryLocator(SearchHit hit) {

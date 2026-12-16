@@ -9,7 +9,6 @@ import com.athena.knowledge.entity.KnowledgeDocumentEntity;
 import com.athena.knowledge.entity.KnowledgeDocumentVersionEntity;
 import com.athena.knowledge.entity.KnowledgeJobEntity;
 import com.athena.knowledge.enums.ChunkLocatorKind;
-import com.athena.knowledge.enums.DocumentState;
 import com.athena.knowledge.enums.KnowledgeJobKind;
 import com.athena.knowledge.enums.KnowledgeJobState;
 import com.athena.knowledge.mapper.KnowledgeBaseMapper;
@@ -177,10 +176,7 @@ final class KnowledgeJobExecutor {
         }
 
         // 3. 批量调用远程 Embedding
-        List<float[]> vectors = embeddingClient.embed(indexTexts);
-        if (vectors.size() != chunks.size()) {
-            throw new EmbeddingException("embedding_count_mismatch", false);
-        }
+        List<float[]> vectors = KnowledgeIndexService.embedBatch(embeddingClient, indexTexts);
         if (lostLease.get()) {
             return;
         }
@@ -378,13 +374,7 @@ final class KnowledgeJobExecutor {
             KnowledgeJobEntity task,
             Instant now) {
         String oldVersion = doc.getActiveVersionId();
-        version.setStatus(DocumentState.READY);
-        version.setErrorCode(null);
-        version.setCompletedAt(now);
         versionMapper.markReady(version.getId(), doc.getId(), now);
-        doc.setActiveVersionId(job.versionId());
-        doc.setPendingVersionId(null);
-        doc.setUpdatedAt(now);
         documentMapper.publishVersion(doc.getId(), job.versionId(), job.versionId(), now);
         if (oldVersion != null && !oldVersion.equals(job.versionId())) {
             knowledgeService.enqueueIndexJob(
@@ -457,13 +447,7 @@ final class KnowledgeJobExecutor {
     private void scheduleRetry(
             KnowledgeJobEntity task, int attempt, String errorCode, Instant now) {
         long delaySeconds = (long) Math.min(300, Math.pow(2, attempt) * 5);
-        Instant nextAttemptAt = now.plusSeconds(delaySeconds);
-        task.setStatus(KnowledgeJobState.RETRY);
-        task.setLeaseExpiresAt(null);
-        task.setNextAttemptAt(nextAttemptAt);
-        task.setErrorCode(errorCode);
-        task.setUpdatedAt(now);
-        jobMapper.markRetry(task.getId(), nextAttemptAt, errorCode, now);
+        jobMapper.markRetry(task.getId(), now.plusSeconds(delaySeconds), errorCode, now);
     }
 
     private void cleanupFailedIngest(
@@ -485,25 +469,14 @@ final class KnowledgeJobExecutor {
             String errorCode,
             Instant now) {
         if (version != null) {
-            version.setStatus(DocumentState.FAILED);
-            version.setErrorCode(errorCode);
-            version.setCompletedAt(now);
             versionMapper.markFailed(version.getId(), version.getDocumentId(), errorCode, now);
         }
         if (doc != null && versionId.equals(doc.getPendingVersionId())) {
-            doc.setPendingVersionId(null);
-            doc.setUpdatedAt(now);
             documentMapper.clearPendingVersion(doc.getId(), versionId, now);
         }
     }
 
     private void requeueForTitleChange(KnowledgeJobEntity task, Instant now) {
-        task.setStatus(KnowledgeJobState.QUEUED);
-        task.setAttemptCount(0);
-        task.setLeaseExpiresAt(null);
-        task.setNextAttemptAt(now);
-        task.setErrorCode("knowledge_index_title_changed");
-        task.setUpdatedAt(now);
         jobMapper.requeueJob(task.getId(), 0, now, "knowledge_index_title_changed", now);
     }
 
@@ -516,18 +489,10 @@ final class KnowledgeJobExecutor {
     }
 
     private void completeTask(KnowledgeJobEntity task, Instant now) {
-        task.setStatus(KnowledgeJobState.DONE);
-        task.setLeaseExpiresAt(null);
-        task.setErrorCode(null);
-        task.setUpdatedAt(now);
         jobMapper.markDone(task.getId(), now);
     }
 
     void markJobDead(KnowledgeJobEntity job, String errorCode, Instant now) {
-        job.setStatus(KnowledgeJobState.FAILED);
-        job.setErrorCode(errorCode);
-        job.setLeaseExpiresAt(null);
-        job.setUpdatedAt(now);
         jobMapper.markFailed(job.getId(), errorCode, now);
     }
 

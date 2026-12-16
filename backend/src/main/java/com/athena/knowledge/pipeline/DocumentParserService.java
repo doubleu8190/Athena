@@ -416,21 +416,11 @@ public class DocumentParserService {
     }
 
     private void validateImageDimensions(byte[] content) {
-        try (InputStream in = new ByteArrayInputStream(content)) {
-            BufferedImage image = ImageIO.read(in);
-            if (image == null) {
-                throw new DomainException(
-                        HttpStatus.UNPROCESSABLE_ENTITY, "knowledge_image_invalid");
-            }
-            long pixels = (long) image.getWidth() * (long) image.getHeight();
-            if (pixels > MAX_IMAGE_PIXELS) {
-                throw new DomainException(
-                        HttpStatus.UNPROCESSABLE_ENTITY, "knowledge_image_too_large");
-            }
-        } catch (DomainException e) {
-            throw e;
-        } catch (IOException e) {
-            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "knowledge_image_invalid");
+        BufferedImage image = decodeImage(content);
+        long pixels = (long) image.getWidth() * (long) image.getHeight();
+        if (pixels > MAX_IMAGE_PIXELS) {
+            throw new DomainException(
+                    HttpStatus.UNPROCESSABLE_ENTITY, "knowledge_image_too_large");
         }
     }
 
@@ -466,25 +456,25 @@ public class DocumentParserService {
                 return new ParsedDocument(ocrBlocks);
             }
         }
+        BufferedImage image = decodeImage(content);
+        String desc = String.format(
+                Locale.ROOT,
+                "[Image %s %dx%d]",
+                mediaType,
+                image.getWidth(),
+                image.getHeight());
+        return new ParsedDocument(
+                List.of(new TextBlock(desc, new ChunkLocator(ChunkLocatorKind.IMAGE))));
+    }
+
+    private static BufferedImage decodeImage(byte[] content) {
         try (InputStream in = new ByteArrayInputStream(content)) {
             BufferedImage image = ImageIO.read(in);
             if (image == null) {
                 throw new DomainException(
                         HttpStatus.UNPROCESSABLE_ENTITY, "knowledge_image_invalid");
             }
-            String desc = String.format(
-                    Locale.ROOT,
-                    "[Image %s %dx%d]",
-                    mediaType,
-                    image.getWidth(),
-                    image.getHeight());
-            return new ParsedDocument(
-                    List.of(
-                            new TextBlock(
-                                    desc,
-                                    new ChunkLocator(
-                                            ChunkLocatorKind.IMAGE,
-                                            null, null, null, null, null, null, null, null, null))));
+            return image;
         } catch (DomainException e) {
             throw e;
         } catch (IOException e) {

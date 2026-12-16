@@ -5,16 +5,13 @@ import com.athena.config.JacksonConfig;
 import com.athena.knowledge.client.RemoteEmbeddingClient;
 import com.athena.knowledge.entity.KnowledgeDocumentEntity;
 import com.athena.knowledge.entity.KnowledgeDocumentVersionEntity;
-import com.athena.knowledge.entity.KnowledgeJobEntity;
 import com.athena.knowledge.entity.KnowledgeRequestEntity;
 import com.athena.knowledge.entity.KnowledgeSourceEntity;
 import com.athena.knowledge.enums.DocumentState;
 import com.athena.knowledge.enums.KnowledgeJobKind;
-import com.athena.knowledge.enums.KnowledgeJobState;
 import com.athena.knowledge.enums.KnowledgeRequestOperation;
 import com.athena.knowledge.mapper.KnowledgeDocumentMapper;
 import com.athena.knowledge.mapper.KnowledgeDocumentVersionMapper;
-import com.athena.knowledge.mapper.KnowledgeJobMapper;
 import com.athena.knowledge.mapper.KnowledgeRequestMapper;
 import com.athena.knowledge.mapper.KnowledgeSourceMapper;
 import com.athena.knowledge.model.KnowledgeModels;
@@ -45,26 +42,26 @@ final class KnowledgeDocumentPersistenceSupport {
     private static final Logger log = LoggerFactory.getLogger(KnowledgeDocumentPersistenceSupport.class);
     private static final ObjectMapper CANONICAL_MAPPER = JacksonConfig.sharedJsonMapper();
 
+    private final KnowledgeService knowledgeService;
     private final KnowledgeSourceMapper sourceMapper;
     private final KnowledgeDocumentMapper documentMapper;
     private final KnowledgeDocumentVersionMapper versionMapper;
-    private final KnowledgeJobMapper jobMapper;
     private final KnowledgeRequestMapper requestMapper;
     private final ObjectStorageService objectStorageService;
     private final RemoteEmbeddingClient embeddingClient;
 
     KnowledgeDocumentPersistenceSupport(
+            KnowledgeService knowledgeService,
             KnowledgeSourceMapper sourceMapper,
             KnowledgeDocumentMapper documentMapper,
             KnowledgeDocumentVersionMapper versionMapper,
-            KnowledgeJobMapper jobMapper,
             KnowledgeRequestMapper requestMapper,
             ObjectStorageService objectStorageService,
             RemoteEmbeddingClient embeddingClient) {
+        this.knowledgeService = knowledgeService;
         this.sourceMapper = sourceMapper;
         this.documentMapper = documentMapper;
         this.versionMapper = versionMapper;
-        this.jobMapper = jobMapper;
         this.requestMapper = requestMapper;
         this.objectStorageService = objectStorageService;
         this.embeddingClient = embeddingClient;
@@ -210,7 +207,7 @@ final class KnowledgeDocumentPersistenceSupport {
         documentMapper.insert(doc);
 
         insertVersion(verId, docId, owner, sourceId, sourceText, contentHash, now);
-        enqueueIngestJob(owner, verId, now);
+        knowledgeService.enqueueIndexJob(owner, KnowledgeJobKind.INGEST, verId, now);
         recordIdempotentRequest(owner, operation, requestKey, requestHash, docId, verId, now);
     }
 
@@ -230,7 +227,7 @@ final class KnowledgeDocumentPersistenceSupport {
         doc.setUpdatedAt(now);
         documentMapper.updateById(doc);
 
-        enqueueIngestJob(owner, verId, now);
+        knowledgeService.enqueueIndexJob(owner, KnowledgeJobKind.INGEST, verId, now);
         recordIdempotentRequest(
                 owner, operation, requestKey, requestHash, doc.getId(), verId, now);
     }
@@ -260,20 +257,6 @@ final class KnowledgeDocumentPersistenceSupport {
         versionMapper.insert(version);
     }
 
-    void enqueueIngestJob(String ownerId, String versionId, Instant now) {
-        KnowledgeJobEntity job = new KnowledgeJobEntity();
-        job.setId(Ids.newId("kjob"));
-        job.setOwnerId(ownerId);
-        job.setKind(KnowledgeJobKind.INGEST);
-        job.setTargetId(versionId);
-        job.setStatus(KnowledgeJobState.QUEUED);
-        job.setAttemptCount(0);
-        job.setExecutionEpoch(0);
-        job.setNextAttemptAt(now);
-        job.setCreatedAt(now);
-        job.setUpdatedAt(now);
-        jobMapper.insert(job);
-    }
 
     private void recordIdempotentRequest(
             String owner,

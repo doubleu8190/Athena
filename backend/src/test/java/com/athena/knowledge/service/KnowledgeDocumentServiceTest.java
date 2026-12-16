@@ -508,10 +508,10 @@ class KnowledgeDocumentServiceTest {
                             ctx.jdbc(), ownerId, UserRole.MEMBER, ctx.clock().instant());
                     KnowledgeDocumentPersistenceSupport support =
                             new KnowledgeDocumentPersistenceSupport(
+                                    ctx.knowledgeService(),
                                     ctx.sourceMapper(),
                                     ctx.documentMapper(),
                                     ctx.versionMapper(),
-                                    ctx.jobMapper(),
                                     ctx.requestMapper(),
                                     ctx.objectStorageService(),
                                     ctx.embeddingClient());

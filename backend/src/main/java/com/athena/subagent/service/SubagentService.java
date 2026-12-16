@@ -4,9 +4,7 @@ import com.athena.access.enums.ResourceType;
 import com.athena.access.enums.VisibilityScope;
 import com.athena.access.model.AccessModels.ResolvedVisibilityConfig;
 import com.athena.access.model.AccessModels.ResourceAccessTarget;
-import com.athena.access.model.AccessModels.UserAccessSnapshot;
 import com.athena.access.model.AccessModels.VisibilityGrant;
-import com.athena.access.service.AccessPolicyEvaluator;
 import com.athena.access.service.AccessPolicyService;
 import com.athena.access.service.ScopedResourceSupport;
 import com.athena.common.Ids;
@@ -76,8 +74,8 @@ public class SubagentService {
             qw.eq(SubagentEntity::getEnabled, enabled);
         }
         List<SubagentEntity> all = subagentMapper.selectList(qw);
-        UserAccessSnapshot snapshot = accessPolicyService.getUserSnapshot(actor.user().id());
-        List<SubagentEntity> manageable = filterManageable(all, snapshot);
+        List<SubagentEntity> manageable = ScopedResourceSupport.filterManageable(
+                accessPolicyService, actor.user().id(), all, this::toAccessTarget);
 
         int from = Math.min(safeOffset, manageable.size());
         int to = Math.min(from + safeLimit, manageable.size());
@@ -176,7 +174,7 @@ public class SubagentService {
 
     public SubagentResponse getSubagent(AuthContext actor, String subagentId) {
         ScopedResourceSupport.requireAdminOrDeptAdmin(actor);
-        SubagentEntity entity = requireManageableSubagent(actor.user().id(), subagentId);
+        SubagentEntity entity = loadManageableSubagent(actor.user().id(), subagentId, false);
         List<VisibilityGrant> grants = accessPolicyService.listGrants(ResourceType.SUBAGENT, subagentId);
         return SubagentResponse.fromEntity(entity, grants);
     }
@@ -194,7 +192,7 @@ public class SubagentService {
                     HttpStatus.UNPROCESSABLE_ENTITY, "subagent_version_invalid");
         }
 
-        SubagentEntity entity = lockAndRequireManageableSubagent(userId, subagentId);
+        SubagentEntity entity = loadManageableSubagent(userId, subagentId, true);
         if (!Objects.equals(entity.getVersion(), req.version())) {
             throw new DomainException(HttpStatus.CONFLICT, "subagent_version_conflict");
         }
@@ -213,7 +211,8 @@ public class SubagentService {
             throw new DomainException(HttpStatus.CONFLICT, "subagent_slug_conflict");
         }
 
-        syncUpdatedGrants(subagentId, resolvedVis);
+        ScopedResourceSupport.syncResourceGrants(
+                accessPolicyService, ResourceType.SUBAGENT, subagentId, resolvedVis);
         List<VisibilityGrant> grants = accessPolicyService.listGrants(ResourceType.SUBAGENT, subagentId);
         return SubagentResponse.fromEntity(entity, grants);
     }
@@ -223,7 +222,7 @@ public class SubagentService {
             AuthContext actor, String subagentId, SubagentEnabledRequest req) {
         String userId = actor.user().id();
         ScopedResourceSupport.requireAdminOrDeptAdmin(actor);
-        SubagentEntity entity = lockAndRequireManageableSubagent(userId, subagentId);
+        SubagentEntity entity = loadManageableSubagent(userId, subagentId, true);
         entity.setEnabled(Boolean.TRUE.equals(req.enabled()));
         entity.setVersion(entity.getVersion() + 1);
         entity.setUpdatedAt(Instant.now());
@@ -294,21 +293,6 @@ public class SubagentService {
         return SubagentValidator.validateTimeoutSeconds(raw);
     }
 
-    private List<SubagentEntity> filterManageable(
-            List<SubagentEntity> all, UserAccessSnapshot snapshot) {
-        List<SubagentEntity> manageable = new ArrayList<>();
-        for (SubagentEntity s : all) {
-            if (AccessPolicyEvaluator.evaluateCanManage(
-                    snapshot,
-                    ResourceType.SUBAGENT,
-                    s.getVisibilityScope(),
-                    null,
-                    s.getOwnerDepartmentId())) {
-                manageable.add(s);
-            }
-        }
-        return manageable;
-    }
 
     @SuppressWarnings("null")
     private List<AvailableToolItemResponse> loadReadableMcpTools(String userId) {
@@ -407,10 +391,6 @@ public class SubagentService {
                 ScopedResourceSupport.toDomainGrants(req.visibilityGrants()));
     }
 
-    private void syncUpdatedGrants(String subagentId, ResolvedVisibilityConfig resolvedVis) {
-        ScopedResourceSupport.syncResourceGrants(
-                accessPolicyService, ResourceType.SUBAGENT, subagentId, resolvedVis);
-    }
 
     private String validateAndVerifyModelProfile(String raw) {
         String id = SubagentValidator.validateModelProfileIdSyntax(raw);
@@ -450,19 +430,11 @@ public class SubagentService {
         }
     }
 
-    private SubagentEntity requireManageableSubagent(String userId, String subagentId) {
-        SubagentEntity entity = subagentMapper.selectById(subagentId);
-        if (entity == null || entity.getDeletedAt() != null) {
-            throw new DomainException(HttpStatus.NOT_FOUND, "subagent_not_found");
+    private SubagentEntity loadManageableSubagent(String userId, String subagentId, boolean lock) {
+        SubagentEntity entity = lock ? subagentMapper.selectByIdForUpdate(subagentId) : null;
+        if (entity == null) {
+            entity = subagentMapper.selectById(subagentId);
         }
-        accessPolicyService.requireManageable(
-                userId, toAccessTarget(entity), "subagent_not_found");
-        return entity;
-    }
-
-    private SubagentEntity lockAndRequireManageableSubagent(String userId, String subagentId) {
-        SubagentEntity locked = subagentMapper.selectByIdForUpdate(subagentId);
-        SubagentEntity entity = locked != null ? locked : subagentMapper.selectById(subagentId);
         if (entity == null || entity.getDeletedAt() != null) {
             throw new DomainException(HttpStatus.NOT_FOUND, "subagent_not_found");
         }

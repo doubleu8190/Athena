@@ -1,5 +1,7 @@
 package com.athena.tool.runtime;
 
+import com.athena.common.JsonSchemaArgumentsValidator.ValidationOutcome;
+import com.athena.config.JsonSchemas;
 import com.athena.file.mapper.SessionFileMapper;
 import com.athena.sandbox.SandboxModels;
 import com.athena.sandbox.SandboxModels.SavedArtifactInfo;
@@ -12,7 +14,6 @@ import com.athena.skill.runtime.SkillScriptExecutor;
 import com.athena.skill.runtime.SkillScriptExecutor.ScriptExecutionOutcome;
 import com.athena.skill.service.SkillService;
 import com.athena.tool.runtime.SkillToolProjectionSupport.SkillParamSummaryResult;
-import com.athena.tool.runtime.ToolArgumentsValidator.ValidationResult;
 import com.athena.tool.runtime.ToolExecutionBridge.PreparedToolCall;
 import com.athena.tool.runtime.ToolExecutionBridge.ToolExecutionContext;
 import com.athena.tool.runtime.ToolExecutionBridge.ToolExecutionResult;
@@ -33,47 +34,41 @@ import org.springframework.stereotype.Component;
 @Component
 public class SkillToolProvider implements ToolProvider {
 
-        private static final Map<String, Object> SCHEMA_SKILL_LOAD = Map.of(
-                        "type",
-                        "object",
-                        "properties",
-                        Map.of(
-                                        "slug",
-                                        Map.of("type", "string", "minLength", 1, "description", "技能 slug")),
-                        "required",
-                        List.of("slug"),
-                        "additionalProperties",
-                        false);
+        private static final Map<String, Object> SCHEMA_SKILL_LOAD = JsonSchemas.parseObject("""
+                        {
+                          "type": "object",
+                          "properties": {
+                            "slug": { "type": "string", "minLength": 1, "description": "技能 slug" }
+                          },
+                          "required": ["slug"],
+                          "additionalProperties": false
+                        }
+                        """);
 
-        private static final Map<String, Object> SCHEMA_SKILL_READ_RESOURCE = Map.of(
-                        "type",
-                        "object",
-                        "properties",
-                        Map.of(
-                                        "slug",
-                                        Map.of("type", "string", "minLength", 1),
-                                        "path",
-                                        Map.of("type", "string", "minLength", 1)),
-                        "required",
-                        List.of("slug", "path"),
-                        "additionalProperties",
-                        false);
+        private static final Map<String, Object> SCHEMA_SKILL_READ_RESOURCE = JsonSchemas.parseObject("""
+                        {
+                          "type": "object",
+                          "properties": {
+                            "slug": { "type": "string", "minLength": 1 },
+                            "path": { "type": "string", "minLength": 1 }
+                          },
+                          "required": ["slug", "path"],
+                          "additionalProperties": false
+                        }
+                        """);
 
-        private static final Map<String, Object> SCHEMA_SKILL_EXECUTE = Map.of(
-                        "type",
-                        "object",
-                        "properties",
-                        Map.of(
-                                        "slug",
-                                        Map.of("type", "string", "minLength", 1),
-                                        "script_path",
-                                        Map.of("type", "string", "minLength", 1),
-                                        "parameters",
-                                        Map.of("type", "object")),
-                        "required",
-                        List.of("slug", "script_path"),
-                        "additionalProperties",
-                        false);
+        private static final Map<String, Object> SCHEMA_SKILL_EXECUTE = JsonSchemas.parseObject("""
+                        {
+                          "type": "object",
+                          "properties": {
+                            "slug": { "type": "string", "minLength": 1 },
+                            "script_path": { "type": "string", "minLength": 1 },
+                            "parameters": { "type": "object" }
+                          },
+                          "required": ["slug", "script_path"],
+                          "additionalProperties": false
+                        }
+                        """);
 
         private record SkillToolSpec(
                         String toolId,
@@ -174,13 +169,10 @@ public class SkillToolProvider implements ToolProvider {
                 if (isSubagentRun
                                 && !ToolProvider.isToolAllowedForSubagent(subagentAllowedToolIds, spec.toolId(),
                                                 name)) {
-                        return PreparedToolCall.failed(
-                                        spec.toolId(),
-                                        "builtin",
-                                        fallbackSkillApprovalRequired(spec, context.ownerId()),
-                                        ToolExecutionResult.error("subagent_tool_forbidden", "子智能体无权调用未授权工具: " + name));
+                        return ToolProvider.subagentForbidden(
+                                        spec.toolId(), "builtin", fallbackSkillApprovalRequired(spec, context.ownerId()), name);
                 }
-                ValidationResult validation = argumentsValidator.parseAndValidate(context.argumentsJson(),
+                ValidationOutcome validation = argumentsValidator.parseAndValidate(context.argumentsJson(),
                                 spec.schema());
                 if (!validation.valid()) {
                         return PreparedToolCall.failed(
@@ -306,7 +298,7 @@ public class SkillToolProvider implements ToolProvider {
                                 ? (Map<String, Object>) m
                                 : Map.of();
                 if (matchedScript.parameters() != null && !matchedScript.parameters().isEmpty()) {
-                        ValidationResult scriptValidation = argumentsValidator.validateMap(
+                        ValidationOutcome scriptValidation = argumentsValidator.validateMap(
                                         scriptParams, matchedScript.parameters(), "parameters");
                         if (!scriptValidation.valid()) {
                                 return PreparedToolCall.failed(

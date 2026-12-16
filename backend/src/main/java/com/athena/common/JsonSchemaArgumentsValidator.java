@@ -13,6 +13,16 @@ public interface JsonSchemaArgumentsValidator {
                         Map<String, Object> arguments,
                         List<String> errors,
                         String errorMessage) {
+
+                public static ValidationOutcome ok(Map<String, Object> arguments) {
+                        return new ValidationOutcome(true, arguments, List.of(), null);
+                }
+
+                public static ValidationOutcome failed(List<String> errors) {
+                        List<String> safe = errors != null && !errors.isEmpty()
+                                        ? List.copyOf(errors) : List.of("参数校验失败");
+                        return new ValidationOutcome(false, Map.of(), safe, String.join("; ", safe));
+                }
         }
 
         ValidationOutcome validateMapArguments(

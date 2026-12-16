@@ -138,14 +138,7 @@ final class SkillToolProjectionSupport {
     }
 
     static String truncateHint(String text, int maxLen) {
-        if (text == null) {
-            return "";
-        }
-        String normalized = text.replace('\n', ' ').replace('\r', ' ').trim();
-        if (normalized.length() <= maxLen) {
-            return normalized;
-        }
-        return normalized.substring(0, maxLen) + "...";
+        return ToolProvider.truncateHint(text, maxLen);
     }
 
     private List<SkillModels.SkillPackageResourceResponse> collectNonSkillMdResources(

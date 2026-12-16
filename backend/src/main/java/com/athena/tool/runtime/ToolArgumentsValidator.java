@@ -75,21 +75,6 @@ public class ToolArgumentsValidator implements JsonSchemaArgumentsValidator {
     private record CompiledSchema(JsonSchema schema, String compileError) {
     }
 
-    public record ValidationResult(
-            boolean valid,
-            Map<String, Object> arguments,
-            List<String> errors,
-            String errorMessage) {
-
-        public static ValidationResult ok(Map<String, Object> arguments) {
-            return new ValidationResult(true, arguments, List.of(), null);
-        }
-
-        public static ValidationResult failed(List<String> errors) {
-            List<String> safe = errors != null && !errors.isEmpty() ? List.copyOf(errors) : List.of("参数校验失败");
-            return new ValidationResult(false, Map.of(), safe, String.join("; ", safe));
-        }
-    }
 
     public ToolArgumentsValidator() {
         this.schemaFactory = JsonSchemaFactory.getInstance(
@@ -107,7 +92,7 @@ public class ToolArgumentsValidator implements JsonSchemaArgumentsValidator {
                 .build();
     }
 
-    public ValidationResult parseAndValidate(
+    public ValidationOutcome parseAndValidate(
             String rawArgumentsJson, Map<String, Object> schemaMap) {
         String normalized = rawArgumentsJson == null ? "" : rawArgumentsJson.trim();
         if (normalized.isEmpty()) {
@@ -117,10 +102,10 @@ public class ToolArgumentsValidator implements JsonSchemaArgumentsValidator {
         try {
             root = STRICT_READER.readTree(normalized);
         } catch (Exception e) {
-            return ValidationResult.failed(List.of("工具参数不是合法的 JSON 对象: " + e.getMessage()));
+            return ValidationOutcome.failed(List.of("工具参数不是合法的 JSON 对象: " + e.getMessage()));
         }
         if (root == null || !root.isObject()) {
-            return ValidationResult.failed(
+            return ValidationOutcome.failed(
                     List.of("工具参数根节点必须是 JSON 对象（object），实际为 " + describeJsonType(root)));
         }
         return validateJsonNode(canonicalizeJsonNode(root), schemaMap, "");
@@ -150,12 +135,10 @@ public class ToolArgumentsValidator implements JsonSchemaArgumentsValidator {
     @Override
     public ValidationOutcome validateMapArguments(
             Map<String, Object> arguments, Map<String, Object> schemaMap, String rootPathPrefix) {
-        ValidationResult result = validateMap(arguments, schemaMap, rootPathPrefix);
-        return new ValidationOutcome(
-                result.valid(), result.arguments(), result.errors(), result.errorMessage());
+        return validateMap(arguments, schemaMap, rootPathPrefix);
     }
 
-    public ValidationResult validateMap(
+    public ValidationOutcome validateMap(
             Map<String, Object> arguments, Map<String, Object> schemaMap, String rootPathPrefix) {
         List<String> errors = new ArrayList<>();
         JsonNode rootNode = toCanonicalJsonNode(
@@ -163,34 +146,34 @@ public class ToolArgumentsValidator implements JsonSchemaArgumentsValidator {
                 rootPathPrefix != null ? rootPathPrefix : "",
                 errors);
         if (!errors.isEmpty()) {
-            return ValidationResult.failed(errors);
+            return ValidationOutcome.failed(errors);
         }
         return validateJsonNode(rootNode, schemaMap, rootPathPrefix);
     }
 
-    private ValidationResult validateJsonNode(
+    private ValidationOutcome validateJsonNode(
             JsonNode rootNode, Map<String, Object> schemaMap, String rootPathPrefix) {
         Map<String, Object> effectiveSchema = schemaMap != null ? schemaMap : Map.of();
         CompiledSchema compiled = getOrCompileSchema(effectiveSchema);
         if (compiled.compileError() != null) {
-            return ValidationResult.failed(List.of(compiled.compileError()));
+            return ValidationOutcome.failed(List.of(compiled.compileError()));
         }
         try {
             Set<ValidationMessage> rawMessages = compiled.schema().validate(rootNode);
             if (rawMessages != null && !rawMessages.isEmpty()) {
-                return ValidationResult.failed(collectTranslatedErrors(rawMessages, rootPathPrefix));
+                return ValidationOutcome.failed(collectTranslatedErrors(rawMessages, rootPathPrefix));
             }
         } catch (ExternalRefBlockedException e) {
-            return ValidationResult.failed(List.of(EXTERNAL_REF_ERROR));
+            return ValidationOutcome.failed(List.of(EXTERNAL_REF_ERROR));
         } catch (JsonSchemaException e) {
-            return ValidationResult.failed(
+            return ValidationOutcome.failed(
                     List.of(
                             containsCause(e, ExternalRefBlockedException.class)
                                     ? EXTERNAL_REF_ERROR
                                     : "参数校验失败：" + e.getMessage()));
         }
         Map<String, Object> converted = JSON_MAPPER.convertValue(rootNode, MAP_TYPE_REF);
-        return ValidationResult.ok(converted != null ? converted : Map.of());
+        return ValidationOutcome.ok(converted != null ? converted : Map.of());
     }
 
     private static List<String> collectTranslatedErrors(

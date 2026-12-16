@@ -10,7 +10,7 @@ import com.athena.tool.runtime.ToolExecutionBridge.ToolInterceptTarget;
 import com.athena.session.entity.SessionEntity;
 import com.athena.session.mapper.SessionMapper;
 import com.athena.tool.runtime.BuiltinToolExecutor.BuiltinExecutionContext;
-import com.athena.tool.runtime.ToolArgumentsValidator.ValidationResult;
+import com.athena.common.JsonSchemaArgumentsValidator.ValidationOutcome;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -314,13 +314,9 @@ public class BuiltinCoreToolProvider implements ToolProvider {
                 if (isSubagentRun
                                 && !ToolProvider.isToolAllowedForSubagent(subagentAllowedToolIds, spec.toolId(),
                                                 name)) {
-                        return PreparedToolCall.failed(
-                                        spec.toolId(),
-                                        "builtin",
-                                        spec.requiresApproval(),
-                                        ToolExecutionResult.error("subagent_tool_forbidden", "子智能体无权调用未授权工具: " + name));
+                        return ToolProvider.subagentForbidden(spec.toolId(), "builtin", spec.requiresApproval(), name);
                 }
-                ValidationResult validation = argumentsValidator.parseAndValidate(context.argumentsJson(),
+                ValidationOutcome validation = argumentsValidator.parseAndValidate(context.argumentsJson(),
                                 resolveSchema(spec));
                 if (!validation.valid()) {
                         return PreparedToolCall.failed(

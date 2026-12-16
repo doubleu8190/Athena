@@ -57,25 +57,15 @@ public class McpIdentityArgumentBinder {
      */
     @SuppressWarnings("unchecked")
     public Map<String, Object> projectSchemaForModel(Map<String, Object> originalSchema) {
-        if (originalSchema == null || originalSchema.isEmpty()) {
+        Map<String, String> matched = extractMatchedParams(originalSchema, resolveBoundParams());
+        if (matched.isEmpty()) {
             return originalSchema;
         }
-        Map<String, String> boundParams = resolveBoundParams();
-        if (boundParams.isEmpty()) {
-            return originalSchema;
-        }
-        Object rawProps = originalSchema.get("properties");
-        if (!(rawProps instanceof Map<?, ?> propsMap) || !containsAnyBoundField(propsMap, boundParams)) {
-            return originalSchema;
-        }
-
         Map<String, Object> projected = new LinkedHashMap<>(originalSchema);
-        Map<String, Object> projectedProps = new LinkedHashMap<>((Map<String, Object>) propsMap);
-        for (String paramName : boundParams.keySet()) {
-            projectedProps.remove(paramName);
-        }
+        Map<String, Object> projectedProps = new LinkedHashMap<>((Map<String, Object>) originalSchema.get("properties"));
+        matched.keySet().forEach(projectedProps::remove);
         projected.put("properties", projectedProps);
-        projectRequiredList(originalSchema, projected, boundParams);
+        projectRequiredList(originalSchema, projected, matched);
         return projected;
     }
 
@@ -246,18 +236,6 @@ public class McpIdentityArgumentBinder {
                 : IdentitySpoofingPolicy.OVERRIDE;
     }
 
-    private static boolean containsAnyBoundField(
-            Map<?, ?> propsMap, Map<String, String> boundParams) {
-        if (propsMap.isEmpty()) {
-            return false;
-        }
-        for (String paramName : boundParams.keySet()) {
-            if (propsMap.containsKey(paramName)) {
-                return true;
-            }
-        }
-        return false;
-    }
 
     private static void projectRequiredList(
             Map<String, Object> originalSchema,

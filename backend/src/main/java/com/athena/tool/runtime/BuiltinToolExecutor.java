@@ -17,10 +17,10 @@ import com.athena.preference.model.PreferenceModels.UserMemoryResponse;
 import com.athena.tool.runtime.ToolExecutionBridge.ToolExecutionResult;
 import com.athena.web.DomainException;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
@@ -138,8 +138,7 @@ public class BuiltinToolExecutor {
 
     private ToolExecutionResult executeSaveUserMemory(
             BuiltinExecutionContext context, Map<String, Object> arguments) {
-        Object rawContent = arguments.get("content");
-        if (!(rawContent instanceof String content)) {
+        if (!(arguments.get("content") instanceof String content)) {
             return ToolExecutionResult.error(
                     "user_memory_content_invalid",
                     "记忆内容不合法，需为 1 到 500 个字符且不能包含非法控制字符。");
@@ -147,68 +146,39 @@ public class BuiltinToolExecutor {
         String scope = arguments.get("scope") instanceof String s ? s : "personal";
         String category = arguments.get("category") instanceof String c ? c : "fact";
         Boolean pinned = arguments.get("pinned") instanceof Boolean b ? b : Boolean.FALSE;
-
         if ("project".equalsIgnoreCase(scope.trim())
                 && (context.projectId() == null || context.projectId().isBlank())) {
             return ToolExecutionResult.error(
                     "memory_project_unavailable",
                     "当前会话未绑定项目，无法保存项目级记忆；若需跨会话记住请使用 scope=personal。");
         }
-
-        try {
+        return runMemoryOp("记忆服务暂时不可用，未保存该条记忆。", () -> {
             SaveMemoryOutcome outcome = memoryService.saveMemory(
-                    context.ownerId(),
-                    content,
-                    scope,
-                    context.projectId(),
-                    category,
-                    pinned,
-                    UserMemorySource.CHAT_EXPLICIT,
-                    context.chatSessionId(),
-                    context.evalTrialId());
-            UserMemoryResponse memory = outcome.memory();
-            Map<String, Object> data = toMemoryDataMap(memory);
+                    context.ownerId(), content, scope, context.projectId(), category, pinned,
+                    UserMemorySource.CHAT_EXPLICIT, context.chatSessionId(), context.evalTrialId());
+            Map<String, Object> data = toMemoryDataMap(outcome.memory());
             data.put("save_status", outcome.status().value());
             String msg = outcome.status() == SaveMemoryStatus.UNCHANGED
-                    ? "相同内容的记忆已存在，未重复创建。"
-                    : "已保存用户的长期记忆。";
+                    ? "相同内容的记忆已存在，未重复创建。" : "已保存用户的长期记忆。";
             return okResult("user_memory_saved", msg, data);
-        } catch (DomainException e) {
-            return mapMemoryDomainError(e);
-        } catch (Exception e) {
-            return ToolExecutionResult.error(
-                    "user_memory_unavailable", "记忆服务暂时不可用，未保存该条记忆。");
-        }
+        });
     }
 
     private ToolExecutionResult executeMemorySearch(
             BuiltinExecutionContext context, Map<String, Object> arguments) {
-        Object rawQuery = arguments.get("query");
-        if (!(rawQuery instanceof String query) || query.isBlank()) {
+        if (!(arguments.get("query") instanceof String query) || query.isBlank()) {
             return ToolExecutionResult.error("memory_query_invalid", "检索关键词不能为空。");
         }
         String scope = arguments.get("scope") instanceof String s ? s : "all";
         String category = arguments.get("category") instanceof String c ? c : null;
-        int limit = 8;
-        if (arguments.get("limit") instanceof Number num) {
-            limit = Math.max(1, Math.min(MemoryModels.MAX_TOOL_SEARCH_LIMIT, num.intValue()));
-        }
-        try {
+        int limit = arguments.get("limit") instanceof Number num
+                ? Math.max(1, Math.min(MemoryModels.MAX_TOOL_SEARCH_LIMIT, num.intValue())) : 8;
+        return runMemoryOp("记忆检索服务暂时不可用。", () -> {
             SearchMemoriesOutcome outcome = memoryService.searchMemories(
-                    context.ownerId(),
-                    context.projectId(),
-                    query,
-                    scope,
-                    category,
-                    null,
-                    limit,
-                    MemoryModels.TOOL_SEARCH_TIMEOUT_MS,
-                    true,
-                    context.evalTrialId());
-            List<Map<String, Object>> items = new ArrayList<>(outcome.items().size());
-            for (UserMemoryResponse item : outcome.items()) {
-                items.add(toMemoryDataMap(item));
-            }
+                    context.ownerId(), context.projectId(), query, scope, category, null,
+                    limit, MemoryModels.TOOL_SEARCH_TIMEOUT_MS, true, context.evalTrialId());
+            List<Map<String, Object>> items = outcome.items().stream()
+                    .map(BuiltinToolExecutor::toMemoryDataMap).toList();
             Map<String, Object> data = new LinkedHashMap<>();
             data.put("items", items);
             data.put("total", items.size());
@@ -217,11 +187,7 @@ public class BuiltinToolExecutor {
                 data.put("fallback_reason", outcome.fallbackReason());
             }
             return okResult("memory_search_completed", "已完成记忆检索。", data);
-        } catch (DomainException e) {
-            return mapMemoryDomainError(e);
-        } catch (Exception e) {
-            return ToolExecutionResult.error("user_memory_unavailable", "记忆检索服务暂时不可用。");
-        }
+        });
     }
 
     private ToolExecutionResult executeMemoryUpdate(
@@ -229,28 +195,18 @@ public class BuiltinToolExecutor {
         if (context.evalTrialId() == null && !memoryService.isMemoryEnabled(context.ownerId())) {
             return ToolExecutionResult.error("user_memory_disabled", "用户已关闭记忆功能，无法更新记忆。");
         }
-        Object rawId = arguments.get("memory_id");
-        if (!(rawId instanceof String memoryId) || memoryId.isBlank()) {
+        if (!(arguments.get("memory_id") instanceof String memoryId) || memoryId.isBlank()) {
             return ToolExecutionResult.error("memory_id_invalid", "必须提供有效的 memory_id。");
         }
         String content = arguments.get("content") instanceof String c ? c : null;
         String category = arguments.get("category") instanceof String cat ? cat : null;
         Boolean pinned = arguments.get("pinned") instanceof Boolean b ? b : null;
-        try {
+        return runMemoryOp("记忆更新暂时不可用。", () -> {
             UserMemoryResponse updated = memoryService.updateMemoryInContext(
-                    context.ownerId(),
-                    context.projectId(),
-                    context.evalTrialId(),
-                    memoryId.trim(),
-                    content,
-                    category,
-                    pinned);
+                    context.ownerId(), context.projectId(), context.evalTrialId(),
+                    memoryId.trim(), content, category, pinned);
             return okResult("memory_updated", "已更新指定记忆。", toMemoryDataMap(updated));
-        } catch (DomainException e) {
-            return mapMemoryDomainError(e);
-        } catch (Exception e) {
-            return ToolExecutionResult.error("user_memory_unavailable", "记忆更新暂时不可用。");
-        }
+        });
     }
 
     private ToolExecutionResult executeMemoryDelete(
@@ -258,21 +214,25 @@ public class BuiltinToolExecutor {
         if (context.evalTrialId() == null && !memoryService.isMemoryEnabled(context.ownerId())) {
             return ToolExecutionResult.error("user_memory_disabled", "用户已关闭记忆功能，无法删除记忆。");
         }
-        Object rawId = arguments.get("memory_id");
-        if (!(rawId instanceof String memoryId) || memoryId.isBlank()) {
+        if (!(arguments.get("memory_id") instanceof String memoryId) || memoryId.isBlank()) {
             return ToolExecutionResult.error("memory_id_invalid", "必须提供有效的 memory_id。");
         }
-        try {
+        return runMemoryOp("记忆删除暂时不可用。", () -> {
             memoryService.deleteMemoryInContext(
                     context.ownerId(), context.projectId(), context.evalTrialId(), memoryId.trim());
-            return okResult(
-                    "memory_deleted",
-                    "已删除指定记忆。",
+            return okResult("memory_deleted", "已删除指定记忆。",
                     Map.of("memory_id", memoryId.trim(), "deleted", true));
+        });
+    }
+
+    private static ToolExecutionResult runMemoryOp(
+            String unavailableMessage, Supplier<ToolExecutionResult> action) {
+        try {
+            return action.get();
         } catch (DomainException e) {
             return mapMemoryDomainError(e);
         } catch (Exception e) {
-            return ToolExecutionResult.error("user_memory_unavailable", "记忆删除暂时不可用。");
+            return ToolExecutionResult.error("user_memory_unavailable", unavailableMessage);
         }
     }
 
@@ -360,18 +320,14 @@ public class BuiltinToolExecutor {
             return ToolExecutionResult.error("session_file_read_failed", "会话文件读取失败。");
         }
         try {
-            int offset = parseNonNegativeInt(arguments.get("offset"), 0);
+            int offset = parseBoundedInt(arguments.get("offset"), 0, 0, Integer.MAX_VALUE);
             int limitBytes = parseBoundedInt(
                     arguments.get("limit_bytes"),
                     SessionFileService.MAX_TEXT_READ_LIMIT,
                     1,
                     SessionFileService.MAX_TEXT_READ_LIMIT);
             SessionFileContentResponse res = sessionFileService.readText(
-                    context.chatSessionId(),
-                    context.ownerId(),
-                    fileId,
-                    offset,
-                    limitBytes);
+                    context.chatSessionId(), context.ownerId(), fileId, offset, limitBytes);
             Map<String, Object> data = new LinkedHashMap<>();
             data.put("file", sessionFileToMap(res.file()));
             data.put("source_kind", res.sourceKind());
@@ -414,16 +370,13 @@ public class BuiltinToolExecutor {
                     toolProperties.effectiveHistorySearchDefaultLimit(),
                     1,
                     toolProperties.effectiveHistorySearchMaxLimit());
-            Long startSeq = parseOptionalPositiveLong(arguments.get("start_seq"));
-            Long endSeq = parseOptionalPositiveLong(arguments.get("end_seq"));
+            Long startSeq = parseBoundedLong(arguments.get("start_seq"), null, 1L, Long.MAX_VALUE);
+            Long endSeq = parseBoundedLong(arguments.get("end_seq"), null, 1L, Long.MAX_VALUE);
             Map<String, Object> data = sessionHistoryRecallPort.search(
-                    context.chatSessionId(),
-                    context.ownerId(),
+                    context.chatSessionId(), context.ownerId(),
                     rawQuery instanceof String q ? q : null,
                     rawScope instanceof String s ? s : "all",
-                    limit,
-                    startSeq,
-                    endSeq);
+                    limit, startSeq, endSeq);
             return okResult("session_history_searched", "已检索当前会话历史记录。", data);
         } catch (DomainException e) {
             return ToolExecutionResult.error(e.getCode(), sessionHistoryErrorMessage(e.getCode()));
@@ -445,7 +398,7 @@ public class BuiltinToolExecutor {
         String part = arguments.get("part") instanceof String p ? p : "result";
         String query = arguments.get("query") instanceof String q ? q : null;
         try {
-            int offset = parseNonNegativeInt(arguments.get("offset"), 0);
+            int offset = parseBoundedInt(arguments.get("offset"), 0, 0, Integer.MAX_VALUE);
             int length = parseBoundedInt(
                     arguments.get("length"),
                     toolProperties.effectiveToolCallResultDefaultLength(),
@@ -487,20 +440,6 @@ public class BuiltinToolExecutor {
         return null;
     }
 
-    private static Long parseOptionalPositiveLong(Object raw) {
-        if (raw == null) {
-            return null;
-        }
-        if (!(raw instanceof Number num) || raw instanceof Double || raw instanceof Float) {
-            throw new IllegalArgumentException("invalid_long");
-        }
-        long val = num.longValue();
-        if (val < 1L) {
-            throw new IllegalArgumentException("non_positive_long");
-        }
-        return val;
-    }
-
     private static String sessionHistoryErrorMessage(String code) {
         return switch (code) {
             case "session_history_not_found" -> "当前会话不存在或无权访问。";
@@ -532,32 +471,22 @@ public class BuiltinToolExecutor {
         return map;
     }
 
-    private static int parseBoundedInt(Object raw, int defaultVal, int min, int max) {
+    private static Long parseBoundedLong(Object raw, Long defaultVal, long min, long max) {
         if (raw == null) {
             return defaultVal;
         }
         if (!(raw instanceof Number num) || raw instanceof Double || raw instanceof Float) {
-            throw new IllegalArgumentException("invalid_int");
+            throw new IllegalArgumentException("invalid_number");
         }
-        int val = num.intValue();
+        long val = num.longValue();
         if (val < min || val > max) {
             throw new IllegalArgumentException("out_of_bounds");
         }
         return val;
     }
 
-    private static int parseNonNegativeInt(Object raw, int defaultVal) {
-        if (raw == null) {
-            return defaultVal;
-        }
-        if (!(raw instanceof Number num) || raw instanceof Double || raw instanceof Float) {
-            throw new IllegalArgumentException("invalid_int");
-        }
-        int val = num.intValue();
-        if (val < 0) {
-            throw new IllegalArgumentException("negative_int");
-        }
-        return val;
+    private static int parseBoundedInt(Object raw, int defaultVal, int min, int max) {
+        return parseBoundedLong(raw, (long) defaultVal, min, max).intValue();
     }
 
     private static String sessionFileReadErrorMessage(String code) {

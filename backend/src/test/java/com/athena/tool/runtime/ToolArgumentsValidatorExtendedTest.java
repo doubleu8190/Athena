@@ -2,7 +2,7 @@ package com.athena.tool.runtime;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.athena.tool.runtime.ToolArgumentsValidator.ValidationResult;
+import com.athena.common.JsonSchemaArgumentsValidator.ValidationOutcome;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.util.LinkedHashMap;
@@ -72,7 +72,7 @@ class ToolArgumentsValidatorExtendedTest {
         bad1.put("numMax", 9);
         bad1.put("numExMax", 5);
         bad1.put("numMul", 7);
-        ValidationResult r1 = validator.validateMap(bad1, schema, "params");
+        ValidationOutcome r1 = validator.validateMap(bad1, schema, "params");
         assertThat(r1.valid()).isFalse();
         assertThat(r1.errors()).isNotEmpty();
 
@@ -90,14 +90,14 @@ class ToolArgumentsValidatorExtendedTest {
         bad2.put("notVal", "forbidden");
         bad2.put("objSmall", Map.of("k", 1));
         bad2.put("objBig", Map.of("a", 1, "b", 2));
-        ValidationResult r2 = validator.validateMap(bad2, schema, "");
+        ValidationOutcome r2 = validator.validateMap(bad2, schema, "");
         assertThat(r2.valid()).isFalse();
         assertThat(r2.errors()).hasSizeLessThanOrEqualTo(10);
 
         // Non-finite float/double and BigDecimal/BigInteger canonicalization
         Map<String, Object> nonFinite = new LinkedHashMap<>();
         nonFinite.put("x", Double.NaN);
-        ValidationResult rNaN = validator.validateMap(nonFinite, Map.of("type", "object"), "p");
+        ValidationOutcome rNaN = validator.validateMap(nonFinite, Map.of("type", "object"), "p");
         assertThat(rNaN.valid()).isFalse();
         assertThat(rNaN.errorMessage()).contains("有限数值");
 
@@ -125,7 +125,7 @@ class ToolArgumentsValidatorExtendedTest {
                         "x", Map.of("$ref", "#/$defs/a"),
                         "y", Map.of("$ref", "#/$defs/arr/0"),
                         "badIdx", Map.of("$ref", "#/$defs/arr/notanumber")));
-        ValidationResult cycRes = validator.validateMap(Map.of("x", "hi"), cyclicRef, "");
+        ValidationOutcome cycRes = validator.validateMap(Map.of("x", "hi"), cyclicRef, "");
         assertThat(cycRes).isNotNull();
 
         // Draft-04 boolean exclusiveMinimum/exclusiveMaximum + Draft-07 tuple items + dependencies + invalid regex
@@ -137,14 +137,14 @@ class ToolArgumentsValidatorExtendedTest {
                         "badRegex", Map.of("type", "string", "pattern", "[unclosed")),
                 "patternProperties", Map.of("[invalid", Map.of("type", "string")),
                 "dependencies", Map.of("n", Map.of("required", List.of("tuple"))));
-        ValidationResult legBad = validator.validateMap(Map.of("n", 1, "tuple", List.of("a", "extra")), legacySchema, "");
+        ValidationOutcome legBad = validator.validateMap(Map.of("n", 1, "tuple", List.of("a", "extra")), legacySchema, "");
         assertThat(legBad.valid()).isFalse();
 
         // Unresolvable local ref
         Map<String, Object> brokenRef = Map.of(
                 "type", "object",
                 "properties", Map.of("x", Map.of("$ref", "#/$defs/missing")));
-        ValidationResult brokenRes = validator.validateMap(Map.of("x", 1), brokenRef, "");
+        ValidationOutcome brokenRes = validator.validateMap(Map.of("x", 1), brokenRef, "");
         assertThat(brokenRes.valid()).isFalse();
     }
 }

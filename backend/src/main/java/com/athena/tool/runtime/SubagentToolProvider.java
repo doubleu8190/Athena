@@ -4,7 +4,7 @@ import com.athena.config.JsonSchemas;
 import com.athena.subagent.entity.SubagentEntity;
 import com.athena.subagent.model.SubagentModels;
 import com.athena.subagent.service.SubagentService;
-import com.athena.tool.runtime.ToolArgumentsValidator.ValidationResult;
+import com.athena.common.JsonSchemaArgumentsValidator.ValidationOutcome;
 import com.athena.tool.runtime.ToolExecutionBridge.PreparedToolCall;
 import com.athena.tool.runtime.ToolExecutionBridge.ToolExecutionContext;
 import com.athena.tool.runtime.ToolExecutionBridge.ToolExecutionResult;
@@ -68,7 +68,7 @@ public class SubagentToolProvider implements ToolProvider {
                 subHint.append("；");
             }
             subHint.append(sa.getSlug()).append("（").append(sa.getName());
-            String subDesc = truncateHint(sa.getDescription(), 80);
+            String subDesc = ToolProvider.truncateHint(sa.getDescription(), 80);
             if (!subDesc.isBlank()) {
                 subHint.append("：").append(subDesc);
             }
@@ -104,13 +104,9 @@ public class SubagentToolProvider implements ToolProvider {
         if (isSubagentRun
                 && !ToolProvider.isToolAllowedForSubagent(
                         subagentAllowedToolIds, SubagentModels.DISPATCH_SUBAGENTS_TOOL_ID, name)) {
-            return PreparedToolCall.failed(
-                    SubagentModels.DISPATCH_SUBAGENTS_TOOL_ID,
-                    "builtin",
-                    false,
-                    ToolExecutionResult.error("subagent_tool_forbidden", "子智能体无权调用未授权工具: " + name));
+            return ToolProvider.subagentForbidden(SubagentModels.DISPATCH_SUBAGENTS_TOOL_ID, "builtin", false, name);
         }
-        ValidationResult validation = argumentsValidator.parseAndValidate(context.argumentsJson(),
+        ValidationOutcome validation = argumentsValidator.parseAndValidate(context.argumentsJson(),
                 SCHEMA_DISPATCH_SUBAGENTS);
         if (!validation.valid()) {
             return PreparedToolCall.failed(
@@ -131,16 +127,5 @@ public class SubagentToolProvider implements ToolProvider {
                 (execCtx, remainingTimeout) -> ToolExecutionResult.error(
                         "subagent_async_dispatch_required",
                         "子智能体委派须由异步 RunExecutor 调度执行。"));
-    }
-
-    private static String truncateHint(String text, int maxLen) {
-        if (text == null) {
-            return "";
-        }
-        String normalized = text.replace('\n', ' ').replace('\r', ' ').trim();
-        if (normalized.length() <= maxLen) {
-            return normalized;
-        }
-        return normalized.substring(0, maxLen) + "...";
     }
 }

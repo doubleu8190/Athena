@@ -81,24 +81,9 @@ public class ToolGovernanceService {
         }
 
         List<String> readableServerIds = readable.stream().map(ResourceAccessTarget::resourceId).toList();
-        long offset = (long) (page - 1) * pageSize;
-
-        Long total = toolMapper.selectCount(
-                new LambdaQueryWrapper<McpToolEntity>()
-                        .in(McpToolEntity::getServerId, readableServerIds));
-        long totalCount = total != null ? total : 0L;
-        if (totalCount == 0L || offset >= totalCount) {
-            return new PublicToolListResponse(List.of(), totalCount, page, pageSize);
-        }
-
-        List<McpToolEntity> rows = toolMapper.selectList(
-                new LambdaQueryWrapper<McpToolEntity>()
-                        .in(McpToolEntity::getServerId, readableServerIds)
-                        .orderByAsc(McpToolEntity::getCreatedAt)
-                        .orderByAsc(McpToolEntity::getId)
-                        .last("LIMIT " + pageSize + " OFFSET " + offset));
-        List<PublicToolResponse> items = rows.stream().map(ToolModels::toPublicResponse).toList();
-        return new PublicToolListResponse(items, totalCount, page, pageSize);
+        ToolPage toolPage = loadToolsPage(readableServerIds, page, pageSize);
+        List<PublicToolResponse> items = toolPage.rows().stream().map(ToolModels::toPublicResponse).toList();
+        return new PublicToolListResponse(items, toolPage.total(), page, pageSize);
     }
 
     /**
@@ -142,24 +127,30 @@ public class ToolGovernanceService {
             return new AdminToolListResponse(List.of(), 0L, page, pageSize);
         }
         List<String> activeServerIds = activeServers.stream().map(McpServerEntity::getId).toList();
-        long offset = (long) (page - 1) * pageSize;
+        ToolPage toolPage = loadToolsPage(activeServerIds, page, pageSize);
+        List<AdminToolResponse> items = toolPage.rows().stream().map(ToolModels::toAdminResponse).toList();
+        return new AdminToolListResponse(items, toolPage.total(), page, pageSize);
+    }
 
+    @SuppressWarnings("null")
+    private ToolPage loadToolsPage(List<String> serverIds, int page, int pageSize) {
+        long offset = (long) (page - 1) * pageSize;
         Long total = toolMapper.selectCount(
-                new LambdaQueryWrapper<McpToolEntity>()
-                        .in(McpToolEntity::getServerId, activeServerIds));
+                new LambdaQueryWrapper<McpToolEntity>().in(McpToolEntity::getServerId, serverIds));
         long totalCount = total != null ? total : 0L;
         if (totalCount == 0L || offset >= totalCount) {
-            return new AdminToolListResponse(List.of(), totalCount, page, pageSize);
+            return new ToolPage(List.of(), totalCount);
         }
-
         List<McpToolEntity> rows = toolMapper.selectList(
                 new LambdaQueryWrapper<McpToolEntity>()
-                        .in(McpToolEntity::getServerId, activeServerIds)
+                        .in(McpToolEntity::getServerId, serverIds)
                         .orderByAsc(McpToolEntity::getCreatedAt)
                         .orderByAsc(McpToolEntity::getId)
                         .last("LIMIT " + pageSize + " OFFSET " + offset));
-        List<AdminToolResponse> items = rows.stream().map(ToolModels::toAdminResponse).toList();
-        return new AdminToolListResponse(items, totalCount, page, pageSize);
+        return new ToolPage(rows, totalCount);
+    }
+
+    private record ToolPage(List<McpToolEntity> rows, long total) {
     }
 
     /**

@@ -51,4 +51,22 @@ public interface ToolProvider {
         }
         return toolId != null && allowedIds.contains(toolId);
     }
+
+    static PreparedToolCall subagentForbidden(
+            String toolId, String sourceType, boolean requiresApproval, String name) {
+        return PreparedToolCall.failed(
+                toolId,
+                sourceType,
+                requiresApproval,
+                ToolExecutionBridge.ToolExecutionResult.error(
+                        "subagent_tool_forbidden", "子智能体无权调用未授权工具: " + name));
+    }
+
+    static String truncateHint(String text, int maxLen) {
+        if (text == null) {
+            return "";
+        }
+        String normalized = text.replace('\n', ' ').replace('\r', ' ').trim();
+        return normalized.length() <= maxLen ? normalized : normalized.substring(0, maxLen) + "...";
+    }
 }

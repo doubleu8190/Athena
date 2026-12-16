@@ -6,7 +6,7 @@ import com.athena.sandbox.SandboxModels;
 import com.athena.sandbox.SandboxModels.SandboxToolInvocation;
 import com.athena.sandbox.SandboxModels.SandboxToolOutcome;
 import com.athena.sandbox.SandboxToolExecutor;
-import com.athena.tool.runtime.ToolArgumentsValidator.ValidationResult;
+import com.athena.common.JsonSchemaArgumentsValidator.ValidationOutcome;
 import com.athena.tool.runtime.ToolExecutionBridge.PreparedToolCall;
 import com.athena.tool.runtime.ToolExecutionBridge.ToolExecutionContext;
 import com.athena.tool.runtime.ToolExecutionBridge.ToolExecutionResult;
@@ -94,13 +94,10 @@ public class SandboxToolProvider implements ToolProvider {
                 if (isSubagentRun
                                 && !ToolProvider.isToolAllowedForSubagent(
                                                 subagentAllowedToolIds, SandboxModels.SANDBOX_EXECUTE_TOOL_ID, name)) {
-                        return PreparedToolCall.failed(
-                                        SandboxModels.SANDBOX_EXECUTE_TOOL_ID,
-                                        "builtin",
-                                        requiresApproval,
-                                        ToolExecutionResult.error("subagent_tool_forbidden", "子智能体无权调用未授权工具: " + name));
+                        return ToolProvider.subagentForbidden(
+                                        SandboxModels.SANDBOX_EXECUTE_TOOL_ID, "builtin", requiresApproval, name);
                 }
-                ValidationResult validation = argumentsValidator.parseAndValidate(context.argumentsJson(),
+                ValidationOutcome validation = argumentsValidator.parseAndValidate(context.argumentsJson(),
                                 SCHEMA_SANDBOX_EXECUTE);
                 if (!validation.valid()) {
                         return PreparedToolCall.failed(

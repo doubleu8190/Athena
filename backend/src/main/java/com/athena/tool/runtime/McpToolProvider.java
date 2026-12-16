@@ -14,7 +14,7 @@ import com.athena.mcp.model.McpModels.McpServerConfig;
 import com.athena.mcp.service.McpService;
 import com.athena.tool.model.ToolModels;
 import com.athena.tool.model.ToolModels.FormattedToolArgument;
-import com.athena.tool.runtime.ToolArgumentsValidator.ValidationResult;
+import com.athena.common.JsonSchemaArgumentsValidator.ValidationOutcome;
 import com.athena.tool.runtime.ToolExecutionBridge.PreparedToolCall;
 import com.athena.tool.runtime.ToolExecutionBridge.ToolExecutionContext;
 import com.athena.tool.runtime.ToolExecutionBridge.ToolExecutionResult;
@@ -123,11 +123,7 @@ public class McpToolProvider implements ToolProvider {
         boolean mcpApproval = mcpTool != null && Boolean.TRUE.equals(mcpTool.getRequiresApproval());
         if (isSubagentRun
                 && !ToolProvider.isToolAllowedForSubagent(subagentAllowedToolIds, mcpToolId, name)) {
-            return PreparedToolCall.failed(
-                    mcpToolId,
-                    toolKind,
-                    mcpApproval,
-                    ToolExecutionResult.error("subagent_tool_forbidden", "子智能体无权调用未授权工具: " + name));
+            return ToolProvider.subagentForbidden(mcpToolId, toolKind, mcpApproval, name);
         }
         if (mcpTool == null || !context.options().allowsMcpServer(mcpTool.getServerId())) {
             return PreparedToolCall.failed(
@@ -161,7 +157,7 @@ public class McpToolProvider implements ToolProvider {
                     mcpApproval,
                     ToolExecutionResult.error(bindResult.errorCode(), bindResult.errorMessage()));
         }
-        ValidationResult validation = argumentsValidator.parseAndValidate(
+        ValidationOutcome validation = argumentsValidator.parseAndValidate(
                 bindResult.effectiveArgumentsJson(), mcpSchema);
         if (!validation.valid()) {
             return PreparedToolCall.failed(

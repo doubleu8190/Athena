@@ -29,9 +29,9 @@ class AccessPolicyServiceTest {
 
     @Test
     void evaluatorHandlesPathParsingAndGrantRulesOffline() {
-        assertThat(AccessPolicyEvaluator.parseDepartmentPathIds(null)).isEmpty();
-        assertThat(AccessPolicyEvaluator.parseDepartmentPathIds("")).isEmpty();
-        assertThat(AccessPolicyEvaluator.parseDepartmentPathIds("/dept_root/dept_rd/dept_rd/"))
+        assertThat(AccessPolicyService.parseDepartmentPathIds(null)).isEmpty();
+        assertThat(AccessPolicyService.parseDepartmentPathIds("")).isEmpty();
+        assertThat(AccessPolicyService.parseDepartmentPathIds("/dept_root/dept_rd/dept_rd/"))
                 .containsExactly("dept_root", "dept_rd");
 
         UserAccessSnapshot memberSnap = new UserAccessSnapshot(
@@ -55,18 +55,18 @@ class AccessPolicyServiceTest {
                 "rvg_3", ResourceType.KNOWLEDGE_BASE, "kb_1",
                 GrantTargetType.ROLE, "member", false, Instant.EPOCH);
 
-        assertThat(AccessPolicyEvaluator.evaluateCanRead(
+        assertThat(AccessPolicyService.evaluateCanRead(
                 memberSnap, deptTarget, List.of(subDeptGrant), Set.of("dept_rd"))).isTrue();
-        assertThat(AccessPolicyEvaluator.evaluateCanRead(
+        assertThat(AccessPolicyService.evaluateCanRead(
                 memberSnap, deptTarget, List.of(subDeptGrant), Set.of())).isFalse();
-        assertThat(AccessPolicyEvaluator.evaluateCanRead(
+        assertThat(AccessPolicyService.evaluateCanRead(
                 memberSnap, deptTarget, List.of(directOnlyGrant), Set.of("dept_rd"))).isFalse();
-        assertThat(AccessPolicyEvaluator.evaluateCanRead(
+        assertThat(AccessPolicyService.evaluateCanRead(
                 memberSnap, deptTarget, List.of(roleGrant), Set.of())).isTrue();
 
-        assertThat(AccessPolicyEvaluator.evaluateCanManage(
+        assertThat(AccessPolicyService.evaluateCanManage(
                 memberSnap, ResourceType.SUBAGENT, VisibilityScope.PERSONAL, "usr_m1", null)).isFalse();
-        assertThat(AccessPolicyEvaluator.evaluateCanManage(
+        assertThat(AccessPolicyService.evaluateCanManage(
                 memberSnap, ResourceType.SKILL, VisibilityScope.PERSONAL, "usr_m1", null)).isTrue();
     }
 
@@ -168,7 +168,7 @@ class AccessPolicyServiceTest {
             ResourceAccessTarget subDeptKb = new ResourceAccessTarget(
                     ResourceType.KNOWLEDGE_BASE, "kb_1", VisibilityScope.DEPARTMENT,
                     "someone", "dept_platform");
-            assertThat(AccessPolicyEvaluator.evaluateCanManage(
+            assertThat(AccessPolicyService.evaluateCanManage(
                             snapshot,
                             subDeptKb.resourceType(),
                             subDeptKb.visibilityScope(),

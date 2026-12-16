@@ -6,7 +6,6 @@ import com.athena.access.model.AccessModels.ResolvedVisibilityConfig;
 import com.athena.access.model.AccessModels.UserAccessSnapshot;
 import com.athena.access.model.AccessModels.VisibilityGrantInput;
 import com.athena.access.model.AccessModels.VisibilityGrantRequestDto;
-import com.athena.access.service.AccessPolicyEvaluator;
 import com.athena.access.service.AccessPolicyService;
 import com.athena.access.service.ScopedResourceSupport;
 import com.athena.common.Ids;
@@ -123,7 +122,7 @@ public class SkillService {
         UserAccessSnapshot snapshot = accessPolicyService.getUserSnapshot(actor.user().id());
         List<SkillEntity> visible = new ArrayList<>();
         for (SkillEntity s : allAdminSkills) {
-            if (AccessPolicyEvaluator.evaluateCanManage(
+            if (AccessPolicyService.evaluateCanManage(
                     snapshot,
                     ResourceType.SKILL,
                     s.getVisibilityScope(),

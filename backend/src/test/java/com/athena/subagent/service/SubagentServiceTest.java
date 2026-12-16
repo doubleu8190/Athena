@@ -43,7 +43,7 @@ class SubagentServiceTest {
                 assertThrows(
                         DomainException.class,
                         () ->
-                                SubagentValidator.normalizeAndValidateAllowedTools(
+                                SubagentService.normalizeAndValidateAllowedTools(
                                         List.of(SubagentModels.DISPATCH_SUBAGENTS_TOOL_ID)));
         assertEquals(HttpStatus.UNPROCESSABLE_ENTITY, ex.getStatus());
         assertEquals("subagent_tool_forbidden", ex.getCode());
@@ -52,7 +52,7 @@ class SubagentServiceTest {
                 assertThrows(
                         DomainException.class,
                         () ->
-                                SubagentValidator.normalizeAndValidateAllowedTools(
+                                SubagentService.normalizeAndValidateAllowedTools(
                                         List.of(SubagentModels.DISPATCH_SUBAGENTS_FUNCTION_NAME)));
         assertEquals("subagent_tool_forbidden", byFuncName.getCode());
     }
@@ -60,14 +60,14 @@ class SubagentServiceTest {
     @Test
     void builtinAvailableToolsNeverIncludesDispatchSubagents() {
         boolean containsDispatch =
-                SubagentValidator.BUILTIN_AVAILABLE_TOOLS.stream()
+                SubagentService.BUILTIN_AVAILABLE_TOOLS.stream()
                         .anyMatch(
                                 item ->
                                         SubagentModels.FORBIDDEN_TOOL_IDS.contains(item.toolId())
                                                 || SubagentModels.FORBIDDEN_TOOL_IDS.contains(
                                                         item.name()));
         assertFalse(containsDispatch);
-        assertTrue(SubagentValidator.BUILTIN_TOOL_IDS.contains(BuiltinToolIds.KNOWLEDGE_SEARCH_TOOL_ID));
+        assertTrue(SubagentService.BUILTIN_TOOL_IDS.contains(BuiltinToolIds.KNOWLEDGE_SEARCH_TOOL_ID));
     }
 
     @Test

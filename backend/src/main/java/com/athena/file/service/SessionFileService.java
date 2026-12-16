@@ -1,7 +1,10 @@
 package com.athena.file.service;
 
+import com.athena.common.ArchivePaths;
+import com.athena.common.CommonUtils;
 import com.athena.common.Hashes;
 import com.athena.common.Ids;
+import com.athena.config.JacksonConfig;
 import com.athena.file.entity.SessionFileEntity;
 import com.athena.file.enums.FileExtractionStatus;
 import com.athena.file.enums.SessionFileSource;
@@ -10,21 +13,35 @@ import com.athena.file.model.FileModels.DownloadedFileStream;
 import com.athena.file.model.FileModels.SessionFileContentResponse;
 import com.athena.file.model.FileModels.SessionFileListResponse;
 import com.athena.file.model.FileModels.SessionFileResponse;
-import com.athena.file.service.SessionFileValidator.DecodedUtf8Prefix;
 import com.athena.session.entity.SessionEntity;
 import com.athena.session.mapper.SessionMapper;
 import com.athena.storage.ObjectStorageService;
 import com.athena.web.DomainException;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.ByteBuffer;
+import java.nio.CharBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CharsetDecoder;
+import java.nio.charset.CodingErrorAction;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.text.Normalizer;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 import java.util.function.Supplier;
+import java.util.regex.Pattern;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -40,6 +57,62 @@ public class SessionFileService {
     public static final long MAX_SESSION_FILE_BYTES = 50L * 1024 * 1024;
     public static final int MAX_SESSION_FILES = 100;
     public static final int MAX_TEXT_READ_LIMIT = 64 * 1024;
+
+    private static final Pattern IDEMPOTENCY_KEY_PATTERN = Pattern.compile("^[\\x21-\\x7e]{1,128}$");
+    private static final Set<String> GENERIC_MIMES = Set.of("", "application/octet-stream", "binary/octet-stream");
+    private static final Set<String> SAFE_INLINE_PREVIEW_MIMES = Set.of("image/png", "image/jpeg", "image/webp");
+    private static final Set<String> EXTRACTABLE_EXTENSIONS = Set.of(".pdf", ".docx", ".xlsx", ".pptx");
+    private static final Set<String> SAFE_FALLBACK_TEXT_ARTIFACT_EXTENSIONS = Set.of(".yaml", ".yml", ".py", ".sh",
+            ".bash", ".js", ".mjs", ".cjs", ".sql", ".xml");
+
+    private static final byte[] PDF_MAGIC = { '%', 'P', 'D', 'F', '-' };
+    private static final byte[] PNG_MAGIC = { (byte) 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n' };
+    private static final byte[] JPEG_MAGIC = { (byte) 0xFF, (byte) 0xD8, (byte) 0xFF };
+    private static final byte[] RIFF_MAGIC = { 'R', 'I', 'F', 'F' };
+    private static final byte[] WEBP_MAGIC = { 'W', 'E', 'B', 'P' };
+
+    private record TypeSpec(String canonicalMime, Set<String> acceptedMimes) {
+    }
+
+    private record DecodedUtf8Prefix(String content, int byteLength) {
+    }
+
+    private static final Map<String, TypeSpec> TEXT_TYPES = Map.of(
+            ".txt", new TypeSpec("text/plain", Set.of("text/plain")),
+            ".csv", new TypeSpec("text/csv", Set.of("text/csv", "text/plain", "application/csv")),
+            ".json",
+            new TypeSpec(
+                    "application/json",
+                    Set.of("application/json", "text/json", "text/plain")),
+            ".md", new TypeSpec("text/markdown", Set.of("text/markdown", "text/plain")),
+            ".log", new TypeSpec("text/plain", Set.of("text/plain")));
+
+    private static final Map<String, TypeSpec> BINARY_TYPES = Map.of(
+            ".xlsx",
+            new TypeSpec(
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    Set.of(
+                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                            "application/zip")),
+            ".docx",
+            new TypeSpec(
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    Set.of(
+                            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                            "application/zip")),
+            ".pptx",
+            new TypeSpec(
+                    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                    Set.of(
+                            "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                            "application/zip")),
+            ".pdf", new TypeSpec("application/pdf", Set.of("application/pdf")),
+            ".png", new TypeSpec("image/png", Set.of("image/png")),
+            ".jpg", new TypeSpec("image/jpeg", Set.of("image/jpeg", "image/jpg")),
+            ".jpeg", new TypeSpec("image/jpeg", Set.of("image/jpeg", "image/jpg")),
+            ".webp", new TypeSpec("image/webp", Set.of("image/webp")));
+
+    private static final ObjectMapper JSON_VALIDATOR = JacksonConfig.sharedJsonMapper();
 
     private final SessionFileMapper sessionFileMapper;
     private final SessionMapper sessionMapper;
@@ -69,21 +142,21 @@ public class SessionFileService {
             String ownerId,
             String idempotencyKey,
             MultipartFile multipartFile) {
-        String validKey = SessionFileValidator.validateIdempotencyKey(idempotencyKey);
+        String validKey = validateIdempotencyKey(idempotencyKey);
         if (multipartFile == null) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "file_upload_invalid");
         }
-        String safeFilename = SessionFileValidator.sanitizeFilename(multipartFile.getOriginalFilename());
+        String safeFilename = sanitizeFilename(multipartFile.getOriginalFilename());
         validateDeclaredFileSize(multipartFile.getSize());
 
         Path tempFile = null;
         try {
             tempFile = Files.createTempFile("athena-upload-", ".tmp");
             long actualSize = copyMultipartToTemp(multipartFile, tempFile);
-            String mimeType = SessionFileValidator.validateFileType(
+            String mimeType = validateFileType(
                     tempFile, safeFilename, multipartFile.getContentType());
-            String sha256 = SessionFileValidator.sha256File(tempFile);
-            String fingerprint = SessionFileValidator.uploadFingerprint(
+            String sha256 = sha256File(tempFile);
+            String fingerprint = uploadFingerprint(
                     sessionId, ownerId, safeFilename, mimeType, actualSize, sha256);
 
             requireVisibleSession(sessionId, ownerId);
@@ -107,7 +180,7 @@ public class SessionFileService {
         } catch (IOException e) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "file_upload_invalid");
         } finally {
-            SessionFileValidator.deleteTempQuietly(tempFile);
+            deleteTempQuietly(tempFile);
         }
     }
 
@@ -122,7 +195,7 @@ public class SessionFileService {
             String rawFilename,
             byte[] content) {
         validateArtifactArgs(sessionId, ownerId, sourceCallId, outputIndex, content);
-        String safeFilename = SessionFileValidator.sanitizeFilename(rawFilename);
+        String safeFilename = sanitizeFilename(rawFilename);
         requireVisibleSession(sessionId, ownerId);
 
         SessionFileEntity existingBefore = sessionFileMapper.findByArtifactOrigin(sourceCallId, outputIndex);
@@ -131,7 +204,7 @@ public class SessionFileService {
             return SessionFileResponse.fromEntity(existingBefore);
         }
 
-        String mimeType = SessionFileValidator.validateArtifactMimeType(safeFilename, content);
+        String mimeType = validateArtifactMimeType(safeFilename, content);
         String sha256 = Hashes.sha256Hex(content);
         String fileId = Ids.newId("file");
         String objectKey = "session-artifacts/" + sha256.substring(0, 2) + "/" + fileId;
@@ -212,7 +285,7 @@ public class SessionFileService {
      */
     public DownloadedFileStream openPreview(String sessionId, String ownerId, String fileId) {
         SessionFileEntity entity = loadVisibleEntity(sessionId, ownerId, fileId);
-        if (!SessionFileValidator.isSafeInlinePreviewMime(entity.getMimeType())) {
+        if (!isSafeInlinePreviewMime(entity.getMimeType())) {
             throw new DomainException(
                     HttpStatus.UNSUPPORTED_MEDIA_TYPE, "file_preview_unsupported");
         }
@@ -230,15 +303,15 @@ public class SessionFileService {
                     HttpStatus.UNPROCESSABLE_ENTITY, "session_file_range_invalid");
         }
         SessionFileEntity entity = loadVisibleEntity(sessionId, ownerId, fileId);
-        String ext = SessionFileValidator.extensionOf(entity.getFilename());
+        String ext = extensionOf(entity.getFilename());
         SessionFileResponse fileDto = SessionFileResponse.fromEntity(entity);
 
-        if (SessionFileValidator.isTextExtension(ext)) {
+        if (isTextExtension(ext)) {
             long totalBytes = entity.getSizeBytes() != null ? entity.getSizeBytes() : 0L;
             return readUtf8Slice(
                     fileDto, entity.getObjectKey(), totalBytes, offset, limitBytes, "raw_text");
         }
-        if (SessionFileValidator.isExtractableExtension(ext)) {
+        if (isExtractableExtension(ext)) {
             return readExtractedDocument(entity, fileDto, offset, limitBytes);
         }
         throw new DomainException(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "file_not_text");
@@ -359,7 +432,7 @@ public class SessionFileService {
         byte[] chunk = offset == totalBytes
                 ? new byte[0]
                 : objectStorageService.getRange(objectKey, offset, limitBytes);
-        DecodedUtf8Prefix decoded = SessionFileValidator.decodeUtf8Slice(chunk);
+        DecodedUtf8Prefix decoded = decodeUtf8Slice(chunk);
         long nextOffset = offset + decoded.byteLength();
         return new SessionFileContentResponse(
                 fileDto,
@@ -513,5 +586,265 @@ public class SessionFileService {
                 || !ownerId.equals(existing.getOwnerId())) {
             throw new DomainException(HttpStatus.CONFLICT, "artifact_origin_conflict");
         }
+    }
+
+    private static boolean isSafeInlinePreviewMime(String mimeType) {
+        return mimeType != null && SAFE_INLINE_PREVIEW_MIMES.contains(mimeType);
+    }
+
+    private static boolean isTextExtension(String ext) {
+        return TEXT_TYPES.containsKey(ext);
+    }
+
+    private static boolean isExtractableExtension(String ext) {
+        return EXTRACTABLE_EXTENSIONS.contains(ext);
+    }
+
+    private static String sanitizeFilename(String rawFilename) {
+        if (rawFilename == null) {
+            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "file_name_invalid");
+        }
+        String normalized = Normalizer.normalize(rawFilename.replace('\\', '/'), Normalizer.Form.NFC);
+        int lastSlash = normalized.lastIndexOf('/');
+        String base = (lastSlash >= 0 ? normalized.substring(lastSlash + 1) : normalized).trim();
+        if (base.isEmpty()
+                || ".".equals(base)
+                || "..".equals(base)
+                || base.length() > 255
+                || CommonUtils.containsControlChar(base)) {
+            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "file_name_invalid");
+        }
+        return base;
+    }
+
+    private static String validateIdempotencyKey(String key) {
+        if (key == null || !IDEMPOTENCY_KEY_PATTERN.matcher(key).matches()) {
+            throw new DomainException(
+                    HttpStatus.UNPROCESSABLE_ENTITY, "file_idempotency_key_invalid");
+        }
+        return key;
+    }
+
+    private static String validateFileType(Path path, String filename, String declaredMime)
+            throws IOException {
+        String ext = extensionOf(filename);
+        TypeSpec textSpec = TEXT_TYPES.get(ext);
+        if (textSpec != null) {
+            validateDeclaredMime(declaredMime, textSpec.acceptedMimes());
+            validateTextBytes(ext, Files.readAllBytes(path));
+            return textSpec.canonicalMime();
+        }
+
+        TypeSpec binarySpec = BINARY_TYPES.get(ext);
+        if (binarySpec == null) {
+            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "file_type_unsupported");
+        }
+        validateDeclaredMime(declaredMime, binarySpec.acceptedMimes());
+
+        String officeMarker = officeMarkerForExtension(ext);
+        if (officeMarker != null) {
+            validateOfficeZip(Files.newInputStream(path), officeMarker);
+            return binarySpec.canonicalMime();
+        }
+
+        byte[] header = new byte[16];
+        int read;
+        try (InputStream in = Files.newInputStream(path)) {
+            read = in.read(header);
+        }
+        if (!matchesMagicBytes(ext, header, read)) {
+            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "file_content_mismatch");
+        }
+        return binarySpec.canonicalMime();
+    }
+
+    private static String validateArtifactMimeType(String filename, byte[] content) {
+        String ext = extensionOf(filename);
+        TypeSpec textSpec = TEXT_TYPES.get(ext);
+        if (textSpec != null) {
+            validateTextBytes(ext, content);
+            return textSpec.canonicalMime();
+        }
+
+        TypeSpec binarySpec = BINARY_TYPES.get(ext);
+        if (binarySpec != null) {
+            validateArtifactBinary(ext, content);
+            return binarySpec.canonicalMime();
+        }
+
+        return deriveSafeFallbackArtifactMime(ext, content);
+    }
+
+    private static DecodedUtf8Prefix decodeUtf8Slice(byte[] chunk) {
+        if (chunk.length > 0 && (chunk[0] & 0xC0) == 0x80) {
+            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "file_offset_invalid");
+        }
+        int validLen = chunk.length;
+        while (validLen > 0) {
+            try {
+                return new DecodedUtf8Prefix(decodeStrictUtf8(chunk, validLen), validLen);
+            } catch (CharacterCodingException e) {
+                // 仅当末尾可能截断多字节 UTF-8 序列时回退最多 3 字节
+                if (chunk.length - validLen >= 3) {
+                    throw new DomainException(
+                            HttpStatus.UNPROCESSABLE_ENTITY, "file_content_not_text");
+                }
+                validLen--;
+            }
+        }
+        if (chunk.length > 0) {
+            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "file_range_too_small");
+        }
+        return new DecodedUtf8Prefix("", 0);
+    }
+
+    private static String sha256File(Path path) throws IOException {
+        try (InputStream in = Files.newInputStream(path)) {
+            return Hashes.sha256Hex(in);
+        }
+    }
+
+    private static String uploadFingerprint(
+            String sessionId,
+            String ownerId,
+            String filename,
+            String mimeType,
+            long sizeBytes,
+            String sha256) {
+        String payload = sessionId + "\n" + ownerId + "\n" + filename + "\n" + mimeType + "\n"
+                + sizeBytes + "\n" + sha256;
+        return Hashes.sha256Hex(payload);
+    }
+
+    private static String extensionOf(String filename) {
+        int idx = filename.lastIndexOf('.');
+        return idx >= 0 ? filename.substring(idx).toLowerCase(Locale.ROOT) : "";
+    }
+
+    private static void validateArtifactBinary(String ext, byte[] content) {
+        String officeMarker = officeMarkerForExtension(ext);
+        if (officeMarker != null) {
+            validateOfficeZip(new ByteArrayInputStream(content), officeMarker);
+            return;
+        }
+        if (!matchesMagicBytes(ext, content, Math.min(content.length, 16))) {
+            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "file_content_mismatch");
+        }
+    }
+
+    private static void deleteTempQuietly(Path tempFile) {
+        if (tempFile == null) {
+            return;
+        }
+        try {
+            Files.deleteIfExists(tempFile);
+        } catch (IOException ignored) {
+        }
+    }
+
+    private static String deriveSafeFallbackArtifactMime(String ext, byte[] content) {
+        if (".zip".equals(ext)) {
+            return "application/zip";
+        }
+        if (".tsv".equals(ext)) {
+            return isValidUtf8(content)
+                    ? "text/tab-separated-values"
+                    : "application/octet-stream";
+        }
+        if (SAFE_FALLBACK_TEXT_ARTIFACT_EXTENSIONS.contains(ext)) {
+            return isValidUtf8(content) ? "text/plain" : "application/octet-stream";
+        }
+        return "application/octet-stream";
+    }
+
+    private static boolean isValidUtf8(byte[] bytes) {
+        try {
+            decodeStrictUtf8(bytes, bytes.length);
+            return true;
+        } catch (CharacterCodingException e) {
+            return false;
+        }
+    }
+
+    private static void validateTextBytes(String ext, byte[] allBytes) {
+        try {
+            String text = decodeStrictUtf8(allBytes, allBytes.length);
+            if (".json".equals(ext)) {
+                JSON_VALIDATOR.readTree(text);
+            }
+        } catch (Exception e) {
+            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "file_content_mismatch");
+        }
+    }
+
+    private static String officeMarkerForExtension(String ext) {
+        return switch (ext) {
+            case ".xlsx" -> "xl/workbook.xml";
+            case ".docx" -> "word/document.xml";
+            case ".pptx" -> "ppt/presentation.xml";
+            default -> null;
+        };
+    }
+
+    private static boolean matchesMagicBytes(String ext, byte[] header, int read) {
+        return switch (ext) {
+            case ".pdf" -> matchesAt(header, read, 0, PDF_MAGIC);
+            case ".png" -> matchesAt(header, read, 0, PNG_MAGIC);
+            case ".jpg", ".jpeg" -> matchesAt(header, read, 0, JPEG_MAGIC);
+            case ".webp" -> matchesAt(header, read, 0, RIFF_MAGIC)
+                    && matchesAt(header, read, 8, WEBP_MAGIC);
+            default -> false;
+        };
+    }
+
+    private static boolean matchesAt(byte[] data, int read, int offset, byte[] expected) {
+        if (read < offset + expected.length) {
+            return false;
+        }
+        for (int i = 0; i < expected.length; i++) {
+            if (data[offset + i] != expected[i]) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static void validateDeclaredMime(String declaredMime, Set<String> accepted) {
+        if (declaredMime == null) {
+            return;
+        }
+        String normalized = declaredMime.split(";", 2)[0].trim().toLowerCase(Locale.ROOT);
+        if (GENERIC_MIMES.contains(normalized) || accepted.contains(normalized)) {
+            return;
+        }
+        throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "file_mime_mismatch");
+    }
+
+    private static void validateOfficeZip(InputStream rawStream, String requiredMarker) {
+        try (ZipInputStream zis = new ZipInputStream(rawStream)) {
+            boolean found = false;
+            ZipEntry entry;
+            while ((entry = zis.getNextEntry()) != null) {
+                String normalized = ArchivePaths.validateMemberPath(entry.getName(), entry.isDirectory());
+                if (requiredMarker.equals(normalized)) {
+                    found = true;
+                }
+            }
+            if (!found) {
+                throw new DomainException(
+                        HttpStatus.UNPROCESSABLE_ENTITY, "file_content_mismatch");
+            }
+        } catch (Exception e) {
+            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "file_content_mismatch");
+        }
+    }
+
+    private static String decodeStrictUtf8(byte[] bytes, int length)
+            throws CharacterCodingException {
+        CharsetDecoder decoder = StandardCharsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT);
+        CharBuffer cb = decoder.decode(ByteBuffer.wrap(bytes, 0, length));
+        return cb.toString();
     }
 }

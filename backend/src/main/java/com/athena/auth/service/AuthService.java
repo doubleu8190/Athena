@@ -8,6 +8,7 @@ import com.athena.auth.model.AuthModels.IssuedAuthResult;
 import com.athena.auth.model.AuthModels.MockUserListResponse;
 import com.athena.auth.model.AuthModels.MockUserResponse;
 import com.athena.auth.model.AuthModels.UserResponse;
+import com.athena.common.CommonUtils;
 import com.athena.common.Ids;
 import com.athena.config.AthenaProperties;
 import com.athena.org.client.FeishuClient;
@@ -22,15 +23,21 @@ import com.athena.security.enums.AuthProvider;
 import com.athena.security.enums.UserRole;
 import com.athena.security.enums.UserStatus;
 import com.athena.security.model.AuthContext;
+import com.athena.security.model.AuthSessionPort;
 import com.athena.security.model.AuthUser;
 import com.athena.security.model.Authenticator;
 import com.athena.web.DomainException;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Base64;
 import java.util.List;
+import java.util.Locale;
+import java.util.function.Predicate;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -44,10 +51,13 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Primary
 public class AuthService implements Authenticator {
 
-    public static final int MIN_PASSWORD_LENGTH = AuthInputNormalizer.MIN_PASSWORD_LENGTH;
-    public static final int MAX_PASSWORD_LENGTH = AuthInputNormalizer.MAX_PASSWORD_LENGTH;
+    public static final int MIN_PASSWORD_LENGTH = 12;
+    public static final int MAX_PASSWORD_LENGTH = 128;
     public static final int MAX_TOKEN_LENGTH = 512;
+    static final int MAX_EMAIL_LENGTH = 320;
+    static final int MAX_DISPLAY_NAME_LENGTH = 80;
     private static final Duration RATE_LIMIT_WINDOW = Duration.ofMinutes(15);
+    private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
     public record FeishuCallbackResult(IssuedAuthResult issued, String returnTo) {
     }
@@ -88,6 +98,24 @@ public class AuthService implements Authenticator {
         this.properties = properties;
         this.transactionTemplate = transactionTemplate;
         this.clock = clock;
+    }
+
+    /**
+     * 基于 AuthSessionMapper 的认证会话端口实现（静态 @Bean 避免与 OrgService 产生循环依赖）。
+     */
+    @Bean
+    public static AuthSessionPort sessionPort(AuthSessionMapper authSessionMapper) {
+        return new AuthSessionPort() {
+            @Override
+            public boolean isSessionActive(String userId, String sessionId, Instant now) {
+                return authSessionMapper.findActiveSession(userId, sessionId, now) != null;
+            }
+
+            @Override
+            public int revokeAllByUserId(String userId, Instant now) {
+                return authSessionMapper.revokeAllByUserId(userId, now);
+            }
+        };
     }
 
     public boolean isFeishuEnabled() {
@@ -133,7 +161,7 @@ public class AuthService implements Authenticator {
             authSessionMapper.extendExpiry(session.getId(), now.plusSeconds(sessionTtlSeconds));
         }
 
-        return new AuthContext(AuthInputNormalizer.toAuthUser(user), session.getId());
+        return new AuthContext(toAuthUser(user), session.getId());
     }
 
     /**
@@ -144,7 +172,7 @@ public class AuthService implements Authenticator {
             return null;
         }
         UserEntity user = findActiveUser(userId);
-        return user != null ? AuthInputNormalizer.toAuthUser(user) : null;
+        return user != null ? toAuthUser(user) : null;
     }
 
     /**
@@ -153,8 +181,8 @@ public class AuthService implements Authenticator {
     @SuppressWarnings("null")
     public IssuedAuthResult login(
             String email, String password, boolean rememberMe, String clientKey) {
-        String normalizedClient = AuthInputNormalizer.normalizeClientKey(clientKey);
-        String emailKey = AuthInputNormalizer.normalizeEmailKeyForLimit(email);
+        String normalizedClient = normalizeClientKey(clientKey);
+        String emailKey = normalizeEmailKeyForLimit(email);
         String ipKey = "login:ip:" + normalizedClient;
         String accountKey = "login:account:" + AuthModels.sha256Hex(emailKey);
 
@@ -232,7 +260,7 @@ public class AuthService implements Authenticator {
         FeishuUserIdentity identity = feishuClient.exchangeCodeForUser(code);
         Instant now = clock.instant();
         int sessionTtlSeconds = Math.toIntExact(properties.getSessionTtlSeconds());
-        String rawToken = AuthInputNormalizer.generateRandomToken();
+        String rawToken = generateRandomToken();
         String tokenHash = AuthModels.sha256Hex(rawToken);
         Instant expiresAt = now.plusSeconds(sessionTtlSeconds);
 
@@ -244,7 +272,7 @@ public class AuthService implements Authenticator {
             throw new DomainException(HttpStatus.FORBIDDEN, "user_disabled");
         }
         IssuedAuthResult issued = new IssuedAuthResult(
-                AuthInputNormalizer.toAuthUser(syncedUser),
+                toAuthUser(syncedUser),
                 rawToken,
                 expiresAt,
                 sessionTtlSeconds);
@@ -264,7 +292,7 @@ public class AuthService implements Authenticator {
      */
     @Transactional(rollbackFor = Exception.class)
     public UserResponse updateMe(AuthContext auth, String displayName) {
-        String normalizedName = AuthInputNormalizer.normalizeDisplayName(displayName);
+        String normalizedName = normalizeDisplayName(displayName);
         AuthUser verified = verifyActiveSessionUser(auth.user().id(), auth.sessionId());
         if (verified == null) {
             throw new DomainException(HttpStatus.UNAUTHORIZED, "not_authenticated");
@@ -277,7 +305,7 @@ public class AuthService implements Authenticator {
         user.setUpdatedAt(clock.instant());
         userMapper.updateById(user);
         UserOrgMembership membership = orgService.getUserOrgMembership(user.getId());
-        return toUserResponse(AuthInputNormalizer.toAuthUser(user), membership);
+        return toUserResponse(toAuthUser(user), membership);
     }
 
     /**
@@ -303,7 +331,7 @@ public class AuthService implements Authenticator {
                 || !passwordHasher.verifyPassword(currentPassword, user.getPasswordHash())) {
             throw new DomainException(HttpStatus.BAD_REQUEST, "current_password_invalid");
         }
-        AuthInputNormalizer.validatePassword(newPassword);
+        validatePassword(newPassword);
         Instant now = clock.instant();
         user.setPasswordHash(passwordHasher.hashPassword(newPassword));
         user.setUpdatedAt(now);
@@ -368,9 +396,9 @@ public class AuthService implements Authenticator {
     @Transactional(rollbackFor = Exception.class)
     public BootstrapSuperAdminResult bootstrapSuperAdmin(
             String email, String password, String displayName) {
-        String normalizedEmail = AuthInputNormalizer.normalizeEmail(email);
-        AuthInputNormalizer.validatePassword(password);
-        String normalizedDisplayName = AuthInputNormalizer.normalizeDisplayName(displayName);
+        String normalizedEmail = normalizeEmail(email);
+        validatePassword(password);
+        String normalizedDisplayName = normalizeDisplayName(displayName);
         String passwordHash = passwordHasher.hashPassword(password);
         Instant now = clock.instant();
 
@@ -391,7 +419,7 @@ public class AuthService implements Authenticator {
         created.setCreatedAt(now);
         created.setUpdatedAt(now);
         userMapper.insert(created);
-        return new BootstrapSuperAdminResult(AuthInputNormalizer.toAuthUser(created), true);
+        return new BootstrapSuperAdminResult(toAuthUser(created), true);
     }
 
     /**
@@ -412,7 +440,7 @@ public class AuthService implements Authenticator {
         user.setRole(UserRole.SUPER_ADMIN);
         user.setUpdatedAt(clock.instant());
         userMapper.updateById(user);
-        return AuthInputNormalizer.toAuthUser(user);
+        return toAuthUser(user);
     }
 
     public UserResponse toUserResponse(AuthUser user, UserOrgMembership membership) {
@@ -430,6 +458,142 @@ public class AuthService implements Authenticator {
                 membership.managedDepartmentIds());
     }
 
+    static String generateRandomToken() {
+        byte[] bytes = new byte[32];
+        SECURE_RANDOM.nextBytes(bytes);
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+    }
+
+    private static AuthUser toAuthUser(UserEntity user) {
+        return new AuthUser(
+                user.getId(),
+                user.getEmail(),
+                user.getDisplayName(),
+                user.getStatus(),
+                user.getRole(),
+                user.getAuthProvider(),
+                user.getAvatarUrl(),
+                user.getJobTitle(),
+                user.getCreatedAt(),
+                user.getUpdatedAt());
+    }
+
+    private static String normalizeEmail(String email) {
+        String candidate = CommonUtils.normalizeOptionalEmail(email);
+        if (candidate == null) {
+            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "invalid_email");
+        }
+        return candidate;
+    }
+
+    private static String normalizeEmailKeyForLimit(String email) {
+        if (email == null) {
+            return "empty";
+        }
+        String candidate = email.strip().toLowerCase(Locale.ROOT);
+        if (candidate.isEmpty()) {
+            return "empty";
+        }
+        return candidate.length() > MAX_EMAIL_LENGTH
+                ? candidate.substring(0, MAX_EMAIL_LENGTH)
+                : candidate;
+    }
+
+    private static void validatePassword(String password) {
+        if (password == null
+                || password.length() < MIN_PASSWORD_LENGTH
+                || password.length() > MAX_PASSWORD_LENGTH) {
+            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "password_invalid");
+        }
+    }
+
+    private static String normalizeDisplayName(String displayName) {
+        if (displayName == null) {
+            return null;
+        }
+        String normalized = displayName.strip();
+        if (normalized.isEmpty()) {
+            return null;
+        }
+        if (normalized.length() > MAX_DISPLAY_NAME_LENGTH || CommonUtils.containsControlChar(normalized)) {
+            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "display_name_invalid");
+        }
+        return normalized;
+    }
+
+    private static String normalizeOptionalDisplayName(String displayName) {
+        if (displayName == null) {
+            return null;
+        }
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < displayName.length();) {
+            int cp = displayName.codePointAt(i);
+            if (Character.getType(cp) != Character.CONTROL) {
+                sb.appendCodePoint(cp);
+            }
+            i += Character.charCount(cp);
+        }
+        String sanitized = sb.toString().strip();
+        if (sanitized.isEmpty()) {
+            return null;
+        }
+        return sanitized.length() > MAX_DISPLAY_NAME_LENGTH
+                ? sanitized.substring(0, MAX_DISPLAY_NAME_LENGTH)
+                : sanitized;
+    }
+
+    private static String normalizeClientKey(String clientKey) {
+        if (clientKey == null || clientKey.isBlank()) {
+            return "unknown";
+        }
+        String trimmed = clientKey.trim();
+        return trimmed.length() > 128 ? trimmed.substring(0, 128) : trimmed;
+    }
+
+    private static void applyFeishuProfileUpdates(
+            UserEntity existing,
+            FeishuUserIdentity identity,
+            Predicate<String> emailAvailable,
+            Instant now) {
+        if (identity.unionId() != null) {
+            existing.setExternalUnionId(identity.unionId());
+        }
+        if (identity.openId() != null) {
+            existing.setExternalOpenId(identity.openId());
+        }
+        String safeName = normalizeOptionalDisplayName(identity.name());
+        if (safeName != null) {
+            existing.setDisplayName(safeName);
+        }
+        String safeEmail = CommonUtils.normalizeOptionalEmail(identity.email());
+        if (safeEmail != null && emailAvailable.test(safeEmail)) {
+            existing.setEmail(safeEmail);
+        }
+        if (identity.avatarUrl() != null) {
+            existing.setAvatarUrl(identity.avatarUrl());
+        }
+        if (identity.employeeNo() != null) {
+            existing.setEmployeeNo(identity.employeeNo());
+        }
+        if (identity.jobTitle() != null) {
+            existing.setJobTitle(identity.jobTitle());
+        }
+        existing.setLastSyncedAt(now);
+        existing.setUpdatedAt(now);
+    }
+
+    private static UserEntity buildNewFeishuUser(
+            FeishuUserIdentity identity, Predicate<String> emailAvailable, Instant now) {
+        UserEntity created = new UserEntity();
+        created.setId(Ids.newId("usr"));
+        created.setStatus(UserStatus.ACTIVE);
+        created.setRole(UserRole.MEMBER);
+        created.setAuthProvider(AuthProvider.FEISHU);
+        created.setCreatedAt(now);
+        applyFeishuProfileUpdates(created, identity, emailAvailable, now);
+        return created;
+    }
+
     private UserEntity findActiveUser(String userId) {
         return userMapper.selectOne(
                 new LambdaQueryWrapper<UserEntity>()
@@ -440,7 +604,7 @@ public class AuthService implements Authenticator {
 
     private String parseLoginEmailOrDummyVerify(String email, String password) {
         try {
-            return AuthInputNormalizer.normalizeEmail(email);
+            return normalizeEmail(email);
         } catch (DomainException e) {
             passwordHasher.verifyPassword(password, passwordHasher.getDummyHash());
             throw new DomainException(HttpStatus.UNAUTHORIZED, "invalid_credentials");
@@ -457,14 +621,14 @@ public class AuthService implements Authenticator {
                 authSessionMapper.revokeAllByUserId(existing.getId(), now);
                 return null;
             }
-            AuthInputNormalizer.applyFeishuProfileUpdates(
+            applyFeishuProfileUpdates(
                     existing, identity, email -> !isEmailUsedByOther(email, existing.getId()), now);
             userMapper.updateById(existing);
             insertSession(existing.getId(), tokenHash, now, expiresAt);
             return existing;
         }
 
-        UserEntity created = AuthInputNormalizer.buildNewFeishuUser(
+        UserEntity created = buildNewFeishuUser(
                 identity, email -> !isEmailUsedByOther(email, null), now);
         userMapper.insert(created);
         insertSession(created.getId(), tokenHash, now, expiresAt);
@@ -488,7 +652,7 @@ public class AuthService implements Authenticator {
         userMapper.updateById(existing);
         // 应急重置密码后强制吊销全部既有会话
         authSessionMapper.revokeAllByUserId(existing.getId(), now);
-        return new BootstrapSuperAdminResult(AuthInputNormalizer.toAuthUser(existing), false);
+        return new BootstrapSuperAdminResult(toAuthUser(existing), false);
     }
 
     private UserEntity resolveUserForPromotion(String trimmedUserId, String trimmedEmail) {
@@ -497,7 +661,7 @@ public class AuthService implements Authenticator {
         }
         String normalizedEmail;
         try {
-            normalizedEmail = AuthInputNormalizer.normalizeEmail(trimmedEmail);
+            normalizedEmail = normalizeEmail(trimmedEmail);
         } catch (DomainException e) {
             throw new DomainException(HttpStatus.CONFLICT, "admin_promotion_unavailable");
         }
@@ -514,12 +678,12 @@ public class AuthService implements Authenticator {
 
     private IssuedAuthResult issueSessionForUser(UserEntity user, int ttlSeconds) {
         Instant now = clock.instant();
-        String rawToken = AuthInputNormalizer.generateRandomToken();
+        String rawToken = generateRandomToken();
         String tokenHash = AuthModels.sha256Hex(rawToken);
         Instant expiresAt = now.plusSeconds(ttlSeconds);
         insertSession(user.getId(), tokenHash, now, expiresAt);
         return new IssuedAuthResult(
-                AuthInputNormalizer.toAuthUser(user), rawToken, expiresAt, ttlSeconds);
+                toAuthUser(user), rawToken, expiresAt, ttlSeconds);
     }
 
     private void insertSession(String userId, String tokenHash, Instant now, Instant expiresAt) {

@@ -14,7 +14,7 @@ import com.athena.auth.controller.AuthController;
 import com.athena.auth.mapper.AuthSessionMapper;
 import com.athena.auth.model.AuthModels;
 import com.athena.auth.service.AuthService;
-import com.athena.auth.service.AuthSessionPortAdapter;
+import com.athena.auth.service.AuthService;
 import com.athena.auth.service.LoginRateLimiter;
 import com.athena.auth.service.OAuthStateStore;
 import com.athena.security.model.AuthSessionPort;
@@ -148,7 +148,7 @@ class AuthPrecheckFilterPostgresIntegrationTest {
 
         @Bean
         AuthSessionPort authSessionPort(AuthSessionMapper authSessionMapper) {
-            return new AuthSessionPortAdapter(authSessionMapper);
+            return AuthService.sessionPort(authSessionMapper);
         }
 
         @Bean

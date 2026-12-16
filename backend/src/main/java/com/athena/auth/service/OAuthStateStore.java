@@ -137,7 +137,7 @@ public class OAuthStateStore {
      */
     public String issue(String provider, String returnTo) {
         String safeReturnTo = validateSafeReturnTo(returnTo);
-        String state = AuthInputNormalizer.generateRandomToken();
+        String state = AuthService.generateRandomToken();
         StatePayload payload = new StatePayload(provider, safeReturnTo);
 
         if (redisTemplate != null) {

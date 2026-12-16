@@ -8,7 +8,7 @@ import static org.springframework.test.web.client.match.MockRestRequestMatchers.
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
 import com.athena.auth.mapper.AuthSessionMapper;
-import com.athena.auth.service.AuthSessionPortAdapter;
+import com.athena.auth.service.AuthService;
 import com.athena.config.properties.FeishuProperties;
 import com.athena.org.client.FeishuClient;
 import com.athena.org.client.FeishuClientTestFactory;
@@ -122,7 +122,7 @@ public final class OrgPostgresTestSupport {
 
         @Bean
         AuthSessionPort authSessionPort(AuthSessionMapper authSessionMapper) {
-            return new AuthSessionPortAdapter(authSessionMapper);
+            return AuthService.sessionPort(authSessionMapper);
         }
 
         @Bean

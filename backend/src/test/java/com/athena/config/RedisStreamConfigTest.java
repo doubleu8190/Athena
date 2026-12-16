@@ -51,11 +51,9 @@ class RedisStreamConfigTest {
     @Test
     void configuresBlockingProviderFromRedisUrlAndAthenaFallback() {
         com.athena.config.properties.RedisProperties redisProps =
-                new com.athena.config.properties.RedisProperties();
-        redisProps.setUrl("rediss://user:secret@127.0.0.1:6380/2");
+                TestProperties.redis().url("rediss://user:secret@127.0.0.1:6380/2").build();
         com.athena.config.properties.RunStreamProperties runStreamProps =
-                new com.athena.config.properties.RunStreamProperties();
-        runStreamProps.setReadBlockMs(2_000L);
+                TestProperties.runStream().readBlockMs(2_000L).build();
 
         contextRunner
                 .withBean(

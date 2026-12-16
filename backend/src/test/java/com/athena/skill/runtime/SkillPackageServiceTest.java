@@ -1,5 +1,7 @@
 package com.athena.skill.runtime;
 
+
+import com.athena.config.TestProperties;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -23,7 +25,7 @@ class SkillPackageServiceTest {
 
     @BeforeEach
     void setUp() {
-        offlineService = new SkillPackageService(new ObjectStorageService(new StorageProperties()));
+        offlineService = new SkillPackageService(new ObjectStorageService(StorageProperties.defaults()));
     }
 
     @Test
@@ -198,10 +200,12 @@ class SkillPackageServiceTest {
                 .hasMessage("skill_dependencies_invalid");
 
         // 显式配置极低压缩比阈值触发 skill_zip_ratio_exceeded
-        SkillProperties strictProps = new SkillProperties();
-        strictProps.setMaxZipCompressionRatio(1.5);
+        SkillProperties strictProps =
+                TestProperties.skill()
+                        .maxZipCompressionRatio(1.5)
+                        .build();
         SkillPackageService strictService =
-                new SkillPackageService(new ObjectStorageService(new StorageProperties()), strictProps);
+                new SkillPackageService(new ObjectStorageService(StorageProperties.defaults()), strictProps);
         assertThat(strictService.getMaxCompressionRatio()).isEqualTo(1.5);
         String repetitiveBody = "---\nslug: ratio-test\nname: N\ndescription: D\n---\n" + "A".repeat(4096);
         assertThatThrownBy(

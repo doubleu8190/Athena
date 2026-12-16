@@ -3,7 +3,8 @@ package com.athena.knowledge.client;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.athena.config.AthenaProperties;
+import com.athena.config.TestProperties;
+import com.athena.config.properties.EmbeddingProperties;
 import com.athena.config.JacksonConfig;
 import com.athena.knowledge.client.LocalHttpTestServer.StubResponse;
 import java.util.LinkedHashMap;
@@ -17,9 +18,8 @@ class QdrantClientTest {
     @Test
     void sendsFusionAndAppliesScopeAndThresholdInsideBranches() throws Exception {
         try (var server = new LocalHttpTestServer()) {
-            var properties = new AthenaProperties();
-            properties.getQdrant().setUrl(server.url("/"));
-            var client = new QdrantClient(properties.getQdrant(), properties.getEmbedding(), new OkHttpClient());
+            var qdrantProps = TestProperties.qdrant().url(server.url("/")).build();
+            var client = new QdrantClient(qdrantProps, EmbeddingProperties.defaults(), new OkHttpClient());
             server.enqueue(
                     StubResponse.okJson(
                             "{\"status\":\"ok\",\"result\":{\"points\":[{\"score\":0.7,\"payload\":{\"chunk_id\":\"c1\"}}]}}"));
@@ -38,9 +38,8 @@ class QdrantClientTest {
     @Test
     void refreshesOnlyIndexTextWithoutReplacingVectorsOrOtherPayload() throws Exception {
         try (var server = new LocalHttpTestServer()) {
-            var props = new AthenaProperties();
-            props.getQdrant().setUrl(server.url("/"));
-            var client = new QdrantClient(props.getQdrant(), props.getEmbedding(), new OkHttpClient());
+            var qdrantProps = TestProperties.qdrant().url(server.url("/")).build();
+            var client = new QdrantClient(qdrantProps, EmbeddingProperties.defaults(), new OkHttpClient());
             server.enqueue(
                     StubResponse.okJson("{\"status\":\"ok\",\"result\":{\"status\":\"completed\"}}"));
             client.updateIndexText("c1", "报销 报销");
@@ -57,9 +56,8 @@ class QdrantClientTest {
     @Test
     void batchRefreshesIndexTextsViaSetPayloadOperations() throws Exception {
         try (var server = new LocalHttpTestServer()) {
-            var props = new AthenaProperties();
-            props.getQdrant().setUrl(server.url("/"));
-            var client = new QdrantClient(props.getQdrant(), props.getEmbedding(), new OkHttpClient());
+            var qdrantProps = TestProperties.qdrant().url(server.url("/")).build();
+            var client = new QdrantClient(qdrantProps, EmbeddingProperties.defaults(), new OkHttpClient());
             server.enqueue(
                     StubResponse.okJson(
                             "{\"status\":\"ok\",\"result\":[{\"status\":\"completed\"},{\"status\":\"completed\"}]}"));
@@ -89,9 +87,8 @@ class QdrantClientTest {
                 .isEqualTo(QdrantClient.pointId("kchk_1"))
                 .isNotEqualTo(QdrantClient.pointId("kchk_2"));
         try (var server = new LocalHttpTestServer()) {
-            var props = new AthenaProperties();
-            props.getQdrant().setUrl(server.url("/"));
-            var client = new QdrantClient(props.getQdrant(), props.getEmbedding(), new OkHttpClient());
+            var qdrantProps = TestProperties.qdrant().url(server.url("/")).build();
+            var client = new QdrantClient(qdrantProps, EmbeddingProperties.defaults(), new OkHttpClient());
             server.enqueue(StubResponse.status(503, "sensitive-upstream-content"));
             assertThatThrownBy(() -> client.query(List.of("v1"), "query", null, "p", 0, 40))
                     .isInstanceOf(QdrantClient.QdrantException.class)
@@ -101,25 +98,22 @@ class QdrantClientTest {
 
     @Test
     void supportsBaseIdScopeRejectsBlankUrlAndPreservesCause() throws Exception {
-        var invalid = new AthenaProperties();
-        invalid.getQdrant().setUrl(" ");
-        assertThatThrownBy(() -> new QdrantClient(invalid.getQdrant(), invalid.getEmbedding(), new OkHttpClient()))
+        var qdrantProps = TestProperties.qdrant().url(" ").build();
+            assertThatThrownBy(() -> new QdrantClient(qdrantProps, EmbeddingProperties.defaults(), new OkHttpClient()))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("qdrant_configuration_invalid");
 
         try (var server = new LocalHttpTestServer()) {
-            var props = new AthenaProperties();
-            props.getQdrant().setUrl(server.url("/"));
-            var client = new QdrantClient(props.getQdrant(), props.getEmbedding(), new OkHttpClient());
+            var qdrantProps2 = TestProperties.qdrant().url(server.url("/")).build();
+            var client = new QdrantClient(qdrantProps2, EmbeddingProperties.defaults(), new OkHttpClient());
             server.enqueue(StubResponse.okJson("{\"status\":\"ok\",\"result\":{\"points\":[]}}"));
             assertThat(client.query("base_id", List.of("kb_1"), "query", null, "p1", 0, 40)).isEmpty();
             var body = JacksonConfig.sharedJsonMapper().readTree(server.takeRequest().body());
             assertThat(body.path("filter").toString()).contains("base_id", "kb_1");
         }
 
-        var unreachable = new AthenaProperties();
-        unreachable.getQdrant().setUrl("http://localhost:1");
-        var client = new QdrantClient(unreachable.getQdrant(), unreachable.getEmbedding(), new OkHttpClient());
+        var qdrantProps3 = TestProperties.qdrant().url("http://localhost:1").build();
+            var client = new QdrantClient(qdrantProps3, EmbeddingProperties.defaults(), new OkHttpClient());
         assertThatThrownBy(() -> client.query(List.of("v1"), "query", null, "p1", 0, 40))
                 .isInstanceOf(QdrantClient.QdrantException.class)
                 .hasMessage("qdrant_request_failed")

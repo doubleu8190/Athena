@@ -30,14 +30,14 @@ public class QdrantClient {
     public QdrantClient(
             QdrantProperties config, EmbeddingProperties embeddingConfig, OkHttpClient http) {
         Objects.requireNonNull(config, "config");
-        int dimensions = Objects.requireNonNull(embeddingConfig, "embeddingConfig").getDimensions();
-        this.collection = config.getCollection();
+        int dimensions = Objects.requireNonNull(embeddingConfig, "embeddingConfig").dimensions();
+        this.collection = config.collection();
         this.rest = new QdrantRestSupport(
-                config.getUrl(),
-                config.getCollection(),
-                config.getApiKey(),
+                config.url(),
+                config.collection(),
+                config.apiKey(),
                 dimensions,
-                config.getTimeoutSeconds(),
+                config.timeoutSeconds(),
                 http,
                 "qdrant",
                 (code, cause) -> cause == null ? new QdrantException(code) : new QdrantException(code, cause));

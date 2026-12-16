@@ -1,5 +1,7 @@
 package com.athena.mcp;
 
+
+import com.athena.config.TestProperties;
 import static org.junit.jupiter.api.Assertions.fail;
 
 import com.athena.access.mapper.ResourceVisibilityGrantMapper;
@@ -219,12 +221,14 @@ public final class McpPostgresTestSupport {
                         SqlSessionTemplate sqlSession = new SqlSessionTemplate(factory);
                         Clock clock = Clock.fixed(DEFAULT_NOW, ZoneOffset.UTC);
 
-                        McpProperties mcpProperties = new McpProperties();
-                        mcpProperties.setSecretKey(Base64.getEncoder().encodeToString(TEST_SECRET_KEY));
-                        mcpProperties.setSecretKeyVersion(1);
-                        mcpProperties.setStdioBaseEnvNames("PATH");
-                        mcpProperties.setDeadlineSeconds(10);
-                        mcpProperties.setMaxResponseBytes(2 * 1024 * 1024);
+                        McpProperties mcpProperties =
+                                TestProperties.mcp()
+                                        .secretKey(Base64.getEncoder().encodeToString(TEST_SECRET_KEY))
+                                        .secretKeyVersion(1)
+                                        .stdioBaseEnvNames("PATH")
+                                        .deadlineSeconds(10)
+                                        .maxResponseBytes(2 * 1024 * 1024)
+                                        .build();
 
                         McpTransportClient transportClient = new McpTransportClient(mcpProperties,
                                         okHttpClient);

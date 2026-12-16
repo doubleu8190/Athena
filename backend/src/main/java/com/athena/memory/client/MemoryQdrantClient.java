@@ -33,11 +33,11 @@ public class MemoryQdrantClient {
     public MemoryQdrantClient(
             QdrantProperties config, EmbeddingProperties embeddingProperties, OkHttpClient http) {
         this.rest = new QdrantRestSupport(
-                config.getUrl(),
-                config.getMemoryCollection(),
-                config.getApiKey(),
-                embeddingProperties.getDimensions(),
-                config.getTimeoutSeconds(),
+                config.url(),
+                config.memoryCollection(),
+                config.apiKey(),
+                embeddingProperties.dimensions(),
+                config.timeoutSeconds(),
                 http,
                 "qdrant_memory",
                 (code, cause) -> cause == null

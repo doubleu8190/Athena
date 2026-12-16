@@ -1,5 +1,7 @@
 package com.athena.knowledge.client;
 
+
+import com.athena.config.TestProperties;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -61,11 +63,13 @@ class RemoteOcrClientTest {
                                 })
                         .build();
 
-        OcrProperties props = new OcrProperties();
-        props.setBaseUrl("http://athena-ocr:8095");
-        props.setApiKey("java-ocr-key");
-        props.setMaxPagesPerBatch(2);
-        props.setTimeoutSeconds(10.0);
+        OcrProperties props =
+                TestProperties.ocr()
+                        .baseUrl("http://athena-ocr:8095")
+                        .apiKey("java-ocr-key")
+                        .maxPagesPerBatch(2)
+                        .timeoutSeconds(10.0)
+                        .build();
 
         RemoteOcrClient client = new RemoteOcrClient(props, mockHttp);
         assertTrue(client.isEnabled());
@@ -82,7 +86,7 @@ class RemoteOcrClientTest {
 
     @Test
     void shouldThrowDomainExceptionOnUpstreamFailureAndHandleUnconfigured() {
-        RemoteOcrClient disabled = new RemoteOcrClient(new OcrProperties(), new OkHttpClient());
+        RemoteOcrClient disabled = new RemoteOcrClient(OcrProperties.defaults(), new OkHttpClient());
         assertFalse(disabled.isEnabled());
         assertTrue(disabled.recognize(new byte[] {1, 2, 3}, "image/png").isEmpty());
 
@@ -102,8 +106,10 @@ class RemoteOcrClientTest {
                                                                         "application/json")))
                                                 .build())
                         .build();
-        OcrProperties props = new OcrProperties();
-        props.setBaseUrl("http://athena-ocr:8095");
+        OcrProperties props =
+                TestProperties.ocr()
+                        .baseUrl("http://athena-ocr:8095")
+                        .build();
         RemoteOcrClient client = new RemoteOcrClient(props, failHttp);
         DomainException ex =
                 assertThrows(
@@ -138,7 +144,7 @@ class RemoteOcrClientTest {
                     }
                 };
 
-        DocumentParserService parser = new DocumentParserService(stubEngine, new OcrProperties());
+        DocumentParserService parser = new DocumentParserService(stubEngine, OcrProperties.defaults());
         ParsedDocument parsed = parser.parse("scan.pdf", blankPdf);
         assertEquals(2, parsed.blocks().size());
         assertEquals(1, parsed.blocks().get(0).locator().page());

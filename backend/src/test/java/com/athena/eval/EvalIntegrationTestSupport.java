@@ -1,5 +1,8 @@
 package com.athena.eval;
 
+import com.athena.config.TestProperties;
+import com.athena.config.properties.EmbeddingProperties;
+
 import static org.junit.jupiter.api.Assertions.fail;
 
 import com.athena.access.mapper.ResourceVisibilityGrantMapper;
@@ -483,8 +486,10 @@ public final class EvalIntegrationTestSupport {
 
         @Bean
         MemoryQdrantClient memoryQdrantClient(
-                AthenaProperties properties, OkHttpClient okHttpClient) {
-            return new MemoryQdrantClient(properties.getQdrant(), properties.getEmbedding(), okHttpClient);
+                QdrantProperties qdrantProperties,
+                EmbeddingProperties embeddingProperties,
+                OkHttpClient okHttpClient) {
+            return new MemoryQdrantClient(qdrantProperties, embeddingProperties, okHttpClient);
         }
 
         @Bean
@@ -832,7 +837,7 @@ public final class EvalIntegrationTestSupport {
         if (!ensurePostgresReachable(db.url(), db.user(), db.password())) {
             return;
         }
-        StorageProperties storageProps = requireMinio ? probeMinioOrSkip() : new StorageProperties();
+        StorageProperties storageProps = requireMinio ? probeMinioOrSkip() : StorageProperties.defaults();
         if (requireMinio && storageProps == null) {
             return;
         }
@@ -864,12 +869,18 @@ public final class EvalIntegrationTestSupport {
 
             SqlSessionTemplate sqlSession = createSqlSession(ds);
             AthenaProperties properties = new AthenaProperties();
-            properties.getMcp().setSecretKey(TEST_MASTER_KEY_B64);
-            properties.getMcp().setSecretKeyVersion(1);
-            properties.getQdrant().setUrl(qdrantSentinel.baseUrl());
-            properties.getQdrant().setMemoryCollection("athena_eval_sentinel");
-            properties.getQdrant().setTimeoutSeconds(2);
-            properties.getEmbedding().setDimensions(3);
+            McpProperties mcpProperties = TestProperties.mcp()
+                    .secretKey(TEST_MASTER_KEY_B64)
+                    .secretKeyVersion(1)
+                    .build();
+            QdrantProperties qdrantProperties = TestProperties.qdrant()
+                    .url(qdrantSentinel.baseUrl())
+                    .memoryCollection("athena_eval_sentinel")
+                    .timeoutSeconds(2)
+                    .build();
+            EmbeddingProperties embeddingProperties = TestProperties.embedding()
+                    .dimensions(3)
+                    .build();
             if (customizer != null) {
                 customizer.accept(properties);
             }
@@ -878,14 +889,15 @@ public final class EvalIntegrationTestSupport {
                 appCtx.registerBean(DataSource.class, () -> ds);
                 appCtx.registerBean(Clock.class, () -> clock);
                 appCtx.registerBean(AthenaProperties.class, () -> properties);
-                appCtx.registerBean(EvalProperties.class, properties::getEval);
-                appCtx.registerBean(LlmProperties.class, properties::getLlm);
-                appCtx.registerBean(McpProperties.class, properties::getMcp);
-                appCtx.registerBean(QdrantProperties.class, properties::getQdrant);
-                appCtx.registerBean(SecurityProperties.class, properties::getSecurity);
-                appCtx.registerBean(SkillProperties.class, properties::getSkill);
-                appCtx.registerBean(RunStreamProperties.class, properties::getRunStream);
-                appCtx.registerBean(RunWorkerProperties.class, properties.getWorkers()::getRun);
+                appCtx.registerBean(EvalProperties.class, EvalProperties::defaults);
+                appCtx.registerBean(LlmProperties.class, LlmProperties::defaults);
+                appCtx.registerBean(McpProperties.class, () -> mcpProperties);
+                appCtx.registerBean(QdrantProperties.class, () -> qdrantProperties);
+                appCtx.registerBean(EmbeddingProperties.class, () -> embeddingProperties);
+                appCtx.registerBean(SecurityProperties.class, SecurityProperties::defaults);
+                appCtx.registerBean(SkillProperties.class, SkillProperties::defaults);
+                appCtx.registerBean(RunStreamProperties.class, RunStreamProperties::defaults);
+                appCtx.registerBean(RunWorkerProperties.class, RunWorkerProperties::defaults);
                 appCtx.registerBean(OkHttpClient.class, () -> okHttpClient);
                 appCtx.registerBean(ObjectStorageService.class, () -> objectStorageService);
                 registerMappers(appCtx, sqlSession);
@@ -1201,11 +1213,11 @@ public final class EvalIntegrationTestSupport {
         for (PropertySource<?> source : yamlSources) {
             env.getPropertySources().addLast(source);
         }
-        StorageProperties storageProps = Binder.get(env).bind("athena", AthenaProperties.class).get().getStorage();
-        String endpoint = storageProps.getEndpoint().trim();
+        StorageProperties storageProps = Binder.get(env).bind("athena.storage", StorageProperties.class).orElseGet(StorageProperties::defaults);
+        String endpoint = storageProps.endpoint().trim();
         String fullEndpoint = endpoint.startsWith("http://") || endpoint.startsWith("https://")
                 ? endpoint
-                : (storageProps.isSecure() ? "https://" : "http://") + endpoint;
+                : (storageProps.secure() ? "https://" : "http://") + endpoint;
 
         OkHttpClient probeHttp = new OkHttpClient.Builder()
                 .connectTimeout(Duration.ofSeconds(2))
@@ -1215,15 +1227,15 @@ public final class EvalIntegrationTestSupport {
         try {
             MinioClient adminClient = MinioClient.builder()
                     .endpoint(fullEndpoint)
-                    .credentials(storageProps.getAccessKey(), storageProps.getSecretKey())
+                    .credentials(storageProps.accessKey(), storageProps.secretKey())
                     .httpClient(probeHttp)
                     .build();
             try {
                 boolean exists = adminClient.bucketExists(
-                        BucketExistsArgs.builder().bucket(storageProps.getBucket()).build());
+                        BucketExistsArgs.builder().bucket(storageProps.bucket()).build());
                 if (!exists) {
                     adminClient.makeBucket(
-                            MakeBucketArgs.builder().bucket(storageProps.getBucket()).build());
+                            MakeBucketArgs.builder().bucket(storageProps.bucket()).build());
                 }
                 return storageProps;
             } catch (Exception e) {

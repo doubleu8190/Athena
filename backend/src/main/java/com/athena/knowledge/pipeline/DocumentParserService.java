@@ -105,7 +105,7 @@ public class DocumentParserService {
     @Autowired
     public DocumentParserService(OcrEngine ocrEngine, OcrProperties ocrProperties) {
         this.ocrEngine = ocrEngine;
-        this.minTextChars = Math.max(0, ocrProperties.getMinTextChars());
+        this.minTextChars = Math.max(0, ocrProperties.minTextChars());
     }
 
     public String resolveMediaType(String filename) {

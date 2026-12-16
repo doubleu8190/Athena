@@ -100,9 +100,9 @@ public class SkillScriptExecutor {
     }
 
     private static Duration resolveTimeout(SkillProperties properties) {
-        int seconds = properties != null && properties.getExecutionTimeoutSeconds() > 0
-                ? properties.getExecutionTimeoutSeconds()
-                : new SkillProperties().getExecutionTimeoutSeconds();
+        int seconds = properties != null && properties.executionTimeoutSeconds() > 0
+                ? properties.executionTimeoutSeconds()
+                : SkillProperties.defaults().executionTimeoutSeconds();
         return Duration.ofSeconds(seconds);
     }
 

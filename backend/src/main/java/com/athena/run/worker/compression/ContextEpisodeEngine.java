@@ -118,7 +118,7 @@ public final class ContextEpisodeEngine {
     public static int computeChunkMaxInputTokens(RuntimeModelProfile compProfile, LlmProperties props) {
         int compUsableWindow = ContextBudgetCalculator.computeUsableInputWindow(compProfile);
         int windowCap = Math.max(MIN_CHUNK_TOKENS, (int) Math.floor(compUsableWindow * 0.60));
-        int configured = props != null ? props.getCompressionChunkMaxInputTokens() : 16_000;
+        int configured = props != null ? props.compressionChunkMaxInputTokens() : 16_000;
         return Math.min(Math.max(MIN_CHUNK_TOKENS, configured), windowCap);
     }
 
@@ -182,7 +182,7 @@ public final class ContextEpisodeEngine {
             WorkingStateLedger currentLedger, List<TurnSlice> slices,
             RuntimeModelProfile compProfile, LlmProperties props, OpenAiStreamingClient llmClient) {
         int chunkMaxTokens = computeChunkMaxInputTokens(compProfile, props);
-        boolean maskPii = props == null || props.isPiiMaskingEnabled();
+        boolean maskPii = props == null || props.piiMaskingEnabled();
         List<List<TurnSlice>> chunks = groupTurnsIntoChunks(slices, chunkMaxTokens);
         WorkingStateLedger ledger = currentLedger != null ? currentLedger : WorkingStateLedger.empty();
         List<ChunkOutcome> outcomes = new ArrayList<>(chunks.size());
@@ -246,7 +246,7 @@ public final class ContextEpisodeEngine {
 
     private static <T> List<Integer> selectOldestL0Indices(
             List<T> episodes, Predicate<T> isL0, LlmProperties props, boolean requireFullBatch) {
-        int batchSize = props != null ? props.getEpisodeFoldBatchSize() : 4;
+        int batchSize = props != null ? props.episodeFoldBatchSize() : 4;
         int minRequired = requireFullBatch ? batchSize : 2;
         List<Integer> l0Indices = new ArrayList<>();
         for (int i = 0; i < episodes.size(); i++) {

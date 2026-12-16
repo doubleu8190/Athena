@@ -2,7 +2,9 @@ package com.athena.maintenance;
 
 import static org.junit.jupiter.api.Assertions.fail;
 
-import com.athena.config.AthenaProperties;
+import com.athena.config.TestProperties;
+import com.athena.config.properties.EmbeddingProperties;
+import com.athena.config.properties.QdrantProperties;
 import com.athena.config.properties.StorageProperties;
 import com.athena.knowledge.client.RemoteEmbeddingClient;
 import com.athena.knowledge.pipeline.ChineseTokenizer;
@@ -145,13 +147,12 @@ public final class MaintenancePostgresTestSupport {
     }
 
     public static void withRealMinio(MinioTestAction action) throws Exception {
-        AthenaProperties props = loadAthenaProperties();
-        StorageProperties storageProps = props.getStorage();
-        String endpoint = storageProps.getEndpoint().trim();
+        StorageProperties storageProps = loadYamlProperties("athena.storage", StorageProperties.class, StorageProperties.defaults());
+        String endpoint = storageProps.endpoint().trim();
         String fullEndpoint =
                 endpoint.startsWith("http://") || endpoint.startsWith("https://")
                         ? endpoint
-                        : (storageProps.isSecure() ? "https://" : "http://") + endpoint;
+                        : (storageProps.secure() ? "https://" : "http://") + endpoint;
 
         OkHttpClient probeHttp =
                 new OkHttpClient.Builder()
@@ -163,16 +164,16 @@ public final class MaintenancePostgresTestSupport {
             MinioClient adminClient =
                     MinioClient.builder()
                             .endpoint(fullEndpoint)
-                            .credentials(storageProps.getAccessKey(), storageProps.getSecretKey())
+                            .credentials(storageProps.accessKey(), storageProps.secretKey())
                             .httpClient(probeHttp)
                             .build();
             try {
                 boolean exists =
                         adminClient.bucketExists(
-                                BucketExistsArgs.builder().bucket(storageProps.getBucket()).build());
+                                BucketExistsArgs.builder().bucket(storageProps.bucket()).build());
                 if (!exists) {
                     adminClient.makeBucket(
-                            MakeBucketArgs.builder().bucket(storageProps.getBucket()).build());
+                            MakeBucketArgs.builder().bucket(storageProps.bucket()).build());
                 }
             } catch (Exception e) {
                 if (isRequired(REQUIRE_MINIO_PROPERTY, REQUIRE_MINIO_ENV)) {
@@ -195,12 +196,15 @@ public final class MaintenancePostgresTestSupport {
 
     public static void withIsolatedQdrantCollection(String prefix, QdrantTestAction action)
             throws Exception {
-        AthenaProperties props = loadAthenaProperties();
-        String baseUrl = props.getQdrant().getUrl().replaceAll("/+$", "");
+        QdrantProperties baseQdrant = loadYamlProperties("athena.qdrant", QdrantProperties.class, QdrantProperties.defaults());
+        EmbeddingProperties embeddingProps = loadYamlProperties("athena.embedding", EmbeddingProperties.class, EmbeddingProperties.defaults());
+        String baseUrl = baseQdrant.url().replaceAll("/+$", "");
         String collection =
                 "athena_memories_" + prefix + "_" + UUID.randomUUID().toString().replace("-", "");
-        props.getQdrant().setMemoryCollection(collection);
-        props.getQdrant().setTimeoutSeconds(5);
+        QdrantProperties qdrantProps = TestProperties.qdrant(baseQdrant)
+                .memoryCollection(collection)
+                .timeoutSeconds(5)
+                .build();
 
         OkHttpClient http =
                 new OkHttpClient.Builder()
@@ -209,21 +213,21 @@ public final class MaintenancePostgresTestSupport {
                         .writeTimeout(Duration.ofSeconds(5))
                         .build();
         try {
-            if (!isQdrantHealthy(http, baseUrl, props.getQdrant().getApiKey())) {
+            if (!isQdrantHealthy(http, baseUrl, qdrantProps.apiKey())) {
                 return;
             }
-            MemoryQdrantClient qdrantClient = new MemoryQdrantClient(props.getQdrant(), props.getEmbedding(), http);
+            MemoryQdrantClient qdrantClient = new MemoryQdrantClient(qdrantProps, embeddingProps, http);
             qdrantClient.initialize();
             MemoryIndexService memoryIndexService =
                     new MemoryIndexService(
                             qdrantClient,
-                            new RemoteEmbeddingClient(props.getEmbedding(), http),
+                            new RemoteEmbeddingClient(embeddingProps, http),
                             new ChineseTokenizer());
             try {
                 action.run(new QdrantContext(qdrantClient, memoryIndexService, collection));
             } finally {
                 memoryIndexService.shutdown();
-                deleteQdrantCollectionQuietly(http, baseUrl, collection, props.getQdrant().getApiKey());
+                deleteQdrantCollectionQuietly(http, baseUrl, collection, qdrantProps.apiKey());
             }
         } finally {
             http.dispatcher().executorService().shutdown();
@@ -276,7 +280,7 @@ public final class MaintenancePostgresTestSupport {
         }
     }
 
-    private static AthenaProperties loadAthenaProperties() throws IOException {
+    private static <T> T loadYamlProperties(String prefix, Class<T> type, T fallback) throws IOException {
         StandardEnvironment env = new StandardEnvironment();
         List<PropertySource<?>> yamlSources =
                 new YamlPropertySourceLoader()
@@ -284,7 +288,7 @@ public final class MaintenancePostgresTestSupport {
         for (PropertySource<?> source : yamlSources) {
             env.getPropertySources().addLast(source);
         }
-        return Binder.get(env).bind("athena", AthenaProperties.class).get();
+        return Binder.get(env).bind(prefix, type).orElse(fallback);
     }
 
     private static boolean ensurePostgresReachable(String url, String user, String pass) {

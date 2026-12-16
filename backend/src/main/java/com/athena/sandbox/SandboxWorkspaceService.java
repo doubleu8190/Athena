@@ -64,7 +64,7 @@ public class SandboxWorkspaceService {
             return List.of();
         }
 
-        long maxTotalBytes = sandboxProperties.getMaxInputTotalBytes();
+        long maxTotalBytes = sandboxProperties.maxInputTotalBytes();
         long totalRead = 0L;
         List<SandboxInputFile> loaded = new ArrayList<>(uniqueIds.size());
         Set<String> allocatedLower = new HashSet<>();
@@ -100,9 +100,9 @@ public class SandboxWorkspaceService {
                 || CommonUtils.isBlank(toolCallRecordId)) {
             return List.of();
         }
-        int maxFiles = sandboxProperties.getMaxArtifacts();
-        long maxFileBytes = sandboxProperties.getMaxArtifactBytes();
-        long maxTotalBytes = sandboxProperties.getMaxArtifactsTotalBytes();
+        int maxFiles = sandboxProperties.maxArtifacts();
+        long maxFileBytes = sandboxProperties.maxArtifactBytes();
+        long maxTotalBytes = sandboxProperties.maxArtifactsTotalBytes();
 
         List<SavedArtifactInfo> saved = new ArrayList<>();
         long totalPersistedBytes = 0L;

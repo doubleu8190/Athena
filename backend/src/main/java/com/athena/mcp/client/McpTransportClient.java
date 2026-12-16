@@ -74,7 +74,7 @@ public class McpTransportClient {
     public McpTransportClient(McpProperties mcpProperties, OkHttpClient okHttpClient) {
         this(
                 parseAllowedEnvNames(
-                        mcpProperties != null ? mcpProperties.getStdioBaseEnvNames() : null),
+                        mcpProperties != null ? mcpProperties.stdioBaseEnvNames() : null),
                 System.getenv(),
                 okHttpClient,
                 resolveDeadline(mcpProperties),
@@ -110,7 +110,7 @@ public class McpTransportClient {
     }
 
     private static Duration resolveDeadline(McpProperties properties) {
-        int seconds = properties != null ? properties.getDeadlineSeconds() : new McpProperties().getDeadlineSeconds();
+        int seconds = properties != null ? properties.deadlineSeconds() : McpProperties.defaults().deadlineSeconds();
         if (seconds <= 0) {
             throw new IllegalArgumentException("mcp.deadlineSeconds must be positive");
         }
@@ -118,8 +118,8 @@ public class McpTransportClient {
     }
 
     private static int resolveMaxResponseBytes(McpProperties properties) {
-        int maxBytes = properties != null ? properties.getMaxResponseBytes()
-                : new McpProperties().getMaxResponseBytes();
+        int maxBytes = properties != null ? properties.maxResponseBytes()
+                : McpProperties.defaults().maxResponseBytes();
         if (maxBytes <= 0) {
             throw new IllegalArgumentException("mcp.maxResponseBytes must be positive");
         }

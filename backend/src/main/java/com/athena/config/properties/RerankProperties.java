@@ -1,67 +1,25 @@
 package com.athena.config.properties;
 
-public class RerankProperties {
-    private String baseUrl;
-    private String apiKey;
-    private String model = "BAAI/bge-reranker-v2-m3";
-    private int candidateLimit = 32;
-    private Double minScore = 0.2;
-    private double timeoutSeconds = 15.0;
-    private int maxRetries = 1;
+import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.DefaultValue;
 
-    public String getBaseUrl() {
-        return baseUrl;
+@ConfigurationProperties(prefix = "athena.rerank")
+public record RerankProperties(
+        String baseUrl,
+        String apiKey,
+        @DefaultValue("BAAI/bge-reranker-v2-m3") String model,
+        @DefaultValue("32") int candidateLimit,
+        @DefaultValue("0.2") Double minScore,
+        @DefaultValue("15.0") double timeoutSeconds,
+        @DefaultValue("1") int maxRetries) {
+
+    public RerankProperties {
+        if (model == null) {
+            model = "BAAI/bge-reranker-v2-m3";
+        }
     }
 
-    public void setBaseUrl(String baseUrl) {
-        this.baseUrl = baseUrl;
-    }
-
-    public String getApiKey() {
-        return apiKey;
-    }
-
-    public void setApiKey(String apiKey) {
-        this.apiKey = apiKey;
-    }
-
-    public String getModel() {
-        return model;
-    }
-
-    public void setModel(String model) {
-        this.model = model;
-    }
-
-    public int getCandidateLimit() {
-        return candidateLimit;
-    }
-
-    public void setCandidateLimit(int candidateLimit) {
-        this.candidateLimit = candidateLimit;
-    }
-
-    public Double getMinScore() {
-        return minScore;
-    }
-
-    public void setMinScore(Double minScore) {
-        this.minScore = minScore;
-    }
-
-    public double getTimeoutSeconds() {
-        return timeoutSeconds;
-    }
-
-    public void setTimeoutSeconds(double timeoutSeconds) {
-        this.timeoutSeconds = timeoutSeconds;
-    }
-
-    public int getMaxRetries() {
-        return maxRetries;
-    }
-
-    public void setMaxRetries(int maxRetries) {
-        this.maxRetries = maxRetries;
+    public static RerankProperties defaults() {
+        return new RerankProperties(null, null, "BAAI/bge-reranker-v2-m3", 32, 0.2, 15.0, 1);
     }
 }

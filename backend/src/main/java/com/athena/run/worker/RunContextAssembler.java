@@ -190,7 +190,7 @@ public class RunContextAssembler {
         this.skillService = skillService;
         this.memoryService = memoryService;
         this.snapshotStore = snapshotStore;
-        this.llmProperties = llmProperties != null ? llmProperties : new LlmProperties();
+        this.llmProperties = llmProperties != null ? llmProperties : LlmProperties.defaults();
         this.transactionTemplate = transactionTemplate;
     }
 
@@ -519,7 +519,7 @@ public class RunContextAssembler {
             boolean hasRecallTool) {
         List<ExecutionMessageEntity> execRows = loadExecutionMessagesAfter(runId, includeUserMessages, afterSequence);
         Set<String> seenToolResultIds = new HashSet<>(existingToolResultIds);
-        int maxToolChars = llmProperties.getMaxToolResultContextChars();
+        int maxToolChars = llmProperties.maxToolResultContextChars();
         if (execRows != null) {
             for (ExecutionMessageEntity row : execRows) {
                 appendExecutionRow(row, messages, hasRecallTool, maxToolChars, seenToolResultIds);

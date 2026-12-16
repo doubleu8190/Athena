@@ -1,5 +1,7 @@
 package com.athena.mcp.client;
 
+
+import com.athena.config.TestProperties;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -173,10 +175,12 @@ class McpTransportClientTest {
 
     @Test
     void exposesConfiguredDeadlineMaxResponseBytesAndAllowedEnvNames() {
-        McpProperties props = new McpProperties();
-        props.setDeadlineSeconds(45);
-        props.setMaxResponseBytes(1024 * 1024);
-        props.setStdioBaseEnvNames("PATH, LANG");
+        McpProperties props =
+                TestProperties.mcp()
+                        .deadlineSeconds(45)
+                        .maxResponseBytes(1024 * 1024)
+                        .stdioBaseEnvNames("PATH, LANG")
+                        .build();
 
         McpTransportClient client = new McpTransportClient(props, okHttpClient);
         assertEquals(Duration.ofSeconds(45), client.getDeadline());

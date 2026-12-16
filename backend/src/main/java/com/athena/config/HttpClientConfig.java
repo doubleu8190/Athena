@@ -50,24 +50,24 @@ public class HttpClientConfig {
     public OkHttpClient athenaOkHttpClient(HttpClientProperties httpProps) {
         Dispatcher dispatcher = new Dispatcher();
         // 放开每主机默认 5 并发限制，避免多路 LLM / Subagent 流式请求互相排队阻塞
-        dispatcher.setMaxRequests(httpProps.getMaxRequests());
-        dispatcher.setMaxRequestsPerHost(httpProps.getMaxRequestsPerHost());
+        dispatcher.setMaxRequests(httpProps.maxRequests());
+        dispatcher.setMaxRequestsPerHost(httpProps.maxRequestsPerHost());
 
         this.sharedClient =
                 new OkHttpClient.Builder()
                         .dispatcher(dispatcher)
                         .connectionPool(
                                 new ConnectionPool(
-                                        httpProps.getMaxIdleConnections(),
-                                        httpProps.getKeepAliveDurationMinutes(),
+                                        httpProps.maxIdleConnections(),
+                                        httpProps.keepAliveDurationMinutes(),
                                         TimeUnit.MINUTES))
                         // 禁止自动跟随 3xx 重定向与 HTTPS->HTTP 降级，防止凭据泄露或 SSRF 绕过
                         .followRedirects(false)
                         .followSslRedirects(false)
-                        .connectTimeout(Duration.ofSeconds(httpProps.getConnectTimeoutSeconds()))
-                        .writeTimeout(Duration.ofSeconds(httpProps.getWriteTimeoutSeconds()))
-                        .readTimeout(Duration.ofSeconds(httpProps.getReadTimeoutSeconds()))
-                        .retryOnConnectionFailure(httpProps.isRetryOnConnectionFailure())
+                        .connectTimeout(Duration.ofSeconds(httpProps.connectTimeoutSeconds()))
+                        .writeTimeout(Duration.ofSeconds(httpProps.writeTimeoutSeconds()))
+                        .readTimeout(Duration.ofSeconds(httpProps.readTimeoutSeconds()))
+                        .retryOnConnectionFailure(httpProps.retryOnConnectionFailure())
                         .build();
         return this.sharedClient;
     }

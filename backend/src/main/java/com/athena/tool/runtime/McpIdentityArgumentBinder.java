@@ -49,7 +49,7 @@ public class McpIdentityArgumentBinder {
     @Autowired
     public McpIdentityArgumentBinder(UserMapper userMapper, SecurityProperties securityProperties) {
         this.userMapper = userMapper;
-        this.securityProperties = securityProperties != null ? securityProperties : new SecurityProperties();
+        this.securityProperties = securityProperties != null ? securityProperties : SecurityProperties.defaults();
     }
 
     /**
@@ -225,14 +225,14 @@ public class McpIdentityArgumentBinder {
     }
 
     private Map<String, String> resolveBoundParams() {
-        return securityProperties.getIdentityBoundParams() != null
-                ? securityProperties.getIdentityBoundParams()
+        return securityProperties.identityBoundParams() != null
+                ? securityProperties.identityBoundParams()
                 : Map.of();
     }
 
     private IdentitySpoofingPolicy resolveSpoofingPolicy() {
-        return securityProperties.getIdentitySpoofingPolicy() != null
-                ? securityProperties.getIdentitySpoofingPolicy()
+        return securityProperties.identitySpoofingPolicy() != null
+                ? securityProperties.identitySpoofingPolicy()
                 : IdentitySpoofingPolicy.OVERRIDE;
     }
 

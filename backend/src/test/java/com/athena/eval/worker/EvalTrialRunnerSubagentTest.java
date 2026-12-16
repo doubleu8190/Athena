@@ -1,5 +1,7 @@
 package com.athena.eval.worker;
 
+
+import com.athena.config.TestProperties;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -365,8 +367,10 @@ class EvalTrialRunnerSubagentTest {
     }
 
     private static EvalProperties evalProps(int trialTimeoutSeconds) {
-        EvalProperties props = new EvalProperties();
-        props.setDefaultTrialTimeoutSeconds(trialTimeoutSeconds);
+        EvalProperties props =
+                TestProperties.eval()
+                        .defaultTrialTimeoutSeconds(trialTimeoutSeconds)
+                        .build();
         return props;
     }
 

@@ -1,5 +1,7 @@
 package com.athena.run.service;
 
+
+import com.athena.config.TestProperties;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.athena.config.properties.RunStreamProperties;
@@ -233,8 +235,10 @@ class RunStreamEpochRedisIntegrationTest {
                 "run_ep_cap",
                 ctx -> {
                     String id = seedRunningRun(ctx, 1L);
-                    RunStreamProperties smallCap = new RunStreamProperties();
-                    smallCap.setMaxPayloadBytesPerRun(1024L);
+                    RunStreamProperties smallCap =
+                            TestProperties.runStream()
+                                    .maxPayloadBytesPerRun(1024L)
+                                    .build();
                     RunEventPublisher cappedPublisher =
                             new RunEventPublisher(
                                     ctx.runMapper(),

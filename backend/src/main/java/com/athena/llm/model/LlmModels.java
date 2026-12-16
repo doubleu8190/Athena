@@ -258,24 +258,24 @@ public final class LlmModels {
         }
 
         public CompressionPolicyRequest withDefaults(LlmProperties defaults) {
-            LlmProperties effective = defaults != null ? defaults : new LlmProperties();
+            LlmProperties effective = defaults != null ? defaults : LlmProperties.defaults();
             double resolvedTriggerRatio =
-                    triggerRatio != null ? triggerRatio : effective.getDefaultTriggerRatio();
+                    triggerRatio != null ? triggerRatio : effective.defaultTriggerRatio();
             double resolvedTargetRatio =
                     targetRatio != null
                             ? targetRatio
-                            : Math.min(effective.getDefaultTargetRatio(), resolvedTriggerRatio * 0.75);
+                            : Math.min(effective.defaultTargetRatio(), resolvedTriggerRatio * 0.75);
             return new CompressionPolicyRequest(
                     compressionModelProfileId,
-                    triggerTokens != null ? triggerTokens : effective.getDefaultTriggerTokens(),
+                    triggerTokens != null ? triggerTokens : effective.defaultTriggerTokens(),
                     resolvedTriggerRatio,
                     resolvedTargetRatio,
-                    recentRatio != null ? recentRatio : effective.getDefaultRecentRatio(),
-                    recentTokenCap != null ? recentTokenCap : effective.getDefaultRecentTokenCap(),
-                    summaryRatio != null ? summaryRatio : effective.getDefaultSummaryRatio(),
+                    recentRatio != null ? recentRatio : effective.defaultRecentRatio(),
+                    recentTokenCap != null ? recentTokenCap : effective.defaultRecentTokenCap(),
+                    summaryRatio != null ? summaryRatio : effective.defaultSummaryRatio(),
                     summaryTokenCap != null
                             ? summaryTokenCap
-                            : effective.getDefaultSummaryTokenCap());
+                            : effective.defaultSummaryTokenCap());
         }
     }
 
@@ -301,13 +301,13 @@ public final class LlmModels {
             if (row == null) {
                 return empty();
             }
-            LlmProperties effective = defaults != null ? defaults : new LlmProperties();
+            LlmProperties effective = defaults != null ? defaults : LlmProperties.defaults();
             double resolvedTriggerRatio = row.getTriggerRatio() != null
                     ? row.getTriggerRatio()
-                    : effective.getDefaultTriggerRatio();
+                    : effective.defaultTriggerRatio();
             double resolvedTargetRatio = row.getTargetRatio() != null
                     ? row.getTargetRatio()
-                    : Math.min(effective.getDefaultTargetRatio(), resolvedTriggerRatio * 0.75);
+                    : Math.min(effective.defaultTargetRatio(), resolvedTriggerRatio * 0.75);
             return new CompressionPolicyResponse(
                     row.getId(),
                     row.getCompressionModelProfileId(),

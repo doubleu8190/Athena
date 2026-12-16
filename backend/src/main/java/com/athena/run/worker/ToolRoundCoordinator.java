@@ -138,7 +138,7 @@ public class ToolRoundCoordinator {
         this.cancelPollInterval = RunWorkerProperties.resolveCancelPollInterval(runWorkerProperties, llmProperties);
         this.toolConcurrency = resolveToolConcurrency(runWorkerProperties);
         int configuredChars = llmProperties != null
-                ? llmProperties.getMaxToolResultContextChars()
+                ? llmProperties.maxToolResultContextChars()
                 : MidRunContextCompactor.MAX_TOOL_RESULT_CONTEXT_CHARS;
         this.maxToolResultContextChars = configuredChars > 0
                 ? configuredChars
@@ -1128,7 +1128,7 @@ public class ToolRoundCoordinator {
     }
 
     private static int resolveToolConcurrency(RunWorkerProperties runWorkerProperties) {
-        return runWorkerProperties == null ? 4 : Math.max(1, runWorkerProperties.getToolConcurrency());
+        return runWorkerProperties == null ? 4 : Math.max(1, runWorkerProperties.toolConcurrency());
     }
 
     private static final class RoundStaging {

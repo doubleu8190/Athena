@@ -120,7 +120,7 @@ public class RunExecutor {
         this.eventPublisher = eventPublisher;
         this.autoTitleService = autoTitleService;
         this.clock = clock;
-        this.llmProperties = llmProperties != null ? llmProperties : new LlmProperties();
+        this.llmProperties = llmProperties != null ? llmProperties : LlmProperties.defaults();
         this.cancelPollInterval = RunWorkerProperties.resolveCancelPollInterval(
                 runWorkerProperties, this.llmProperties);
         this.subagentRunCoordinator = subagentRunCoordinator;

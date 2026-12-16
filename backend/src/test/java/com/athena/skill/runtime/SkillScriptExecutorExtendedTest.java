@@ -3,6 +3,8 @@ package com.athena.skill.runtime;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.athena.config.TestProperties;
+import com.athena.config.properties.SandboxProperties;
 import com.athena.config.properties.StorageProperties;
 import com.athena.sandbox.LocalProcessSandboxClient;
 import com.athena.sandbox.SandboxModels.SandboxExecutionResult;
@@ -36,10 +38,7 @@ class SkillScriptExecutorExtendedTest {
     void loadGuide_readResource_andExecuteScriptErrorBranchesWithRealPgAndMinio() throws Exception {
         SkillIntegrationTestSupport.withIsolatedPgAndMinio(
                 "skill_exec_ext",
-                props -> {
-                    props.setTempRoot(tempDir.toString());
-                    props.setExecutionTimeoutSeconds(10);
-                },
+                props -> props.tempRoot(tempDir.toString()).executionTimeoutSeconds(10),
                 ctx -> {
                     Instant now = SkillIntegrationTestSupport.DEFAULT_NOW;
                     var admin =
@@ -183,7 +182,7 @@ class SkillScriptExecutorExtendedTest {
 
                     // 使用真实 RemoteHttpSandboxClient + 本地 JDK HttpServer 验证超时结果映射
                     ObjectStorageService unconfiguredStorage =
-                            new ObjectStorageService(new StorageProperties());
+                            new ObjectStorageService(StorageProperties.defaults());
                     com.sun.net.httpserver.HttpServer gateway =
                             com.sun.net.httpserver.HttpServer.create(
                                     new java.net.InetSocketAddress("localhost", 0), 0);
@@ -206,11 +205,11 @@ class SkillScriptExecutorExtendedTest {
                             });
                     gateway.start();
                     try {
-                        com.athena.config.properties.SandboxProperties remoteProps =
-                                new com.athena.config.properties.SandboxProperties();
-                        remoteProps.setEndpoint(
-                                "http://localhost:" + gateway.getAddress().getPort());
-                        remoteProps.setAuthToken("test-sandbox-token");
+                        SandboxProperties remoteProps =
+                                TestProperties.sandbox()
+                                        .endpoint("http://localhost:" + gateway.getAddress().getPort())
+                                        .authToken("test-sandbox-token")
+                                        .build();
                         com.athena.sandbox.RemoteHttpSandboxClient remoteClient =
                                 new com.athena.sandbox.RemoteHttpSandboxClient(
                                         remoteProps, new okhttp3.OkHttpClient());

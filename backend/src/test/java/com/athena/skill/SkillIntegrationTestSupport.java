@@ -5,7 +5,7 @@ import static org.junit.jupiter.api.Assertions.fail;
 import com.athena.access.mapper.ResourceVisibilityGrantMapper;
 import com.athena.access.service.AccessPolicyService;
 import com.athena.common.JsonSchemaArgumentsValidator;
-import com.athena.config.AthenaProperties;
+import com.athena.config.TestProperties;
 import com.athena.config.JacksonConfig;
 import com.athena.config.properties.SandboxProperties;
 import com.athena.config.properties.SkillProperties;
@@ -279,23 +279,24 @@ public final class SkillIntegrationTestSupport {
         }
     }
 
-    public static void withMinio(Consumer<SkillProperties> skillCustomizer, MinioAction action)
+    public static void withMinio(Consumer<TestProperties.SkillBuilder> skillCustomizer, MinioAction action)
             throws Exception {
         StorageProperties storageProps = probeMinioOrSkip();
         if (storageProps == null) {
             return;
         }
-        SkillProperties skillProps = new SkillProperties();
+        TestProperties.SkillBuilder skillBuilder = TestProperties.skill();
         if (skillCustomizer != null) {
-            skillCustomizer.accept(skillProps);
+            skillCustomizer.accept(skillBuilder);
         }
+        SkillProperties skillProps = skillBuilder.build();
         ObjectStorageService storage = new ObjectStorageService(storageProps);
         SkillPackageService packageService = new SkillPackageService(storage, skillProps);
         action.run(storage, packageService);
     }
 
     public static void withIsolatedPgAndMinio(
-            String prefix, Consumer<SkillProperties> skillCustomizer, SkillContextAction action)
+            String prefix, Consumer<TestProperties.SkillBuilder> skillCustomizer, SkillContextAction action)
             throws Exception {
         YamlPropertiesFactoryBean yaml = new YamlPropertiesFactoryBean();
         yaml.setResources(new ClassPathResource("application.yml"));
@@ -363,11 +364,12 @@ public final class SkillIntegrationTestSupport {
             SqlSessionFactory factory = Objects.requireNonNull(factoryBean.getObject());
             SqlSessionTemplate sqlSession = new SqlSessionTemplate(factory);
 
-            SkillProperties skillProps = new SkillProperties();
+            TestProperties.SkillBuilder skillBuilder = TestProperties.skill();
             if (skillCustomizer != null) {
-                skillCustomizer.accept(skillProps);
+                skillCustomizer.accept(skillBuilder);
             }
-            SandboxProperties sandboxProps = new SandboxProperties();
+            SkillProperties skillProps = skillBuilder.build();
+            SandboxProperties sandboxProps = SandboxProperties.defaults();
             Clock clock = Clock.fixed(DEFAULT_NOW, ZoneOffset.UTC);
 
             try (AnnotationConfigApplicationContext appCtx =
@@ -709,11 +711,11 @@ public final class SkillIntegrationTestSupport {
 
     private static StorageProperties probeMinioOrSkip() throws IOException {
         StorageProperties storageProps = loadStorageProperties();
-        String endpoint = storageProps.getEndpoint().trim();
+        String endpoint = storageProps.endpoint().trim();
         String fullEndpoint =
                 endpoint.startsWith("http://") || endpoint.startsWith("https://")
                         ? endpoint
-                        : (storageProps.isSecure() ? "https://" : "http://") + endpoint;
+                        : (storageProps.secure() ? "https://" : "http://") + endpoint;
 
         OkHttpClient probeHttp =
                 new OkHttpClient.Builder()
@@ -725,16 +727,16 @@ public final class SkillIntegrationTestSupport {
             MinioClient adminClient =
                     MinioClient.builder()
                             .endpoint(fullEndpoint)
-                            .credentials(storageProps.getAccessKey(), storageProps.getSecretKey())
+                            .credentials(storageProps.accessKey(), storageProps.secretKey())
                             .httpClient(probeHttp)
                             .build();
             try {
                 boolean exists =
                         adminClient.bucketExists(
-                                BucketExistsArgs.builder().bucket(storageProps.getBucket()).build());
+                                BucketExistsArgs.builder().bucket(storageProps.bucket()).build());
                 if (!exists) {
                     adminClient.makeBucket(
-                            MakeBucketArgs.builder().bucket(storageProps.getBucket()).build());
+                            MakeBucketArgs.builder().bucket(storageProps.bucket()).build());
                 }
                 return storageProps;
             } catch (Exception e) {
@@ -763,7 +765,7 @@ public final class SkillIntegrationTestSupport {
         for (PropertySource<?> source : yamlSources) {
             env.getPropertySources().addLast(source);
         }
-        return Binder.get(env).bind("athena", AthenaProperties.class).get().getStorage();
+        return Binder.get(env).bind("athena.storage", StorageProperties.class).get();
     }
 
     private static boolean isPostgresRequired() {

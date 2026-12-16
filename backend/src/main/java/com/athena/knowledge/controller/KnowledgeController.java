@@ -294,7 +294,7 @@ public class KnowledgeController {
                                 List.of(baseId),
                                 body.query(),
                                 body.resolvedLimit(),
-                                workerProperties.getDefaultContextBudget(),
+                                workerProperties.defaultContextBudget(),
                                 false);
                 return new KnowledgeSearchResponse(
                                 result.hits().stream().map(KnowledgeSearchHit::fromDomain).toList(),

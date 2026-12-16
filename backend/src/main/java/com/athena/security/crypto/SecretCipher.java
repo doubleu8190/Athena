@@ -50,11 +50,11 @@ public class SecretCipher {
         if (mcpProperties == null) {
             return null;
         }
-        String key = mcpProperties.getSecretKey();
+        String key = mcpProperties.secretKey();
         if (key == null || key.isBlank()) {
             return null;
         }
-        return fromEncodedKey(key, mcpProperties.getSecretKeyVersion());
+        return fromEncodedKey(key, mcpProperties.secretKeyVersion());
     }
 
     /**

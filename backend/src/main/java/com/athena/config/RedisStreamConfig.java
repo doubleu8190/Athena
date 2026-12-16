@@ -57,7 +57,7 @@ public class RedisStreamConfig {
 
     private static Duration resolveCommandTimeout(RunStreamProperties runStreamProps) {
         long readBlockMs =
-                runStreamProps != null ? Math.max(100L, runStreamProps.getReadBlockMs()) : 1_000L;
+                runStreamProps != null ? Math.max(100L, runStreamProps.readBlockMs()) : 1_000L;
         return Duration.ofMillis(Math.max(5_000L, readBlockMs + 4_000L));
     }
 
@@ -67,8 +67,8 @@ public class RedisStreamConfig {
         if (springProps != null && !CommonUtils.isBlank(springProps.getUrl())) {
             return springProps.getUrl();
         }
-        if (athenaRedisProps != null && !CommonUtils.isBlank(athenaRedisProps.getUrl())) {
-            return athenaRedisProps.getUrl();
+        if (athenaRedisProps != null && !CommonUtils.isBlank(athenaRedisProps.url())) {
+            return athenaRedisProps.url();
         }
         return null;
     }

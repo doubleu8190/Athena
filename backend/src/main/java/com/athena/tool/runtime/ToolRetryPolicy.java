@@ -1,6 +1,4 @@
 package com.athena.tool.runtime;
-
-import com.athena.config.AthenaProperties;
 import com.athena.config.properties.RetryProperties;
 import com.athena.config.properties.ToolProperties;
 import com.athena.mcp.entity.McpToolEntity;
@@ -65,21 +63,17 @@ public record ToolRetryPolicy(
     }
 
     public static ToolRetryPolicy from(ToolProperties toolProperties) {
-        if (toolProperties == null || toolProperties.getRetry() == null) {
+        if (toolProperties == null || toolProperties.retry() == null) {
             return defaults();
         }
-        RetryProperties cfg = toolProperties.getRetry();
+        RetryProperties cfg = toolProperties.retry();
         return new ToolRetryPolicy(
-                cfg.getMaxRetries(),
-                cfg.getInitialBackoffMs(),
-                cfg.getMaxBackoffMs(),
-                cfg.getTotalTimeoutMs(),
-                cfg.getSameArgsCircuitLimit(),
-                cfg.getSameToolCircuitLimit());
-    }
-
-    public static ToolRetryPolicy from(AthenaProperties properties) {
-        return from(properties != null ? properties.getTool() : null);
+                cfg.maxRetries(),
+                cfg.initialBackoffMs(),
+                cfg.maxBackoffMs(),
+                cfg.totalTimeoutMs(),
+                cfg.sameArgsCircuitLimit(),
+                cfg.sameToolCircuitLimit());
     }
 
     /**

@@ -1,5 +1,7 @@
 package com.athena.knowledge.client;
 
+
+import com.athena.config.TestProperties;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -46,10 +48,12 @@ class RemoteRerankClientTest {
 
     @Test
     void rerankParsesStandardResultsSortsByScoreAndSendsExpectedPayload() throws Exception {
-        RerankProperties props = new RerankProperties();
-        props.setBaseUrl(server.url("/v1"));
-        props.setApiKey("sk-rerank-secret");
-        props.setModel("BAAI/bge-reranker-v2-m3");
+        RerankProperties props =
+                TestProperties.rerank()
+                        .baseUrl(server.url("/v1"))
+                        .apiKey("sk-rerank-secret")
+                        .model("BAAI/bge-reranker-v2-m3")
+                        .build();
 
         server.enqueue(
                 StubResponse.okJson(
@@ -83,8 +87,10 @@ class RemoteRerankClientTest {
 
     @Test
     void doesNotDuplicateRerankSuffixWhenAlreadyPresentInBaseUrl() throws Exception {
-        RerankProperties props = new RerankProperties();
-        props.setBaseUrl(server.url("/api/v1/rerank/"));
+        RerankProperties props =
+                TestProperties.rerank()
+                        .baseUrl(server.url("/api/v1/rerank/"))
+                        .build();
 
         server.enqueue(
                 StubResponse.okJson(
@@ -102,8 +108,10 @@ class RemoteRerankClientTest {
 
     @Test
     void supportsScoreAliasAndTopLevelArrayResponse() {
-        RerankProperties props = new RerankProperties();
-        props.setBaseUrl(server.url("/v1"));
+        RerankProperties props =
+                TestProperties.rerank()
+                        .baseUrl(server.url("/v1"))
+                        .build();
         RemoteRerankClient client = new RemoteRerankClient(props, okHttpClient);
 
         server.enqueue(
@@ -125,10 +133,12 @@ class RemoteRerankClientTest {
 
     @Test
     void retriesOnceOn429And500ThenSucceeds() {
-        RerankProperties props = new RerankProperties();
-        props.setBaseUrl(server.url("/v1"));
-        props.setMaxRetries(1);
-        props.setTimeoutSeconds(5.0);
+        RerankProperties props =
+                TestProperties.rerank()
+                        .baseUrl(server.url("/v1"))
+                        .maxRetries(1)
+                        .timeoutSeconds(5.0)
+                        .build();
         RemoteRerankClient client = new RemoteRerankClient(props, okHttpClient);
 
         server.enqueue(StubResponse.status(429, "{\"error\":\"rate limit\"}"));
@@ -156,10 +166,12 @@ class RemoteRerankClientTest {
 
     @Test
     void doesNotRetryOn400OrFollow302Redirect() {
-        RerankProperties props = new RerankProperties();
-        props.setBaseUrl(server.url("/v1"));
-        props.setApiKey("sk-secret");
-        props.setMaxRetries(1);
+        RerankProperties props =
+                TestProperties.rerank()
+                        .baseUrl(server.url("/v1"))
+                        .apiKey("sk-secret")
+                        .maxRetries(1)
+                        .build();
         RemoteRerankClient client = new RemoteRerankClient(props, okHttpClient);
 
         server.enqueue(StubResponse.status(400, "{\"error\":\"bad request\"}"));
@@ -184,11 +196,13 @@ class RemoteRerankClientTest {
 
     @Test
     void enforcesTotalTimeoutBudgetAndSkipsRetryWhenBudgetExhausted() {
-        RerankProperties props = new RerankProperties();
-        props.setBaseUrl(server.url("/v1"));
-        props.setApiKey("sk-secret");
-        props.setTimeoutSeconds(0.25);
-        props.setMaxRetries(1);
+        RerankProperties props =
+                TestProperties.rerank()
+                        .baseUrl(server.url("/v1"))
+                        .apiKey("sk-secret")
+                        .timeoutSeconds(0.25)
+                        .maxRetries(1)
+                        .build();
         RemoteRerankClient client = new RemoteRerankClient(props, okHttpClient);
 
         server.enqueue(
@@ -218,9 +232,11 @@ class RemoteRerankClientTest {
 
     @Test
     void rejectsInvalidPayloadsAndNeverLeaksSecret() {
-        RerankProperties props = new RerankProperties();
-        props.setBaseUrl(server.url("/v1"));
-        props.setApiKey("sk-secret-key");
+        RerankProperties props =
+                TestProperties.rerank()
+                        .baseUrl(server.url("/v1"))
+                        .apiKey("sk-secret-key")
+                        .build();
         RemoteRerankClient client = new RemoteRerankClient(props, okHttpClient);
 
         server.enqueue(

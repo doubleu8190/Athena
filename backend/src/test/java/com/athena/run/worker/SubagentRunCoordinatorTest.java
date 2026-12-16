@@ -267,12 +267,12 @@ class SubagentRunCoordinatorTest {
                                     .orElseThrow();
                     assertEquals(subProfile.id(), child2.getModelProfileId());
                     assertEquals(2, child2.getToolSnapshot().taskIndex());
-                    RunWorkerProperties defaultProps = new RunWorkerProperties();
+                    RunWorkerProperties defaultProps = RunWorkerProperties.defaults();
                     assertEquals(
-                            defaultProps.getSubagentDefaultMaxLlmRequests(),
+                            defaultProps.subagentDefaultMaxLlmRequests(),
                             child2.getMaxLlmRequests());
                     assertEquals(
-                            defaultProps.getSubagentDefaultTimeoutSeconds(),
+                            defaultProps.subagentDefaultTimeoutSeconds(),
                             child2.getTimeoutSeconds());
 
                     List<ExecutionMessageEntity> execMsgs =

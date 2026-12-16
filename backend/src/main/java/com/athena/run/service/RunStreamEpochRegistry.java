@@ -81,7 +81,7 @@ public class RunStreamEpochRegistry {
     private final long maxPayloadBytes;
 
     RunStreamEpochRegistry(RunMapper runMapper, @Nullable StringRedisTemplate redisTemplate, Clock clock) {
-        this(runMapper, redisTemplate, clock, new RunStreamProperties());
+        this(runMapper, redisTemplate, clock, RunStreamProperties.defaults());
     }
 
     @Autowired
@@ -93,9 +93,9 @@ public class RunStreamEpochRegistry {
         this.runMapper = runMapper;
         this.redisTemplate = redisTemplate;
         this.clock = clock;
-        RunStreamProperties effective = streamProps != null ? streamProps : new RunStreamProperties();
-        this.epochRetention = Duration.ofDays(Math.max(1, effective.getEpochRetentionDays()));
-        this.maxPayloadBytes = Math.max(1024L, effective.getMaxPayloadBytesPerRun());
+        RunStreamProperties effective = streamProps != null ? streamProps : RunStreamProperties.defaults();
+        this.epochRetention = Duration.ofDays(Math.max(1, effective.epochRetentionDays()));
+        this.maxPayloadBytes = Math.max(1024L, effective.maxPayloadBytesPerRun());
     }
 
     public long getMaxPayloadBytes() {

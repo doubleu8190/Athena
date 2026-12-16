@@ -3,7 +3,9 @@ package com.athena.memory.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.athena.config.AthenaProperties;
+import com.athena.config.TestProperties;
+import com.athena.config.properties.EmbeddingProperties;
+import com.athena.config.properties.QdrantProperties;
 import com.athena.knowledge.pipeline.ChineseTokenizer;
 import com.athena.memory.MemoryIntegrationTestSupport;
 import com.athena.memory.MemoryIntegrationTestSupport.DeterministicEmbeddingPort;
@@ -253,17 +255,18 @@ class MemoryServiceTest {
                                                         m1.memory().id(), m2.memory().id());
 
                                         // 降级路径：Qdrant 异常时自动回退 Postgres LIKE 查询
-                                        AthenaProperties brokenProps = new AthenaProperties();
-                                        brokenProps
-                                                .getQdrant()
-                                                .setUrl(qdrant.baseUrl() + "/invalid_path");
-                                        brokenProps.getQdrant().setMemoryCollection("broken_col");
-                                        brokenProps.getQdrant().setTimeoutSeconds(2);
-                                        brokenProps.getEmbedding().setDimensions(DIMENSIONS);
+                                        QdrantProperties brokenQdrant = TestProperties.qdrant()
+                                                .url(qdrant.baseUrl() + "/invalid_path")
+                                                .memoryCollection("broken_col")
+                                                .timeoutSeconds(2)
+                                                .build();
+                                        EmbeddingProperties brokenEmbedding = TestProperties.embedding()
+                                                .dimensions(DIMENSIONS)
+                                                .build();
                                         MemoryIndexService degradedIndex =
                                                 new MemoryIndexService(
                                                         new MemoryQdrantClient(
-                                                                brokenProps.getQdrant(), brokenProps.getEmbedding(), qdrant.http()),
+                                                                brokenQdrant, brokenEmbedding, qdrant.http()),
                                                         new DeterministicEmbeddingPort(DIMENSIONS),
                                                         new ChineseTokenizer());
                                         try {

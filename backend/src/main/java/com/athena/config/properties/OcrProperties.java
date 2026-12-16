@@ -1,49 +1,22 @@
 package com.athena.config.properties;
 
-public class OcrProperties {
-    private String baseUrl;
-    private String apiKey;
-    private double timeoutSeconds = 120.0;
-    private int maxPagesPerBatch = 20;
-    private int minTextChars = 20;
+import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.DefaultValue;
 
-    public String getBaseUrl() {
-        return baseUrl;
+@ConfigurationProperties(prefix = "athena.ocr")
+public record OcrProperties(
+        String baseUrl,
+        String apiKey,
+        @DefaultValue("120.0") double timeoutSeconds,
+        @DefaultValue("20") int maxPagesPerBatch,
+        @DefaultValue("20") int minTextChars) {
+
+    public OcrProperties {
+        maxPagesPerBatch = Math.max(1, maxPagesPerBatch);
+        minTextChars = Math.max(0, minTextChars);
     }
 
-    public void setBaseUrl(String baseUrl) {
-        this.baseUrl = baseUrl;
-    }
-
-    public String getApiKey() {
-        return apiKey;
-    }
-
-    public void setApiKey(String apiKey) {
-        this.apiKey = apiKey;
-    }
-
-    public double getTimeoutSeconds() {
-        return timeoutSeconds;
-    }
-
-    public void setTimeoutSeconds(double timeoutSeconds) {
-        this.timeoutSeconds = timeoutSeconds;
-    }
-
-    public int getMaxPagesPerBatch() {
-        return maxPagesPerBatch;
-    }
-
-    public void setMaxPagesPerBatch(int maxPagesPerBatch) {
-        this.maxPagesPerBatch = Math.max(1, maxPagesPerBatch);
-    }
-
-    public int getMinTextChars() {
-        return minTextChars;
-    }
-
-    public void setMinTextChars(int minTextChars) {
-        this.minTextChars = Math.max(0, minTextChars);
+    public static OcrProperties defaults() {
+        return new OcrProperties(null, null, 120.0, 20, 20);
     }
 }

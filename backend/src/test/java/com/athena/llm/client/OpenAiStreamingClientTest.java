@@ -95,7 +95,7 @@ class OpenAiStreamingClientTest {
                 });
         server.start();
         okHttpClient = new OkHttpClient.Builder().build();
-        client = new OpenAiStreamingClient(okHttpClient, new LlmProperties());
+        client = new OpenAiStreamingClient(okHttpClient, LlmProperties.defaults());
     }
 
     @AfterEach

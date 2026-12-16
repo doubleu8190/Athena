@@ -1,5 +1,8 @@
 package com.athena.auth.controller;
 
+import com.athena.config.TestProperties;
+import com.athena.config.properties.FeishuProperties;
+
 import static com.athena.auth.AuthPostgresTestSupport.DEFAULT_NOW;
 import static com.athena.auth.AuthPostgresTestSupport.buildMvc;
 import static com.athena.auth.AuthPostgresTestSupport.seedDepartment;
@@ -48,10 +51,12 @@ class AuthControllerTest {
         AthenaProperties props = new AthenaProperties();
         props.setCookieSecure(false);
         props.setAuthMockEnabled(false);
-        props.getFeishu().setEnabled(true);
-        props.getFeishu().setAppId("cli_offline");
-        props.getFeishu().setAppSecret("sec_offline");
-        props.getFeishu().setRedirectUri("http://localhost:8000/api/v1/auth/feishu/callback");
+        FeishuProperties feishuProps = TestProperties.feishu()
+                .enabled(true)
+                .appId("cli_offline")
+                .appSecret("sec_offline")
+                .redirectUri("http://localhost:8000/api/v1/auth/feishu/callback")
+                .build();
 
         Clock clock = Clock.fixed(DEFAULT_NOW, ZoneOffset.UTC);
         AuthService authService =
@@ -59,7 +64,7 @@ class AuthControllerTest {
                         null,
                         null,
                         null,
-                        new FeishuClient(props.getFeishu(), clock),
+                        new FeishuClient(feishuProps, clock),
                         new OAuthStateStore(null, false, Duration.ofSeconds(300), clock),
                         new LoginRateLimiter(null, false, clock),
                         new Argon2PasswordHasher(),
@@ -104,13 +109,13 @@ class AuthControllerTest {
 
         withIsolatedSchemaAndFeishu(
                 "auth_ctrl_http",
-                props -> {
-                    props.setAuthMockEnabled(true);
-                    props.getFeishu().setEnabled(true);
-                    props.getFeishu().setAppId("cli_http");
-                    props.getFeishu().setAppSecret("sec_http");
-                    props.getFeishu().setRedirectUri("http://localhost:8000/api/v1/auth/feishu/callback");
-                },
+                props -> props.setAuthMockEnabled(true),
+                TestProperties.feishu()
+                        .enabled(true)
+                        .appId("cli_http")
+                        .appSecret("sec_http")
+                        .redirectUri("http://localhost:8000/api/v1/auth/feishu/callback")
+                        .build(),
                 feishuUserJson,
                 (ctx, feishu) -> {
                         String oldPass = "MyStrongPass123";

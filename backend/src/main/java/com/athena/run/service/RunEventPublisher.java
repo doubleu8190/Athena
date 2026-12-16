@@ -156,7 +156,7 @@ public class RunEventPublisher {
             RunEventMapper runEventMapper,
             @Nullable StringRedisTemplate redisTemplate,
             Clock clock) {
-        this(runMapper, runEventMapper, redisTemplate, clock, new RunStreamProperties());
+        this(runMapper, runEventMapper, redisTemplate, clock, RunStreamProperties.defaults());
     }
 
     @Autowired
@@ -170,9 +170,9 @@ public class RunEventPublisher {
         this.runEventMapper = runEventMapper;
         this.redisTemplate = redisTemplate;
         this.clock = clock;
-        RunStreamProperties effective = streamProps != null ? streamProps : new RunStreamProperties();
-        this.maxPayloadBytes = Math.max(1024L, effective.getMaxPayloadBytesPerRun());
-        this.terminalRetentionSeconds = Math.max(60L, (long) effective.getTerminalRetentionHours() * 3600L);
+        RunStreamProperties effective = streamProps != null ? streamProps : RunStreamProperties.defaults();
+        this.maxPayloadBytes = Math.max(1024L, effective.maxPayloadBytesPerRun());
+        this.terminalRetentionSeconds = Math.max(60L, (long) effective.terminalRetentionHours() * 3600L);
     }
 
     public long getMaxPayloadBytes() {

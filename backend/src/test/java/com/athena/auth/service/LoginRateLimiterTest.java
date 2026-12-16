@@ -1,5 +1,7 @@
 package com.athena.auth.service;
 
+import com.athena.config.properties.RedisProperties;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.fail;
@@ -157,8 +159,7 @@ class LoginRateLimiterTest {
     }
 
     private static void withRealRedis(RedisAction action) throws Exception {
-        AthenaProperties props = loadAthenaProperties();
-        String url = props.getRedis() != null ? props.getRedis().getUrl() : null;
+        String url = loadRedisProperties().url();
         RedisStandaloneConfiguration config = parseRedisUrl(url);
         LettuceClientConfiguration clientConfig =
                 LettuceClientConfiguration.builder()
@@ -202,7 +203,7 @@ class LoginRateLimiterTest {
         return cfg;
     }
 
-    private static AthenaProperties loadAthenaProperties() throws IOException {
+    private static RedisProperties loadRedisProperties() throws IOException {
         StandardEnvironment env = new StandardEnvironment();
         List<PropertySource<?>> yamlSources =
                 new YamlPropertySourceLoader()
@@ -211,8 +212,8 @@ class LoginRateLimiterTest {
             env.getPropertySources().addLast(source);
         }
         return Binder.get(env)
-                .bind("athena", AthenaProperties.class)
-                .orElseGet(AthenaProperties::new);
+                .bind("athena.redis", RedisProperties.class)
+                .orElseGet(RedisProperties::defaults);
     }
 
     private static boolean isRedisRequired() {

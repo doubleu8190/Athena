@@ -81,17 +81,17 @@ public class FeishuClient {
     }
 
     private static String resolveBaseUrl(FeishuProperties config) {
-        if (config == null || config.getBaseUrl() == null || config.getBaseUrl().isBlank()) {
+        if (config == null || config.baseUrl() == null || config.baseUrl().isBlank()) {
             throw new IllegalArgumentException("feishu_base_url_invalid");
         }
-        return config.getBaseUrl().trim();
+        return config.baseUrl().trim();
     }
 
     private static int resolvePageSize(FeishuProperties config) {
-        if (config == null || config.getPageSize() < 1 || config.getPageSize() > 50) {
+        if (config == null || config.pageSize() < 1 || config.pageSize() > 50) {
             throw new IllegalArgumentException("feishu_page_size_invalid");
         }
-        return config.getPageSize();
+        return config.pageSize();
     }
 
     private static RestClient createDefaultRestClient(String baseUrl) {
@@ -106,7 +106,7 @@ public class FeishuClient {
     }
 
     public boolean isEnabled() {
-        return config.isEnabled();
+        return config.enabled();
     }
 
     public String getBaseUrl() {
@@ -127,9 +127,9 @@ public class FeishuClient {
         }
         return baseUrl
                 + "/open-apis/authen/v1/authorize?app_id="
-                + urlEncode(config.getAppId())
+                + urlEncode(config.appId())
                 + "&redirect_uri="
-                + urlEncode(config.getRedirectUri())
+                + urlEncode(config.redirectUri())
                 + "&state="
                 + urlEncode(state);
     }
@@ -155,9 +155,9 @@ public class FeishuClient {
                     null,
                     Map.of(
                             "app_id",
-                            config.getAppId(),
+                            config.appId(),
                             "app_secret",
-                            config.getAppSecret()));
+                            config.appSecret()));
 
             Map<String, Object> dataFallback = asMap(payload.get("data"));
             String token = asText(payload.get("tenant_access_token"));

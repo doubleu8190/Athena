@@ -1,58 +1,24 @@
 package com.athena.config.properties;
 
-public class FeishuProperties {
-    private boolean enabled = false;
-    private String baseUrl = "https://open.feishu.cn";
-    private int pageSize = 50;
-    private String appId;
-    private String appSecret;
-    private String redirectUri;
+import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.DefaultValue;
 
-    public boolean isEnabled() {
-        return enabled;
+@ConfigurationProperties(prefix = "athena.feishu")
+public record FeishuProperties(
+        @DefaultValue("false") boolean enabled,
+        @DefaultValue("https://open.feishu.cn") String baseUrl,
+        @DefaultValue("50") int pageSize,
+        String appId,
+        String appSecret,
+        String redirectUri) {
+
+    public FeishuProperties {
+        if (baseUrl == null) {
+            baseUrl = "https://open.feishu.cn";
+        }
     }
 
-    public void setEnabled(boolean enabled) {
-        this.enabled = enabled;
-    }
-
-    public String getBaseUrl() {
-        return baseUrl;
-    }
-
-    public void setBaseUrl(String baseUrl) {
-        this.baseUrl = baseUrl;
-    }
-
-    public int getPageSize() {
-        return pageSize;
-    }
-
-    public void setPageSize(int pageSize) {
-        this.pageSize = pageSize;
-    }
-
-    public String getAppId() {
-        return appId;
-    }
-
-    public void setAppId(String appId) {
-        this.appId = appId;
-    }
-
-    public String getAppSecret() {
-        return appSecret;
-    }
-
-    public void setAppSecret(String appSecret) {
-        this.appSecret = appSecret;
-    }
-
-    public String getRedirectUri() {
-        return redirectUri;
-    }
-
-    public void setRedirectUri(String redirectUri) {
-        this.redirectUri = redirectUri;
+    public static FeishuProperties defaults() {
+        return new FeishuProperties(false, "https://open.feishu.cn", 50, null, null, null);
     }
 }

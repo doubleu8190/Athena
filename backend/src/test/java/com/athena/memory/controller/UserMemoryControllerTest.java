@@ -8,7 +8,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import com.athena.config.AthenaProperties;
+import com.athena.config.TestProperties;
+import com.athena.config.properties.EmbeddingProperties;
+import com.athena.config.properties.QdrantProperties;
 import com.athena.knowledge.client.RemoteEmbeddingClient;
 import com.athena.knowledge.pipeline.ChineseTokenizer;
 import com.athena.memory.client.MemoryQdrantClient;
@@ -89,8 +91,8 @@ class UserMemoryControllerTest {
                 pg -> {
                     AuthContext ctx =
                             PreferencePostgresTestSupport.seedMember(pg, "usr_m1", NOW);
-                    AthenaProperties props = new AthenaProperties();
-                    props.getQdrant().setTimeoutSeconds(1);
+                    QdrantProperties qdrantProps = TestProperties.qdrant().timeoutSeconds(1).build();
+                    EmbeddingProperties embeddingProps = EmbeddingProperties.defaults();
                     OkHttpClient http =
                             new OkHttpClient.Builder()
                                     .connectTimeout(Duration.ofMillis(200))
@@ -99,8 +101,8 @@ class UserMemoryControllerTest {
                                     .build();
                     MemoryIndexService indexService =
                             new MemoryIndexService(
-                                    new MemoryQdrantClient(props.getQdrant(), props.getEmbedding(), http),
-                                    new RemoteEmbeddingClient(props.getEmbedding(), http),
+                                    new MemoryQdrantClient(qdrantProps, embeddingProps, http),
+                                    new RemoteEmbeddingClient(embeddingProps, http),
                                     new ChineseTokenizer());
                     try (AnnotationConfigApplicationContext appCtx =
                             new AnnotationConfigApplicationContext()) {

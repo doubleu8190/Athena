@@ -36,7 +36,7 @@ class SkillControllerExtendedTest {
     void exercisesAll21SkillEndpointsAgainstRealPgAndMinio() throws Exception {
         SkillIntegrationTestSupport.withIsolatedPgAndMinio(
                 "skill_ctrl_ext",
-                props -> props.setTempRoot(tempDir.toString()),
+                props -> props.tempRoot(tempDir.toString()),
                 ctx -> {
                     Instant now = SkillIntegrationTestSupport.DEFAULT_NOW;
                     AuthContext auth =

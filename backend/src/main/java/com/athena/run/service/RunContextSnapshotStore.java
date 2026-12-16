@@ -60,10 +60,10 @@ public class RunContextSnapshotStore {
         this(
                 redisTemplate,
                 clock,
-                (props != null ? props : new RunWorkerProperties()).isContextCacheEnabled(),
+                (props != null ? props : RunWorkerProperties.defaults()).contextCacheEnabled(),
                 Duration.ofSeconds(
-                        Math.max(1, (props != null ? props : new RunWorkerProperties()).getContextCacheTtlSeconds())),
-                (props != null ? props : new RunWorkerProperties()).getContextCacheMaxBytes());
+                        Math.max(1, (props != null ? props : RunWorkerProperties.defaults()).contextCacheTtlSeconds())),
+                (props != null ? props : RunWorkerProperties.defaults()).contextCacheMaxBytes());
     }
 
     public RunContextSnapshotStore(
@@ -72,13 +72,13 @@ public class RunContextSnapshotStore {
             boolean enabled,
             Duration ttl,
             int maxBytes) {
-        RunWorkerProperties defaults = new RunWorkerProperties();
+        RunWorkerProperties defaults = RunWorkerProperties.defaults();
         this.redisTemplate = redisTemplate;
         this.clock = clock != null ? clock : Clock.systemUTC();
         this.enabled = enabled;
         this.ttl = ttl != null && !ttl.isNegative() && !ttl.isZero()
                 ? ttl
-                : Duration.ofSeconds(defaults.getContextCacheTtlSeconds());
+                : Duration.ofSeconds(defaults.contextCacheTtlSeconds());
         this.maxBytes = Math.max(1, maxBytes);
     }
 

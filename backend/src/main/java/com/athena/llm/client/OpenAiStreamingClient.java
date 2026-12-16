@@ -57,7 +57,7 @@ public class OpenAiStreamingClient {
                 .followRedirects(false)
                 .followSslRedirects(false)
                 .build();
-        this.cancelPollInterval = (llmProperties != null ? llmProperties : new LlmProperties())
+        this.cancelPollInterval = (llmProperties != null ? llmProperties : LlmProperties.defaults())
                 .resolveCancelPollInterval();
     }
 

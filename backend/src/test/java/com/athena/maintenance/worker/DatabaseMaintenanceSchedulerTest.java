@@ -1,5 +1,7 @@
 package com.athena.maintenance.worker;
 
+
+import com.athena.config.TestProperties;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.athena.config.properties.MaintenanceWorkerProperties;
@@ -22,9 +24,11 @@ class DatabaseMaintenanceSchedulerTest {
 
     @Test
     void startAndStop_exposesRunningStateAndConfig() {
-        MaintenanceWorkerProperties config = new MaintenanceWorkerProperties();
-        config.setInitialDelaySeconds(120);
-        config.setIntervalSeconds(60);
+        MaintenanceWorkerProperties config =
+                TestProperties.maintenanceWorker()
+                        .initialDelaySeconds(120)
+                        .intervalSeconds(60)
+                        .build();
         Clock clock = Clock.fixed(Instant.parse("2026-12-11T00:00:00Z"), ZoneOffset.UTC);
 
         DatabaseMaintenanceScheduler scheduler =
@@ -32,7 +36,7 @@ class DatabaseMaintenanceSchedulerTest {
 
         assertThat(scheduler.isRunning()).isFalse();
         assertThat(scheduler.getConfig()).isSameAs(config);
-        assertThat(scheduler.getConfig().getInitialDelaySeconds()).isEqualTo(120L);
+        assertThat(scheduler.getConfig().initialDelaySeconds()).isEqualTo(120L);
 
         scheduler.start();
         try {
@@ -50,12 +54,14 @@ class DatabaseMaintenanceSchedulerTest {
                     Instant now = Instant.parse("2026-12-11T00:00:00Z");
                     seedFixtures(ctx.jdbc(), qdrant.qdrantClient(), now);
 
-                    MaintenanceWorkerProperties config = new MaintenanceWorkerProperties();
-                    config.setBatchSize(50);
+                    MaintenanceWorkerProperties config =
+                            TestProperties.maintenanceWorker()
+                                    .batchSize(50)
+                                    .build();
                     SessionPurgeService purgeService =
                             new SessionPurgeService(
                                     ctx.maintenanceMapper(),
-                                    new ObjectStorageService(new StorageProperties()));
+                                    new ObjectStorageService(StorageProperties.defaults()));
                     Clock clock = Clock.fixed(now, ZoneOffset.UTC);
 
                     DatabaseMaintenanceScheduler scheduler =
@@ -110,12 +116,14 @@ class DatabaseMaintenanceSchedulerTest {
                                     + "BEFORE DELETE ON auth_sessions "
                                     + "FOR EACH ROW EXECUTE FUNCTION fail_auth_session_delete()");
 
-                    MaintenanceWorkerProperties config = new MaintenanceWorkerProperties();
-                    config.setBatchSize(50);
+                    MaintenanceWorkerProperties config =
+                            TestProperties.maintenanceWorker()
+                                    .batchSize(50)
+                                    .build();
                     SessionPurgeService purgeService =
                             new SessionPurgeService(
                                     ctx.maintenanceMapper(),
-                                    new ObjectStorageService(new StorageProperties()));
+                                    new ObjectStorageService(StorageProperties.defaults()));
                     Clock clock = Clock.fixed(now, ZoneOffset.UTC);
 
                     DatabaseMaintenanceScheduler scheduler =

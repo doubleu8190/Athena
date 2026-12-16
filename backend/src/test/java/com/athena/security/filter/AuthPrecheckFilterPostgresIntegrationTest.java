@@ -19,6 +19,7 @@ import com.athena.auth.service.LoginRateLimiter;
 import com.athena.auth.service.OAuthStateStore;
 import com.athena.security.model.AuthSessionPort;
 import com.athena.config.AthenaProperties;
+import com.athena.config.properties.FeishuProperties;
 import com.athena.org.client.FeishuClient;
 import com.athena.org.mapper.DepartmentMapper;
 import com.athena.org.mapper.DeptAdminScopeMapper;
@@ -125,8 +126,8 @@ class AuthPrecheckFilterPostgresIntegrationTest {
         }
 
         @Bean
-        FeishuClient feishuClient(AthenaProperties properties, Clock clock) {
-            return new FeishuClient(properties.getFeishu(), clock);
+        FeishuClient feishuClient(Clock clock) {
+            return new FeishuClient(FeishuProperties.defaults(), clock);
         }
 
         @Bean

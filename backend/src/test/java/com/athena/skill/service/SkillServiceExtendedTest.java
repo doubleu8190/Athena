@@ -40,7 +40,7 @@ class SkillServiceExtendedTest {
     void fullAdminPackageMarkdownPersonalAndExecutionLifecycleWithRealPgAndMinio() throws Exception {
         SkillIntegrationTestSupport.withIsolatedPgAndMinio(
                 "skill_svc_ext",
-                props -> props.setTempRoot(tempDir.toString()),
+                props -> props.tempRoot(tempDir.toString()),
                 ctx -> {
                     Instant now = SkillIntegrationTestSupport.DEFAULT_NOW;
                     AuthContext adminActor =

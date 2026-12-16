@@ -3,7 +3,7 @@ package com.athena.tool.runtime;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.athena.common.enums.SandboxMode;
-import com.athena.config.AthenaProperties;
+import com.athena.config.TestProperties;
 import com.athena.config.properties.SandboxProperties;
 import com.athena.config.properties.StorageProperties;
 import com.athena.sandbox.RemoteHttpSandboxClient;
@@ -25,12 +25,13 @@ import org.junit.jupiter.api.Test;
 class SandboxToolProviderTest {
 
     private static SandboxToolProvider createProvider(String responseJson) {
-        AthenaProperties props = new AthenaProperties();
-        SandboxProperties sandbox = props.getSandbox();
-        sandbox.setMode(SandboxMode.REMOTE);
-        sandbox.setEndpoint("http://sandbox-gateway.invalid");
-        sandbox.setAuthToken("token");
-        sandbox.setToolEnabled(true);
+        SandboxProperties sandbox =
+                TestProperties.sandbox()
+                        .mode(SandboxMode.REMOTE)
+                        .endpoint("http://sandbox-gateway.invalid")
+                        .authToken("token")
+                        .toolEnabled(true)
+                        .build();
 
         OkHttpClient http =
                 new OkHttpClient.Builder()
@@ -48,7 +49,7 @@ class SandboxToolProviderTest {
                                                 .build())
                         .build();
         RemoteHttpSandboxClient client = new RemoteHttpSandboxClient(sandbox, http);
-        ObjectStorageService storage = new ObjectStorageService(new StorageProperties());
+        ObjectStorageService storage = new ObjectStorageService(StorageProperties.defaults());
         SandboxWorkspaceService workspace =
                 new SandboxWorkspaceService(null, storage, null, sandbox);
         SandboxToolExecutor executor =

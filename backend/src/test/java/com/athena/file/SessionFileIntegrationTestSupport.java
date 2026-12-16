@@ -1,5 +1,7 @@
 package com.athena.file;
 
+
+import com.athena.config.TestProperties;
 import static org.junit.jupiter.api.Assertions.fail;
 
 import com.athena.config.AthenaProperties;
@@ -422,12 +424,14 @@ public final class SessionFileIntegrationTestSupport {
 
         public static StorageProperties copyStoragePropertiesWithBucket(
                         StorageProperties source, String bucket) {
-                StorageProperties copy = new StorageProperties();
-                copy.setEndpoint(source.getEndpoint());
-                copy.setAccessKey(source.getAccessKey());
-                copy.setSecretKey(source.getSecretKey());
-                copy.setBucket(bucket);
-                copy.setSecure(source.isSecure());
+                StorageProperties copy =
+                        TestProperties.storage()
+                                .endpoint(source.endpoint())
+                                .accessKey(source.accessKey())
+                                .secretKey(source.secretKey())
+                                .bucket(bucket)
+                                .secure(source.secure())
+                                .build();
                 return copy;
         }
 
@@ -483,10 +487,10 @@ public final class SessionFileIntegrationTestSupport {
 
         private static StorageProperties probeMinioOrSkip() throws IOException {
                 StorageProperties storageProps = loadStorageProperties();
-                String endpoint = storageProps.getEndpoint().trim();
+                String endpoint = storageProps.endpoint().trim();
                 String fullEndpoint = endpoint.startsWith("http://") || endpoint.startsWith("https://")
                                 ? endpoint
-                                : (storageProps.isSecure() ? "https://" : "http://") + endpoint;
+                                : (storageProps.secure() ? "https://" : "http://") + endpoint;
 
                 OkHttpClient probeHttp = new OkHttpClient.Builder()
                                 .connectTimeout(Duration.ofSeconds(2))
@@ -496,15 +500,15 @@ public final class SessionFileIntegrationTestSupport {
                 try {
                         MinioClient adminClient = MinioClient.builder()
                                         .endpoint(fullEndpoint)
-                                        .credentials(storageProps.getAccessKey(), storageProps.getSecretKey())
+                                        .credentials(storageProps.accessKey(), storageProps.secretKey())
                                         .httpClient(probeHttp)
                                         .build();
                         try {
                                 boolean exists = adminClient.bucketExists(
-                                                BucketExistsArgs.builder().bucket(storageProps.getBucket()).build());
+                                                BucketExistsArgs.builder().bucket(storageProps.bucket()).build());
                                 if (!exists) {
                                         adminClient.makeBucket(
-                                                        MakeBucketArgs.builder().bucket(storageProps.getBucket())
+                                                        MakeBucketArgs.builder().bucket(storageProps.bucket())
                                                                         .build());
                                 }
                                 return storageProps;
@@ -533,7 +537,9 @@ public final class SessionFileIntegrationTestSupport {
                 for (PropertySource<?> source : yamlSources) {
                         env.getPropertySources().addLast(source);
                 }
-                return Binder.get(env).bind("athena", AthenaProperties.class).get().getStorage();
+                return Binder.get(env)
+                                .bind("athena.storage", StorageProperties.class)
+                                .orElseGet(StorageProperties::defaults);
         }
 
         private static boolean isPostgresRequired() {

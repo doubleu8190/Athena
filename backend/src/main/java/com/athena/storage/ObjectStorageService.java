@@ -232,10 +232,10 @@ public class ObjectStorageService {
             if (minioClient != null && verifiedBucket != null) {
                 return verifiedBucket;
             }
-            String endpoint = CommonUtils.trimToNull(storageProperties.getEndpoint());
-            String accessKey = CommonUtils.trimToNull(storageProperties.getAccessKey());
-            String secretKey = CommonUtils.trimToNull(storageProperties.getSecretKey());
-            String bucket = CommonUtils.trimToNull(storageProperties.getBucket());
+            String endpoint = CommonUtils.trimToNull(storageProperties.endpoint());
+            String accessKey = CommonUtils.trimToNull(storageProperties.accessKey());
+            String secretKey = CommonUtils.trimToNull(storageProperties.secretKey());
+            String bucket = CommonUtils.trimToNull(storageProperties.bucket());
             if (endpoint == null
                     || accessKey == null
                     || secretKey == null
@@ -243,7 +243,7 @@ public class ObjectStorageService {
                     || !isValidBucket(bucket)) {
                 throw new DomainException(HttpStatus.SERVICE_UNAVAILABLE, "file_storage_unavailable");
             }
-            String fullEndpoint = resolveEndpoint(endpoint, storageProperties.isSecure());
+            String fullEndpoint = resolveEndpoint(endpoint, storageProperties.secure());
             try {
                 MinioClient client = MinioClient.builder()
                         .endpoint(fullEndpoint)

@@ -5,7 +5,8 @@ import com.athena.auth.service.SuperAdminSessionVerifier;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.athena.config.AthenaProperties;
+import com.athena.config.properties.LlmProperties;
+import com.athena.config.properties.McpProperties;
 import com.athena.config.JacksonConfig;
 import com.athena.llm.LlmPostgresTestSupport;
 import com.athena.llm.entity.LlmModelProfileVersionEntity;
@@ -41,7 +42,6 @@ class ModelProfileServiceUpdateTest {
                                     ctx.jdbc(), "usr_1", "as_1", UserRole.SUPER_ADMIN, now);
 
                     // 校验空密钥配置构造器与自定义 LlmProperties 注入
-                    AthenaProperties blankProps = new AthenaProperties();
                     ModelProfileService unconfigured =
                             new ModelProfileService(
                                     ctx.profileMapper(),
@@ -50,8 +50,8 @@ class ModelProfileServiceUpdateTest {
                                     ctx.currentPolicyMapper(),
                                     new SuperAdminSessionVerifier(
                                             ctx.authSessionMapper(), ctx.userMapper(), ctx.clock()),
-                                    blankProps.getMcp(),
-                                    blankProps.getLlm(),
+                                    McpProperties.defaults(),
+                                    LlmProperties.defaults(),
                                     ctx.clock());
                     assertThat(unconfigured.getLlmProperties()).isNotNull();
                     assertThatThrownBy(

@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.fail;
 import com.athena.access.mapper.ResourceVisibilityGrantMapper;
 import com.athena.access.service.AccessPolicyService;
 import com.athena.config.AthenaProperties;
+import com.athena.config.TestProperties;
 import com.athena.config.JacksonConfig;
 import com.athena.config.properties.EmbeddingProperties;
 import com.athena.config.properties.KnowledgeWorkerProperties;
@@ -320,12 +321,23 @@ public final class KnowledgeIntegrationTestSupport {
         }
     }
 
+    public static final class KnowledgePropsHolder {
+        public AthenaProperties root = new AthenaProperties();
+        public TestProperties.EmbeddingBuilder embedding = TestProperties.embedding();
+        public TestProperties.QdrantBuilder qdrant = TestProperties.qdrant();
+        public TestProperties.RerankBuilder rerank = TestProperties.rerank();
+        public TestProperties.KnowledgeWorkerBuilder knowledgeWorker = TestProperties.knowledgeWorker();
+    }
+
     public record KnowledgeContext(
             DataSource dataSource,
             JdbcTemplate jdbc,
             Clock clock,
             TransactionTemplate transactionTemplate,
             AthenaProperties properties,
+            EmbeddingProperties embeddingProperties,
+            QdrantProperties qdrantProperties,
+            KnowledgeWorkerProperties knowledgeWorkerProperties,
             OkHttpClient okHttpClient,
             ObjectStorageService objectStorageService,
             QdrantClient qdrantClient,
@@ -367,7 +379,7 @@ public final class KnowledgeIntegrationTestSupport {
                     tokenizer,
                     customEmbedding != null ? customEmbedding : embeddingClient,
                     new TokenCounter(),
-                    properties.getWorkers().getKnowledge(),
+                    knowledgeWorkerProperties,
                     customRerank != null ? customRerank : rerankClient,
                     customQdrant != null ? customQdrant : qdrantClient);
         }
@@ -403,7 +415,7 @@ public final class KnowledgeIntegrationTestSupport {
                     textChunker,
                     effectiveEmbedding,
                     transactionTemplate,
-                    properties.getWorkers().getKnowledge(),
+                    knowledgeWorkerProperties,
                     effectiveQdrant,
                     stageMapper,
                     effectiveIndex,
@@ -559,7 +571,7 @@ public final class KnowledgeIntegrationTestSupport {
     public static void withIsolatedPgAndQdrant(
             String prefix,
             boolean enableRerank,
-            Consumer<AthenaProperties> customizer,
+            Consumer<KnowledgePropsHolder> customizer,
             KnowledgeAction action)
             throws Exception {
         withIsolatedEnvironment(prefix, false, true, enableRerank, customizer, action);
@@ -568,7 +580,7 @@ public final class KnowledgeIntegrationTestSupport {
     public static void withIsolatedFullStack(
             String prefix,
             boolean enableRerank,
-            Consumer<AthenaProperties> customizer,
+            Consumer<KnowledgePropsHolder> customizer,
             KnowledgeAction action)
             throws Exception {
         withIsolatedEnvironment(prefix, true, true, enableRerank, customizer, action);
@@ -579,14 +591,14 @@ public final class KnowledgeIntegrationTestSupport {
             boolean requireMinio,
             boolean requireQdrant,
             boolean enableRerank,
-            Consumer<AthenaProperties> customizer,
+            Consumer<KnowledgePropsHolder> customizer,
             KnowledgeAction action)
             throws Exception {
         DbConnectionInfo db = loadDbConnectionInfo();
         if (!ensurePostgresReachable(db.url(), db.user(), db.password())) {
             return;
         }
-        StorageProperties storageProps = requireMinio ? probeMinioOrSkip() : new StorageProperties();
+        StorageProperties storageProps = requireMinio ? probeMinioOrSkip() : StorageProperties.defaults();
         if (requireMinio && storageProps == null) {
             return;
         }
@@ -624,50 +636,59 @@ public final class KnowledgeIntegrationTestSupport {
                     .migrate();
 
             SqlSessionTemplate sqlSession = createSqlSession(ds);
-            AthenaProperties properties = new AthenaProperties();
-            properties.getEmbedding().setBaseUrl(embeddingServer.baseUrl());
-            properties.getEmbedding().setModel("test-embed");
-            properties.getEmbedding().setDimensions(DEFAULT_DIMENSIONS);
-            properties.getEmbedding().setTimeoutSeconds(10);
-            properties.getQdrant().setUrl(baseQdrantProps.getUrl());
-            properties.getQdrant().setApiKey(baseQdrantProps.getApiKey());
-            properties.getQdrant().setCollection(qdrantCollection);
-            properties.getQdrant().setTimeoutSeconds(10);
-            properties.getWorkers().getKnowledge().setWorkerConcurrency(2);
-            properties.getWorkers().getKnowledge().setOwnerConcurrency(2);
-            properties.getWorkers().getKnowledge().setSemanticMinScore(0.0);
+            KnowledgePropsHolder holder = new KnowledgePropsHolder();
+            holder.embedding
+                    .baseUrl(embeddingServer.baseUrl())
+                    .model("test-embed")
+                    .dimensions(DEFAULT_DIMENSIONS)
+                    .timeoutSeconds(10);
+            holder.qdrant
+                    .url(baseQdrantProps.url())
+                    .apiKey(baseQdrantProps.apiKey())
+                    .collection(qdrantCollection)
+                    .timeoutSeconds(10);
+            holder.knowledgeWorker
+                    .workerConcurrency(2)
+                    .ownerConcurrency(2)
+                    .semanticMinScore(0.0);
             if (enableRerank) {
-                properties.getRerank().setBaseUrl(rerankServer.baseUrl());
-                properties.getRerank().setModel("test-rerank");
-                properties.getRerank().setCandidateLimit(32);
-                properties.getRerank().setMinScore(0.2);
-                properties.getRerank().setTimeoutSeconds(10);
+                holder.rerank
+                        .baseUrl(rerankServer.baseUrl())
+                        .model("test-rerank")
+                        .candidateLimit(32)
+                        .minScore(0.2)
+                        .timeoutSeconds(10);
             } else {
-                properties.getRerank().setBaseUrl("");
+                holder.rerank.baseUrl("");
             }
             if (customizer != null) {
-                customizer.accept(properties);
+                customizer.accept(holder);
             }
+            AthenaProperties properties = holder.root;
+            EmbeddingProperties embeddingProperties = holder.embedding.build();
+            QdrantProperties qdrantProperties = holder.qdrant.build();
+            RerankProperties rerankProperties = holder.rerank.build();
+            KnowledgeWorkerProperties knowledgeWorkerProperties = holder.knowledgeWorker.build();
 
             Clock clock = Clock.systemUTC();
             QdrantClient qdrantClient =
-                    new QdrantClient(properties.getQdrant(), properties.getEmbedding(), okHttpClient);
+                    new QdrantClient(qdrantProperties, embeddingProperties, okHttpClient);
             RemoteEmbeddingClient embeddingClient =
-                    new RemoteEmbeddingClient(properties.getEmbedding(), okHttpClient);
+                    new RemoteEmbeddingClient(embeddingProperties, okHttpClient);
             RemoteRerankClient rerankClient =
-                    new RemoteRerankClient(properties.getRerank(), okHttpClient);
+                    new RemoteRerankClient(rerankProperties, okHttpClient);
 
             try (AnnotationConfigApplicationContext appCtx =
                     new AnnotationConfigApplicationContext()) {
                 appCtx.registerBean(DataSource.class, () -> ds);
                 appCtx.registerBean(Clock.class, () -> clock);
                 appCtx.registerBean(AthenaProperties.class, () -> properties);
-                appCtx.registerBean(EmbeddingProperties.class, properties::getEmbedding);
-                appCtx.registerBean(QdrantProperties.class, properties::getQdrant);
-                appCtx.registerBean(RerankProperties.class, properties::getRerank);
-                appCtx.registerBean(OcrProperties.class, properties::getOcr);
+                appCtx.registerBean(EmbeddingProperties.class, () -> embeddingProperties);
+                appCtx.registerBean(QdrantProperties.class, () -> qdrantProperties);
+                appCtx.registerBean(RerankProperties.class, () -> rerankProperties);
+                appCtx.registerBean(OcrProperties.class, OcrProperties::defaults);
                 appCtx.registerBean(
-                        KnowledgeWorkerProperties.class, () -> properties.getWorkers().getKnowledge());
+                        KnowledgeWorkerProperties.class, () -> knowledgeWorkerProperties);
                 appCtx.registerBean(OkHttpClient.class, () -> okHttpClient);
                 appCtx.registerBean(ObjectStorageService.class, () -> objectStorageService);
                 appCtx.registerBean(QdrantClient.class, () -> qdrantClient);
@@ -700,7 +721,7 @@ public final class KnowledgeIntegrationTestSupport {
                                 appCtx.getBean(TextChunker.class),
                                 embeddingClient,
                                 appCtx.getBean(TransactionTemplate.class),
-                                properties.getWorkers().getKnowledge(),
+                                knowledgeWorkerProperties,
                                 qdrantClient,
                                 appCtx.getBean(KnowledgeIndexStageMapper.class),
                                 appCtx.getBean(KnowledgeIndexService.class),
@@ -711,7 +732,7 @@ public final class KnowledgeIntegrationTestSupport {
                                 knowledgeService,
                                 documentService,
                                 searchService,
-                                properties.getWorkers().getKnowledge());
+                                knowledgeWorkerProperties);
 
                 KnowledgeContext ctx =
                         new KnowledgeContext(
@@ -720,6 +741,9 @@ public final class KnowledgeIntegrationTestSupport {
                                 clock,
                                 appCtx.getBean(TransactionTemplate.class),
                                 properties,
+                                embeddingProperties,
+                                qdrantProperties,
+                                knowledgeWorkerProperties,
                                 okHttpClient,
                                 objectStorageService,
                                 qdrantClient,
@@ -1072,7 +1096,7 @@ public final class KnowledgeIntegrationTestSupport {
         for (PropertySource<?> source : yamlSources) {
             env.getPropertySources().addLast(source);
         }
-        return Binder.get(env).bind("athena", AthenaProperties.class).get().getQdrant();
+        return Binder.get(env).bind("athena.qdrant", QdrantProperties.class).orElseGet(QdrantProperties::defaults);
     }
 
     private static boolean ensurePostgresReachable(String url, String user, String pass) {
@@ -1106,12 +1130,12 @@ public final class KnowledgeIntegrationTestSupport {
             env.getPropertySources().addLast(source);
         }
         StorageProperties storageProps =
-                Binder.get(env).bind("athena", AthenaProperties.class).get().getStorage();
-        String endpoint = storageProps.getEndpoint().trim();
+                Binder.get(env).bind("athena.storage", StorageProperties.class).orElseGet(StorageProperties::defaults);
+        String endpoint = storageProps.endpoint().trim();
         String fullEndpoint =
                 endpoint.startsWith("http://") || endpoint.startsWith("https://")
                         ? endpoint
-                        : (storageProps.isSecure() ? "https://" : "http://") + endpoint;
+                        : (storageProps.secure() ? "https://" : "http://") + endpoint;
 
         OkHttpClient probeHttp =
                 new OkHttpClient.Builder()
@@ -1123,16 +1147,16 @@ public final class KnowledgeIntegrationTestSupport {
             MinioClient adminClient =
                     MinioClient.builder()
                             .endpoint(fullEndpoint)
-                            .credentials(storageProps.getAccessKey(), storageProps.getSecretKey())
+                            .credentials(storageProps.accessKey(), storageProps.secretKey())
                             .httpClient(probeHttp)
                             .build();
             try {
                 boolean exists =
                         adminClient.bucketExists(
-                                BucketExistsArgs.builder().bucket(storageProps.getBucket()).build());
+                                BucketExistsArgs.builder().bucket(storageProps.bucket()).build());
                 if (!exists) {
                     adminClient.makeBucket(
-                            MakeBucketArgs.builder().bucket(storageProps.getBucket()).build());
+                            MakeBucketArgs.builder().bucket(storageProps.bucket()).build());
                 }
                 return storageProps;
             } catch (Exception e) {
@@ -1154,7 +1178,7 @@ public final class KnowledgeIntegrationTestSupport {
     }
 
     private static boolean ensureQdrantReachable(QdrantProperties qdrantProps) {
-        String baseUrl = qdrantProps.getUrl().replaceAll("/+$", "");
+        String baseUrl = qdrantProps.url().replaceAll("/+$", "");
         OkHttpClient probeHttp =
                 new OkHttpClient.Builder()
                         .connectTimeout(Duration.ofSeconds(2))
@@ -1162,8 +1186,8 @@ public final class KnowledgeIntegrationTestSupport {
                         .build();
         try {
             Request.Builder req = new Request.Builder().url(baseUrl + "/collections").get();
-            if (qdrantProps.getApiKey() != null && !qdrantProps.getApiKey().isBlank()) {
-                req.header("api-key", qdrantProps.getApiKey());
+            if (qdrantProps.apiKey() != null && !qdrantProps.apiKey().isBlank()) {
+                req.header("api-key", qdrantProps.apiKey());
             }
             try (var resp = probeHttp.newCall(req.build()).execute()) {
                 if (resp.isSuccessful()) {
@@ -1191,13 +1215,13 @@ public final class KnowledgeIntegrationTestSupport {
     private static void deleteQdrantCollection(
             OkHttpClient http, QdrantProperties qdrantProps, String collection) {
         try {
-            String baseUrl = qdrantProps.getUrl().replaceAll("/+$", "");
+            String baseUrl = qdrantProps.url().replaceAll("/+$", "");
             Request.Builder req =
                     new Request.Builder()
                             .url(baseUrl + "/collections/" + collection)
                             .delete();
-            if (qdrantProps.getApiKey() != null && !qdrantProps.getApiKey().isBlank()) {
-                req.header("api-key", qdrantProps.getApiKey());
+            if (qdrantProps.apiKey() != null && !qdrantProps.apiKey().isBlank()) {
+                req.header("api-key", qdrantProps.apiKey());
             }
             try (var ignored = http.newCall(req.build()).execute()) {
                 // ignore response

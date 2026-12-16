@@ -81,7 +81,7 @@ public class KnowledgeSearchService {
         this.tokenizer = tokenizer;
         this.embeddingClient = embeddingClient;
         this.tokenCounter = tokenCounter;
-        this.semanticMinScore = workerProperties.getSemanticMinScore();
+        this.semanticMinScore = workerProperties.semanticMinScore();
         this.rerankClient = rerankClient;
         this.qdrant = qdrant;
     }

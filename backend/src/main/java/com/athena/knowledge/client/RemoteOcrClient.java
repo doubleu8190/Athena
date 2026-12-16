@@ -38,7 +38,7 @@ public class RemoteOcrClient implements OcrEngine {
 
     @Override
     public boolean isEnabled() {
-        return config.getBaseUrl() != null && !config.getBaseUrl().isBlank();
+        return config.baseUrl() != null && !config.baseUrl().isBlank();
     }
 
     @Override
@@ -65,7 +65,7 @@ public class RemoteOcrClient implements OcrEngine {
         if (!isEnabled() || pages == null || pages.isEmpty()) {
             return Map.of();
         }
-        int batchSize = Math.max(1, config.getMaxPagesPerBatch());
+        int batchSize = Math.max(1, config.maxPagesPerBatch());
         String resolvedName = filename != null && !filename.isBlank() ? filename : "document.pdf";
         Map<Integer, String> results = new LinkedHashMap<>();
 
@@ -90,7 +90,7 @@ public class RemoteOcrClient implements OcrEngine {
 
     private JsonNode postRecognize(
             String filename, byte[] content, String mediaType, String pagesSpec) {
-        String baseUrl = config.getBaseUrl().trim().replaceAll("/+$", "");
+        String baseUrl = config.baseUrl().trim().replaceAll("/+$", "");
         String url = baseUrl + "/v1/ocr/recognize";
 
         MultipartBody.Builder formBuilder = new MultipartBody.Builder()
@@ -105,9 +105,9 @@ public class RemoteOcrClient implements OcrEngine {
         }
 
         Request.Builder reqBuilder = new Request.Builder().url(url).post(formBuilder.build());
-        KnowledgeHttpSupport.addBearerAuth(reqBuilder, config.getApiKey());
+        KnowledgeHttpSupport.addBearerAuth(reqBuilder, config.apiKey());
 
-        long timeoutMs = Math.max(1000L, Math.round(config.getTimeoutSeconds() * 1000.0));
+        long timeoutMs = Math.max(1000L, Math.round(config.timeoutSeconds() * 1000.0));
         BiFunction<String, Boolean, RuntimeException> errorFactory = (code, retryable) -> new DomainException(
                 HttpStatus.BAD_GATEWAY, "knowledge_ocr_upstream_error");
         String bodyText = KnowledgeHttpSupport.executeRequest(

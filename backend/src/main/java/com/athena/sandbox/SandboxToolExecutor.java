@@ -50,7 +50,7 @@ public class SandboxToolExecutor {
      * 判断当前是否允许对外开放即时沙盒脚本执行（仅在开启工具开关且具备强隔离远程运行时可用）。
      */
     public boolean isAvailable() {
-        return sandboxProperties.isToolEnabled()
+        return sandboxProperties.toolEnabled()
                 && sandboxExecutionClient.isIsolatedRuntimeAvailable();
     }
 

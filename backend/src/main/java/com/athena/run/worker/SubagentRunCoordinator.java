@@ -220,7 +220,7 @@ public class SubagentRunCoordinator {
                 transactionTemplate, "transactionTemplate must not be null");
         this.runSnapshotService = runSnapshotService;
         this.snapshotStore = snapshotStore;
-        this.workerProperties = workerProperties != null ? workerProperties : new RunWorkerProperties();
+        this.workerProperties = workerProperties != null ? workerProperties : RunWorkerProperties.defaults();
     }
 
     /**
@@ -686,11 +686,11 @@ public class SubagentRunCoordinator {
         subRun.setMaxLlmRequests(
                 subagent.getMaxLlmRequests() != null
                         ? subagent.getMaxLlmRequests()
-                        : workerProperties.getSubagentDefaultMaxLlmRequests());
+                        : workerProperties.subagentDefaultMaxLlmRequests());
         subRun.setTimeoutSeconds(
                 subagent.getTimeoutSeconds() != null
                         ? subagent.getTimeoutSeconds()
-                        : workerProperties.getSubagentDefaultTimeoutSeconds());
+                        : workerProperties.subagentDefaultTimeoutSeconds());
 
         subRun.setToolSnapshot(new RunToolSnapshot(
                 buildEffectiveAllowedTools(prep.allowedToolIds()), taskIndex, prep.taskSummary()));

@@ -85,8 +85,8 @@ public class KnowledgeWorkerScheduler {
         this.versionMapper = versionMapper;
         this.sourceMapper = sourceMapper;
         this.transactionTemplate = transactionTemplate;
-        this.props = workerProperties != null ? workerProperties : new KnowledgeWorkerProperties();
-        int concurrency = Math.max(1, this.props.getWorkerConcurrency());
+        this.props = workerProperties != null ? workerProperties : KnowledgeWorkerProperties.defaults();
+        int concurrency = Math.max(1, this.props.workerConcurrency());
         this.concurrencyLimiter = new Semaphore(concurrency);
         this.executor = new KnowledgeJobExecutor(
                 jobMapper,
@@ -137,15 +137,15 @@ public class KnowledgeWorkerScheduler {
 
     @PostConstruct
     public void start() {
-        if (!props.isEnabled() || !running.compareAndSet(false, true)) {
+        if (!props.enabled() || !running.compareAndSet(false, true)) {
             return;
         }
         scheduler = PollingSchedulerSupport.startSingleThreadScheduler(
                 "athena-knowledge-scheduler", 1000L, 1000L, this::pollAndDispatch);
         log.info(
                 "knowledge_worker_started worker_concurrency={} owner_concurrency={}",
-                props.getWorkerConcurrency(),
-                props.getOwnerConcurrency());
+                props.workerConcurrency(),
+                props.ownerConcurrency());
     }
 
     @PreDestroy
@@ -182,7 +182,7 @@ public class KnowledgeWorkerScheduler {
      * 事务内执行 SKIP LOCKED 抢占与单 owner 活跃任务数校验，并递增 fencing_token。
      */
     ClaimedJob claimNextJob() {
-        int ownerLimit = Math.max(1, props.getOwnerConcurrency());
+        int ownerLimit = Math.max(1, props.ownerConcurrency());
         AtomicReference<ExhaustedIngestRef> exhaustedIngest = new AtomicReference<>();
         ClaimedJob claimed = transactionTemplate.execute(
                 status -> claimInTransaction(ownerLimit, exhaustedIngest));

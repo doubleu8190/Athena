@@ -122,7 +122,7 @@ class McpIdentityArgumentBinderTest {
     void bindArgumentsRejectsSpoofedOperatorNoWhenPolicyIsReject() throws Exception {
         ToolIntegrationTestSupport.withIsolatedPg(
                 "tool_id_reject",
-                sec -> sec.setIdentitySpoofingPolicy(IdentitySpoofingPolicy.REJECT),
+                sec -> sec.identitySpoofingPolicy(IdentitySpoofingPolicy.REJECT),
                 ctx -> {
                     ToolIntegrationTestSupport.seedUserWithSession(
                             ctx.jdbc(),

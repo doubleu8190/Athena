@@ -76,7 +76,7 @@ public class SessionHistoryRecallService implements SessionHistoryRecallPort {
         this.executionMessageMapper = executionMessageMapper;
         this.runToolCallMapper = runToolCallMapper;
         this.episodeMapper = episodeMapper;
-        this.toolProperties = toolProperties != null ? toolProperties : new ToolProperties();
+        this.toolProperties = toolProperties != null ? toolProperties : ToolProperties.defaults();
     }
 
     @Override

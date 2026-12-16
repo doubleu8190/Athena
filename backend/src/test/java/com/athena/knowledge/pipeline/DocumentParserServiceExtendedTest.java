@@ -47,7 +47,7 @@ class DocumentParserServiceExtendedTest {
             };
 
     private final DocumentParserService parser =
-            new DocumentParserService(DISABLED_OCR, new OcrProperties());
+            new DocumentParserService(DISABLED_OCR, OcrProperties.defaults());
 
     private static byte[] createPdfWithPages(List<String> pageLines) throws Exception {
         try (PDDocument doc = new PDDocument(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
@@ -176,7 +176,7 @@ class DocumentParserServiceExtendedTest {
         DocumentParserService withOcr =
                 new DocumentParserService(
                         (bytes, mime) -> List.of(new TextBlock("OCR text", ChunkLocator.ocr(null, "ocr_1"))),
-                        new OcrProperties());
+                        OcrProperties.defaults());
         ParsedDocument jpgDoc = withOcr.parse("pic.jpg", jpg);
         assertThat(jpgDoc.blocks().get(0).text()).isEqualTo("OCR text");
     }

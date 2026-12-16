@@ -67,7 +67,7 @@ public class RunWorkerScheduler {
             @Nullable RunContextSnapshotStore snapshotStore) {
         this.runMapper = runMapper;
         this.runExecutor = runExecutor;
-        this.props = runWorkerProperties != null ? runWorkerProperties : new RunWorkerProperties();
+        this.props = runWorkerProperties != null ? runWorkerProperties : RunWorkerProperties.defaults();
         this.subagentRunCoordinator = subagentRunCoordinator;
         this.streamEpochRegistry = streamEpochRegistry;
         this.eventPublisher = eventPublisher;
@@ -75,7 +75,7 @@ public class RunWorkerScheduler {
         this.transactionTemplate = transactionTemplate;
         this.snapshotStore = snapshotStore;
         this.workerId = Ids.newId("wrk");
-        int concurrency = Math.max(1, this.props.getWorkerConcurrency());
+        int concurrency = Math.max(1, this.props.workerConcurrency());
         this.concurrencyLimiter = new Semaphore(concurrency);
     }
 
@@ -85,13 +85,13 @@ public class RunWorkerScheduler {
 
     @PostConstruct
     public void start() {
-        if (!props.isEnabled() || !accepting.compareAndSet(false, true)) {
+        if (!props.enabled() || !accepting.compareAndSet(false, true)) {
             return;
         }
         heartbeatRunning.set(true);
         scheduler = Executors.newScheduledThreadPool(2);
-        long pollMs = Math.max(100L, (long) (props.getQueuePollSeconds() * 1000L));
-        long reclaimMs = Math.max(1000L, (long) (props.getReclaimSeconds() * 1000L));
+        long pollMs = Math.max(100L, (long) (props.queuePollSeconds() * 1000L));
+        long reclaimMs = Math.max(1000L, (long) (props.reclaimSeconds() * 1000L));
 
         scheduler.scheduleWithFixedDelay(this::pollAndDispatch, pollMs, pollMs, TimeUnit.MILLISECONDS);
         scheduler.scheduleWithFixedDelay(
@@ -99,7 +99,7 @@ public class RunWorkerScheduler {
         log.info(
                 "run_worker_started worker_id={} concurrency={}",
                 workerId,
-                props.getWorkerConcurrency());
+                props.workerConcurrency());
     }
 
     @SuppressWarnings("null")
@@ -110,7 +110,7 @@ public class RunWorkerScheduler {
                 return;
             }
             scheduler.shutdown();
-            long drainMs = Math.max(0L, (long) (props.getShutdownDrainSeconds() * 1000.0));
+            long drainMs = Math.max(0L, (long) (props.shutdownDrainSeconds() * 1000.0));
             long deadlineNs = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(drainMs);
             while (inFlightCount > 0) {
                 long remainingNs = deadlineNs - System.nanoTime();
@@ -143,8 +143,8 @@ public class RunWorkerScheduler {
             boolean started = false;
             try {
                 Instant now = Instant.now();
-                Instant leaseExpiresAt = now.plusSeconds(Math.max(5, props.getLeaseSeconds()));
-                Instant deadlineAt = now.plusSeconds(Math.max(10, props.getExecutionSeconds()));
+                Instant leaseExpiresAt = now.plusSeconds(Math.max(5, props.leaseSeconds()));
+                Instant deadlineAt = now.plusSeconds(Math.max(10, props.executionSeconds()));
                 RunEntity claimed = runMapper.claimNextQueuedRun(workerId, now, leaseExpiresAt, deadlineAt);
                 if (claimed == null) {
                     return;
@@ -283,7 +283,7 @@ public class RunWorkerScheduler {
         final Thread execThread = Thread.currentThread();
         AtomicBoolean active = new AtomicBoolean(true);
         long epoch = run.effectiveEpoch(1L);
-        long heartbeatMs = Math.max(1000L, props.getHeartbeatSeconds() * 1000L);
+        long heartbeatMs = Math.max(1000L, props.heartbeatSeconds() * 1000L);
 
         Thread heartbeatThread = Thread.ofVirtual()
                 .name("athena-run-hb-", 0)
@@ -297,7 +297,7 @@ public class RunWorkerScheduler {
                                     }
                                     Instant now = Instant.now();
                                     Instant nextLease = now.plusSeconds(
-                                            Math.max(5, props.getLeaseSeconds()));
+                                            Math.max(5, props.leaseSeconds()));
                                     int renewed = runMapper.renewLease(
                                             run.getId(),
                                             workerId,

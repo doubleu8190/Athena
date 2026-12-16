@@ -8,6 +8,7 @@ import com.athena.config.properties.FeishuProperties;
 import com.athena.config.properties.GuardrailsProperties;
 import com.athena.config.properties.HttpClientProperties;
 import com.athena.config.properties.KnowledgeWorkerProperties;
+import com.athena.config.properties.LlmProperties;
 import com.athena.config.properties.MaintenanceWorkerProperties;
 import com.athena.config.properties.McpProperties;
 import com.athena.config.properties.OcrProperties;
@@ -28,6 +29,7 @@ import com.athena.storage.ObjectStorageService;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.autoconfigure.data.redis.RedisAutoConfiguration;
+import org.springframework.boot.context.properties.ConfigurationPropertiesScan;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.Configuration;
@@ -36,13 +38,13 @@ class AthenaPropertiesConfigTest {
 
     @Configuration
     @EnableConfigurationProperties(AthenaProperties.class)
+    @ConfigurationPropertiesScan("com.athena.config.properties")
     static class PropertiesRootConfig {}
 
     private final ApplicationContextRunner contextRunner =
             new ApplicationContextRunner()
                     .withUserConfiguration(
                             PropertiesRootConfig.class,
-                            AthenaPropertiesConfig.class,
                             HttpClientConfig.class,
                             RedisStreamConfig.class,
                             ObjectStorageService.class,
@@ -62,49 +64,33 @@ class AthenaPropertiesConfigTest {
                         "athena.http-client.max-requests=200")
                 .run(
                         context -> {
-                            AthenaProperties root = context.getBean(AthenaProperties.class);
-                            assertThat(context.getBean(RedisProperties.class))
-                                    .isSameAs(root.getRedis());
-                            assertThat(context.getBean(FeishuProperties.class))
-                                    .isSameAs(root.getFeishu());
-                            assertThat(context.getBean(McpProperties.class))
-                                    .isSameAs(root.getMcp());
-                            assertThat(context.getBean(SkillProperties.class))
-                                    .isSameAs(root.getSkill());
-                            assertThat(context.getBean(SandboxProperties.class))
-                                    .isSameAs(root.getSandbox());
-                            assertThat(context.getBean(StorageProperties.class))
-                                    .isSameAs(root.getStorage());
-                            assertThat(context.getBean(EmbeddingProperties.class))
-                                    .isSameAs(root.getEmbedding());
-                            assertThat(context.getBean(QdrantProperties.class))
-                                    .isSameAs(root.getQdrant());
-                            assertThat(context.getBean(RerankProperties.class))
-                                    .isSameAs(root.getRerank());
-                            assertThat(context.getBean(OcrProperties.class))
-                                    .isSameAs(root.getOcr());
-                            assertThat(context.getBean(WorkersProperties.class))
-                                    .isSameAs(root.getWorkers());
-                            assertThat(context.getBean(RunWorkerProperties.class))
-                                    .isSameAs(root.getWorkers().getRun());
-                            assertThat(context.getBean(KnowledgeWorkerProperties.class))
-                                    .isSameAs(root.getWorkers().getKnowledge());
-                            assertThat(context.getBean(MaintenanceWorkerProperties.class))
-                                    .isSameAs(root.getWorkers().getMaintenance());
-                            assertThat(context.getBean(GuardrailsProperties.class))
-                                    .isSameAs(root.getGuardrails());
-                            assertThat(context.getBean(HttpClientProperties.class))
-                                    .isSameAs(root.getHttpClient());
-                            assertThat(context.getBean(SecurityProperties.class))
-                                    .isSameAs(root.getSecurity());
-                            assertThat(context.getBean(RunStreamProperties.class))
-                                    .isSameAs(root.getRunStream());
-                            assertThat(context.getBean(EvalProperties.class))
-                                    .isSameAs(root.getEval());
-                            assertThat(context.getBean(ToolProperties.class))
-                                    .isSameAs(root.getTool());
-                            assertThat(context.getBean(RetryProperties.class))
-                                    .isSameAs(root.getTool().getRetry());
+                            assertThat(context).hasNotFailed();
+                            assertThat(context.getBean(AthenaProperties.class)).isNotNull();
+                            assertThat(context.getBean(RedisProperties.class)).isNotNull();
+                            assertThat(context.getBean(FeishuProperties.class)).isNotNull();
+                            assertThat(context.getBean(LlmProperties.class)).isNotNull();
+                            assertThat(context.getBean(McpProperties.class)).isNotNull();
+                            assertThat(context.getBean(SkillProperties.class)).isNotNull();
+                            assertThat(context.getBean(SandboxProperties.class).endpoint())
+                                    .isEqualTo("http://sandbox:8090");
+                            assertThat(context.getBean(StorageProperties.class).bucket())
+                                    .isEqualTo("athena-slice-bucket");
+                            assertThat(context.getBean(EmbeddingProperties.class)).isNotNull();
+                            assertThat(context.getBean(QdrantProperties.class)).isNotNull();
+                            assertThat(context.getBean(RerankProperties.class)).isNotNull();
+                            assertThat(context.getBean(OcrProperties.class)).isNotNull();
+                            assertThat(context.getBean(WorkersProperties.class)).isNotNull();
+                            assertThat(context.getBean(RunWorkerProperties.class)).isNotNull();
+                            assertThat(context.getBean(KnowledgeWorkerProperties.class)).isNotNull();
+                            assertThat(context.getBean(MaintenanceWorkerProperties.class)).isNotNull();
+                            assertThat(context.getBean(GuardrailsProperties.class)).isNotNull();
+                            assertThat(context.getBean(HttpClientProperties.class).maxRequests())
+                                    .isEqualTo(200);
+                            assertThat(context.getBean(SecurityProperties.class)).isNotNull();
+                            assertThat(context.getBean(RunStreamProperties.class)).isNotNull();
+                            assertThat(context.getBean(EvalProperties.class)).isNotNull();
+                            assertThat(context.getBean(ToolProperties.class)).isNotNull();
+                            assertThat(context.getBean(RetryProperties.class)).isNotNull();
 
                             assertThat(context.getBean(ObjectStorageService.class)).isNotNull();
                             DelegatingSandboxExecutionClient sandboxClient =
@@ -202,10 +188,9 @@ class AthenaPropertiesConfigTest {
                 .run(
                         context -> {
                             assertThat(context).hasNotFailed();
-                            SandboxProperties sandbox =
-                                    context.getBean(AthenaProperties.class).getSandbox();
-                            assertThat(sandbox.getTimeoutSeconds()).isEqualTo(45);
-                            assertThat(sandbox.getMaxTimeoutSeconds()).isEqualTo(120);
+                            SandboxProperties sandbox = context.getBean(SandboxProperties.class);
+                            assertThat(sandbox.timeoutSeconds()).isEqualTo(45);
+                            assertThat(sandbox.maxTimeoutSeconds()).isEqualTo(120);
                         });
 
         for (String prop :

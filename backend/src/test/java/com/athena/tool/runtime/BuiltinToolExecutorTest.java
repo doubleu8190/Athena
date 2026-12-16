@@ -131,7 +131,7 @@ class BuiltinToolExecutorTest {
                                                     Map.of("query", args.get("query"))),
                                     env.historyRecallService(),
                                     env.memoryService(),
-                                    env.properties().getTool());
+                                    env.toolProperties());
                     ToolExecutionResult ok =
                             withHook.execute("knowledge_search", execCtx, Map.of("query", "差旅标准"));
                     assertTrue(ok.success());

@@ -1,6 +1,9 @@
 package com.athena.sandbox;
 
+
 import static org.assertj.core.api.Assertions.assertThat;
+
+import com.athena.config.TestProperties;
 
 import com.athena.config.properties.SandboxProperties;
 import com.athena.config.properties.StorageProperties;
@@ -19,13 +22,15 @@ class SandboxToolExecutorExtendedTest {
 
     @Test
     void executeValidatesContextRuntimeAndScriptOffline() {
-        SandboxProperties props = new SandboxProperties();
-        props.setToolEnabled(true);
-        props.setEndpoint("https://sandbox.example.invalid");
-        props.setAuthToken("tok");
+        SandboxProperties props =
+                TestProperties.sandbox()
+                        .toolEnabled(true)
+                        .endpoint("https://sandbox.example.invalid")
+                        .authToken("tok")
+                        .build();
         RemoteHttpSandboxClient remoteClient =
                 new RemoteHttpSandboxClient(props, new OkHttpClient());
-        ObjectStorageService storage = new ObjectStorageService(new StorageProperties());
+        ObjectStorageService storage = new ObjectStorageService(StorageProperties.defaults());
         SandboxWorkspaceService workspace =
                 new SandboxWorkspaceService(null, storage, null, props);
         SandboxToolExecutor executor =
@@ -77,7 +82,7 @@ class SandboxToolExecutorExtendedTest {
     void executeCoversInputErrorGatewayMappingsTimeoutAndArtifactsTruncated() throws Exception {
         SandboxIntegrationTestSupport.withIsolatedPgMinioAndGateway(
                 "it_sbx_ext",
-                props -> props.setToolEnabled(true),
+                props -> props.toolEnabled(true),
                 (ctx, gateway, executor) -> {
                     Instant now = ctx.clock().instant();
                     SandboxIntegrationTestSupport.seedUserAndSession(
@@ -168,7 +173,7 @@ class SandboxToolExecutorExtendedTest {
                             new RemoteHttpSandboxClient(
                                     ctx.sandboxProperties(), new OkHttpClient());
                     ObjectStorageService brokenLogStorage =
-                            new ObjectStorageService(new StorageProperties());
+                            new ObjectStorageService(StorageProperties.defaults());
                     SandboxToolExecutor executorWithBrokenLogStorage =
                             new SandboxToolExecutor(
                                     ctx.sandboxProperties(),

@@ -3,12 +3,24 @@ package com.athena.config.properties;
 import com.athena.common.enums.IdentitySpoofingPolicy;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.DefaultValue;
 
-public class SecurityProperties {
-    private Map<String, String> identityBoundParams = defaultIdentityBoundParams();
-    private IdentitySpoofingPolicy identitySpoofingPolicy = IdentitySpoofingPolicy.OVERRIDE;
+@ConfigurationProperties(prefix = "athena.security")
+public record SecurityProperties(
+        Map<String, String> identityBoundParams,
+        @DefaultValue("override") IdentitySpoofingPolicy identitySpoofingPolicy) {
 
-    private static Map<String, String> defaultIdentityBoundParams() {
+    public SecurityProperties {
+        identityBoundParams = identityBoundParams != null
+                ? new LinkedHashMap<>(identityBoundParams)
+                : defaultIdentityBoundParams();
+        if (identitySpoofingPolicy == null) {
+            identitySpoofingPolicy = IdentitySpoofingPolicy.OVERRIDE;
+        }
+    }
+
+    public static Map<String, String> defaultIdentityBoundParams() {
         Map<String, String> map = new LinkedHashMap<>();
         map.put("operator_no", "employee_no");
         map.put("auditor_no", "employee_no");
@@ -17,25 +29,7 @@ public class SecurityProperties {
         return map;
     }
 
-    public Map<String, String> getIdentityBoundParams() {
-        return identityBoundParams;
-    }
-
-    public void setIdentityBoundParams(Map<String, String> identityBoundParams) {
-        this.identityBoundParams =
-                identityBoundParams != null
-                        ? new LinkedHashMap<>(identityBoundParams)
-                        : new LinkedHashMap<>();
-    }
-
-    public IdentitySpoofingPolicy getIdentitySpoofingPolicy() {
-        return identitySpoofingPolicy;
-    }
-
-    public void setIdentitySpoofingPolicy(IdentitySpoofingPolicy identitySpoofingPolicy) {
-        this.identitySpoofingPolicy =
-                identitySpoofingPolicy != null
-                        ? identitySpoofingPolicy
-                        : IdentitySpoofingPolicy.OVERRIDE;
+    public static SecurityProperties defaults() {
+        return new SecurityProperties(defaultIdentityBoundParams(), IdentitySpoofingPolicy.OVERRIDE);
     }
 }

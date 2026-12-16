@@ -44,10 +44,7 @@ class SkillScriptExecutorTest {
     void requiresPersistedToolCallIdAndRejectsInvalidParametersInRealDb() throws Exception {
         SkillIntegrationTestSupport.withIsolatedPgAndMinio(
                 "skill_exec_valid",
-                props -> {
-                    props.setTempRoot(tempDir.toString());
-                    props.setExecutionTimeoutSeconds(2);
-                },
+                props -> props.tempRoot(tempDir.toString()).executionTimeoutSeconds(2),
                 ctx -> {
                     assertEquals(Duration.ofSeconds(2), ctx.scriptExecutor().getExecutionTimeout());
                     SkillEntity skill = new SkillEntity();
@@ -129,12 +126,11 @@ class SkillScriptExecutorTest {
     void hangingScriptTriggersTimeoutAndKillsProcessQuickly() throws Exception {
         SkillIntegrationTestSupport.withIsolatedPgAndMinio(
                 "skill_exec_timeout",
-                props -> {
-                    props.setTempRoot(tempDir.toString());
-                    // 使用 /bin/sh 执行 sleep 10 模拟挂起脚本，验证异步 stdout 读取不会阻塞超时强杀
-                    props.setPythonExecutable("/bin/sh");
-                    props.setExecutionTimeoutSeconds(1);
-                },
+                props ->
+                        props.tempRoot(tempDir.toString())
+                                // 使用 /bin/sh 执行 sleep 10 模拟挂起脚本，验证异步 stdout 读取不会阻塞超时强杀
+                                .pythonExecutable("/bin/sh")
+                                .executionTimeoutSeconds(1),
                 ctx -> {
                     Instant now = SkillIntegrationTestSupport.DEFAULT_NOW;
                     SkillIntegrationTestSupport.seedUser(ctx.jdbc(), "usr_1", UserRole.SUPER_ADMIN, now);
@@ -212,10 +208,7 @@ class SkillScriptExecutorTest {
     void supportsBashSkillScriptAndPersistsRealArtifactsAndJsonbTypeHandlers() throws Exception {
         SkillIntegrationTestSupport.withIsolatedPgAndMinio(
                 "skill_exec_bash",
-                props -> {
-                    props.setTempRoot(tempDir.toString());
-                    props.setExecutionTimeoutSeconds(10);
-                },
+                props -> props.tempRoot(tempDir.toString()).executionTimeoutSeconds(10),
                 ctx -> {
                     Instant now = SkillIntegrationTestSupport.DEFAULT_NOW;
                     var admin =

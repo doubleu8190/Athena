@@ -1,5 +1,7 @@
 package com.athena.knowledge.client;
 
+
+import com.athena.config.TestProperties;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -42,13 +44,15 @@ class RemoteEmbeddingClientTest {
 
     @Test
     void embedBatchesRequestsAndReordersByIndex() throws Exception {
-        EmbeddingProperties props = new EmbeddingProperties();
-        props.setBaseUrl(server.url("/v1"));
-        props.setApiKey("sk-test");
-        props.setModel("BAAI/bge-m3");
-        props.setDimensions(3);
-        props.setBatchSize(2);
-        props.setSendDimensions(true);
+        EmbeddingProperties props =
+                TestProperties.embedding()
+                        .baseUrl(server.url("/v1"))
+                        .apiKey("sk-test")
+                        .model("BAAI/bge-m3")
+                        .dimensions(3)
+                        .batchSize(2)
+                        .sendDimensions(true)
+                        .build();
 
         server.enqueue(
                 StubResponse.okJson(
@@ -85,10 +89,12 @@ class RemoteEmbeddingClientTest {
 
     @Test
     void dimensionMismatchThrowsEmbeddingException() {
-        EmbeddingProperties props = new EmbeddingProperties();
-        props.setBaseUrl(server.url("/v1"));
-        props.setDimensions(4);
-        props.setSendDimensions(false);
+        EmbeddingProperties props =
+                TestProperties.embedding()
+                        .baseUrl(server.url("/v1"))
+                        .dimensions(4)
+                        .sendDimensions(false)
+                        .build();
 
         server.enqueue(
                 StubResponse.okJson(
@@ -105,10 +111,12 @@ class RemoteEmbeddingClientTest {
 
     @Test
     void doesNotFollow302RedirectAndThrowsEmbeddingUpstreamRejected() {
-        EmbeddingProperties props = new EmbeddingProperties();
-        props.setBaseUrl(server.url("/v1"));
-        props.setApiKey("sk-secret");
-        props.setDimensions(3);
+        EmbeddingProperties props =
+                TestProperties.embedding()
+                        .baseUrl(server.url("/v1"))
+                        .apiKey("sk-secret")
+                        .dimensions(3)
+                        .build();
 
         server.enqueue(StubResponse.redirect(302, server.url("/redirected")));
         // 若错误跟随重定向将命中此 200 响应；断言仅发起 1 次请求并立即拒绝
@@ -125,10 +133,12 @@ class RemoteEmbeddingClientTest {
 
     @Test
     void maps429_500AndTimeoutToRetryableEmbeddingExceptions() {
-        EmbeddingProperties props = new EmbeddingProperties();
-        props.setBaseUrl(server.url("/v1"));
-        props.setDimensions(3);
-        props.setTimeoutSeconds(0.2);
+        EmbeddingProperties props =
+                TestProperties.embedding()
+                        .baseUrl(server.url("/v1"))
+                        .dimensions(3)
+                        .timeoutSeconds(0.2)
+                        .build();
 
         RemoteEmbeddingClient client = new RemoteEmbeddingClient(props, okHttpClient);
 

@@ -50,7 +50,7 @@ class AthenaToolExecutionBridgeExtendedTest {
     void skillAndMcpPaths_coverPrepareExecuteAndErrors() throws Exception {
         ToolIntegrationTestSupport.withIsolatedPgAndMinio(
                 "tool_br_ext",
-                props -> props.getSecurity().setIdentityBoundParams(Map.of()),
+                props -> props.security().identityBoundParams(Map.of()),
                 env -> {
                     Instant now = env.clock().instant();
                     AuthContext admin =

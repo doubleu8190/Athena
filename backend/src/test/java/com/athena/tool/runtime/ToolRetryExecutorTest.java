@@ -18,7 +18,7 @@ class ToolRetryExecutorTest {
 
     @BeforeEach
     void setUp() {
-        retryExecutor = new ToolRetryExecutor(new ToolProperties());
+        retryExecutor = new ToolRetryExecutor(ToolProperties.defaults());
         retryExecutor.setSleeperForTest(ms -> {});
         retryExecutor.setRetryPolicyForTest(new ToolRetryPolicy(2, 10L, 50L, 10_000L, 2, 3));
     }

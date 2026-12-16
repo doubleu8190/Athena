@@ -1,76 +1,21 @@
 package com.athena.config.properties;
 
-public class RunStreamProperties {
-    private int terminalRetentionHours = 24;
-    private long reconcileIntervalMs = 10_000L;
-    private long heartbeatIntervalMs = 10_000L;
-    private long readBlockMs = 1_000L;
-    private int readCount = 100;
-    private long maxPayloadBytesPerRun = 16L * 1024L * 1024L;
-    private long maxBatchBytes = 1024L * 1024L;
-    private int epochRetentionDays = 7;
+import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.DefaultValue;
 
-    public int getTerminalRetentionHours() {
-        return terminalRetentionHours;
-    }
+@ConfigurationProperties(prefix = "athena.run-stream")
+public record RunStreamProperties(
+        @DefaultValue("24") int terminalRetentionHours,
+        @DefaultValue("10000") long reconcileIntervalMs,
+        @DefaultValue("10000") long heartbeatIntervalMs,
+        @DefaultValue("1000") long readBlockMs,
+        @DefaultValue("100") int readCount,
+        @DefaultValue("16777216") long maxPayloadBytesPerRun,
+        @DefaultValue("1048576") long maxBatchBytes,
+        @DefaultValue("7") int epochRetentionDays) {
 
-    public void setTerminalRetentionHours(int terminalRetentionHours) {
-        this.terminalRetentionHours = terminalRetentionHours;
-    }
-
-    public long getReconcileIntervalMs() {
-        return reconcileIntervalMs;
-    }
-
-    public void setReconcileIntervalMs(long reconcileIntervalMs) {
-        this.reconcileIntervalMs = reconcileIntervalMs;
-    }
-
-    public long getHeartbeatIntervalMs() {
-        return heartbeatIntervalMs;
-    }
-
-    public void setHeartbeatIntervalMs(long heartbeatIntervalMs) {
-        this.heartbeatIntervalMs = heartbeatIntervalMs;
-    }
-
-    public long getReadBlockMs() {
-        return readBlockMs;
-    }
-
-    public void setReadBlockMs(long readBlockMs) {
-        this.readBlockMs = readBlockMs;
-    }
-
-    public int getReadCount() {
-        return readCount;
-    }
-
-    public void setReadCount(int readCount) {
-        this.readCount = readCount;
-    }
-
-    public long getMaxPayloadBytesPerRun() {
-        return maxPayloadBytesPerRun;
-    }
-
-    public void setMaxPayloadBytesPerRun(long maxPayloadBytesPerRun) {
-        this.maxPayloadBytesPerRun = maxPayloadBytesPerRun;
-    }
-
-    public long getMaxBatchBytes() {
-        return maxBatchBytes;
-    }
-
-    public void setMaxBatchBytes(long maxBatchBytes) {
-        this.maxBatchBytes = maxBatchBytes;
-    }
-
-    public int getEpochRetentionDays() {
-        return epochRetentionDays;
-    }
-
-    public void setEpochRetentionDays(int epochRetentionDays) {
-        this.epochRetentionDays = epochRetentionDays;
+    public static RunStreamProperties defaults() {
+        return new RunStreamProperties(
+                24, 10_000L, 10_000L, 1_000L, 100, 16L * 1024L * 1024L, 1024L * 1024L, 7);
     }
 }

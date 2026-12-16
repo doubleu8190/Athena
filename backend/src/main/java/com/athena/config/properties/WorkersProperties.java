@@ -1,31 +1,29 @@
 package com.athena.config.properties;
 
-public class WorkersProperties {
-    private RunWorkerProperties run = new RunWorkerProperties();
-    private KnowledgeWorkerProperties knowledge = new KnowledgeWorkerProperties();
-    private MaintenanceWorkerProperties maintenance = new MaintenanceWorkerProperties();
+import org.springframework.boot.context.properties.ConfigurationProperties;
 
-    public RunWorkerProperties getRun() {
-        return run;
+@ConfigurationProperties(prefix = "athena.workers")
+public record WorkersProperties(
+        RunWorkerProperties run,
+        KnowledgeWorkerProperties knowledge,
+        MaintenanceWorkerProperties maintenance) {
+
+    public WorkersProperties {
+        if (run == null) {
+            run = RunWorkerProperties.defaults();
+        }
+        if (knowledge == null) {
+            knowledge = KnowledgeWorkerProperties.defaults();
+        }
+        if (maintenance == null) {
+            maintenance = MaintenanceWorkerProperties.defaults();
+        }
     }
 
-    public void setRun(RunWorkerProperties run) {
-        this.run = run;
-    }
-
-    public KnowledgeWorkerProperties getKnowledge() {
-        return knowledge;
-    }
-
-    public void setKnowledge(KnowledgeWorkerProperties knowledge) {
-        this.knowledge = knowledge;
-    }
-
-    public MaintenanceWorkerProperties getMaintenance() {
-        return maintenance;
-    }
-
-    public void setMaintenance(MaintenanceWorkerProperties maintenance) {
-        this.maintenance = maintenance != null ? maintenance : new MaintenanceWorkerProperties();
+    public static WorkersProperties defaults() {
+        return new WorkersProperties(
+                RunWorkerProperties.defaults(),
+                KnowledgeWorkerProperties.defaults(),
+                MaintenanceWorkerProperties.defaults());
     }
 }

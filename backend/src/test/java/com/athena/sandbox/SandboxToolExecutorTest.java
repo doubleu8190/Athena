@@ -1,6 +1,9 @@
 package com.athena.sandbox;
 
+
 import static org.assertj.core.api.Assertions.assertThat;
+
+import com.athena.config.TestProperties;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -26,11 +29,13 @@ class SandboxToolExecutorTest {
 
     @Test
     void blocksExecutionWhenIsolatedRuntimeUnavailableOffline() {
-        SandboxProperties sandboxProps = new SandboxProperties();
-        sandboxProps.setToolEnabled(true);
+        SandboxProperties sandboxProps =
+                TestProperties.sandbox()
+                        .toolEnabled(true)
+                        .build();
         LocalProcessSandboxClient localClient =
-                new LocalProcessSandboxClient(sandboxProps, new SkillProperties());
-        ObjectStorageService storage = new ObjectStorageService(new StorageProperties());
+                new LocalProcessSandboxClient(sandboxProps, SkillProperties.defaults());
+        ObjectStorageService storage = new ObjectStorageService(StorageProperties.defaults());
         SandboxWorkspaceService workspace =
                 new SandboxWorkspaceService(null, storage, null, sandboxProps);
         SandboxToolExecutor executor =
@@ -72,7 +77,7 @@ class SandboxToolExecutorTest {
     void mergesInputFilesExecutesSandboxPersistsArtifactsAndUploadsLog() throws Exception {
         SandboxIntegrationTestSupport.withIsolatedPgMinioAndGateway(
                 "it_sbx_exec_ok",
-                props -> props.setToolEnabled(true),
+                props -> props.toolEnabled(true),
                 (ctx, gateway, executor) -> {
                     Instant now = ctx.clock().instant();
                     SandboxIntegrationTestSupport.seedUserAndSession(
@@ -177,7 +182,7 @@ class SandboxToolExecutorTest {
     void mapsNonZeroExitAndTimeoutToErrors() throws Exception {
         SandboxIntegrationTestSupport.withIsolatedPgMinioAndGateway(
                 "it_sbx_exec_err",
-                props -> props.setToolEnabled(true),
+                props -> props.toolEnabled(true),
                 (ctx, gateway, executor) -> {
                     gateway.respondJson(
                             200,

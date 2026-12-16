@@ -1,5 +1,8 @@
 package com.athena.auth.service;
 
+import com.athena.config.TestProperties;
+import com.athena.config.properties.FeishuProperties;
+
 import static com.athena.auth.AuthPostgresTestSupport.DEFAULT_NOW;
 import static com.athena.auth.AuthPostgresTestSupport.seedDepartment;
 import static com.athena.auth.AuthPostgresTestSupport.seedDeptAdminScope;
@@ -35,13 +38,15 @@ class AuthServiceTest {
     void providersAndOfflineInputValidationWorkWithoutDatabase() {
         AthenaProperties props = new AthenaProperties();
         props.setAuthMockEnabled(true);
-        props.getFeishu().setEnabled(true);
-        props.getFeishu().setAppId("cli_123");
-        props.getFeishu().setAppSecret("sec_123");
-        props.getFeishu().setRedirectUri("http://localhost:8000/api/v1/auth/feishu/callback");
+        FeishuProperties feishuProps = TestProperties.feishu()
+                .enabled(true)
+                .appId("cli_123")
+                .appSecret("sec_123")
+                .redirectUri("http://localhost:8000/api/v1/auth/feishu/callback")
+                .build();
 
         Clock clock = Clock.fixed(DEFAULT_NOW, ZoneOffset.UTC);
-        FeishuClient feishuClient = new FeishuClient(props.getFeishu(), clock);
+        FeishuClient feishuClient = new FeishuClient(feishuProps, clock);
         OAuthStateStore stateStore = new OAuthStateStore(null, false, Duration.ofSeconds(300), clock);
         LoginRateLimiter rateLimiter = new LoginRateLimiter(null, false, clock);
         AuthService offlineService =
@@ -250,12 +255,13 @@ class AuthServiceTest {
 
         withIsolatedSchemaAndFeishu(
                 "auth_feishu_cb",
-                props -> {
-                    props.getFeishu().setEnabled(true);
-                    props.getFeishu().setAppId("cli_test");
-                    props.getFeishu().setAppSecret("sec_test");
-                    props.getFeishu().setRedirectUri("http://localhost:8000/api/v1/auth/feishu/callback");
-                },
+                props -> {},
+                TestProperties.feishu()
+                        .enabled(true)
+                        .appId("cli_test")
+                        .appSecret("sec_test")
+                        .redirectUri("http://localhost:8000/api/v1/auth/feishu/callback")
+                        .build(),
                 feishuUserJson,
                 (ctx, feishu) -> {
                     String state1 = ctx.oauthStateStore().issue("feishu", "/chat");

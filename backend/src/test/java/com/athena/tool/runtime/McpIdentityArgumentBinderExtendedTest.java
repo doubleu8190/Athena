@@ -3,6 +3,8 @@ package com.athena.tool.runtime;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.athena.common.enums.IdentitySpoofingPolicy;
+import com.athena.config.TestProperties;
+import com.athena.config.properties.SecurityProperties;
 import com.athena.security.enums.UserRole;
 import com.athena.security.enums.UserStatus;
 import com.athena.tool.ToolIntegrationTestSupport;
@@ -18,7 +20,7 @@ class McpIdentityArgumentBinderExtendedTest {
         ToolIntegrationTestSupport.withIsolatedPg(
                 "tool_id_ext",
                 sec ->
-                        sec.setIdentityBoundParams(
+                        sec.identityBoundParams(
                                 Map.of(
                                         "operator_no", "employee_no",
                                         "uid", "user_id",
@@ -82,10 +84,14 @@ class McpIdentityArgumentBinderExtendedTest {
                     assertThat(stripped.ok()).isTrue();
                     assertThat(stripped.effectiveArgumentsJson()).doesNotContain("SPOOF");
 
-                    ctx.securityProperties()
-                            .setIdentitySpoofingPolicy(IdentitySpoofingPolicy.REJECT);
+                    SecurityProperties rejectSec =
+                            TestProperties.security(ctx.securityProperties())
+                                    .identitySpoofingPolicy(IdentitySpoofingPolicy.REJECT)
+                                    .build();
+                    McpIdentityArgumentBinder rejectBinder =
+                            new McpIdentityArgumentBinder(ctx.userMapper(), rejectSec);
                     BindResult rejected =
-                            binder.bindArgumentsJson(
+                            rejectBinder.bindArgumentsJson(
                                     "run_1",
                                     "usr_1",
                                     "tool_1",

@@ -1,5 +1,7 @@
 package com.athena.org;
 
+
+import com.athena.config.TestProperties;
 import static org.junit.jupiter.api.Assertions.fail;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
@@ -209,13 +211,15 @@ public final class OrgPostgresTestSupport {
             SqlSessionTemplate sqlSession = new SqlSessionTemplate(factory);
             Clock clock = Clock.fixed(now, ZoneOffset.UTC);
 
-            FeishuProperties feishuProps = new FeishuProperties();
-            feishuProps.setEnabled(feishuEnabled);
-            feishuProps.setBaseUrl(FEISHU_TEST_BASE_URL);
-            feishuProps.setPageSize(50);
-            feishuProps.setAppId("cli_org_test");
-            feishuProps.setAppSecret("sec_org_test");
-            feishuProps.setRedirectUri("http://localhost:3000/auth/feishu/callback");
+            FeishuProperties feishuProps =
+                    TestProperties.feishu()
+                            .enabled(feishuEnabled)
+                            .baseUrl(FEISHU_TEST_BASE_URL)
+                            .pageSize(50)
+                            .appId("cli_org_test")
+                            .appSecret("sec_org_test")
+                            .redirectUri("http://localhost:3000/auth/feishu/callback")
+                            .build();
 
             RestClient.Builder restBuilder = RestClient.builder().baseUrl(FEISHU_TEST_BASE_URL);
             MockRestServiceServer feishuServer = MockRestServiceServer.bindTo(restBuilder).build();

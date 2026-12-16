@@ -89,7 +89,7 @@ public final class MidRunContextCompactor {
         if (run == null || runtime == null || messages == null || tokenCounter == null) {
             return currentState;
         }
-        LlmProperties props = llmProperties != null ? llmProperties : new LlmProperties();
+        LlmProperties props = llmProperties != null ? llmProperties : LlmProperties.defaults();
         String encoding = ContextBudgetCalculator.resolveEncoding(runtime);
         BudgetSpec budget = ContextBudgetCalculator.computeBudget(runtime, policy, props);
         int totalTokens = countTotalTokens(messages, toolsTokens, tokenCounter, encoding);
@@ -291,7 +291,7 @@ public final class MidRunContextCompactor {
                 ? Map.of()
                 : ctx.contextAssembler().loadRawToolOutputsByCallIds(ctx.run().getId(), missingFromMemory);
 
-        int maxToolChars = ctx.props().getMaxToolResultContextChars();
+        int maxToolChars = ctx.props().maxToolResultContextChars();
         List<TurnSlice> slices = new ArrayList<>(olderRounds.size());
         for (int r = 0; r < olderRounds.size(); r++) {
             ToolRoundSpan span = olderRounds.get(r);

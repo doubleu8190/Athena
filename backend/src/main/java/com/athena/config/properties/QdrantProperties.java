@@ -1,49 +1,37 @@
 package com.athena.config.properties;
 
-public class QdrantProperties {
-    private String url = "http://127.0.0.1:6333";
-    private String apiKey = "";
-    private String collection = "athena_knowledge_development";
-    private String memoryCollection = "athena_memories_development";
-    private int timeoutSeconds = 30;
+import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.DefaultValue;
 
-    public String getUrl() {
-        return url;
+@ConfigurationProperties(prefix = "athena.qdrant")
+public record QdrantProperties(
+        @DefaultValue("http://127.0.0.1:6333") String url,
+        @DefaultValue("") String apiKey,
+        @DefaultValue("athena_knowledge_development") String collection,
+        @DefaultValue("athena_memories_development") String memoryCollection,
+        @DefaultValue("30") int timeoutSeconds) {
+
+    public QdrantProperties {
+        if (url == null) {
+            url = "http://127.0.0.1:6333";
+        }
+        if (apiKey == null) {
+            apiKey = "";
+        }
+        if (collection == null) {
+            collection = "athena_knowledge_development";
+        }
+        if (memoryCollection == null) {
+            memoryCollection = "athena_memories_development";
+        }
     }
 
-    public void setUrl(String value) {
-        url = value;
-    }
-
-    public String getApiKey() {
-        return apiKey;
-    }
-
-    public void setApiKey(String value) {
-        apiKey = value;
-    }
-
-    public String getCollection() {
-        return collection;
-    }
-
-    public void setCollection(String value) {
-        collection = value;
-    }
-
-    public String getMemoryCollection() {
-        return memoryCollection;
-    }
-
-    public void setMemoryCollection(String value) {
-        memoryCollection = value;
-    }
-
-    public int getTimeoutSeconds() {
-        return timeoutSeconds;
-    }
-
-    public void setTimeoutSeconds(int value) {
-        timeoutSeconds = value;
+    public static QdrantProperties defaults() {
+        return new QdrantProperties(
+                "http://127.0.0.1:6333",
+                "",
+                "athena_knowledge_development",
+                "athena_memories_development",
+                30);
     }
 }

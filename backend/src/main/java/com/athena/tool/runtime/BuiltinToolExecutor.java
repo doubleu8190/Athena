@@ -93,7 +93,7 @@ public class BuiltinToolExecutor {
         this.knowledgeSearchHook = knowledgeSearchHook;
         this.sessionHistoryRecallPort = sessionHistoryRecallPort;
         this.memoryService = memoryService;
-        this.toolProperties = toolProperties != null ? toolProperties : new ToolProperties();
+        this.toolProperties = toolProperties != null ? toolProperties : ToolProperties.defaults();
     }
 
     ToolProperties getToolProperties() {

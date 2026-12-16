@@ -159,7 +159,7 @@ class ToolOutputIngressSupportTest {
                             RunToolCallStatus.COMPLETED.value(), null, null, null, null, now);
 
                     Map<String, byte[]> store = new ConcurrentHashMap<>();
-                    ObjectStorageService inMemStorage = new ObjectStorageService(new StorageProperties()) {
+                    ObjectStorageService inMemStorage = new ObjectStorageService(StorageProperties.defaults()) {
                         @Override
                         public void putBytes(String key, byte[] content, String contentType) {
                             validateKey(key);

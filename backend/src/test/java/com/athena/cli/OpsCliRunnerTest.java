@@ -1,5 +1,7 @@
 package com.athena.cli;
 
+import com.athena.config.properties.FeishuProperties;
+
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.athena.config.AthenaProperties;
@@ -103,10 +105,8 @@ class OpsCliRunnerTest {
 
     @Test
     void syncFeishuOrg_returnsExitCode1WhenFeishuDisabled() {
-        AthenaProperties props = new AthenaProperties();
-        props.getFeishu().setEnabled(false);
         Clock clock = Clock.fixed(FIXED_NOW, ZoneOffset.UTC);
-        FeishuClient feishuClient = new FeishuClient(props.getFeishu(), clock);
+        FeishuClient feishuClient = new FeishuClient(FeishuProperties.defaults(), clock);
         OrgService orgService = new OrgService(null, null, null, null, null, feishuClient, null, clock);
 
         RunnerHarness harness = createHarness("", orgService);

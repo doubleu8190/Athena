@@ -242,7 +242,7 @@ public class BuiltinCoreToolProvider implements ToolProvider {
                                 retryExecutor,
                                 builtinToolExecutor != null
                                                 ? builtinToolExecutor.getToolProperties()
-                                                : new ToolProperties());
+                                                : ToolProperties.defaults());
         }
 
         @Autowired
@@ -256,7 +256,7 @@ public class BuiltinCoreToolProvider implements ToolProvider {
                 this.sessionMapper = sessionMapper;
                 this.argumentsValidator = argumentsValidator;
                 this.retryExecutor = retryExecutor;
-                this.toolProperties = toolProperties != null ? toolProperties : new ToolProperties();
+                this.toolProperties = toolProperties != null ? toolProperties : ToolProperties.defaults();
         }
 
         private Map<String, Object> resolveSchema(BuiltinToolSpec spec) {

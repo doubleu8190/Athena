@@ -1,151 +1,33 @@
 package com.athena.config.properties;
 
 import java.time.Duration;
+import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.DefaultValue;
 
-public class RunWorkerProperties {
-    private boolean enabled = true;
-    private int workerConcurrency = 4;
-    private int leaseSeconds = 30;
-    private int heartbeatSeconds = 5;
-    private int executionSeconds = 300;
-    private double cancelPollSeconds = 1.0;
-    private double queuePollSeconds = 1.0;
-    private double reclaimSeconds = 5.0;
-    private double toolTimeoutSeconds = 30.0;
-    private int toolConcurrency = 4;
-    private double shutdownDrainSeconds = 30.0;
-    private boolean contextCacheEnabled = true;
-    private int contextCacheTtlSeconds = 86400;
-    private int contextCacheMaxBytes = 2 * 1024 * 1024;
-    private int subagentDefaultMaxLlmRequests = 8;
-    private int subagentDefaultTimeoutSeconds = 120;
+@ConfigurationProperties(prefix = "athena.workers.run")
+public record RunWorkerProperties(
+        @DefaultValue("true") boolean enabled,
+        @DefaultValue("4") int workerConcurrency,
+        @DefaultValue("30") int leaseSeconds,
+        @DefaultValue("5") int heartbeatSeconds,
+        @DefaultValue("300") int executionSeconds,
+        @DefaultValue("1.0") double cancelPollSeconds,
+        @DefaultValue("1.0") double queuePollSeconds,
+        @DefaultValue("5.0") double reclaimSeconds,
+        @DefaultValue("30.0") double toolTimeoutSeconds,
+        @DefaultValue("4") int toolConcurrency,
+        @DefaultValue("30.0") double shutdownDrainSeconds,
+        @DefaultValue("true") boolean contextCacheEnabled,
+        @DefaultValue("86400") int contextCacheTtlSeconds,
+        @DefaultValue("2097152") int contextCacheMaxBytes,
+        @DefaultValue("8") int subagentDefaultMaxLlmRequests,
+        @DefaultValue("120") int subagentDefaultTimeoutSeconds) {
 
-    public boolean isEnabled() {
-        return enabled;
-    }
-
-    public void setEnabled(boolean enabled) {
-        this.enabled = enabled;
-    }
-
-    public int getWorkerConcurrency() {
-        return workerConcurrency;
-    }
-
-    public void setWorkerConcurrency(int workerConcurrency) {
-        this.workerConcurrency = workerConcurrency;
-    }
-
-    public int getLeaseSeconds() {
-        return leaseSeconds;
-    }
-
-    public void setLeaseSeconds(int leaseSeconds) {
-        this.leaseSeconds = leaseSeconds;
-    }
-
-    public int getHeartbeatSeconds() {
-        return heartbeatSeconds;
-    }
-
-    public void setHeartbeatSeconds(int heartbeatSeconds) {
-        this.heartbeatSeconds = heartbeatSeconds;
-    }
-
-    public int getExecutionSeconds() {
-        return executionSeconds;
-    }
-
-    public void setExecutionSeconds(int executionSeconds) {
-        this.executionSeconds = executionSeconds;
-    }
-
-    public double getCancelPollSeconds() {
-        return cancelPollSeconds;
-    }
-
-    public void setCancelPollSeconds(double cancelPollSeconds) {
-        this.cancelPollSeconds = cancelPollSeconds;
-    }
-
-    public double getQueuePollSeconds() {
-        return queuePollSeconds;
-    }
-
-    public void setQueuePollSeconds(double queuePollSeconds) {
-        this.queuePollSeconds = queuePollSeconds;
-    }
-
-    public double getReclaimSeconds() {
-        return reclaimSeconds;
-    }
-
-    public void setReclaimSeconds(double reclaimSeconds) {
-        this.reclaimSeconds = reclaimSeconds;
-    }
-
-    public double getToolTimeoutSeconds() {
-        return toolTimeoutSeconds;
-    }
-
-    public void setToolTimeoutSeconds(double toolTimeoutSeconds) {
-        this.toolTimeoutSeconds = toolTimeoutSeconds;
-    }
-
-    public int getToolConcurrency() {
-        return toolConcurrency;
-    }
-
-    public void setToolConcurrency(int toolConcurrency) {
-        this.toolConcurrency = toolConcurrency;
-    }
-
-    public double getShutdownDrainSeconds() {
-        return shutdownDrainSeconds;
-    }
-
-    public void setShutdownDrainSeconds(double shutdownDrainSeconds) {
-        this.shutdownDrainSeconds = shutdownDrainSeconds;
-    }
-
-    public boolean isContextCacheEnabled() {
-        return contextCacheEnabled;
-    }
-
-    public void setContextCacheEnabled(boolean contextCacheEnabled) {
-        this.contextCacheEnabled = contextCacheEnabled;
-    }
-
-    public int getContextCacheTtlSeconds() {
-        return contextCacheTtlSeconds;
-    }
-
-    public void setContextCacheTtlSeconds(int contextCacheTtlSeconds) {
-        this.contextCacheTtlSeconds = Math.max(60, contextCacheTtlSeconds);
-    }
-
-    public int getContextCacheMaxBytes() {
-        return contextCacheMaxBytes;
-    }
-
-    public void setContextCacheMaxBytes(int contextCacheMaxBytes) {
-        this.contextCacheMaxBytes = Math.max(1024, contextCacheMaxBytes);
-    }
-
-    public int getSubagentDefaultMaxLlmRequests() {
-        return subagentDefaultMaxLlmRequests;
-    }
-
-    public void setSubagentDefaultMaxLlmRequests(int subagentDefaultMaxLlmRequests) {
-        this.subagentDefaultMaxLlmRequests = Math.max(1, subagentDefaultMaxLlmRequests);
-    }
-
-    public int getSubagentDefaultTimeoutSeconds() {
-        return subagentDefaultTimeoutSeconds;
-    }
-
-    public void setSubagentDefaultTimeoutSeconds(int subagentDefaultTimeoutSeconds) {
-        this.subagentDefaultTimeoutSeconds = Math.max(1, subagentDefaultTimeoutSeconds);
+    public RunWorkerProperties {
+        contextCacheTtlSeconds = Math.max(60, contextCacheTtlSeconds);
+        contextCacheMaxBytes = Math.max(1024, contextCacheMaxBytes);
+        subagentDefaultMaxLlmRequests = Math.max(1, subagentDefaultMaxLlmRequests);
+        subagentDefaultTimeoutSeconds = Math.max(1, subagentDefaultTimeoutSeconds);
     }
 
     // 保底 50ms 避免高频率空转查询数据库
@@ -162,6 +44,27 @@ public class RunWorkerProperties {
         if (runWorkerProperties != null) {
             return runWorkerProperties.resolveCancelPollInterval();
         }
-        return (llmProperties != null ? llmProperties : new LlmProperties()).resolveCancelPollInterval();
+        return (llmProperties != null ? llmProperties : LlmProperties.defaults())
+                .resolveCancelPollInterval();
+    }
+
+    public static RunWorkerProperties defaults() {
+        return new RunWorkerProperties(
+                true,
+                4,
+                30,
+                5,
+                300,
+                1.0,
+                1.0,
+                5.0,
+                30.0,
+                4,
+                30.0,
+                true,
+                86400,
+                2 * 1024 * 1024,
+                8,
+                120);
     }
 }

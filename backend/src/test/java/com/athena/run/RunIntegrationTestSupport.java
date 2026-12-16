@@ -7,6 +7,10 @@ import com.athena.access.service.AccessPolicyService;
 import com.athena.auth.mapper.AuthSessionMapper;
 import com.athena.auth.service.SuperAdminSessionVerifier;
 import com.athena.config.AthenaProperties;
+import com.athena.config.TestProperties;
+import com.athena.config.properties.EmbeddingProperties;
+import com.athena.config.properties.FeishuProperties;
+import com.athena.config.properties.QdrantProperties;
 import com.athena.config.JacksonConfig;
 import com.athena.config.RedisStreamConfig.BlockingRedisConnectionProvider;
 import com.athena.config.properties.LlmProperties;
@@ -546,6 +550,17 @@ public final class RunIntegrationTestSupport {
         }
     }
 
+    public static final class RunPropsHolder {
+        public AthenaProperties root = new AthenaProperties();
+        public TestProperties.McpBuilder mcp = TestProperties.mcp();
+        public TestProperties.LlmBuilder llm = TestProperties.llm();
+        public TestProperties.SecurityBuilder security = TestProperties.security();
+        public TestProperties.SkillBuilder skill = TestProperties.skill();
+        public TestProperties.ToolBuilder tool = TestProperties.tool();
+        public TestProperties.RunStreamBuilder runStream = TestProperties.runStream();
+        public TestProperties.RunWorkerBuilder runWorker = TestProperties.runWorker();
+    }
+
     public record RunContext(
             DataSource dataSource,
             JdbcTemplate jdbc,
@@ -919,9 +934,8 @@ public final class RunIntegrationTestSupport {
         }
 
         @Bean
-        MemoryQdrantClient memoryQdrantClient(
-                AthenaProperties properties, OkHttpClient okHttpClient) {
-            return new MemoryQdrantClient(properties.getQdrant(), properties.getEmbedding(), okHttpClient);
+        MemoryQdrantClient memoryQdrantClient(OkHttpClient okHttpClient) {
+            return new MemoryQdrantClient(QdrantProperties.defaults(), EmbeddingProperties.defaults(), okHttpClient);
         }
 
         @Bean
@@ -992,7 +1006,7 @@ public final class RunIntegrationTestSupport {
                     userDepartmentMapper,
                     deptAdminScopeMapper,
                     authPort,
-                    new FeishuClient(properties.getFeishu(), clock),
+                    new FeishuClient(FeishuProperties.defaults(), clock),
                     transactionTemplate,
                     clock);
         }
@@ -1081,7 +1095,7 @@ public final class RunIntegrationTestSupport {
     }
 
     public static void withIsolatedPg(
-            String prefix, Clock clock, Consumer<AthenaProperties> customizer, RunAction action)
+            String prefix, Clock clock, Consumer<RunPropsHolder> customizer, RunAction action)
             throws Exception {
         withIsolatedEnvironment(prefix, false, clock, customizer, action);
     }
@@ -1092,7 +1106,7 @@ public final class RunIntegrationTestSupport {
     }
 
     public static void withIsolatedPgAndRedis(
-            String prefix, Clock clock, Consumer<AthenaProperties> customizer, RunAction action)
+            String prefix, Clock clock, Consumer<RunPropsHolder> customizer, RunAction action)
             throws Exception {
         withIsolatedEnvironment(prefix, true, clock, customizer, action);
     }
@@ -1101,7 +1115,7 @@ public final class RunIntegrationTestSupport {
             String prefix,
             boolean enableRedis,
             Clock clock,
-            Consumer<AthenaProperties> customizer,
+            Consumer<RunPropsHolder> customizer,
             RunAction action)
             throws Exception {
         EnvConnectionInfo envInfo = loadEnvConnectionInfo();
@@ -1127,7 +1141,7 @@ public final class RunIntegrationTestSupport {
         adminJdbc.execute("CREATE SCHEMA " + schema);
 
         OkHttpClient okHttpClient = new OkHttpClient();
-        ObjectStorageService objectStorageService = new ObjectStorageService(new StorageProperties());
+        ObjectStorageService objectStorageService = new ObjectStorageService(StorageProperties.defaults());
         Set<String> trackedRedisKeys = ConcurrentHashMap.newKeySet();
 
         try (LocalStreamingOpenAiServer openAiServer = new LocalStreamingOpenAiServer()) {
@@ -1147,25 +1161,32 @@ public final class RunIntegrationTestSupport {
                     .migrate();
 
             SqlSessionTemplate sqlSession = createSqlSession(ds);
-            AthenaProperties properties = new AthenaProperties();
-            properties.getMcp().setSecretKey(TEST_MASTER_KEY_B64);
-            properties.getMcp().setSecretKeyVersion(1);
+            RunPropsHolder holder = new RunPropsHolder();
+            holder.mcp.secretKey(TEST_MASTER_KEY_B64).secretKeyVersion(1);
             if (customizer != null) {
-                customizer.accept(properties);
+                customizer.accept(holder);
             }
+            AthenaProperties properties = holder.root;
+            McpProperties mcpProperties = holder.mcp.build();
+            LlmProperties llmProperties = holder.llm.build();
+            SecurityProperties securityProperties = holder.security.build();
+            SkillProperties skillProperties = holder.skill.build();
+            ToolProperties toolProperties = holder.tool.build();
+            RunStreamProperties runStreamProperties = holder.runStream.build();
+            RunWorkerProperties runWorkerProperties = holder.runWorker.build();
 
             try (AnnotationConfigApplicationContext appCtx =
                     new AnnotationConfigApplicationContext()) {
                 appCtx.registerBean(DataSource.class, () -> ds);
                 appCtx.registerBean(Clock.class, () -> clock);
                 appCtx.registerBean(AthenaProperties.class, () -> properties);
-                appCtx.registerBean(LlmProperties.class, properties::getLlm);
-                appCtx.registerBean(McpProperties.class, properties::getMcp);
-                appCtx.registerBean(SecurityProperties.class, properties::getSecurity);
-                appCtx.registerBean(SkillProperties.class, properties::getSkill);
-                appCtx.registerBean(ToolProperties.class, properties::getTool);
-                appCtx.registerBean(RunStreamProperties.class, properties::getRunStream);
-                appCtx.registerBean(RunWorkerProperties.class, properties.getWorkers()::getRun);
+                appCtx.registerBean(LlmProperties.class, () -> llmProperties);
+                appCtx.registerBean(McpProperties.class, () -> mcpProperties);
+                appCtx.registerBean(SecurityProperties.class, () -> securityProperties);
+                appCtx.registerBean(SkillProperties.class, () -> skillProperties);
+                appCtx.registerBean(ToolProperties.class, () -> toolProperties);
+                appCtx.registerBean(RunStreamProperties.class, () -> runStreamProperties);
+                appCtx.registerBean(RunWorkerProperties.class, () -> runWorkerProperties);
                 appCtx.registerBean(OkHttpClient.class, () -> okHttpClient);
                 appCtx.registerBean(ObjectStorageService.class, () -> objectStorageService);
                 if (redisTemplate != null) {

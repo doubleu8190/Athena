@@ -1,5 +1,9 @@
 package com.athena.cli;
 
+import com.athena.config.properties.FeishuProperties;
+
+
+import com.athena.config.TestProperties;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.fail;
 
@@ -100,7 +104,7 @@ class OpsCliRunnerExtendedTest {
             OpsCliRunner runner = new OpsCliRunner(
                     ctx.authService(),
                     ctx.orgService(),
-                    new ObjectStorageService(new StorageProperties()),
+                    new ObjectStorageService(StorageProperties.defaults()),
                     ctx.sessionFileMapper(),
                     ctx.clock(),
                     new PrintStream(outBuf, true, StandardCharsets.UTF_8),
@@ -389,11 +393,11 @@ class OpsCliRunnerExtendedTest {
 
     private static void withIsolatedMinioBucket(MinioCliAction action) throws Exception {
         StorageProperties baseProps = loadStorageProperties();
-        String endpoint = baseProps.getEndpoint().trim();
+        String endpoint = baseProps.endpoint().trim();
         String fullEndpoint =
                 endpoint.startsWith("http://") || endpoint.startsWith("https://")
                         ? endpoint
-                        : (baseProps.isSecure() ? "https://" : "http://") + endpoint;
+                        : (baseProps.secure() ? "https://" : "http://") + endpoint;
         String bucket =
                 "athena-cli-it-" + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
 
@@ -407,7 +411,7 @@ class OpsCliRunnerExtendedTest {
             MinioClient adminClient =
                     MinioClient.builder()
                             .endpoint(fullEndpoint)
-                            .credentials(baseProps.getAccessKey(), baseProps.getSecretKey())
+                            .credentials(baseProps.accessKey(), baseProps.secretKey())
                             .httpClient(probeHttp)
                             .build();
             try {
@@ -425,12 +429,14 @@ class OpsCliRunnerExtendedTest {
                 return;
             }
 
-            StorageProperties isolatedProps = new StorageProperties();
-            isolatedProps.setEndpoint(baseProps.getEndpoint());
-            isolatedProps.setAccessKey(baseProps.getAccessKey());
-            isolatedProps.setSecretKey(baseProps.getSecretKey());
-            isolatedProps.setSecure(baseProps.isSecure());
-            isolatedProps.setBucket(bucket);
+            StorageProperties isolatedProps =
+                    TestProperties.storage()
+                            .endpoint(baseProps.endpoint())
+                            .accessKey(baseProps.accessKey())
+                            .secretKey(baseProps.secretKey())
+                            .secure(baseProps.secure())
+                            .bucket(bucket)
+                            .build();
             try {
                 action.run(new ObjectStorageService(isolatedProps));
             } finally {
@@ -525,8 +531,7 @@ class OpsCliRunnerExtendedTest {
             TransactionTemplate tx = new TransactionTemplate(new DataSourceTransactionManager(ds));
 
             Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
-            AthenaProperties props = new AthenaProperties();
-            FeishuClient feishuClient = new FeishuClient(props.getFeishu(), clock);
+            FeishuClient feishuClient = new FeishuClient(FeishuProperties.defaults(), clock);
             UserMapper userMapper = sqlSession.getMapper(UserMapper.class);
             AuthSessionMapper authSessionMapper = sqlSession.getMapper(AuthSessionMapper.class);
             OrgService orgService = new OrgService(
@@ -546,7 +551,7 @@ class OpsCliRunnerExtendedTest {
                     null,
                     null,
                     new Argon2PasswordHasher(),
-                    props,
+                    new AthenaProperties(),
                     tx,
                     clock);
 

@@ -1,5 +1,7 @@
 package com.athena.auth;
 
+import com.athena.config.properties.FeishuProperties;
+
 import static org.junit.jupiter.api.Assertions.fail;
 
 import com.athena.auth.controller.AuthController;
@@ -254,12 +256,22 @@ public final class AuthPostgresTestSupport {
     }
 
     public static void withIsolatedSchema(String prefix, PgAuthAction action) throws Exception {
-        withIsolatedSchema(prefix, props -> {}, null, action);
+        withIsolatedSchema(prefix, props -> {}, FeishuProperties.defaults(), null, action);
+    }
+
+    public static void withIsolatedSchema(
+            String prefix,
+            Consumer<AthenaProperties> propsCustomizer,
+            String feishuBaseUrl,
+            PgAuthAction action)
+            throws Exception {
+        withIsolatedSchema(prefix, propsCustomizer, FeishuProperties.defaults(), feishuBaseUrl, action);
     }
 
     public static void withIsolatedSchemaAndFeishu(
             String prefix,
             Consumer<AthenaProperties> propsCustomizer,
+            FeishuProperties feishuProperties,
             String initialUserInfoJson,
             PgAuthFeishuAction action)
             throws Exception {
@@ -277,6 +289,7 @@ public final class AuthPostgresTestSupport {
             withIsolatedSchema(
                     prefix,
                     propsCustomizer,
+                    feishuProperties,
                     feishu.baseUrl(),
                     ctx -> action.run(ctx, feishu));
         }
@@ -285,6 +298,7 @@ public final class AuthPostgresTestSupport {
     public static void withIsolatedSchema(
             String prefix,
             Consumer<AthenaProperties> propsCustomizer,
+            FeishuProperties feishuProperties,
             String feishuBaseUrl,
             PgAuthAction action)
             throws Exception {
@@ -350,10 +364,12 @@ public final class AuthPostgresTestSupport {
                 propsCustomizer.accept(properties);
             }
             MutableClock clock = new MutableClock(DEFAULT_NOW);
+            FeishuProperties effectiveFeishu =
+                    feishuProperties != null ? feishuProperties : FeishuProperties.defaults();
             FeishuClient feishuClient =
                     feishuBaseUrl != null
-                            ? FeishuClient.forBaseUrl(properties.getFeishu(), feishuBaseUrl, clock)
-                            : new FeishuClient(properties.getFeishu(), clock);
+                            ? FeishuClient.forBaseUrl(effectiveFeishu, feishuBaseUrl, clock)
+                            : new FeishuClient(effectiveFeishu, clock);
 
             try (AnnotationConfigApplicationContext appCtx =
                     new AnnotationConfigApplicationContext()) {

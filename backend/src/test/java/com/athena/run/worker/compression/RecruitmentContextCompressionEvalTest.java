@@ -76,7 +76,7 @@ class RecruitmentContextCompressionEvalTest {
     @Test
     void evalCase1_eightCandidatesAntiContaminationAcrossThreeCompressions() throws Exception {
         OkHttpClient http = new OkHttpClient();
-        LlmProperties props = new LlmProperties();
+        LlmProperties props = LlmProperties.defaults();
         OpenAiStreamingClient client = new OpenAiStreamingClient(http, props);
         TokenCounter counter = new TokenCounter();
 
@@ -161,7 +161,7 @@ class RecruitmentContextCompressionEvalTest {
     @Test
     void evalCase2_offerUpgradeAndInterviewRescheduleSupersedeOldDecisions() throws Exception {
         OkHttpClient http = new OkHttpClient();
-        LlmProperties props = new LlmProperties();
+        LlmProperties props = LlmProperties.defaults();
         OpenAiStreamingClient client = new OpenAiStreamingClient(http, props);
         TokenCounter counter = new TokenCounter();
 
@@ -216,7 +216,7 @@ class RecruitmentContextCompressionEvalTest {
     @Test
     void evalCase3_complianceGatesAndRejectedOfferRetainedAcrossFollowUpTurns() throws Exception {
         OkHttpClient http = new OkHttpClient();
-        LlmProperties props = new LlmProperties();
+        LlmProperties props = LlmProperties.defaults();
         OpenAiStreamingClient client = new OpenAiStreamingClient(http, props);
         TokenCounter counter = new TokenCounter();
 
@@ -356,7 +356,7 @@ class RecruitmentContextCompressionEvalTest {
                             now);
 
                     Map<String, byte[]> inMemStore = new ConcurrentHashMap<>();
-                    ObjectStorageService inMemStorage = new ObjectStorageService(new StorageProperties()) {
+                    ObjectStorageService inMemStorage = new ObjectStorageService(StorageProperties.defaults()) {
                         @Override
                         public void putBytes(String key, byte[] content, String contentType) {
                             validateKey(key);

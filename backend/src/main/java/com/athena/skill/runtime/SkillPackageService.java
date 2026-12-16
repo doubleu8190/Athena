@@ -77,13 +77,13 @@ public class SkillPackageService {
             ObjectStorageService objectStorageService, SkillProperties skillProperties) {
         this.objectStorageService = objectStorageService;
         double configured = skillProperties != null
-                ? skillProperties.getMaxZipCompressionRatio()
-                : new SkillProperties().getMaxZipCompressionRatio();
-        this.maxCompressionRatio = configured > 0 ? configured : new SkillProperties().getMaxZipCompressionRatio();
+                ? skillProperties.maxZipCompressionRatio()
+                : SkillProperties.defaults().maxZipCompressionRatio();
+        this.maxCompressionRatio = configured > 0 ? configured : SkillProperties.defaults().maxZipCompressionRatio();
     }
 
     public SkillPackageService(ObjectStorageService objectStorageService) {
-        this(objectStorageService, new SkillProperties());
+        this(objectStorageService, SkillProperties.defaults());
     }
 
     public double getMaxCompressionRatio() {

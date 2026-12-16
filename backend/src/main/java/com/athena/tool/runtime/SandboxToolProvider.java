@@ -49,7 +49,7 @@ public class SandboxToolProvider implements ToolProvider {
                         SandboxProperties sandboxProperties,
                         ToolArgumentsValidator argumentsValidator) {
                 this.sandboxToolExecutor = sandboxToolExecutor;
-                this.sandboxProperties = sandboxProperties != null ? sandboxProperties : new SandboxProperties();
+                this.sandboxProperties = sandboxProperties != null ? sandboxProperties : SandboxProperties.defaults();
                 this.argumentsValidator = argumentsValidator;
         }
 
@@ -158,10 +158,10 @@ public class SandboxToolProvider implements ToolProvider {
         }
 
         private boolean isSandboxToolEnabled() {
-                return sandboxToolExecutor.isAvailable() && sandboxProperties.isToolEnabled();
+                return sandboxToolExecutor.isAvailable() && sandboxProperties.toolEnabled();
         }
 
         private boolean isSandboxRequiresApproval() {
-                return sandboxProperties.isToolRequiresApproval();
+                return sandboxProperties.toolRequiresApproval();
         }
 }

@@ -1,5 +1,7 @@
 package com.athena.run.worker.compression;
 
+
+import com.athena.config.TestProperties;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.athena.config.properties.LlmProperties;
@@ -54,8 +56,10 @@ class ContextEpisodeEngineIntegrationTest {
     @Test
     void adaptiveChunkingSplitsLargeHistoryIntoMultipleL0Episodes() throws Exception {
         OkHttpClient http = new OkHttpClient();
-        LlmProperties props = new LlmProperties();
-        props.setCompressionChunkMaxInputTokens(600);
+        LlmProperties props =
+                TestProperties.llm()
+                        .compressionChunkMaxInputTokens(600)
+                        .build();
         OpenAiStreamingClient client = new OpenAiStreamingClient(http, props);
         TokenCounter counter = new TokenCounter();
 
@@ -100,8 +104,10 @@ class ContextEpisodeEngineIntegrationTest {
     @Test
     void l0ToL1FoldingPreservesLineageAndRejectsSpansNotInChildren() throws Exception {
         OkHttpClient http = new OkHttpClient();
-        LlmProperties props = new LlmProperties();
-        props.setEpisodeFoldBatchSize(2);
+        LlmProperties props =
+                TestProperties.llm()
+                        .episodeFoldBatchSize(2)
+                        .build();
         OpenAiStreamingClient client = new OpenAiStreamingClient(http, props);
         TokenCounter counter = new TokenCounter();
 
@@ -141,7 +147,7 @@ class ContextEpisodeEngineIntegrationTest {
     void persistentHallucinationFallsBackToDeterministicExtractiveEpisodeWithoutLosingToolIndex()
             throws Exception {
         OkHttpClient http = new OkHttpClient();
-        LlmProperties props = new LlmProperties();
+        LlmProperties props = LlmProperties.defaults();
         OpenAiStreamingClient client = new OpenAiStreamingClient(http, props);
         TokenCounter counter = new TokenCounter();
 
@@ -233,7 +239,7 @@ class ContextEpisodeEngineIntegrationTest {
     @Test
     void criticalViolationAfterRetryFallsBackToExtractiveAndPropagatesTokenUsage() throws Exception {
         OkHttpClient http = new OkHttpClient();
-        LlmProperties props = new LlmProperties();
+        LlmProperties props = LlmProperties.defaults();
         OpenAiStreamingClient client = new OpenAiStreamingClient(http, props);
         TokenCounter counter = new TokenCounter();
 
@@ -274,7 +280,7 @@ class ContextEpisodeEngineIntegrationTest {
     @Test
     void nonStreamingTimeoutTriggersExtractiveFallback() throws Exception {
         OkHttpClient http = new OkHttpClient();
-        LlmProperties props = new LlmProperties();
+        LlmProperties props = LlmProperties.defaults();
         OpenAiStreamingClient client = new OpenAiStreamingClient(http, props);
         TokenCounter counter = new TokenCounter();
 

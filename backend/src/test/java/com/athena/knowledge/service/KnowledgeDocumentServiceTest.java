@@ -576,7 +576,7 @@ class KnowledgeDocumentServiceTest {
                                     Map.of(
                                             "athena.workers.knowledge.default-context-budget",
                                             invalid)));
-            assertThatThrownBy(() -> binder.bind("athena", AthenaProperties.class))
+            assertThatThrownBy(() -> binder.bind("athena.workers.knowledge", KnowledgeWorkerProperties.class))
                     .isInstanceOf(BindException.class);
         }
 
@@ -590,8 +590,8 @@ class KnowledgeDocumentServiceTest {
                                     Map.of(
                                             "athena.workers.knowledge.default-context-budget",
                                             String.valueOf(valid))));
-            AthenaProperties bound = binder.bind("athena", AthenaProperties.class).get();
-            assertThat(bound.getWorkers().getKnowledge().getDefaultContextBudget())
+            KnowledgeWorkerProperties bound = binder.bind("athena.workers.knowledge", KnowledgeWorkerProperties.class).get();
+            assertThat(bound.defaultContextBudget())
                     .isEqualTo(valid);
         }
     }

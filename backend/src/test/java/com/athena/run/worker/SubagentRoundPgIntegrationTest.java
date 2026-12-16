@@ -4,7 +4,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.athena.common.enums.SecretPurpose;
-import com.athena.config.AthenaProperties;
+import com.athena.config.TestProperties;
+import com.athena.config.properties.LlmProperties;
+import com.athena.config.properties.McpProperties;
+import com.athena.config.properties.RunStreamProperties;
+import com.athena.config.properties.RunWorkerProperties;
+import com.athena.config.properties.ToolProperties;
 import com.athena.llm.client.OpenAiStreamingClient.MergedToolCall;
 import com.athena.llm.client.OpenAiStreamingClient.StreamResult;
 import com.athena.llm.enums.TokenizerEncoding;
@@ -259,10 +264,12 @@ class SubagentRoundPgIntegrationTest {
             Flyway.configure().dataSource(dataSource).schemas(schema).defaultSchema(schema).load().migrate();
             var jdbc = new JdbcTemplate(dataSource);
             var transactions = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
-            var properties = new AthenaProperties();
             String encryptionKey = Base64.getEncoder().encodeToString(new byte[32]);
-            properties.getMcp().setSecretKey(encryptionKey);
-            properties.getMcp().setSecretKeyVersion(1);
+            var mcpProperties = TestProperties.mcp().secretKey(encryptionKey).secretKeyVersion(1).build();
+            var runWorkerProperties = RunWorkerProperties.defaults();
+            var llmProperties = LlmProperties.defaults();
+            var toolProperties = ToolProperties.defaults();
+            var runStreamProperties = RunStreamProperties.defaults();
             var cipher = SecretCipher.fromEncodedKey(encryptionKey, 1);
             seed(jdbc, transactions, cipher.seal("profile", SecretPurpose.LLM_API_KEY, Map.of("api_key", "test-key")));
 
@@ -285,32 +292,32 @@ class SubagentRoundPgIntegrationTest {
             Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
             var events = new RunEventPublisher(
                     runs, sql.getMapper(RunEventMapper.class), null,
-                    clock, properties.getRunStream());
+                    clock, runStreamProperties);
             var inputs = sql.getMapper(RunInputRequestMapper.class);
             var coordinator = new SubagentRunCoordinator(
                     runs, calls, inputs, executions, messages,
                     null, null, null, events, clock, transactions, snapshots,
-                    null, properties.getWorkers().getRun());
+                    null, runWorkerProperties);
             var service = new RunService(
                     null, runs, null, null, inputs, calls, null, messages, null, null, events, clock,
                     null, new SubagentProjectionService(runs, calls, inputs, null, null, snapshots),
                     coordinator, null, null, snapshots, (com.athena.run.service.RunContextSnapshotStore) null);
             var modelProfiles = new ModelProfileService(sql.getMapper(LlmModelProfileVersionMapper.class),
-                    null, null, null, null, properties.getMcp(), properties.getLlm(), clock);
+                    null, null, null, null, mcpProperties, llmProperties, clock);
             var bridge = new AthenaToolExecutionBridge(List.of(new RecordingTool(jdbc)), new RunEntityToolRunResolver(runs, snapshots));
             var contexts = new RunContextAssembler(
                     null, null, executions, calls, null, null, null, null, modelProfiles,
-                    null, null, clock, null, null, null, null, null, properties.getLlm(), transactions);
+                    null, null, clock, null, null, null, null, null, llmProperties, transactions);
             var tools = new ToolRoundCoordinator(
                     runs, calls, messages, bridge, events, coordinator, contexts,
                     (com.athena.run.service.RunContextSnapshotStore) null,
-                    clock, properties.getWorkers().getRun(), properties.getLlm(), transactions, null, null);
+                    clock, runWorkerProperties, llmProperties, transactions, null, null);
             var executor = new RunExecutor(
                     runs, calls, sql.getMapper(SessionMapper.class), null, messages, modelProfiles, null,
-                    bridge, tools, events, null, clock, properties.getWorkers().getRun(),
-                    properties.getLlm(), properties.getTool(), coordinator, contexts, null, transactions);
+                    bridge, tools, events, null, clock, runWorkerProperties,
+                    llmProperties, toolProperties, coordinator, contexts, null, transactions);
             var scheduler = new RunWorkerScheduler(
-                    runs, executor, properties.getWorkers().getRun(), coordinator, null, events, snapshots, transactions,
+                    runs, executor, runWorkerProperties, coordinator, null, events, snapshots, transactions,
                     (com.athena.run.service.RunContextSnapshotStore) null);
             scenario.run(new Fixture(
                     jdbc, runs, calls, messages, coordinator, tools, service, transactions, executor, scheduler));

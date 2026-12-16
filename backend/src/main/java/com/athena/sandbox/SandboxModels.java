@@ -150,8 +150,8 @@ public final class SandboxModels {
     }
 
     static int resolveTimeoutSeconds(Integer explicitTimeoutSeconds, SandboxProperties cfg) {
-        int defaultSec = Math.max(1, cfg.getTimeoutSeconds());
-        int maxSec = Math.max(defaultSec, cfg.getMaxTimeoutSeconds());
+        int defaultSec = Math.max(1, cfg.timeoutSeconds());
+        int maxSec = Math.max(defaultSec, cfg.maxTimeoutSeconds());
         int target = explicitTimeoutSeconds != null ? Math.max(1, explicitTimeoutSeconds) : defaultSec;
         return Math.min(target, maxSec);
     }

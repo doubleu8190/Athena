@@ -49,7 +49,7 @@ class DocumentParserServiceTest {
             };
 
     private final DocumentParserService parser =
-            new DocumentParserService(DISABLED_OCR, new OcrProperties());
+            new DocumentParserService(DISABLED_OCR, OcrProperties.defaults());
 
     @Test
     void parseTxtAndMarkdownWithHeadingStackAndFenceIsolation() {
@@ -207,7 +207,7 @@ class DocumentParserServiceTest {
                         return java.util.Map.of(1, "Full OCR content from scanned page");
                     }
                 };
-        DocumentParserService ocrParser = new DocumentParserService(ocrEngine, new OcrProperties());
+        DocumentParserService ocrParser = new DocumentParserService(ocrEngine, OcrProperties.defaults());
 
         ParsedDocument parsed = ocrParser.parse("scanned.pdf", pdfBytes);
         assertEquals(1, parsed.blocks().size());

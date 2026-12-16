@@ -41,7 +41,7 @@ class SandboxWorkspaceServiceTest {
             throws Exception {
         SandboxIntegrationTestSupport.withIsolatedPgAndMinio(
                 "it_sbx_ws_in",
-                props -> props.setMaxInputTotalBytes(100),
+                props -> props.maxInputTotalBytes(100),
                 ctx -> {
                     Instant now = ctx.clock().instant();
                     SandboxWorkspaceService service = ctx.workspaceService();
@@ -108,11 +108,7 @@ class SandboxWorkspaceServiceTest {
             throws Exception {
         SandboxIntegrationTestSupport.withIsolatedPgAndMinio(
                 "it_sbx_ws_art",
-                props -> {
-                    props.setMaxArtifactBytes(50);
-                    props.setMaxArtifactsTotalBytes(80);
-                    props.setMaxArtifacts(3);
-                },
+                props -> props.maxArtifactBytes(50).maxArtifactsTotalBytes(80).maxArtifacts(3),
                 ctx -> {
                     Instant now = ctx.clock().instant();
                     SandboxWorkspaceService service = ctx.workspaceService();

@@ -1,10 +1,11 @@
 package com.athena.storage;
 
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.fail;
 
-import com.athena.config.AthenaProperties;
+import com.athena.config.TestProperties;
 import com.athena.config.properties.StorageProperties;
 import com.athena.storage.ObjectStorageService.ObjectItem;
 import com.athena.storage.ObjectStorageService.ObjectStat;
@@ -61,7 +62,7 @@ class ObjectStorageServiceTest {
 
     @Test
     void unconfiguredStorage_throws503ServiceUnavailable() {
-        ObjectStorageService unconfigured = new ObjectStorageService(new StorageProperties());
+        ObjectStorageService unconfigured = new ObjectStorageService(StorageProperties.defaults());
         assertThatThrownBy(() -> unconfigured.putBytes("knowledge/a", new byte[] {1}, "text/plain"))
                 .isInstanceOf(DomainException.class)
                 .hasMessage("file_storage_unavailable")
@@ -71,7 +72,7 @@ class ObjectStorageServiceTest {
 
     @Test
     void operations_rejectInvalidArgumentsBeforeTouchingMinio() {
-        ObjectStorageService service = new ObjectStorageService(new StorageProperties());
+        ObjectStorageService service = new ObjectStorageService(StorageProperties.defaults());
 
         assertThatThrownBy(() -> service.putBytes("knowledge/a", null, "text/plain"))
                 .isInstanceOf(DomainException.class)
@@ -148,13 +149,12 @@ class ObjectStorageServiceTest {
     @Test
     void missingBucket_throws503ServiceUnavailableAgainstRealMinio() throws Exception {
         withRealMinio((props, ignored) -> {
-            StorageProperties missingBucketProps = new StorageProperties();
-            missingBucketProps.setEndpoint(props.getEndpoint());
-            missingBucketProps.setAccessKey(props.getAccessKey());
-            missingBucketProps.setSecretKey(props.getSecretKey());
-            missingBucketProps.setSecure(props.isSecure());
-            missingBucketProps.setBucket(
-                    "athena-missing-" + UUID.randomUUID().toString().replace("-", "").substring(0, 12));
+            StorageProperties missingBucketProps =
+                    TestProperties.storage(props)
+                            .bucket(
+                                    "athena-missing-"
+                                            + UUID.randomUUID().toString().replace("-", "").substring(0, 12))
+                            .build();
 
             ObjectStorageService missingService = new ObjectStorageService(missingBucketProps);
             assertThatThrownBy(() -> missingService.stat("knowledge/a.txt"))
@@ -167,11 +167,11 @@ class ObjectStorageServiceTest {
 
     private static void withRealMinio(MinioTestAction action) throws Exception {
         StorageProperties storageProps = loadStorageProperties();
-        String endpoint = storageProps.getEndpoint().trim();
+        String endpoint = storageProps.endpoint().trim();
         String fullEndpoint =
                 endpoint.startsWith("http://") || endpoint.startsWith("https://")
                         ? endpoint
-                        : (storageProps.isSecure() ? "https://" : "http://") + endpoint;
+                        : (storageProps.secure() ? "https://" : "http://") + endpoint;
 
         OkHttpClient probeHttp =
                 new OkHttpClient.Builder()
@@ -183,16 +183,16 @@ class ObjectStorageServiceTest {
             MinioClient adminClient =
                     MinioClient.builder()
                             .endpoint(fullEndpoint)
-                            .credentials(storageProps.getAccessKey(), storageProps.getSecretKey())
+                            .credentials(storageProps.accessKey(), storageProps.secretKey())
                             .httpClient(probeHttp)
                             .build();
             try {
                 boolean exists =
                         adminClient.bucketExists(
-                                BucketExistsArgs.builder().bucket(storageProps.getBucket()).build());
+                                BucketExistsArgs.builder().bucket(storageProps.bucket()).build());
                 if (!exists) {
                     adminClient.makeBucket(
-                            MakeBucketArgs.builder().bucket(storageProps.getBucket()).build());
+                            MakeBucketArgs.builder().bucket(storageProps.bucket()).build());
                 }
             } catch (Exception e) {
                 if (isMinioRequired()) {
@@ -221,7 +221,7 @@ class ObjectStorageServiceTest {
         for (PropertySource<?> source : yamlSources) {
             env.getPropertySources().addLast(source);
         }
-        return Binder.get(env).bind("athena", AthenaProperties.class).get().getStorage();
+        return Binder.get(env).bind("athena.storage", StorageProperties.class).get();
     }
 
     private static boolean isMinioRequired() {

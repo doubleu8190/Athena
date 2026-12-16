@@ -151,12 +151,12 @@ public class RunStreamService {
         this.clock = clock;
         this.subagentProjectionService = subagentProjectionService;
         this.runSnapshotService = runSnapshotService;
-        RunStreamProperties props = streamProperties != null ? streamProperties : new RunStreamProperties();
-        this.reconcileIntervalMs = Math.max(50L, props.getReconcileIntervalMs());
-        this.heartbeatIntervalMs = Math.max(50L, props.getHeartbeatIntervalMs());
-        this.readBlockMs = Math.max(100L, props.getReadBlockMs());
-        this.readCount = Math.max(1, props.getReadCount());
-        this.maxBatchBytes = Math.max(4096L, props.getMaxBatchBytes());
+        RunStreamProperties props = streamProperties != null ? streamProperties : RunStreamProperties.defaults();
+        this.reconcileIntervalMs = Math.max(50L, props.reconcileIntervalMs());
+        this.heartbeatIntervalMs = Math.max(50L, props.heartbeatIntervalMs());
+        this.readBlockMs = Math.max(100L, props.readBlockMs());
+        this.readCount = Math.max(1, props.readCount());
+        this.maxBatchBytes = Math.max(4096L, props.maxBatchBytes());
     }
 
     /**

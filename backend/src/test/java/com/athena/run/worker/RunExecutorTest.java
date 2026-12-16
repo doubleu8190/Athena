@@ -1,12 +1,16 @@
 package com.athena.run.worker;
 
+
+import com.athena.config.TestProperties;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.athena.access.enums.VisibilityScope;
+import com.athena.config.properties.LlmProperties;
 import com.athena.config.properties.RunWorkerProperties;
+import com.athena.config.properties.ToolProperties;
 import com.athena.llm.model.LlmModels.ModelProfileResponse;
 import com.athena.message.entity.ConversationMessageEntity;
 import com.athena.message.entity.ExecutionMessageEntity;
@@ -104,9 +108,11 @@ class RunExecutorTest {
 
     private static RunExecutor buildExecutor(
             RunContext ctx, ToolExecutionBridge bridge, int toolConcurrency) {
-        RunWorkerProperties workerProps = new RunWorkerProperties();
-        workerProps.setCancelPollSeconds(0.1);
-        workerProps.setToolConcurrency(toolConcurrency);
+        RunWorkerProperties workerProps =
+                TestProperties.runWorker()
+                        .cancelPollSeconds(0.1)
+                        .toolConcurrency(toolConcurrency)
+                        .build();
         ToolRoundCoordinator toolRoundCoordinator =
                 new ToolRoundCoordinator(
                         ctx.runMapper(),
@@ -119,7 +125,7 @@ class RunExecutorTest {
                         ctx.contextSnapshotStore(),
                         ctx.clock(),
                         workerProps,
-                        ctx.properties().getLlm(),
+                        LlmProperties.defaults(),
                         ctx.transactionTemplate(),
                         null,
                         null);
@@ -137,8 +143,8 @@ class RunExecutorTest {
                 ctx.autoTitleService(),
                 ctx.clock(),
                 workerProps,
-                ctx.properties().getLlm(),
-                ctx.properties().getTool(),
+                LlmProperties.defaults(),
+                ToolProperties.defaults(),
                 ctx.subagentRunCoordinator(),
                 ctx.contextAssembler(),
                 ctx.reasoningService(),

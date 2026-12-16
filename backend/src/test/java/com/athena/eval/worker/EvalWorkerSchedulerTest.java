@@ -1,5 +1,7 @@
 package com.athena.eval.worker;
 
+
+import com.athena.config.TestProperties;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -493,10 +495,12 @@ class EvalWorkerSchedulerTest {
     }
 
     private static EvalProperties schedulerProps(int maxConc, int gradeConc) {
-        EvalProperties props = new EvalProperties();
-        props.setMaxConcurrency(maxConc);
-        props.setGradingMaxConcurrency(gradeConc);
-        props.setPollIntervalMs(60_000L);
+        EvalProperties props =
+                TestProperties.eval()
+                        .maxConcurrency(maxConc)
+                        .gradingMaxConcurrency(gradeConc)
+                        .pollIntervalMs(60_000L)
+                        .build();
         return props;
     }
 

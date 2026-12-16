@@ -2,7 +2,9 @@ package com.athena.project;
 
 import static org.junit.jupiter.api.Assertions.fail;
 
-import com.athena.config.AthenaProperties;
+import com.athena.config.TestProperties;
+import com.athena.config.properties.EmbeddingProperties;
+import com.athena.config.properties.QdrantProperties;
 import com.athena.config.typehandler.StringListJsonbTypeHandler;
 import com.athena.knowledge.client.RemoteEmbeddingClient;
 import com.athena.knowledge.pipeline.ChineseTokenizer;
@@ -282,12 +284,15 @@ public final class ProjectPostgresTestSupport {
             return;
         }
 
-        AthenaProperties props = loadAthenaProperties();
-        String qdrantBaseUrl = props.getQdrant().getUrl().replaceAll("/+$", "");
+        QdrantProperties baseQdrant = loadYamlProperties("athena.qdrant", QdrantProperties.class, QdrantProperties.defaults());
+        EmbeddingProperties embeddingProps = loadYamlProperties("athena.embedding", EmbeddingProperties.class, EmbeddingProperties.defaults());
+        String qdrantBaseUrl = baseQdrant.url().replaceAll("/+$", "");
         String collection =
                 "athena_memories_" + prefix + "_" + UUID.randomUUID().toString().replace("-", "");
-        props.getQdrant().setMemoryCollection(collection);
-        props.getQdrant().setTimeoutSeconds(5);
+        QdrantProperties qdrantProps = TestProperties.qdrant(baseQdrant)
+                .memoryCollection(collection)
+                .timeoutSeconds(5)
+                .build();
 
         OkHttpClient http =
                 new OkHttpClient.Builder()
@@ -296,15 +301,15 @@ public final class ProjectPostgresTestSupport {
                         .writeTimeout(Duration.ofSeconds(5))
                         .build();
         try {
-            if (!isQdrantHealthy(http, qdrantBaseUrl, props.getQdrant().getApiKey())) {
+            if (!isQdrantHealthy(http, qdrantBaseUrl, qdrantProps.apiKey())) {
                 return;
             }
-            MemoryQdrantClient qdrantClient = new MemoryQdrantClient(props.getQdrant(), props.getEmbedding(), http);
+            MemoryQdrantClient qdrantClient = new MemoryQdrantClient(qdrantProps, embeddingProps, http);
             qdrantClient.initialize();
             MemoryIndexService memoryIndexService =
                     new MemoryIndexService(
                             qdrantClient,
-                            new RemoteEmbeddingClient(props.getEmbedding(), http),
+                            new RemoteEmbeddingClient(embeddingProps, http),
                             new ChineseTokenizer());
 
             DriverManagerDataSource adminDs = new DriverManagerDataSource(baseUrl, user, pass);
@@ -365,14 +370,14 @@ public final class ProjectPostgresTestSupport {
                             memoryService,
                             memoryIndexService,
                             qdrantClient,
-                            props.getEmbedding().getDimensions(),
+                            embeddingProps.dimensions(),
                             collection);
                     action.run(ctx);
                 }
             } finally {
                 memoryIndexService.shutdown();
                 deleteQdrantCollectionQuietly(
-                        http, qdrantBaseUrl, collection, props.getQdrant().getApiKey());
+                        http, qdrantBaseUrl, collection, qdrantProps.apiKey());
                 adminJdbc.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
             }
         } finally {
@@ -643,7 +648,7 @@ public final class ProjectPostgresTestSupport {
         }
     }
 
-    private static AthenaProperties loadAthenaProperties() throws IOException {
+    private static <T> T loadYamlProperties(String prefix, Class<T> type, T fallback) throws IOException {
         StandardEnvironment env = new StandardEnvironment();
         List<PropertySource<?>> yamlSources =
                 new YamlPropertySourceLoader()
@@ -651,7 +656,7 @@ public final class ProjectPostgresTestSupport {
         for (PropertySource<?> source : yamlSources) {
             env.getPropertySources().addLast(source);
         }
-        return Binder.get(env).bind("athena", AthenaProperties.class).get();
+        return Binder.get(env).bind(prefix, type).orElse(fallback);
     }
 
     private static boolean isRequired(String sysProp, String envVar) {

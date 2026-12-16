@@ -47,8 +47,8 @@ public class RemoteHttpSandboxClient implements SandboxExecutionClient {
     }
 
     static int resolveDefaultMaxResponseBytes(SandboxProperties sandboxProperties) {
-        long configuredBase = Math.max(0L, sandboxProperties.getMaxResponseBytes());
-        long rawArtifactsQuota = Math.max(0L, sandboxProperties.getMaxArtifactsTotalBytes());
+        long configuredBase = Math.max(0L, sandboxProperties.maxResponseBytes());
+        long rawArtifactsQuota = Math.max(0L, sandboxProperties.maxArtifactsTotalBytes());
         long base64ArtifactsBytes = ((rawArtifactsQuota + 2L) / 3L) * 4L;
         long required = base64ArtifactsBytes + RESPONSE_ENVELOPE_OVERHEAD_BYTES;
         long effective = Math.max(configuredBase, required);
@@ -65,7 +65,7 @@ public class RemoteHttpSandboxClient implements SandboxExecutionClient {
                 .connectTimeout(Duration.ofSeconds(10))
                 .build();
         this.maxResponseBytes = maxResponseBytes;
-        int maxStringLen = Math.max(Math.max(1, sandboxProperties.getMaxResponseBytes()), maxResponseBytes);
+        int maxStringLen = Math.max(Math.max(1, sandboxProperties.maxResponseBytes()), maxResponseBytes);
         ObjectMapper copied = JSON_MAPPER.copy();
         copied.getFactory()
                 .setStreamReadConstraints(
@@ -84,8 +84,8 @@ public class RemoteHttpSandboxClient implements SandboxExecutionClient {
             throw new DomainException(
                     HttpStatus.UNPROCESSABLE_ENTITY, "sandbox_request_invalid");
         }
-        String endpoint = CommonUtils.trimToNull(sandboxProperties.getEndpoint());
-        String authToken = CommonUtils.trimToNull(sandboxProperties.getAuthToken());
+        String endpoint = CommonUtils.trimToNull(sandboxProperties.endpoint());
+        String authToken = CommonUtils.trimToNull(sandboxProperties.authToken());
         if (endpoint == null || authToken == null) {
             throw new DomainException(HttpStatus.SERVICE_UNAVAILABLE, "sandbox_unavailable");
         }

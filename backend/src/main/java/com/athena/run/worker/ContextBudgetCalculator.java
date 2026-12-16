@@ -67,7 +67,7 @@ public final class ContextBudgetCalculator {
      */
     public static BudgetSpec computeBudget(
             RuntimeModelProfile runtime, LlmCompressionPolicyVersionEntity policy) {
-        return computeBudget(runtime, policy, new LlmProperties());
+        return computeBudget(runtime, policy, LlmProperties.defaults());
     }
 
     public static BudgetSpec computeBudget(
@@ -85,20 +85,20 @@ public final class ContextBudgetCalculator {
                     0,
                     0);
         }
-        LlmProperties effectiveDefaults = defaults != null ? defaults : new LlmProperties();
+        LlmProperties effectiveDefaults = defaults != null ? defaults : LlmProperties.defaults();
 
         double triggerRatio = policy.getTriggerRatio() != null
                 ? policy.getTriggerRatio()
-                : effectiveDefaults.getDefaultTriggerRatio();
+                : effectiveDefaults.defaultTriggerRatio();
         long policyTrigger = policy.getTriggerTokens() != null
                 ? policy.getTriggerTokens()
-                : effectiveDefaults.getDefaultTriggerTokens();
+                : effectiveDefaults.defaultTriggerTokens();
         int ratioTrigger = Math.max(1, (int) Math.floor(usableInputWindow * triggerRatio));
         int effectiveTriggerTokens = (int) Math.min(policyTrigger, ratioTrigger);
 
         double targetRatio = policy.getTargetRatio() != null
                 ? policy.getTargetRatio()
-                : Math.min(effectiveDefaults.getDefaultTargetRatio(), triggerRatio * 0.75);
+                : Math.min(effectiveDefaults.defaultTargetRatio(), triggerRatio * 0.75);
         int scaledTriggerTarget = (int) Math.floor(effectiveTriggerTokens * (targetRatio / triggerRatio));
         int ratioWindowTarget = (int) Math.floor(usableInputWindow * targetRatio);
         int effectiveTargetTokens = Math.max(
@@ -109,10 +109,10 @@ public final class ContextBudgetCalculator {
 
         double recentRatio = policy.getRecentRatio() != null
                 ? policy.getRecentRatio()
-                : effectiveDefaults.getDefaultRecentRatio();
+                : effectiveDefaults.defaultRecentRatio();
         long recentCap = policy.getRecentTokenCap() != null
                 ? policy.getRecentTokenCap()
-                : effectiveDefaults.getDefaultRecentTokenCap();
+                : effectiveDefaults.defaultRecentTokenCap();
         int recentBudgetTokens = Math.max(
                 1,
                 (int) Math.min(
@@ -121,10 +121,10 @@ public final class ContextBudgetCalculator {
 
         double summaryRatio = policy.getSummaryRatio() != null
                 ? policy.getSummaryRatio()
-                : effectiveDefaults.getDefaultSummaryRatio();
+                : effectiveDefaults.defaultSummaryRatio();
         long summaryCap = policy.getSummaryTokenCap() != null
                 ? policy.getSummaryTokenCap()
-                : effectiveDefaults.getDefaultSummaryTokenCap();
+                : effectiveDefaults.defaultSummaryTokenCap();
         int summaryBudgetTokens = Math.max(
                 1,
                 (int) Math.min(

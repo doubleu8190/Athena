@@ -1,50 +1,20 @@
 package com.athena.config.properties;
 
-public class ToolProperties {
-    private RetryProperties retry = new RetryProperties();
-    private int historySearchDefaultLimit = 10;
-    private int historySearchMaxLimit = 20;
-    private int toolCallResultDefaultLength = 4000;
-    private int toolCallResultMaxLength = 16000;
+import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.DefaultValue;
 
-    public RetryProperties getRetry() {
-        return retry;
-    }
+@ConfigurationProperties(prefix = "athena.tool")
+public record ToolProperties(
+        RetryProperties retry,
+        @DefaultValue("10") int historySearchDefaultLimit,
+        @DefaultValue("20") int historySearchMaxLimit,
+        @DefaultValue("4000") int toolCallResultDefaultLength,
+        @DefaultValue("16000") int toolCallResultMaxLength) {
 
-    public void setRetry(RetryProperties retry) {
-        this.retry = retry;
-    }
-
-    public int getHistorySearchDefaultLimit() {
-        return historySearchDefaultLimit;
-    }
-
-    public void setHistorySearchDefaultLimit(int historySearchDefaultLimit) {
-        this.historySearchDefaultLimit = historySearchDefaultLimit;
-    }
-
-    public int getHistorySearchMaxLimit() {
-        return historySearchMaxLimit;
-    }
-
-    public void setHistorySearchMaxLimit(int historySearchMaxLimit) {
-        this.historySearchMaxLimit = historySearchMaxLimit;
-    }
-
-    public int getToolCallResultDefaultLength() {
-        return toolCallResultDefaultLength;
-    }
-
-    public void setToolCallResultDefaultLength(int toolCallResultDefaultLength) {
-        this.toolCallResultDefaultLength = toolCallResultDefaultLength;
-    }
-
-    public int getToolCallResultMaxLength() {
-        return toolCallResultMaxLength;
-    }
-
-    public void setToolCallResultMaxLength(int toolCallResultMaxLength) {
-        this.toolCallResultMaxLength = toolCallResultMaxLength;
+    public ToolProperties {
+        if (retry == null) {
+            retry = RetryProperties.defaults();
+        }
     }
 
     public int effectiveHistorySearchMaxLimit() {
@@ -63,5 +33,9 @@ public class ToolProperties {
     public int effectiveToolCallResultDefaultLength() {
         int max = effectiveToolCallResultMaxLength();
         return Math.min(Math.max(1, toolCallResultDefaultLength), max);
+    }
+
+    public static ToolProperties defaults() {
+        return new ToolProperties(RetryProperties.defaults(), 10, 20, 4000, 16000);
     }
 }

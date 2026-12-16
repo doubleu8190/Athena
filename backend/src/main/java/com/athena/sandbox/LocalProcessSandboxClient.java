@@ -195,7 +195,7 @@ public class LocalProcessSandboxClient implements SandboxExecutionClient {
         if (SandboxModels.isPositiveDuration(defaultTimeoutOverride)) {
             return defaultTimeoutOverride;
         }
-        int configuredSec = sandboxProperties.getTimeoutSeconds();
+        int configuredSec = sandboxProperties.timeoutSeconds();
         if (configuredSec <= 0) {
             throw new DomainException(
                     HttpStatus.UNPROCESSABLE_ENTITY, "sandbox_timeout_invalid");
@@ -204,7 +204,7 @@ public class LocalProcessSandboxClient implements SandboxExecutionClient {
     }
 
     private Path createIsolatedWorkDir(String executionId) throws IOException {
-        String configuredRoot = CommonUtils.trimToNull(skillProperties.getTempRoot());
+        String configuredRoot = CommonUtils.trimToNull(skillProperties.tempRoot());
         Path baseRoot = configuredRoot != null
                 ? Path.of(configuredRoot)
                 : Path.of(System.getProperty("java.io.tmpdir"), "athena-skill-runtime");
@@ -334,9 +334,9 @@ public class LocalProcessSandboxClient implements SandboxExecutionClient {
         if (!Files.isDirectory(outputsDir)) {
             return new ArtifactCollectionResult(List.of(), false);
         }
-        int maxFiles = sandboxProperties.getMaxArtifacts();
-        long maxSingleBytes = sandboxProperties.getMaxArtifactBytes();
-        long maxTotalBytes = sandboxProperties.getMaxArtifactsTotalBytes();
+        int maxFiles = sandboxProperties.maxArtifacts();
+        long maxSingleBytes = sandboxProperties.maxArtifactBytes();
+        long maxTotalBytes = sandboxProperties.maxArtifactsTotalBytes();
         List<SandboxArtifactFile> result = new ArrayList<>();
         boolean truncated = false;
         Set<String> allocatedNames = new HashSet<>();
@@ -387,7 +387,7 @@ public class LocalProcessSandboxClient implements SandboxExecutionClient {
     }
 
     private String resolvePythonExecutable() {
-        String configured = CommonUtils.trimToNull(skillProperties.getPythonExecutable());
+        String configured = CommonUtils.trimToNull(skillProperties.pythonExecutable());
         return configured != null ? configured : "python3";
     }
 

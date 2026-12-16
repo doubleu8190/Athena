@@ -1,103 +1,35 @@
 package com.athena.config.properties;
 
-public class MaintenanceWorkerProperties {
-    private boolean enabled = true;
-    private long initialDelaySeconds = 60;
-    private long intervalSeconds = 3600;
-    private int batchSize = 50;
-    private int authSessionRetentionDays = 30;
-    private int idempotencyRetentionDays = 7;
-    private int softDeletedSessionRetentionDays = 30;
-    private int orphanEvalSessionRetentionHours = 24;
-    private boolean memoryReconcileEnabled = true;
-    private int memoryReconcilePageSize = 200;
-    private int memoryReconcileMaxPages = 50;
+import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.DefaultValue;
 
-    public boolean isEnabled() {
-        return enabled;
+@ConfigurationProperties(prefix = "athena.workers.maintenance")
+public record MaintenanceWorkerProperties(
+        @DefaultValue("true") boolean enabled,
+        @DefaultValue("60") long initialDelaySeconds,
+        @DefaultValue("3600") long intervalSeconds,
+        @DefaultValue("50") int batchSize,
+        @DefaultValue("30") int authSessionRetentionDays,
+        @DefaultValue("7") int idempotencyRetentionDays,
+        @DefaultValue("30") int softDeletedSessionRetentionDays,
+        @DefaultValue("24") int orphanEvalSessionRetentionHours,
+        @DefaultValue("true") boolean memoryReconcileEnabled,
+        @DefaultValue("200") int memoryReconcilePageSize,
+        @DefaultValue("50") int memoryReconcileMaxPages) {
+
+    public MaintenanceWorkerProperties {
+        initialDelaySeconds = Math.max(0L, initialDelaySeconds);
+        intervalSeconds = Math.max(30L, intervalSeconds);
+        batchSize = Math.max(1, batchSize);
+        authSessionRetentionDays = Math.max(1, authSessionRetentionDays);
+        idempotencyRetentionDays = Math.max(1, idempotencyRetentionDays);
+        softDeletedSessionRetentionDays = Math.max(1, softDeletedSessionRetentionDays);
+        orphanEvalSessionRetentionHours = Math.max(1, orphanEvalSessionRetentionHours);
+        memoryReconcilePageSize = Math.max(10, memoryReconcilePageSize);
+        memoryReconcileMaxPages = Math.max(1, memoryReconcileMaxPages);
     }
 
-    public void setEnabled(boolean enabled) {
-        this.enabled = enabled;
-    }
-
-    public long getInitialDelaySeconds() {
-        return initialDelaySeconds;
-    }
-
-    public void setInitialDelaySeconds(long initialDelaySeconds) {
-        this.initialDelaySeconds = Math.max(0L, initialDelaySeconds);
-    }
-
-    public long getIntervalSeconds() {
-        return intervalSeconds;
-    }
-
-    public void setIntervalSeconds(long intervalSeconds) {
-        this.intervalSeconds = Math.max(30L, intervalSeconds);
-    }
-
-    public int getBatchSize() {
-        return batchSize;
-    }
-
-    public void setBatchSize(int batchSize) {
-        this.batchSize = Math.max(1, batchSize);
-    }
-
-    public int getAuthSessionRetentionDays() {
-        return authSessionRetentionDays;
-    }
-
-    public void setAuthSessionRetentionDays(int authSessionRetentionDays) {
-        this.authSessionRetentionDays = Math.max(1, authSessionRetentionDays);
-    }
-
-    public int getIdempotencyRetentionDays() {
-        return idempotencyRetentionDays;
-    }
-
-    public void setIdempotencyRetentionDays(int idempotencyRetentionDays) {
-        this.idempotencyRetentionDays = Math.max(1, idempotencyRetentionDays);
-    }
-
-    public int getSoftDeletedSessionRetentionDays() {
-        return softDeletedSessionRetentionDays;
-    }
-
-    public void setSoftDeletedSessionRetentionDays(int softDeletedSessionRetentionDays) {
-        this.softDeletedSessionRetentionDays = Math.max(1, softDeletedSessionRetentionDays);
-    }
-
-    public int getOrphanEvalSessionRetentionHours() {
-        return orphanEvalSessionRetentionHours;
-    }
-
-    public void setOrphanEvalSessionRetentionHours(int orphanEvalSessionRetentionHours) {
-        this.orphanEvalSessionRetentionHours = Math.max(1, orphanEvalSessionRetentionHours);
-    }
-
-    public boolean isMemoryReconcileEnabled() {
-        return memoryReconcileEnabled;
-    }
-
-    public void setMemoryReconcileEnabled(boolean memoryReconcileEnabled) {
-        this.memoryReconcileEnabled = memoryReconcileEnabled;
-    }
-
-    public int getMemoryReconcilePageSize() {
-        return memoryReconcilePageSize;
-    }
-
-    public void setMemoryReconcilePageSize(int memoryReconcilePageSize) {
-        this.memoryReconcilePageSize = Math.max(10, memoryReconcilePageSize);
-    }
-
-    public int getMemoryReconcileMaxPages() {
-        return memoryReconcileMaxPages;
-    }
-
-    public void setMemoryReconcileMaxPages(int memoryReconcileMaxPages) {
-        this.memoryReconcileMaxPages = Math.max(1, memoryReconcileMaxPages);
+    public static MaintenanceWorkerProperties defaults() {
+        return new MaintenanceWorkerProperties(true, 60L, 3600L, 50, 30, 7, 30, 24, true, 200, 50);
     }
 }

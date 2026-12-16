@@ -1,13 +1,11 @@
 package com.athena.config.properties;
 
-public class RedisProperties {
-    private String url;
+import org.springframework.boot.context.properties.ConfigurationProperties;
 
-    public String getUrl() {
-        return url;
-    }
+@ConfigurationProperties(prefix = "athena.redis")
+public record RedisProperties(String url) {
 
-    public void setUrl(String url) {
-        this.url = url;
+    public static RedisProperties defaults() {
+        return new RedisProperties(null);
     }
 }

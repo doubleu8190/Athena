@@ -412,8 +412,8 @@ class KnowledgeLifecyclePgIntegrationTest {
 
         UpsertFaultQdrantClient(KnowledgeContext ctx, AtomicBoolean failUpsert) {
             super(
-                    ctx.properties().getQdrant(),
-                    ctx.properties().getEmbedding(),
+                    ctx.qdrantProperties(),
+                    ctx.embeddingProperties(),
                     ctx.okHttpClient());
             this.failUpsert = failUpsert;
         }
@@ -439,8 +439,8 @@ class KnowledgeLifecyclePgIntegrationTest {
                 CountDownLatch cleanupEntered,
                 CountDownLatch allowCleanupFinish) {
             super(
-                    ctx.properties().getQdrant(),
-                    ctx.properties().getEmbedding(),
+                    ctx.qdrantProperties(),
+                    ctx.embeddingProperties(),
                     ctx.okHttpClient());
             this.events = events;
             this.cleanupEntered = cleanupEntered;

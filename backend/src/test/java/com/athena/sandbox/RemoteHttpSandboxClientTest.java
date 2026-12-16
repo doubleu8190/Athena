@@ -1,5 +1,7 @@
 package com.athena.sandbox;
 
+
+import com.athena.config.TestProperties;
 import com.athena.common.enums.SandboxMode;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -37,12 +39,14 @@ class RemoteHttpSandboxClientTest {
     private static final ObjectMapper JSON_MAPPER = JacksonConfig.sharedJsonMapper();
 
     private static SandboxProperties remoteProps() {
-        SandboxProperties props = new SandboxProperties();
-        props.setMode(SandboxMode.REMOTE);
-        props.setEndpoint("http://sandbox-gateway:8090/");
-        props.setAuthToken("token-xyz");
-        props.setTimeoutSeconds(30);
-        props.setMaxTimeoutSeconds(120);
+        SandboxProperties props =
+                TestProperties.sandbox()
+                        .mode(SandboxMode.REMOTE)
+                        .endpoint("http://sandbox-gateway:8090/")
+                        .authToken("token-xyz")
+                        .timeoutSeconds(30)
+                        .maxTimeoutSeconds(120)
+                        .build();
         return props;
     }
 

@@ -8,7 +8,9 @@ import com.athena.auth.mapper.AuthSessionMapper;
 import com.athena.auth.service.SuperAdminSessionVerifier;
 import com.athena.common.JsonSchemaArgumentsValidator;
 import com.athena.common.TextEmbeddingPort;
-import com.athena.config.AthenaProperties;
+import com.athena.config.TestProperties;
+import com.athena.config.properties.EmbeddingProperties;
+import com.athena.config.properties.QdrantProperties;
 import com.athena.config.JacksonConfig;
 import com.athena.config.properties.McpProperties;
 import com.athena.config.properties.SandboxProperties;
@@ -224,12 +226,47 @@ public final class ToolIntegrationTestSupport {
             McpIdentityArgumentBinder identityBinder,
             MockMvc mockMvc) {}
 
+    public static final class ToolTestPropsBuilder {
+        private final TestProperties.McpBuilder mcp =
+                TestProperties.mcp()
+                        .secretKey(Base64.getEncoder().encodeToString(TEST_SECRET_KEY))
+                        .secretKeyVersion(1)
+                        .stdioBaseEnvNames("PATH")
+                        .deadlineSeconds(10)
+                        .maxResponseBytes(2 * 1024 * 1024);
+        private final TestProperties.SandboxBuilder sandbox = TestProperties.sandbox();
+        private final TestProperties.SecurityBuilder security = TestProperties.security();
+        private final TestProperties.SkillBuilder skill = TestProperties.skill();
+        private final TestProperties.ToolBuilder tool = TestProperties.tool();
+
+        public TestProperties.McpBuilder mcp() {
+            return mcp;
+        }
+
+        public TestProperties.SandboxBuilder sandbox() {
+            return sandbox;
+        }
+
+        public TestProperties.SecurityBuilder security() {
+            return security;
+        }
+
+        public TestProperties.SkillBuilder skill() {
+            return skill;
+        }
+
+        public TestProperties.ToolBuilder tool() {
+            return tool;
+        }
+    }
+
     public record FullToolContext(
             DataSource dataSource,
             JdbcTemplate jdbc,
             Clock clock,
             TransactionTemplate transactionTemplate,
-            AthenaProperties properties,
+            ToolProperties toolProperties,
+            SandboxProperties sandboxProperties,
             ToggleableLocalSandboxClient sandboxClient,
             ObjectStorageService objectStorageService,
             AccessPolicyService accessPolicyService,
@@ -269,7 +306,7 @@ public final class ToolIntegrationTestSupport {
                             customHook,
                             historyRecallService,
                             memoryService,
-                            properties.getTool());
+                            toolProperties);
             return new AthenaToolExecutionBridge(
                     List.of(
                             new BuiltinCoreToolProvider(
@@ -279,7 +316,7 @@ public final class ToolIntegrationTestSupport {
                                     retryExecutor),
                             new SandboxToolProvider(
                                     sandboxToolExecutor,
-                                    properties.getSandbox(),
+                                    sandboxProperties,
                                     argumentsValidator),
                             new McpToolProvider(
                                     mcpServerMapper,
@@ -415,10 +452,10 @@ public final class ToolIntegrationTestSupport {
         }
 
         @Bean
-        MemoryIndexService memoryIndexService(
-                AthenaProperties properties, OkHttpClient okHttpClient) {
+        MemoryIndexService memoryIndexService(OkHttpClient okHttpClient) {
             return new MemoryIndexService(
-                    new MemoryQdrantClient(properties.getQdrant(), properties.getEmbedding(), okHttpClient),
+                    new MemoryQdrantClient(
+                            QdrantProperties.defaults(), EmbeddingProperties.defaults(), okHttpClient),
                     new DisabledEmbeddingPort(),
                     new ChineseTokenizer());
         }
@@ -666,7 +703,7 @@ public final class ToolIntegrationTestSupport {
 
     public static void withIsolatedPg(
             String prefix,
-            Consumer<SecurityProperties> securityCustomizer,
+            Consumer<TestProperties.SecurityBuilder> securityCustomizer,
             PgGovernanceAction action)
             throws Exception {
         DbConnectionInfo db = loadDbConnectionInfo();
@@ -707,10 +744,11 @@ public final class ToolIntegrationTestSupport {
                                     ResourceVisibilityGrantMapper.class,
                                     AuthSessionMapper.class));
             Clock clock = Clock.fixed(DEFAULT_NOW, ZoneOffset.UTC);
-            SecurityProperties securityProperties = new SecurityProperties();
+            TestProperties.SecurityBuilder securityBuilder = TestProperties.security();
             if (securityCustomizer != null) {
-                securityCustomizer.accept(securityProperties);
+                securityCustomizer.accept(securityBuilder);
             }
+            SecurityProperties securityProperties = securityBuilder.build();
 
             try (AnnotationConfigApplicationContext appCtx =
                     new AnnotationConfigApplicationContext()) {
@@ -767,7 +805,7 @@ public final class ToolIntegrationTestSupport {
 
     public static void withIsolatedPgAndMinio(
             String prefix,
-            Consumer<AthenaProperties> propsCustomizer,
+            Consumer<ToolTestPropsBuilder> propsCustomizer,
             FullToolAction action)
             throws Exception {
         DbConnectionInfo db = loadDbConnectionInfo();
@@ -830,35 +868,34 @@ public final class ToolIntegrationTestSupport {
                                     SubagentMapper.class,
                                     LlmModelProfileVersionMapper.class));
 
-            AthenaProperties properties = new AthenaProperties();
-            properties.getMcp().setSecretKey(Base64.getEncoder().encodeToString(TEST_SECRET_KEY));
-            properties.getMcp().setSecretKeyVersion(1);
-            properties.getMcp().setStdioBaseEnvNames("PATH");
-            properties.getMcp().setDeadlineSeconds(10);
-            properties.getMcp().setMaxResponseBytes(2 * 1024 * 1024);
+            ToolTestPropsBuilder propsBuilder = new ToolTestPropsBuilder();
             if (propsCustomizer != null) {
-                propsCustomizer.accept(properties);
+                propsCustomizer.accept(propsBuilder);
             }
+            McpProperties mcpProperties = propsBuilder.mcp().build();
+            SandboxProperties sandboxProperties = propsBuilder.sandbox().build();
+            SecurityProperties securityProperties = propsBuilder.security().build();
+            SkillProperties skillProperties = propsBuilder.skill().build();
+            ToolProperties toolProperties = propsBuilder.tool().build();
 
             Clock clock = Clock.fixed(DEFAULT_NOW, ZoneOffset.UTC);
             McpTransportClient transportClient =
-                    new McpTransportClient(properties.getMcp(), okHttpClient);
+                    new McpTransportClient(mcpProperties, okHttpClient);
             ToggleableLocalSandboxClient sandboxClient =
                     new ToggleableLocalSandboxClient(
-                            properties.getSandbox(),
-                            properties.getSkill(),
-                            properties.getSandbox().isToolEnabled());
+                            sandboxProperties,
+                            skillProperties,
+                            sandboxProperties.toolEnabled());
 
             try (AnnotationConfigApplicationContext appCtx =
                     new AnnotationConfigApplicationContext()) {
                 appCtx.registerBean(DataSource.class, () -> ds);
                 appCtx.registerBean(Clock.class, () -> clock);
-                appCtx.registerBean(AthenaProperties.class, () -> properties);
-                appCtx.registerBean(McpProperties.class, properties::getMcp);
-                appCtx.registerBean(SandboxProperties.class, properties::getSandbox);
-                appCtx.registerBean(SecurityProperties.class, properties::getSecurity);
-                appCtx.registerBean(SkillProperties.class, properties::getSkill);
-                appCtx.registerBean(ToolProperties.class, properties::getTool);
+                appCtx.registerBean(McpProperties.class, () -> mcpProperties);
+                appCtx.registerBean(SandboxProperties.class, () -> sandboxProperties);
+                appCtx.registerBean(SecurityProperties.class, () -> securityProperties);
+                appCtx.registerBean(SkillProperties.class, () -> skillProperties);
+                appCtx.registerBean(ToolProperties.class, () -> toolProperties);
                 appCtx.registerBean(OkHttpClient.class, () -> okHttpClient);
                 appCtx.registerBean(ObjectStorageService.class, () -> objectStorageService);
                 appCtx.registerBean(McpTransportClient.class, () -> transportClient);
@@ -873,7 +910,8 @@ public final class ToolIntegrationTestSupport {
                                 jdbc,
                                 clock,
                                 appCtx.getBean(TransactionTemplate.class),
-                                properties,
+                                toolProperties,
+                                sandboxProperties,
                                 sandboxClient,
                                 objectStorageService,
                                 appCtx.getBean(AccessPolicyService.class),
@@ -1398,12 +1436,12 @@ public final class ToolIntegrationTestSupport {
             env.getPropertySources().addLast(source);
         }
         StorageProperties storageProps =
-                Binder.get(env).bind("athena", AthenaProperties.class).get().getStorage();
-        String endpoint = storageProps.getEndpoint().trim();
+                Binder.get(env).bind("athena.storage", StorageProperties.class).get();
+        String endpoint = storageProps.endpoint().trim();
         String fullEndpoint =
                 endpoint.startsWith("http://") || endpoint.startsWith("https://")
                         ? endpoint
-                        : (storageProps.isSecure() ? "https://" : "http://") + endpoint;
+                        : (storageProps.secure() ? "https://" : "http://") + endpoint;
 
         OkHttpClient probeHttp =
                 new OkHttpClient.Builder()
@@ -1415,16 +1453,16 @@ public final class ToolIntegrationTestSupport {
             MinioClient adminClient =
                     MinioClient.builder()
                             .endpoint(fullEndpoint)
-                            .credentials(storageProps.getAccessKey(), storageProps.getSecretKey())
+                            .credentials(storageProps.accessKey(), storageProps.secretKey())
                             .httpClient(probeHttp)
                             .build();
             try {
                 boolean exists =
                         adminClient.bucketExists(
-                                BucketExistsArgs.builder().bucket(storageProps.getBucket()).build());
+                                BucketExistsArgs.builder().bucket(storageProps.bucket()).build());
                 if (!exists) {
                     adminClient.makeBucket(
-                            MakeBucketArgs.builder().bucket(storageProps.getBucket()).build());
+                            MakeBucketArgs.builder().bucket(storageProps.bucket()).build());
                 }
                 return storageProps;
             } catch (Exception e) {

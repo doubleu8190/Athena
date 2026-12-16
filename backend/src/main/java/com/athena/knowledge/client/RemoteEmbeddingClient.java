@@ -46,17 +46,17 @@ public class RemoteEmbeddingClient implements TextEmbeddingPort {
      * 判断远程 Embedding 基础 URL 是否已配置。
      */
     public boolean isConfigured() {
-        return config.getBaseUrl() != null && !config.getBaseUrl().isBlank();
+        return config.baseUrl() != null && !config.baseUrl().isBlank();
     }
 
     /**
      * 返回稳定的 Embedding Profile 标识（openai_compatible:{model}:{dimensions}）。
      */
     public String profileId() {
-        String model = config.getModel() != null && !config.getModel().isBlank()
-                ? config.getModel().trim()
+        String model = config.model() != null && !config.model().isBlank()
+                ? config.model().trim()
                 : "BAAI/bge-m3";
-        int dimensions = config.getDimensions() > 0 ? config.getDimensions() : 1024;
+        int dimensions = config.dimensions() > 0 ? config.dimensions() : 1024;
         String candidate = "openai_compatible:" + model + ":" + dimensions;
         if (candidate.length() <= MAX_PROFILE_ID_LENGTH) {
             return candidate;
@@ -66,11 +66,11 @@ public class RemoteEmbeddingClient implements TextEmbeddingPort {
     }
 
     public int getDimensions() {
-        return config.getDimensions() > 0 ? config.getDimensions() : 1024;
+        return config.dimensions() > 0 ? config.dimensions() : 1024;
     }
 
     public int getBatchSize() {
-        int bs = config.getBatchSize();
+        int bs = config.batchSize();
         return bs < 1 ? 32 : Math.min(bs, MAX_BATCH_SIZE);
     }
 
@@ -95,19 +95,19 @@ public class RemoteEmbeddingClient implements TextEmbeddingPort {
     }
 
     private List<float[]> embedBatch(List<String> batch) {
-        String endpoint = config.getBaseUrl().trim().replaceAll("/+$", "") + "/embeddings";
+        String endpoint = config.baseUrl().trim().replaceAll("/+$", "") + "/embeddings";
         HttpUrl parsedUrl = KnowledgeHttpSupport.parseEndpoint(
                 endpoint, "embedding_base_url_invalid", EmbeddingException::new);
 
         Map<String, Object> body = new LinkedHashMap<>();
-        body.put("model", config.getModel());
+        body.put("model", config.model());
         body.put("input", batch);
         body.put("encoding_format", "float");
-        if (config.isSendDimensions()) {
+        if (config.sendDimensions()) {
             body.put("dimensions", getDimensions());
         }
 
-        double timeoutSec = Math.max(0.1, Math.min(300.0, config.getTimeoutSeconds()));
+        double timeoutSec = Math.max(0.1, Math.min(300.0, config.timeoutSeconds()));
         long totalTimeoutMs = Math.max(100L, Math.round(timeoutSec * 1000.0));
         long connectTimeoutMs = Math.min(10_000L, totalTimeoutMs);
 
@@ -116,7 +116,7 @@ public class RemoteEmbeddingClient implements TextEmbeddingPort {
                 .header("Content-Type", "application/json")
                 .post(KnowledgeHttpSupport.jsonBody(
                         body, "embedding_request_serialize_failed", EmbeddingException::new));
-        KnowledgeHttpSupport.addBearerAuth(reqBuilder, config.getApiKey());
+        KnowledgeHttpSupport.addBearerAuth(reqBuilder, config.apiKey());
 
         // 派生单批调用超时，复用底层连接池与调度器
         String rawBody = KnowledgeHttpSupport.executeRequest(

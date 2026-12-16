@@ -296,8 +296,8 @@ final class EvalTrialContextSupport {
             ExecutionOverrides overrides,
             BudgetConfig budget) {
         Integer maxToolCalls = budget != null ? budget.maxToolCalls() : null;
-        EvalToolExecutionMode defaultToolMode = evalProperties.getDefaultToolExecutionMode() != null
-                ? evalProperties.getDefaultToolExecutionMode()
+        EvalToolExecutionMode defaultToolMode = evalProperties.defaultToolExecutionMode() != null
+                ? evalProperties.defaultToolExecutionMode()
                 : EvalToolExecutionMode.MOCK_EXTERNAL;
         EvalToolExecutionMode effectiveToolMode = overrides.toolExecutionMode() != null
                 ? overrides.toolExecutionMode()

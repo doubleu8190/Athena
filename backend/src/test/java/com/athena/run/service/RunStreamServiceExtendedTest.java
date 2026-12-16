@@ -92,9 +92,10 @@ class RunStreamServiceExtendedTest {
                 "run_sse_ext_noredis",
                 clock,
                 props -> {
-                    props.getRunStream().setReconcileIntervalMs(60L);
-                    props.getRunStream().setReadBlockMs(100L);
-                    props.getRunStream().setHeartbeatIntervalMs(10_000L);
+                    props.runStream
+                            .reconcileIntervalMs(60L)
+                            .readBlockMs(100L)
+                            .heartbeatIntervalMs(10_000L);
                 },
                 ctx -> {
                     Instant now = ctx.clock().instant();
@@ -122,9 +123,10 @@ class RunStreamServiceExtendedTest {
                 "run_sse_ext_redis",
                 clock,
                 props -> {
-                    props.getRunStream().setReconcileIntervalMs(60L);
-                    props.getRunStream().setReadBlockMs(100L);
-                    props.getRunStream().setHeartbeatIntervalMs(10_000L);
+                    props.runStream
+                            .reconcileIntervalMs(60L)
+                            .readBlockMs(100L)
+                            .heartbeatIntervalMs(10_000L);
                 },
                 ctx -> {
                     Instant now = ctx.clock().instant();

@@ -1,149 +1,62 @@
 package com.athena.config.properties;
 
 import java.time.Duration;
+import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.DefaultValue;
 
-public class LlmProperties {
+@ConfigurationProperties(prefix = "athena.llm")
+public record LlmProperties(
+        @DefaultValue("48000") long defaultTriggerTokens,
+        @DefaultValue("0.75") double defaultTriggerRatio,
+        @DefaultValue("0.55") double defaultTargetRatio,
+        @DefaultValue("0.25") double defaultRecentRatio,
+        @DefaultValue("20000") long defaultRecentTokenCap,
+        @DefaultValue("0.08") double defaultSummaryRatio,
+        @DefaultValue("4000") long defaultSummaryTokenCap,
+        @DefaultValue("1000") long cancelPollIntervalMillis,
+        @DefaultValue("16000") int compressionChunkMaxInputTokens,
+        @DefaultValue("4") int episodeFoldBatchSize,
+        @DefaultValue("4000") int maxToolResultContextChars,
+        @DefaultValue("true") boolean piiMaskingEnabled) {
 
-    private long defaultTriggerTokens = 48_000L;
-    private double defaultTriggerRatio = 0.75;
-    private double defaultTargetRatio = 0.55;
-    private double defaultRecentRatio = 0.25;
-    private long defaultRecentTokenCap = 20_000L;
-    private double defaultSummaryRatio = 0.08;
-    private long defaultSummaryTokenCap = 4_000L;
-    private long cancelPollIntervalMillis = 1_000L;
-    private int compressionChunkMaxInputTokens = 16_000;
-    private int episodeFoldBatchSize = 4;
-    private int maxToolResultContextChars = 4_000;
-    private boolean piiMaskingEnabled = true;
-
-    public long getDefaultTriggerTokens() {
-        return defaultTriggerTokens;
-    }
-
-    public void setDefaultTriggerTokens(long defaultTriggerTokens) {
-        if (defaultTriggerTokens > 0L) {
-            this.defaultTriggerTokens = defaultTriggerTokens;
+    public LlmProperties {
+        if (defaultTriggerTokens <= 0L) {
+            defaultTriggerTokens = 48_000L;
+        }
+        defaultTriggerRatio = normalizeRatio(defaultTriggerRatio, 0.75);
+        defaultTargetRatio = normalizeRatio(defaultTargetRatio, 0.55);
+        defaultRecentRatio = normalizeRatio(defaultRecentRatio, 0.25);
+        if (defaultRecentTokenCap <= 0L) {
+            defaultRecentTokenCap = 20_000L;
+        }
+        defaultSummaryRatio = normalizeRatio(defaultSummaryRatio, 0.08);
+        if (defaultSummaryTokenCap <= 0L) {
+            defaultSummaryTokenCap = 4_000L;
+        }
+        if (cancelPollIntervalMillis < 20L) {
+            cancelPollIntervalMillis = 1_000L;
+        }
+        if (compressionChunkMaxInputTokens <= 0) {
+            compressionChunkMaxInputTokens = 16_000;
+        }
+        if (episodeFoldBatchSize < 2) {
+            episodeFoldBatchSize = 4;
+        }
+        if (maxToolResultContextChars < 500) {
+            maxToolResultContextChars = 4_000;
         }
     }
 
-    public double getDefaultTriggerRatio() {
-        return defaultTriggerRatio;
-    }
-
-    public void setDefaultTriggerRatio(double defaultTriggerRatio) {
-        if (Double.isFinite(defaultTriggerRatio)
-                && defaultTriggerRatio > 0.0
-                && defaultTriggerRatio < 1.0) {
-            this.defaultTriggerRatio = defaultTriggerRatio;
-        }
-    }
-
-    public double getDefaultTargetRatio() {
-        return defaultTargetRatio;
-    }
-
-    public void setDefaultTargetRatio(double defaultTargetRatio) {
-        if (Double.isFinite(defaultTargetRatio)
-                && defaultTargetRatio > 0.0
-                && defaultTargetRatio < 1.0) {
-            this.defaultTargetRatio = defaultTargetRatio;
-        }
-    }
-
-    public double getDefaultRecentRatio() {
-        return defaultRecentRatio;
-    }
-
-    public void setDefaultRecentRatio(double defaultRecentRatio) {
-        if (Double.isFinite(defaultRecentRatio)
-                && defaultRecentRatio > 0.0
-                && defaultRecentRatio < 1.0) {
-            this.defaultRecentRatio = defaultRecentRatio;
-        }
-    }
-
-    public long getDefaultRecentTokenCap() {
-        return defaultRecentTokenCap;
-    }
-
-    public void setDefaultRecentTokenCap(long defaultRecentTokenCap) {
-        if (defaultRecentTokenCap > 0L) {
-            this.defaultRecentTokenCap = defaultRecentTokenCap;
-        }
-    }
-
-    public double getDefaultSummaryRatio() {
-        return defaultSummaryRatio;
-    }
-
-    public void setDefaultSummaryRatio(double defaultSummaryRatio) {
-        if (Double.isFinite(defaultSummaryRatio)
-                && defaultSummaryRatio > 0.0
-                && defaultSummaryRatio < 1.0) {
-            this.defaultSummaryRatio = defaultSummaryRatio;
-        }
-    }
-
-    public long getDefaultSummaryTokenCap() {
-        return defaultSummaryTokenCap;
-    }
-
-    public void setDefaultSummaryTokenCap(long defaultSummaryTokenCap) {
-        if (defaultSummaryTokenCap > 0L) {
-            this.defaultSummaryTokenCap = defaultSummaryTokenCap;
-        }
-    }
-
-    public long getCancelPollIntervalMillis() {
-        return cancelPollIntervalMillis;
-    }
-
-    public void setCancelPollIntervalMillis(long cancelPollIntervalMillis) {
-        if (cancelPollIntervalMillis >= 20L) {
-            this.cancelPollIntervalMillis = cancelPollIntervalMillis;
-        }
-    }
-
-    public int getCompressionChunkMaxInputTokens() {
-        return compressionChunkMaxInputTokens;
-    }
-
-    public void setCompressionChunkMaxInputTokens(int compressionChunkMaxInputTokens) {
-        if (compressionChunkMaxInputTokens > 0) {
-            this.compressionChunkMaxInputTokens = compressionChunkMaxInputTokens;
-        }
-    }
-
-    public int getEpisodeFoldBatchSize() {
-        return episodeFoldBatchSize;
-    }
-
-    public void setEpisodeFoldBatchSize(int episodeFoldBatchSize) {
-        if (episodeFoldBatchSize >= 2) {
-            this.episodeFoldBatchSize = episodeFoldBatchSize;
-        }
-    }
-
-    public int getMaxToolResultContextChars() {
-        return maxToolResultContextChars;
-    }
-
-    public void setMaxToolResultContextChars(int maxToolResultContextChars) {
-        if (maxToolResultContextChars >= 500) {
-            this.maxToolResultContextChars = maxToolResultContextChars;
-        }
-    }
-
-    public boolean isPiiMaskingEnabled() {
-        return piiMaskingEnabled;
-    }
-
-    public void setPiiMaskingEnabled(boolean piiMaskingEnabled) {
-        this.piiMaskingEnabled = piiMaskingEnabled;
+    private static double normalizeRatio(double value, double fallback) {
+        return Double.isFinite(value) && value > 0.0 && value < 1.0 ? value : fallback;
     }
 
     public Duration resolveCancelPollInterval() {
         return Duration.ofMillis(Math.max(20L, cancelPollIntervalMillis));
+    }
+
+    public static LlmProperties defaults() {
+        return new LlmProperties(
+                48_000L, 0.75, 0.55, 0.25, 20_000L, 0.08, 4_000L, 1_000L, 16_000, 4, 4_000, true);
     }
 }

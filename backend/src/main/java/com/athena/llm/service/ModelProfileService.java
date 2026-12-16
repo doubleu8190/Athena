@@ -88,7 +88,7 @@ public class ModelProfileService {
         this.currentPolicyMapper = currentPolicyMapper;
         this.sessionVerifier = sessionVerifier;
         this.secretCipher = secretCipher;
-        this.llmProperties = llmProperties != null ? llmProperties : new LlmProperties();
+        this.llmProperties = llmProperties != null ? llmProperties : LlmProperties.defaults();
         this.clock = clock;
     }
 

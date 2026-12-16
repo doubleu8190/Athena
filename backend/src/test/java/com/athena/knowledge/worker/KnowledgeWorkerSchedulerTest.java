@@ -303,7 +303,7 @@ class KnowledgeWorkerSchedulerTest {
                     ctx.documentService().deleteDocument("u1", kb.id(), imp.documentId());
 
                     ObjectStorageService failingStorage =
-                            new ObjectStorageService(new StorageProperties()) {
+                            new ObjectStorageService(StorageProperties.defaults()) {
                                 @Override
                                 public void delete(String objectKey) {
                                     throw new RuntimeException("minio_unavailable");

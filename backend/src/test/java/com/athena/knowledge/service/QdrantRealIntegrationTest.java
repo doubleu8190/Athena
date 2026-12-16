@@ -1,8 +1,12 @@
 package com.athena.knowledge.service;
 
+
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.athena.config.AthenaProperties;
+import com.athena.config.TestProperties;
+import com.athena.config.properties.EmbeddingProperties;
+import com.athena.config.properties.KnowledgeWorkerProperties;
+import com.athena.config.properties.QdrantProperties;
 import com.athena.config.JacksonConfig;
 import com.athena.config.properties.OcrProperties;
 import com.athena.config.properties.RerankProperties;
@@ -92,18 +96,18 @@ class QdrantRealIntegrationTest {
                 .locations("classpath:db/migration")
                 .load()
                 .migrate();
-        var props = new AthenaProperties();
-        props.getEmbedding()
-                .setBaseUrl(env.resolvePlaceholders(defaults.getProperty("athena.embedding.base-url")));
-        props.getEmbedding()
-                .setModel(env.resolvePlaceholders(defaults.getProperty("athena.embedding.model")));
-        props.getEmbedding()
-                .setApiKey(env.resolvePlaceholders(defaults.getProperty("athena.embedding.api-key")));
-        props.getQdrant().setUrl(System.getenv("QDRANT_TEST_URL"));
-        props.getQdrant().setCollection(schema);
+        var embeddingProps = TestProperties.embedding()
+                .baseUrl(env.resolvePlaceholders(defaults.getProperty("athena.embedding.base-url")))
+                .model(env.resolvePlaceholders(defaults.getProperty("athena.embedding.model")))
+                .apiKey(env.resolvePlaceholders(defaults.getProperty("athena.embedding.api-key")))
+                .build();
+        var qdrantProps = TestProperties.qdrant()
+                .url(System.getenv("QDRANT_TEST_URL"))
+                .collection(schema)
+                .build();
         var http = new OkHttpClient();
-        var qdrant = new QdrantClient(props.getQdrant(), props.getEmbedding(), http);
-        var embedding = new RemoteEmbeddingClient(props.getEmbedding(), http);
+        var qdrant = new QdrantClient(qdrantProps, embeddingProps, http);
+        var embedding = new RemoteEmbeddingClient(embeddingProps, http);
         var tokenizer = new ChineseTokenizer();
         var cases =
                 JacksonConfig.sharedJsonMapper()
@@ -250,8 +254,10 @@ class QdrantRealIntegrationTest {
             assertThat(mapper.activeChunks("u1", List.of("kb"), List.of("leave"))).isEmpty();
 
             var access = new ToggleReadableKnowledgeService();
-            RerankProperties disabledRerankProps = new RerankProperties();
-            disabledRerankProps.setBaseUrl("");
+            RerankProperties disabledRerankProps =
+                    TestProperties.rerank()
+                            .baseUrl("")
+                            .build();
             var rerankClient = new RemoteRerankClient(disabledRerankProps, http);
             var search =
                     new KnowledgeSearchService(
@@ -261,7 +267,7 @@ class QdrantRealIntegrationTest {
                             tokenizer,
                             embedding,
                             new TokenCounter(),
-                            props.getWorkers().getKnowledge(),
+                            KnowledgeWorkerProperties.defaults(),
                             rerankClient,
                             qdrant);
             access.allowFirstThenEmpty();
@@ -276,20 +282,29 @@ class QdrantRealIntegrationTest {
             @SuppressWarnings("unchecked")
             var okData = (Map<String, Object>) tool.outcome().get("data");
             assertThat((List<?>) okData.get("hits")).isNotEmpty();
-            String embeddingUrl = props.getEmbedding().getBaseUrl();
-            props.getEmbedding().setBaseUrl("");
-            try {
-                var lexical = hook.search(context, Map.of("query", "VPN", "limit", 8));
-                assertThat(lexical.success()).isTrue();
-                @SuppressWarnings("unchecked")
-                var lexData = (Map<String, Object>) lexical.outcome().get("data");
-                assertThat(lexData.get("channels")).isEqualTo(List.of("keyword"));
-                assertThat(lexData.get("degraded_reasons").toString())
-                        .contains("semantic_unavailable");
-                assertThat((List<?>) lexData.get("hits")).isNotEmpty();
-            } finally {
-                props.getEmbedding().setBaseUrl(embeddingUrl);
-            }
+            var disabledEmbedding =
+                    new RemoteEmbeddingClient(
+                            TestProperties.embedding(embeddingProps).baseUrl("").build(), http);
+            var lexicalHook =
+                    new KnowledgeSearchHookImpl(
+                            new KnowledgeSearchService(
+                                    access,
+                                    null,
+                                    mapper,
+                                    tokenizer,
+                                    disabledEmbedding,
+                                    new TokenCounter(),
+                                    KnowledgeWorkerProperties.defaults(),
+                                    rerankClient,
+                                    qdrant));
+            var lexical = lexicalHook.search(context, Map.of("query", "VPN", "limit", 8));
+            assertThat(lexical.success()).isTrue();
+            @SuppressWarnings("unchecked")
+            var lexData = (Map<String, Object>) lexical.outcome().get("data");
+            assertThat(lexData.get("channels")).isEqualTo(List.of("keyword"));
+            assertThat(lexData.get("degraded_reasons").toString())
+                    .contains("semantic_unavailable");
+            assertThat((List<?>) lexData.get("hits")).isNotEmpty();
             qdrant.delete("version_id", "v_hidden");
             qdrant.delete("version_id", "v_hidden");
 
@@ -320,7 +335,7 @@ class QdrantRealIntegrationTest {
                     .isZero();
             rebuild.rebuild(null, 4, System.out);
             verifyRealPublication(
-                    factory.getObject(), ds, jdbc, props, qdrant, embedding, tokenizer, http);
+                    factory.getObject(), ds, jdbc, qdrantProps, embeddingProps, qdrant, embedding, tokenizer, http);
         }
         System.out.printf("qdrant_validation_schema=%s collection=%s%n", schema, schema);
     }
@@ -329,7 +344,7 @@ class QdrantRealIntegrationTest {
             SqlSessionFactory factory,
             DataSource ds,
             JdbcTemplate jdbc,
-            AthenaProperties props,
+            QdrantProperties qdrantProps, EmbeddingProperties embeddingProps,
             QdrantClient qdrant,
             RemoteEmbeddingClient embedding,
             ChineseTokenizer tokenizer,
@@ -381,7 +396,7 @@ class QdrantRealIntegrationTest {
                 };
         var deleteFailedOnce = new AtomicBoolean();
         var cleanupClient =
-                new QdrantClient(props.getQdrant(), props.getEmbedding(), http) {
+                new QdrantClient(qdrantProps, embeddingProps, http) {
                     @Override
                     public void delete(String field, String value) {
                         if ("version_id".equals(field)
@@ -392,10 +407,10 @@ class QdrantRealIntegrationTest {
                         super.delete(field, value);
                     }
                 };
-        var storage = new ObjectStorageService(new StorageProperties());
+        var storage = new ObjectStorageService(StorageProperties.defaults());
         var parser =
                 new DocumentParserService(
-                        KnowledgeIntegrationTestSupport.DISABLED_OCR, new OcrProperties());
+                        KnowledgeIntegrationTestSupport.DISABLED_OCR, OcrProperties.defaults());
         var worker =
                 new KnowledgeWorkerScheduler(
                         jobs,
@@ -409,7 +424,7 @@ class QdrantRealIntegrationTest {
                         chunker,
                         embedding,
                         tx,
-                        props.getWorkers().getKnowledge(),
+                        KnowledgeWorkerProperties.defaults(),
                         cleanupClient,
                         stages,
                         index,

@@ -1,5 +1,7 @@
 package com.athena.llm;
 
+
+import com.athena.config.TestProperties;
 import static org.junit.jupiter.api.Assertions.fail;
 
 import com.athena.auth.mapper.AuthSessionMapper;
@@ -197,14 +199,16 @@ public final class LlmPostgresTestSupport {
             SqlSessionFactory factory = Objects.requireNonNull(factoryBean.getObject());
             SqlSessionTemplate sqlSession = new SqlSessionTemplate(factory);
 
-            McpProperties mcpProps = new McpProperties();
-            mcpProps.setSecretKey(TEST_SECRET_KEY_B64);
-            mcpProps.setSecretKeyVersion(1);
+            McpProperties mcpProps =
+                    TestProperties.mcp()
+                            .secretKey(TEST_SECRET_KEY_B64)
+                            .secretKeyVersion(1)
+                            .build();
             if (mcpCustomizer != null) {
                 mcpCustomizer.accept(mcpProps);
             }
 
-            LlmProperties llmProps = new LlmProperties();
+            LlmProperties llmProps = LlmProperties.defaults();
             if (llmCustomizer != null) {
                 llmCustomizer.accept(llmProps);
             }

@@ -117,7 +117,7 @@ public class EvalTrialRunner {
         this.objectStorageService = objectStorageService;
         this.memoryService = memoryService;
         this.runSnapshotService = runSnapshotService;
-        this.evalProperties = evalProperties != null ? evalProperties : new EvalProperties();
+        this.evalProperties = evalProperties != null ? evalProperties : EvalProperties.defaults();
         this.clock = clock;
         this.interrupts = interrupts;
     }
@@ -533,12 +533,12 @@ public class EvalTrialRunner {
     private int resolveTrialTimeoutSeconds(BudgetConfig budget) {
         return budget != null && budget.trialTimeoutSeconds() != null
                 ? budget.trialTimeoutSeconds()
-                : evalProperties.getDefaultTrialTimeoutSeconds();
+                : evalProperties.defaultTrialTimeoutSeconds();
     }
 
     private int resolveGradingTimeoutSeconds(BudgetConfig budget) {
         return budget != null && budget.gradingTimeoutSeconds() != null
                 ? budget.gradingTimeoutSeconds()
-                : evalProperties.getDefaultGradingTimeoutSeconds();
+                : evalProperties.defaultGradingTimeoutSeconds();
     }
 }

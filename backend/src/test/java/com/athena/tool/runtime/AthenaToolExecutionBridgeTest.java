@@ -152,7 +152,7 @@ class AthenaToolExecutionBridgeTest {
     void listsBuiltinMcpSkillsAndSubagentsFilteredByPermissions() throws Exception {
         ToolIntegrationTestSupport.withIsolatedPgAndMinio(
                 "tool_br_list",
-                props -> props.getSecurity().setIdentityBoundParams(Map.of()),
+                props -> props.security().identityBoundParams(Map.of()),
                 env -> {
                     Instant now = env.clock().instant();
                     AuthContext admin =
@@ -253,7 +253,7 @@ class AthenaToolExecutionBridgeTest {
     void routesBuiltinAndMcpToolCallsCorrectly() throws Exception {
         ToolIntegrationTestSupport.withIsolatedPgAndMinio(
                 "tool_br_route",
-                props -> props.getSecurity().setIdentityBoundParams(Map.of()),
+                props -> props.security().identityBoundParams(Map.of()),
                 env -> {
                     Instant now = env.clock().instant();
                     ToolIntegrationTestSupport.seedUserWithSession(
@@ -324,7 +324,7 @@ class AthenaToolExecutionBridgeTest {
     void singleMcpLookupRechecksVisibilityAndServerStatus() throws Exception {
         ToolIntegrationTestSupport.withIsolatedPgAndMinio(
                 "tool_br_vis",
-                props -> props.getSecurity().setIdentityBoundParams(Map.of()),
+                props -> props.security().identityBoundParams(Map.of()),
                 env -> {
                     Instant now = env.clock().instant();
                     ToolIntegrationTestSupport.seedUserWithSession(
@@ -397,7 +397,7 @@ class AthenaToolExecutionBridgeTest {
     void explicitInterceptorReceivesOnlyValidatedCalls() throws Exception {
         ToolIntegrationTestSupport.withIsolatedPgAndMinio(
                 "tool_br_int",
-                props -> props.getSecurity().setIdentityBoundParams(Map.of()),
+                props -> props.security().identityBoundParams(Map.of()),
                 env -> {
                     Instant now = env.clock().instant();
                     ToolIntegrationTestSupport.seedUserWithSession(
@@ -616,7 +616,7 @@ class AthenaToolExecutionBridgeTest {
     void validatesMcpInputSchemaBeforeExecutionAndPreApproval() throws Exception {
         ToolIntegrationTestSupport.withIsolatedPgAndMinio(
                 "tool_br_schema",
-                props -> props.getSecurity().setIdentityBoundParams(Map.of()),
+                props -> props.security().identityBoundParams(Map.of()),
                 env -> {
                     Instant now = env.clock().instant();
                     ToolIntegrationTestSupport.seedUserWithSession(
@@ -1031,7 +1031,7 @@ class AthenaToolExecutionBridgeTest {
     void subagentRunFiltersListToolsAndBlocksUnauthorizedCalls() throws Exception {
         ToolIntegrationTestSupport.withIsolatedPgAndMinio(
                 "tool_br_sub",
-                props -> props.getSecurity().setIdentityBoundParams(Map.of()),
+                props -> props.security().identityBoundParams(Map.of()),
                 env -> {
                     Instant now = env.clock().instant();
                     ToolIntegrationTestSupport.seedUserWithSession(
@@ -1198,7 +1198,7 @@ class AthenaToolExecutionBridgeTest {
     void mapsMcpIsErrorTrueToFailedOutcomePreservingBusinessMessage() throws Exception {
         ToolIntegrationTestSupport.withIsolatedPgAndMinio(
                 "tool_br_mcperr",
-                props -> props.getSecurity().setIdentityBoundParams(Map.of()),
+                props -> props.security().identityBoundParams(Map.of()),
                 env -> {
                     Instant now = env.clock().instant();
                     ToolIntegrationTestSupport.seedUserWithSession(
@@ -1510,8 +1510,8 @@ class AthenaToolExecutionBridgeTest {
         ToolIntegrationTestSupport.withIsolatedPgAndMinio(
                 "tool_br_sbx",
                 props -> {
-                    props.getSandbox().setToolEnabled(true);
-                    props.getSandbox().setToolRequiresApproval(true);
+                    props.sandbox().toolEnabled(true);
+                    props.sandbox().toolRequiresApproval(true);
                 },
                 env -> {
                     Instant now = env.clock().instant();
@@ -1744,8 +1744,8 @@ class AthenaToolExecutionBridgeTest {
         ToolIntegrationTestSupport.withIsolatedPgAndMinio(
                 "tool_br_retry",
                 props -> {
-                    props.getSecurity().setIdentityBoundParams(Map.of());
-                    props.getMcp().setDeadlineSeconds(1);
+                    props.security().identityBoundParams(Map.of());
+                    props.mcp().deadlineSeconds(1);
                 },
                 env -> {
                     Instant now = env.clock().instant();
@@ -1936,7 +1936,7 @@ class AthenaToolExecutionBridgeTest {
             throws Exception {
         ToolIntegrationTestSupport.withIsolatedPgAndMinio(
                 "tool_br_prep",
-                props -> props.getSecurity().setIdentityBoundParams(Map.of()),
+                props -> props.security().identityBoundParams(Map.of()),
                 env -> {
                     Instant now = env.clock().instant();
                     ToolIntegrationTestSupport.seedUserWithSession(

@@ -19,7 +19,7 @@ class SessionPurgeServiceTest {
     @Test
     void purgeSessionsByIds_ignoresEmptyInput() {
         SessionPurgeService service =
-                new SessionPurgeService(null, new ObjectStorageService(new StorageProperties()));
+                new SessionPurgeService(null, new ObjectStorageService(StorageProperties.defaults()));
         assertThat(service.purgeSessionsByIds(null)).isZero();
         assertThat(service.purgeSessionsByIds(List.of())).isZero();
         assertThat(service.purgeSessionsByIds(Arrays.asList("  ", null, ""))).isZero();

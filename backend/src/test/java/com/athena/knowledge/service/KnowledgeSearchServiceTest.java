@@ -1,5 +1,7 @@
 package com.athena.knowledge.service;
 
+
+import com.athena.config.TestProperties;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -279,14 +281,16 @@ class KnowledgeSearchServiceTest {
                         ctx.embeddingServer().setAlwaysFail(false, 200);
                     }
 
-                    QdrantProperties brokenProps = new QdrantProperties();
-                    brokenProps.setUrl("http://localhost:1");
-                    brokenProps.setCollection(ctx.properties().getQdrant().getCollection());
-                    brokenProps.setTimeoutSeconds(1);
+                    QdrantProperties brokenProps =
+                            TestProperties.qdrant()
+                                    .url("http://localhost:1")
+                                    .collection(ctx.qdrantProperties().collection())
+                                    .timeoutSeconds(1)
+                                    .build();
                     QdrantClient brokenQdrant =
                             new QdrantClient(
                                     brokenProps,
-                                    ctx.properties().getEmbedding(),
+                                    ctx.embeddingProperties(),
                                     ctx.okHttpClient());
                     KnowledgeSearchService brokenSearch =
                             ctx.searchServiceWith(brokenQdrant, null, null);
@@ -402,8 +406,8 @@ class KnowledgeSearchServiceTest {
                     AtomicReference<String> capturedScope = new AtomicReference<>();
                     QdrantClient recordingQdrant =
                             new QdrantClient(
-                                    ctx.properties().getQdrant(),
-                                    ctx.properties().getEmbedding(),
+                                    ctx.qdrantProperties(),
+                                    ctx.embeddingProperties(),
                                     ctx.okHttpClient()) {
                                 @Override
                                 public List<RankedPoint> query(

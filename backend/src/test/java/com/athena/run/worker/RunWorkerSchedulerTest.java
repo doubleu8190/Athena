@@ -1,10 +1,14 @@
 package com.athena.run.worker;
 
+
+import com.athena.config.TestProperties;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.athena.config.properties.LlmProperties;
 import com.athena.config.properties.RunWorkerProperties;
+import com.athena.config.properties.ToolProperties;
 import com.athena.llm.client.OpenAiStreamingClient.ChatMessage;
 import com.athena.run.RunIntegrationTestSupport;
 import com.athena.run.RunIntegrationTestSupport.RunContext;
@@ -86,17 +90,17 @@ class RunWorkerSchedulerTest {
                             ctx.contextAssembler(),
                             ctx.contextSnapshotStore(),
                             ctx.clock(),
-                            ctx.properties().getWorkers().getRun(),
-                            ctx.properties().getLlm(),
+                            RunWorkerProperties.defaults(),
+                            LlmProperties.defaults(),
                             ctx.transactionTemplate(),
                             null,
                             null),
                     ctx.eventPublisher(),
                     ctx.autoTitleService(),
                     ctx.clock(),
-                    ctx.properties().getWorkers().getRun(),
-                    ctx.properties().getLlm(),
-                    ctx.properties().getTool(),
+                    RunWorkerProperties.defaults(),
+                    LlmProperties.defaults(),
+                    ToolProperties.defaults(),
                     ctx.subagentRunCoordinator(),
                     ctx.contextAssembler(),
                     ctx.reasoningService(),
@@ -141,13 +145,15 @@ class RunWorkerSchedulerTest {
     }
 
     private static RunWorkerProperties baseProps() {
-        RunWorkerProperties props = new RunWorkerProperties();
-        props.setEnabled(true);
-        props.setWorkerConcurrency(1);
-        props.setHeartbeatSeconds(1);
-        props.setLeaseSeconds(30);
-        props.setQueuePollSeconds(60.0);
-        props.setReclaimSeconds(60.0);
+        RunWorkerProperties props =
+                TestProperties.runWorker()
+                        .enabled(true)
+                        .workerConcurrency(1)
+                        .heartbeatSeconds(1)
+                        .leaseSeconds(30)
+                        .queuePollSeconds(60.0)
+                        .reclaimSeconds(60.0)
+                        .build();
         return props;
     }
 
@@ -541,8 +547,8 @@ class RunWorkerSchedulerTest {
                             NOW);
 
                     // 1. 宽限期内正常完成，不应提前中断
-                    RunWorkerProperties okProps = baseProps();
-                    okProps.setShutdownDrainSeconds(2.0);
+                    RunWorkerProperties okProps =
+                            TestProperties.runWorker(baseProps()).shutdownDrainSeconds(2.0).build();
                     CountDownLatch started1 = new CountDownLatch(1);
                     CountDownLatch allowFinish1 = new CountDownLatch(1);
                     AtomicBoolean completed1 = new AtomicBoolean(false);
@@ -593,8 +599,8 @@ class RunWorkerSchedulerTest {
                             "usr_1",
                             RunStatus.QUEUED,
                             NOW.plusSeconds(1));
-                    RunWorkerProperties toProps = baseProps();
-                    toProps.setShutdownDrainSeconds(0.2);
+                    RunWorkerProperties toProps =
+                            TestProperties.runWorker(baseProps()).shutdownDrainSeconds(0.2).build();
                     CountDownLatch started2 = new CountDownLatch(1);
                     CountDownLatch exited2 = new CountDownLatch(1);
                     AtomicBoolean interrupted2 = new AtomicBoolean(false);

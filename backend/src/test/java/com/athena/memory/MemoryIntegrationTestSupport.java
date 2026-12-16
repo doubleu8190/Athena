@@ -3,7 +3,9 @@ package com.athena.memory;
 import static org.junit.jupiter.api.Assertions.fail;
 
 import com.athena.common.TextEmbeddingPort;
-import com.athena.config.AthenaProperties;
+import com.athena.config.TestProperties;
+import com.athena.config.properties.EmbeddingProperties;
+import com.athena.config.properties.QdrantProperties;
 import com.athena.config.JacksonConfig;
 import com.athena.knowledge.pipeline.ChineseTokenizer;
 import com.athena.memory.client.MemoryQdrantClient;
@@ -83,7 +85,7 @@ public final class MemoryIntegrationTestSupport {
             ProjectMapper projectMapper) {}
 
     public record QdrantContext(
-            AthenaProperties properties,
+            QdrantProperties qdrantProperties,
             OkHttpClient http,
             MemoryQdrantClient qdrantClient,
             String baseUrl,
@@ -102,7 +104,7 @@ public final class MemoryIntegrationTestSupport {
                                     RequestBody.create(
                                             JSON.writeValueAsBytes(Map.of("points", List.of(row))),
                                             APPLICATION_JSON));
-            String apiKey = properties.getQdrant().getApiKey();
+            String apiKey = qdrantProperties.apiKey();
             if (apiKey != null && !apiKey.isBlank()) {
                 req.header("api-key", apiKey);
             }
@@ -230,13 +232,18 @@ public final class MemoryIntegrationTestSupport {
 
     public static void withIsolatedQdrant(
             String prefix, int dimensions, QdrantTestAction action) throws Exception {
-        AthenaProperties props = loadAthenaProperties();
-        String baseUrl = props.getQdrant().getUrl().replaceAll("/+$", "");
+        QdrantProperties baseQdrant = loadYamlProperties("athena.qdrant", QdrantProperties.class, QdrantProperties.defaults());
+        EmbeddingProperties embeddingProps = TestProperties.embedding(
+                loadYamlProperties("athena.embedding", EmbeddingProperties.class, EmbeddingProperties.defaults()))
+                .dimensions(dimensions)
+                .build();
+        String baseUrl = baseQdrant.url().replaceAll("/+$", "");
         String collection =
                 "athena_memories_" + prefix + "_" + UUID.randomUUID().toString().replace("-", "");
-        props.getQdrant().setMemoryCollection(collection);
-        props.getQdrant().setTimeoutSeconds(5);
-        props.getEmbedding().setDimensions(dimensions);
+        QdrantProperties qdrantProps = TestProperties.qdrant(baseQdrant)
+                .memoryCollection(collection)
+                .timeoutSeconds(5)
+                .build();
 
         OkHttpClient http =
                 new OkHttpClient.Builder()
@@ -245,16 +252,16 @@ public final class MemoryIntegrationTestSupport {
                         .writeTimeout(Duration.ofSeconds(5))
                         .build();
         try {
-            if (!isQdrantHealthy(http, baseUrl, props.getQdrant().getApiKey())) {
+            if (!isQdrantHealthy(http, baseUrl, qdrantProps.apiKey())) {
                 return;
             }
-            MemoryQdrantClient qdrantClient = new MemoryQdrantClient(props.getQdrant(), props.getEmbedding(), http);
+            MemoryQdrantClient qdrantClient = new MemoryQdrantClient(qdrantProps, embeddingProps, http);
             qdrantClient.initialize();
             try {
-                action.run(new QdrantContext(props, http, qdrantClient, baseUrl, collection));
+                action.run(new QdrantContext(qdrantProps, http, qdrantClient, baseUrl, collection));
             } finally {
                 deleteQdrantCollectionQuietly(
-                        http, baseUrl, collection, props.getQdrant().getApiKey());
+                        http, baseUrl, collection, qdrantProps.apiKey());
             }
         } finally {
             http.dispatcher().executorService().shutdown();
@@ -324,7 +331,7 @@ public final class MemoryIntegrationTestSupport {
                         ts);
     }
 
-    private static AthenaProperties loadAthenaProperties() throws IOException {
+    private static <T> T loadYamlProperties(String prefix, Class<T> type, T fallback) throws IOException {
         StandardEnvironment env = new StandardEnvironment();
         List<PropertySource<?>> yamlSources =
                 new YamlPropertySourceLoader()
@@ -332,7 +339,7 @@ public final class MemoryIntegrationTestSupport {
         for (PropertySource<?> source : yamlSources) {
             env.getPropertySources().addLast(source);
         }
-        return Binder.get(env).bind("athena", AthenaProperties.class).get();
+        return Binder.get(env).bind(prefix, type).orElse(fallback);
     }
 
     private static boolean ensurePostgresReachable(String url, String user, String pass) {

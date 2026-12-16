@@ -62,8 +62,8 @@ public class DatabaseMaintenanceScheduler {
         if (!running.compareAndSet(false, true)) {
             return;
         }
-        long initialDelaySeconds = Math.max(0L, config.getInitialDelaySeconds());
-        long intervalSeconds = Math.max(30L, config.getIntervalSeconds());
+        long initialDelaySeconds = Math.max(0L, config.initialDelaySeconds());
+        long intervalSeconds = Math.max(30L, config.intervalSeconds());
         scheduler = PollingSchedulerSupport.startSingleThreadScheduler(
                 "athena-db-maintenance",
                 initialDelaySeconds * 1000L,
@@ -91,7 +91,7 @@ public class DatabaseMaintenanceScheduler {
     // 各清理与对账阶段独立容错，避免单阶段异常阻断后续阶段
     public void runMaintenanceCycle() {
         Instant now = clock.instant();
-        int batchSize = Math.max(1, config.getBatchSize());
+        int batchSize = Math.max(1, config.batchSize());
 
         int purgedAuth = purgeAuthSessions(now, batchSize);
         int purgedIdempotency = purgeIdempotencyRequests(now, batchSize);
@@ -116,7 +116,7 @@ public class DatabaseMaintenanceScheduler {
     }
 
     private int purgeAuthSessions(Instant now, int batchSize) {
-        Instant cutoff = now.minus(Duration.ofDays(Math.max(1, config.getAuthSessionRetentionDays())));
+        Instant cutoff = now.minus(Duration.ofDays(Math.max(1, config.authSessionRetentionDays())));
         return runBatchLoop(
                 "auth_sessions",
                 batchSize,
@@ -124,7 +124,7 @@ public class DatabaseMaintenanceScheduler {
     }
 
     private int purgeIdempotencyRequests(Instant now, int batchSize) {
-        Instant cutoff = now.minus(Duration.ofDays(Math.max(1, config.getIdempotencyRetentionDays())));
+        Instant cutoff = now.minus(Duration.ofDays(Math.max(1, config.idempotencyRetentionDays())));
         int runReqs = runBatchLoop(
                 "run_requests",
                 batchSize,
@@ -137,7 +137,7 @@ public class DatabaseMaintenanceScheduler {
     }
 
     private int purgeSoftDeletedSessions(Instant now, int batchSize) {
-        Instant cutoff = now.minus(Duration.ofDays(Math.max(1, config.getSoftDeletedSessionRetentionDays())));
+        Instant cutoff = now.minus(Duration.ofDays(Math.max(1, config.softDeletedSessionRetentionDays())));
         return runBatchLoop(
                 "soft_deleted_sessions",
                 batchSize,
@@ -151,7 +151,7 @@ public class DatabaseMaintenanceScheduler {
     }
 
     private int purgeOrphanedEvalSessions(Instant now, int batchSize) {
-        Instant cutoff = now.minus(Duration.ofHours(Math.max(1, config.getOrphanEvalSessionRetentionHours())));
+        Instant cutoff = now.minus(Duration.ofHours(Math.max(1, config.orphanEvalSessionRetentionHours())));
         return runBatchLoop(
                 "orphan_eval_sessions",
                 batchSize,
@@ -165,14 +165,14 @@ public class DatabaseMaintenanceScheduler {
     }
 
     private int reconcileMemoryVectors() {
-        if (!config.isMemoryReconcileEnabled()) {
+        if (!config.memoryReconcileEnabled()) {
             return 0;
         }
         try {
             ReconcileResult result = memoryIndexService.reconcileOrphanVectors(
                     userMemoryMapper,
-                    config.getMemoryReconcilePageSize(),
-                    config.getMemoryReconcileMaxPages());
+                    config.memoryReconcilePageSize(),
+                    config.memoryReconcileMaxPages());
             return result.deletedOrphans();
         } catch (Exception e) {
             log.warn("memory_qdrant_reconcile_failed err={}", e.getMessage());

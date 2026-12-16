@@ -57,25 +57,25 @@ public class RemoteRerankClient {
      * 判断远程 Rerank 基础 URL 是否已配置。
      */
     public boolean isConfigured() {
-        return config.getBaseUrl() != null && !config.getBaseUrl().isBlank();
+        return config.baseUrl() != null && !config.baseUrl().isBlank();
     }
 
     public int getCandidateLimit() {
-        int limit = config.getCandidateLimit();
-        int fallback = new RerankProperties().getCandidateLimit();
+        int limit = config.candidateLimit();
+        int fallback = RerankProperties.defaults().candidateLimit();
         return limit < 1 ? fallback : Math.min(limit, MAX_CANDIDATE_LIMIT);
     }
 
     public Double getMinScore() {
-        return config.getMinScore();
+        return config.minScore();
     }
 
     public int getMaxRetries() {
-        return Math.max(0, Math.min(MAX_RETRIES_CAP, config.getMaxRetries()));
+        return Math.max(0, Math.min(MAX_RETRIES_CAP, config.maxRetries()));
     }
 
     public double getTimeoutSeconds() {
-        return Math.max(0.1, Math.min(300.0, config.getTimeoutSeconds()));
+        return Math.max(0.1, Math.min(300.0, config.timeoutSeconds()));
     }
 
     /**
@@ -90,11 +90,11 @@ public class RemoteRerankClient {
         }
 
         HttpUrl parsedUrl = KnowledgeHttpSupport.parseEndpoint(
-                resolveEndpoint(config.getBaseUrl()), "rerank_base_url_invalid", RerankException::new);
+                resolveEndpoint(config.baseUrl()), "rerank_base_url_invalid", RerankException::new);
 
         Map<String, Object> body = new LinkedHashMap<>();
-        if (config.getModel() != null && !config.getModel().isBlank()) {
-            body.put("model", config.getModel().trim());
+        if (config.model() != null && !config.model().isBlank()) {
+            body.put("model", config.model().trim());
         }
         body.put("query", query != null ? query : "");
         body.put("documents", documents);
@@ -158,7 +158,7 @@ public class RemoteRerankClient {
                 .url(parsedUrl)
                 .header("Content-Type", "application/json")
                 .post(reqBody);
-        KnowledgeHttpSupport.addBearerAuth(reqBuilder, config.getApiKey());
+        KnowledgeHttpSupport.addBearerAuth(reqBuilder, config.apiKey());
         // 按剩余总预算派生单次调用超时，复用底层连接池与调度器
         return KnowledgeHttpSupport.executeRequest(
                 httpClient, reqBuilder.build(), Math.min(5_000L, remainingMs), remainingMs,

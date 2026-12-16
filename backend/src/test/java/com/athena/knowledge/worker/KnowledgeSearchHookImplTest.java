@@ -1,5 +1,7 @@
 package com.athena.knowledge.worker;
 
+
+import com.athena.config.TestProperties;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.athena.access.enums.VisibilityScope;
@@ -142,14 +144,16 @@ class KnowledgeSearchHookImplTest {
                     }
 
                     // 3. Qdrant 不可达 -> DomainException("knowledge_search_unavailable")
-                    QdrantProperties brokenQdrantProps = new QdrantProperties();
-                    brokenQdrantProps.setUrl("http://localhost:1");
-                    brokenQdrantProps.setCollection(env.properties().getQdrant().getCollection());
-                    brokenQdrantProps.setTimeoutSeconds(1);
+                    QdrantProperties brokenQdrantProps =
+                            TestProperties.qdrant()
+                                    .url("http://localhost:1")
+                                    .collection(env.qdrantProperties().collection())
+                                    .timeoutSeconds(1)
+                                    .build();
                     QdrantClient brokenQdrant =
                             new QdrantClient(
                                     brokenQdrantProps,
-                                    env.properties().getEmbedding(),
+                                    env.embeddingProperties(),
                                     env.okHttpClient());
                     KnowledgeSearchService brokenSearch =
                             env.searchServiceWith(brokenQdrant, null, null);

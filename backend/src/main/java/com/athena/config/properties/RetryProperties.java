@@ -1,58 +1,18 @@
 package com.athena.config.properties;
 
-public class RetryProperties {
-    private int maxRetries = 2;
-    private long initialBackoffMs = 300;
-    private long maxBackoffMs = 2000;
-    private long totalTimeoutMs = 30000;
-    private int sameArgsCircuitLimit = 2;
-    private int sameToolCircuitLimit = 3;
+import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.DefaultValue;
 
-    public int getMaxRetries() {
-        return maxRetries;
-    }
+@ConfigurationProperties(prefix = "athena.tool.retry")
+public record RetryProperties(
+        @DefaultValue("2") int maxRetries,
+        @DefaultValue("300") long initialBackoffMs,
+        @DefaultValue("2000") long maxBackoffMs,
+        @DefaultValue("30000") long totalTimeoutMs,
+        @DefaultValue("2") int sameArgsCircuitLimit,
+        @DefaultValue("3") int sameToolCircuitLimit) {
 
-    public void setMaxRetries(int maxRetries) {
-        this.maxRetries = maxRetries;
-    }
-
-    public long getInitialBackoffMs() {
-        return initialBackoffMs;
-    }
-
-    public void setInitialBackoffMs(long initialBackoffMs) {
-        this.initialBackoffMs = initialBackoffMs;
-    }
-
-    public long getMaxBackoffMs() {
-        return maxBackoffMs;
-    }
-
-    public void setMaxBackoffMs(long maxBackoffMs) {
-        this.maxBackoffMs = maxBackoffMs;
-    }
-
-    public long getTotalTimeoutMs() {
-        return totalTimeoutMs;
-    }
-
-    public void setTotalTimeoutMs(long totalTimeoutMs) {
-        this.totalTimeoutMs = totalTimeoutMs;
-    }
-
-    public int getSameArgsCircuitLimit() {
-        return sameArgsCircuitLimit;
-    }
-
-    public void setSameArgsCircuitLimit(int sameArgsCircuitLimit) {
-        this.sameArgsCircuitLimit = sameArgsCircuitLimit;
-    }
-
-    public int getSameToolCircuitLimit() {
-        return sameToolCircuitLimit;
-    }
-
-    public void setSameToolCircuitLimit(int sameToolCircuitLimit) {
-        this.sameToolCircuitLimit = sameToolCircuitLimit;
+    public static RetryProperties defaults() {
+        return new RetryProperties(2, 300L, 2000L, 30000L, 2, 3);
     }
 }

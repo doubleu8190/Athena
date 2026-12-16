@@ -34,14 +34,14 @@ public class DelegatingSandboxExecutionClient implements SandboxExecutionClient 
 
     @Override
     public boolean isRemote() {
-        return sandboxProperties.getMode() == SandboxMode.REMOTE;
+        return sandboxProperties.mode() == SandboxMode.REMOTE;
     }
 
     @Override
     public boolean isIsolatedRuntimeAvailable() {
         return isRemote()
-                && !CommonUtils.isBlank(sandboxProperties.getEndpoint())
-                && !CommonUtils.isBlank(sandboxProperties.getAuthToken());
+                && !CommonUtils.isBlank(sandboxProperties.endpoint())
+                && !CommonUtils.isBlank(sandboxProperties.authToken());
     }
 
     @Override

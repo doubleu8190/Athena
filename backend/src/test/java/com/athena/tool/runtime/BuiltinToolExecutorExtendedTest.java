@@ -216,10 +216,7 @@ class BuiltinToolExecutorExtendedTest {
         // 1. 下调上限（maxLimit=5 < 默认 10；maxLength=2000 < 默认 4000）
         ToolIntegrationTestSupport.withIsolatedPgAndMinio(
                 "tool_builtin_recall_low",
-                props -> {
-                    props.getTool().setHistorySearchMaxLimit(5);
-                    props.getTool().setToolCallResultMaxLength(2000);
-                },
+                props -> props.tool().historySearchMaxLimit(5).toolCallResultMaxLength(2000),
                 env -> {
                     Instant now = env.clock().instant();
                     ToolIntegrationTestSupport.seedUserWithSession(
@@ -251,7 +248,7 @@ class BuiltinToolExecutorExtendedTest {
                                     env.sessionMapper(),
                                     env.argumentsValidator(),
                                     env.retryExecutor(),
-                                    env.properties().getTool());
+                                    env.toolProperties());
                     Map<String, Object> searchSchema =
                             extractFunctionParameters(provider, "search_session_history");
                     Map<String, Object> limitProp =
@@ -291,10 +288,7 @@ class BuiltinToolExecutorExtendedTest {
         // 2. 调高上限（maxLimit=25 > 20；maxLength=20000 > 16000）
         ToolIntegrationTestSupport.withIsolatedPgAndMinio(
                 "tool_builtin_recall_high",
-                props -> {
-                    props.getTool().setHistorySearchMaxLimit(25);
-                    props.getTool().setToolCallResultMaxLength(20000);
-                },
+                props -> props.tool().historySearchMaxLimit(25).toolCallResultMaxLength(20000),
                 env -> {
                     Instant now = env.clock().instant();
                     ToolIntegrationTestSupport.seedUserWithSession(
@@ -326,7 +320,7 @@ class BuiltinToolExecutorExtendedTest {
                                     env.sessionMapper(),
                                     env.argumentsValidator(),
                                     env.retryExecutor(),
-                                    env.properties().getTool());
+                                    env.toolProperties());
                     Map<String, Object> searchSchema =
                             extractFunctionParameters(provider, "search_session_history");
                     Map<String, Object> limitProp =

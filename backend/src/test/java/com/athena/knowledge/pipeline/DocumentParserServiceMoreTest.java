@@ -39,7 +39,7 @@ class DocumentParserServiceMoreTest {
             };
 
     private final DocumentParserService parser =
-            new DocumentParserService(DISABLED_OCR, new OcrProperties());
+            new DocumentParserService(DISABLED_OCR, OcrProperties.defaults());
 
     @Test
     void validateAndParse_pdfDocxXlsxPptxAndErrorCases() throws Exception {

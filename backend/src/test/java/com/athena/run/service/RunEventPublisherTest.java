@@ -1,5 +1,7 @@
 package com.athena.run.service;
 
+
+import com.athena.config.TestProperties;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.athena.config.properties.RunStreamProperties;
@@ -135,8 +137,10 @@ class RunEventPublisherTest {
                     assertThat(noRedis.publishEphemeral(runNoRedis, 1L, 1, 1L, "text_delta", "hi"))
                             .isFalse();
 
-                    RunStreamProperties smallCap = new RunStreamProperties();
-                    smallCap.setMaxPayloadBytesPerRun(1024L);
+                    RunStreamProperties smallCap =
+                            TestProperties.runStream()
+                                    .maxPayloadBytesPerRun(1024L)
+                                    .build();
                     RunEventPublisher capped =
                             new RunEventPublisher(
                                     ctx.runMapper(),

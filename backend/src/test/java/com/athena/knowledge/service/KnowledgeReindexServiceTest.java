@@ -87,7 +87,7 @@ class KnowledgeReindexServiceTest {
         KnowledgeIntegrationTestSupport.withIsolatedPgAndQdrant(
                 "kb_reidx_noemb",
                 false,
-                props -> props.getEmbedding().setBaseUrl(""),
+                props -> props.embedding.baseUrl(""),
                 ctx -> {
                     KnowledgeIntegrationTestSupport.seedUser(
                             ctx.jdbc(), "u1", UserRole.MEMBER, ctx.clock().instant());

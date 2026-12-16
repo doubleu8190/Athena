@@ -48,11 +48,11 @@ public class EvalWorkerScheduler {
             Clock clock) {
         this.evalTrialMapper = evalTrialMapper;
         this.evalTrialRunner = evalTrialRunner;
-        this.evalProperties = evalProperties != null ? evalProperties : new EvalProperties();
+        this.evalProperties = evalProperties != null ? evalProperties : EvalProperties.defaults();
         this.clock = clock;
-        this.maxConcurrency = Math.max(1, this.evalProperties.getMaxConcurrency());
-        this.gradingMaxConcurrency = Math.max(1, this.evalProperties.getGradingMaxConcurrency());
-        this.pollIntervalMs = Math.max(300L, this.evalProperties.getPollIntervalMs());
+        this.maxConcurrency = Math.max(1, this.evalProperties.maxConcurrency());
+        this.gradingMaxConcurrency = Math.max(1, this.evalProperties.gradingMaxConcurrency());
+        this.pollIntervalMs = Math.max(300L, this.evalProperties.pollIntervalMs());
         this.executionConcurrencyLimiter = new Semaphore(this.maxConcurrency);
         this.gradingConcurrencyLimiter = new Semaphore(this.gradingMaxConcurrency);
     }

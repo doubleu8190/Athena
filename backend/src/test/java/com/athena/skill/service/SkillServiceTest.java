@@ -25,7 +25,7 @@ class SkillServiceTest {
     @Test
     void packageServiceBlocksZipSlipPathTraversal() throws Exception {
         SkillPackageService packageService =
-                new SkillPackageService(new ObjectStorageService(new StorageProperties()));
+                new SkillPackageService(new ObjectStorageService(StorageProperties.defaults()));
         byte[] maliciousZip =
                 SkillIntegrationTestSupport.buildZip(
                         Map.of(

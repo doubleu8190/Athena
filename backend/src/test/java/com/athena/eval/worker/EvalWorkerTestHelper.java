@@ -49,7 +49,7 @@ final class EvalWorkerTestHelper {
                 ctx.objectStorageService(),
                 ctx.memoryService(),
                 ctx.runSnapshotService(),
-                evalProperties != null ? evalProperties : ctx.properties().getEval(),
+                evalProperties != null ? evalProperties : EvalProperties.defaults(),
                 effectiveClock,
                 newInterruptHandler(ctx)).withExecutorPort(executorPort);
     }

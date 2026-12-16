@@ -2,7 +2,7 @@ package com.athena.sandbox;
 
 import static org.junit.jupiter.api.Assertions.fail;
 
-import com.athena.config.AthenaProperties;
+import com.athena.config.TestProperties;
 import com.athena.config.properties.SandboxProperties;
 import com.athena.config.properties.StorageProperties;
 import com.athena.file.mapper.SessionFileMapper;
@@ -170,7 +170,7 @@ public final class SandboxIntegrationTestSupport {
 
     public static void withIsolatedPgAndMinio(
             String prefix,
-            Consumer<SandboxProperties> sandboxCustomizer,
+            Consumer<TestProperties.SandboxBuilder> sandboxCustomizer,
             PgMinioAction action)
             throws Exception {
         YamlPropertiesFactoryBean yaml = new YamlPropertiesFactoryBean();
@@ -229,10 +229,11 @@ public final class SandboxIntegrationTestSupport {
             SqlSessionFactory factory = Objects.requireNonNull(factoryBean.getObject());
             SqlSessionTemplate sqlSession = new SqlSessionTemplate(factory);
 
-            SandboxProperties sandboxProps = new SandboxProperties();
+            TestProperties.SandboxBuilder sandboxBuilder = TestProperties.sandbox();
             if (sandboxCustomizer != null) {
-                sandboxCustomizer.accept(sandboxProps);
+                sandboxCustomizer.accept(sandboxBuilder);
             }
+            SandboxProperties sandboxProps = sandboxBuilder.build();
             ObjectStorageService objectStorageService = new ObjectStorageService(storageProps);
             Clock clock = Clock.fixed(DEFAULT_NOW, ZoneOffset.UTC);
 
@@ -268,7 +269,7 @@ public final class SandboxIntegrationTestSupport {
 
     public static void withIsolatedPgMinioAndGateway(
             String prefix,
-            Consumer<SandboxProperties> sandboxCustomizer,
+            Consumer<TestProperties.SandboxBuilder> sandboxCustomizer,
             PgMinioGatewayAction action)
             throws Exception {
         withIsolatedPgAndMinio(
@@ -276,18 +277,29 @@ public final class SandboxIntegrationTestSupport {
                 sandboxCustomizer,
                 ctx -> {
                     try (SandboxGatewayStub gateway = startGatewayStub()) {
-                        ctx.sandboxProperties().setEndpoint(gateway.baseUrl());
-                        ctx.sandboxProperties().setAuthToken("test-sandbox-token");
+                        SandboxProperties remoteProps =
+                                TestProperties.sandbox(ctx.sandboxProperties())
+                                        .endpoint(gateway.baseUrl())
+                                        .authToken("test-sandbox-token")
+                                        .build();
+                        PgMinioSandboxContext updatedCtx =
+                                new PgMinioSandboxContext(
+                                        ctx.jdbc(),
+                                        ctx.clock(),
+                                        remoteProps,
+                                        ctx.objectStorageService(),
+                                        ctx.sessionFileMapper(),
+                                        ctx.sessionFileService(),
+                                        ctx.workspaceService());
                         RemoteHttpSandboxClient client =
-                                new RemoteHttpSandboxClient(
-                                        ctx.sandboxProperties(), new OkHttpClient());
+                                new RemoteHttpSandboxClient(remoteProps, new OkHttpClient());
                         SandboxToolExecutor executor =
                                 new SandboxToolExecutor(
-                                        ctx.sandboxProperties(),
+                                        remoteProps,
                                         client,
-                                        ctx.workspaceService(),
-                                        ctx.objectStorageService());
-                        action.run(ctx, gateway, executor);
+                                        updatedCtx.workspaceService(),
+                                        updatedCtx.objectStorageService());
+                        action.run(updatedCtx, gateway, executor);
                     }
                 });
     }
@@ -491,11 +503,11 @@ public final class SandboxIntegrationTestSupport {
 
     private static StorageProperties probeMinioOrSkip() throws IOException {
         StorageProperties storageProps = loadStorageProperties();
-        String endpoint = storageProps.getEndpoint().trim();
+        String endpoint = storageProps.endpoint().trim();
         String fullEndpoint =
                 endpoint.startsWith("http://") || endpoint.startsWith("https://")
                         ? endpoint
-                        : (storageProps.isSecure() ? "https://" : "http://") + endpoint;
+                        : (storageProps.secure() ? "https://" : "http://") + endpoint;
 
         OkHttpClient probeHttp =
                 new OkHttpClient.Builder()
@@ -507,16 +519,16 @@ public final class SandboxIntegrationTestSupport {
             MinioClient adminClient =
                     MinioClient.builder()
                             .endpoint(fullEndpoint)
-                            .credentials(storageProps.getAccessKey(), storageProps.getSecretKey())
+                            .credentials(storageProps.accessKey(), storageProps.secretKey())
                             .httpClient(probeHttp)
                             .build();
             try {
                 boolean exists =
                         adminClient.bucketExists(
-                                BucketExistsArgs.builder().bucket(storageProps.getBucket()).build());
+                                BucketExistsArgs.builder().bucket(storageProps.bucket()).build());
                 if (!exists) {
                     adminClient.makeBucket(
-                            MakeBucketArgs.builder().bucket(storageProps.getBucket()).build());
+                            MakeBucketArgs.builder().bucket(storageProps.bucket()).build());
                 }
                 return storageProps;
             } catch (Exception e) {
@@ -545,7 +557,7 @@ public final class SandboxIntegrationTestSupport {
         for (PropertySource<?> source : yamlSources) {
             env.getPropertySources().addLast(source);
         }
-        return Binder.get(env).bind("athena", AthenaProperties.class).get().getStorage();
+        return Binder.get(env).bind("athena.storage", StorageProperties.class).get();
     }
 
     private static boolean isPostgresRequired() {

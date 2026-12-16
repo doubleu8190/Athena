@@ -41,12 +41,10 @@ public class OpsCliRunner implements ApplicationRunner, ExitCodeGenerator {
     static final int MAX_PAGE_SIZE = 1000;
     static final int MAX_DELETE_BATCH_SIZE = 100;
 
-    static final List<String> FILE_OBJECT_PREFIXES = List.of(
-            "session-files/",
-            "session-files-extracted/",
-            "session-artifacts/",
-            "skills/",
-            "skill-logs/");
+    static final List<String> FILE_OBJECT_PREFIXES = ObjectStorageService.ALLOWED_PREFIXES.stream()
+            .filter(prefix -> !"knowledge/".equals(prefix))
+            .sorted()
+            .toList();
 
     private final AuthService authService;
     private final OrgService orgService;
@@ -160,15 +158,13 @@ public class OpsCliRunner implements ApplicationRunner, ExitCodeGenerator {
     private int runBootstrapSuperAdmin(ApplicationArguments args) throws IOException {
         String email = singleOption(args, "email");
         if (email == null || email.isBlank()) {
-            err.println("error: --email is required");
-            return 2;
+            throw new IllegalArgumentException("error: --email is required");
         }
         String displayName = singleOption(args, "display-name");
         String password = resolvePassword(args);
         if (password == null || password.isEmpty()) {
-            err.println(
+            throw new IllegalArgumentException(
                     "error: password is required via --password, --password-stdin, or ATHENA_SUPER_ADMIN_PASSWORD");
-            return 2;
         }
         // 在调用认证服务前执行本地强密码长度校验（>=12 位且 <=128 位）
         if (password.length() < AuthService.MIN_PASSWORD_LENGTH
@@ -187,8 +183,7 @@ public class OpsCliRunner implements ApplicationRunner, ExitCodeGenerator {
         String email = singleOption(args, "email");
         String userId = singleOption(args, "user-id");
         if ((email == null || email.isBlank()) && (userId == null || userId.isBlank())) {
-            err.println("error: --email or --user-id is required");
-            return 2;
+            throw new IllegalArgumentException("error: --email or --user-id is required");
         }
         AuthUser promoted = authService.promoteAdmin(email, userId);
         out.printf("admin_promoted user_id=%s email=%s%n", promoted.id(), promoted.email());
@@ -210,31 +205,16 @@ public class OpsCliRunner implements ApplicationRunner, ExitCodeGenerator {
 
     private int runFileMaintenance(ApplicationArguments args) {
         FileMaintenanceOptions options = parseFileMaintenanceOptions(args);
-        if (options == null) {
-            return 2;
-        }
-
         Instant cutoff = clock.instant().minusSeconds(options.retentionSeconds());
         MaintenanceCounters counters = new MaintenanceCounters();
         List<String> pendingCandidates = new ArrayList<>();
-        List<String> pendingDeletes = new ArrayList<>();
 
         for (String prefix : FILE_OBJECT_PREFIXES) {
-            scanPrefixObjects(prefix, options, cutoff, counters, pendingCandidates, pendingDeletes);
+            scanPrefixObjects(prefix, options, cutoff, counters, pendingCandidates);
         }
-
         if (!pendingCandidates.isEmpty()) {
-            processCandidateBatch(
-                    pendingCandidates,
-                    options.execute(),
-                    counters,
-                    pendingDeletes,
-                    options.deleteBatchSize());
+            processCandidateBatch(pendingCandidates, options.execute(), counters);
             pendingCandidates.clear();
-        }
-        if (options.execute() && !pendingDeletes.isEmpty()) {
-            deletePending(pendingDeletes, counters);
-            pendingDeletes.clear();
         }
 
         String mode = options.execute() ? "execute" : "dry-run";
@@ -256,25 +236,19 @@ public class OpsCliRunner implements ApplicationRunner, ExitCodeGenerator {
         boolean execute = hasFlag(args, "execute");
         boolean writersStopped = hasFlag(args, "confirm-all-writers-stopped");
         if (execute && !writersStopped) {
-            err.println("error: --execute requires --confirm-all-writers-stopped");
-            return null;
+            throw new IllegalArgumentException("error: --execute requires --confirm-all-writers-stopped");
         }
-
         int retentionSeconds = parseIntOption(args, "retention-seconds", MIN_RETENTION_SECONDS);
         int pageSize = parseIntOption(args, "page-size", MAX_PAGE_SIZE);
         int deleteBatchSize = parseIntOption(args, "delete-batch-size", MAX_DELETE_BATCH_SIZE);
-
         if (retentionSeconds < MIN_RETENTION_SECONDS) {
-            err.println("file_maintenance_grace_period_invalid");
-            return null;
+            throw new IllegalArgumentException("file_maintenance_grace_period_invalid");
         }
         if (pageSize < 1 || pageSize > MAX_PAGE_SIZE) {
-            err.println("file_maintenance_page_size_invalid");
-            return null;
+            throw new IllegalArgumentException("file_maintenance_page_size_invalid");
         }
         if (deleteBatchSize < 1 || deleteBatchSize > MAX_DELETE_BATCH_SIZE) {
-            err.println("file_maintenance_delete_batch_invalid");
-            return null;
+            throw new IllegalArgumentException("file_maintenance_delete_batch_invalid");
         }
         return new FileMaintenanceOptions(execute, retentionSeconds, pageSize, deleteBatchSize);
     }
@@ -284,8 +258,7 @@ public class OpsCliRunner implements ApplicationRunner, ExitCodeGenerator {
             FileMaintenanceOptions options,
             Instant cutoff,
             MaintenanceCounters counters,
-            List<String> pendingCandidates,
-            List<String> pendingDeletes) {
+            List<String> pendingCandidates) {
         String afterKey = null;
         while (true) {
             List<ObjectItem> items = objectStorageService.list(prefix, afterKey, options.pageSize());
@@ -293,7 +266,7 @@ public class OpsCliRunner implements ApplicationRunner, ExitCodeGenerator {
                 return;
             }
             for (ObjectItem item : items) {
-                inspectObjectItem(item, options, cutoff, counters, pendingCandidates, pendingDeletes);
+                inspectObjectItem(item, options, cutoff, counters, pendingCandidates);
             }
             afterKey = items.get(items.size() - 1).objectKey();
             if (items.size() < options.pageSize()) {
@@ -307,8 +280,7 @@ public class OpsCliRunner implements ApplicationRunner, ExitCodeGenerator {
             FileMaintenanceOptions options,
             Instant cutoff,
             MaintenanceCounters counters,
-            List<String> pendingCandidates,
-            List<String> pendingDeletes) {
+            List<String> pendingCandidates) {
         counters.examined++;
         // 仅回收最后修改时间早于或等于保留期阈值的对象，避开正在写入的新对象
         if (item.lastModified() == null || item.lastModified().isAfter(cutoff)) {
@@ -317,22 +289,13 @@ public class OpsCliRunner implements ApplicationRunner, ExitCodeGenerator {
         counters.candidates++;
         pendingCandidates.add(item.objectKey());
         if (pendingCandidates.size() >= options.deleteBatchSize()) {
-            processCandidateBatch(
-                    pendingCandidates,
-                    options.execute(),
-                    counters,
-                    pendingDeletes,
-                    options.deleteBatchSize());
+            processCandidateBatch(pendingCandidates, options.execute(), counters);
             pendingCandidates.clear();
         }
     }
 
     private void processCandidateBatch(
-            List<String> candidateKeys,
-            boolean execute,
-            MaintenanceCounters counters,
-            List<String> pendingDeletes,
-            int deleteBatchSize) {
+            List<String> candidateKeys, boolean execute, MaintenanceCounters counters) {
         Set<String> referencedSet = new HashSet<>();
         try {
             List<String> found = sessionFileMapper.findReferencedObjectKeys(candidateKeys);
@@ -353,29 +316,18 @@ public class OpsCliRunner implements ApplicationRunner, ExitCodeGenerator {
             }
             counters.eligible++;
             if (execute) {
-                pendingDeletes.add(key);
+                deleteObject(key, counters);
             }
-        }
-
-        if (!execute) {
-            return;
-        }
-        while (pendingDeletes.size() >= deleteBatchSize) {
-            List<String> batch = new ArrayList<>(pendingDeletes.subList(0, deleteBatchSize));
-            pendingDeletes.subList(0, deleteBatchSize).clear();
-            deletePending(batch, counters);
         }
     }
 
-    private void deletePending(List<String> objectKeys, MaintenanceCounters counters) {
-        for (String key : objectKeys) {
-            try {
-                objectStorageService.delete(key);
-                counters.deleted++;
-            } catch (Exception e) {
-                counters.failed++;
-                log.warn("file_maintenance_delete_failed exception_type={}", e.getClass().getSimpleName());
-            }
+    private void deleteObject(String key, MaintenanceCounters counters) {
+        try {
+            objectStorageService.delete(key);
+            counters.deleted++;
+        } catch (Exception e) {
+            counters.failed++;
+            log.warn("file_maintenance_delete_failed exception_type={}", e.getClass().getSimpleName());
         }
     }
 

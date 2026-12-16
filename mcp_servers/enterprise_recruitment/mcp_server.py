@@ -206,7 +206,11 @@ def _register_recruiter_tools(
         interview_id: str | None = None,
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
-        """安排、改期或取消面试（执行笔试门禁、利益冲突回避与面试官/会议室冲突检测）。"""
+        """查询可约时段（FIND_SLOTS）、安排（SCHEDULE）、改期（RESCHEDULE）或取消（CANCEL）面试。
+
+        首轮技术面试的 round_type 为 TECH_1，线下面试的 mode 为 ONSITE。
+        校验笔试门禁、利益冲突及排期冲突。
+        """
         return call_store(
             lambda: iv_svc.rec_schedule_interview(
                 operator_id=operator_id,
@@ -268,7 +272,10 @@ def _register_recruiter_tools(
         documents_verified: bool | None = None,
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
-        """发出已批准 Offer（预占 HC）、撤回 Offer、创建/更新入职交接单（校验背调放行）。"""
+        """签发已批准 Offer（EXTEND_OFFER）、发起待入职交接（INITIATE_ONBOARDING）、
+        更新交接（UPDATE_ONBOARDING）或登记爽约（MARK_NO_SHOW）。
+        签发时预留编制，发起交接时校验 Offer 接受状态与背调结果。
+        """
         return call_store(
             lambda: offer_svc.rec_issue_offer_and_handoff(
                 operator_id=operator_id,
@@ -326,7 +333,11 @@ def _register_hiring_manager_tools(
         required_interview_rounds: list | None = None,
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
-        """创建、编辑、提交审批、暂停或关闭本部门招聘需求（校验编制冻结与超编路由）。"""
+        """创建（CREATE）、编辑（UPDATE）、冻结（FREEZE）、解冻（UNFREEZE）或关闭（CLOSE）本部门招聘需求。
+
+        CREATE 必须提供 department_id、job_title、job_family 和 level。
+        创建与编辑时校验编制冻结与审批条件。
+        """
         return call_store(
             lambda: req_svc.hm_create_or_update_requisition(
                 operator_id=operator_id,
@@ -502,7 +513,10 @@ def _register_interviewer_tools(server: MCPServer, iv_svc: InterviewService) -> 
         concerns: str,
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
-        """提交结构化面评（含 SLA 超时判定；不可重复提交；全员交齐后自动完结本场面试）。"""
+        """提交结构化面评。recommendation 支持 STRONG_HIRE（强烈推荐）、HIRE（建议录用）、
+        LEAN_NO_HIRE（倾向不录用）和 NO_HIRE（不录用）。
+        校验逾期和重复提交，全员交齐后自动完结本场面试。
+        """
         return call_store(
             lambda: iv_svc.iv_submit_feedback(
                 operator_id=operator_id,
@@ -760,7 +774,7 @@ def _register_vendor_ops_tools(
         note: str = "",
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
-        """查询猎头结算单、校验保证期后发起财务付款审批或处理作废/争议。"""
+        """查询猎头结算单（LIST）、保证期届满后确认付款（CONFIRM_PAYMENT）或申请例外审批（REQUEST_EXCEPTION）。"""
         return call_store(
             lambda: vc_svc.vop_manage_agency_settlement(
                 operator_id=operator_id,
@@ -781,7 +795,7 @@ def _register_vendor_ops_tools(
         status: str | None = None,
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
-        """查询员工内推奖金单、校验试用期达标并发起发放审批（含 HR/高管禁领拦截）。"""
+        """查询内推奖金（LIST）或批准发放（APPROVE_PAYOUT）。批准时检查试用期与内推人资格。"""
         return call_store(
             lambda: vc_svc.vop_manage_referral_bonus(
                 operator_id=operator_id,
@@ -857,7 +871,7 @@ def _register_campus_ops_tools(server: MCPServer, vc_svc: VendorCampusService) -
         results: list,
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
-        """批量录入校招群面结果（PASS / WAITLIST / FAIL），同步推进投递阶段。"""
+        """批量录入校招群面结果并推进投递阶段。results 每项包含 application_id、evaluation_result（PASS / WAITLIST / FAIL）和 score。"""
         return call_store(
             lambda: vc_svc.cmp_record_group_results(
                 operator_id=operator_id,

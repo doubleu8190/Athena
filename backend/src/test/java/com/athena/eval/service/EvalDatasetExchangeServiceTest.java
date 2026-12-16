@@ -24,14 +24,39 @@ import com.athena.eval.model.EvalModels.DatasetCreateRequest;
 import com.athena.eval.model.EvalModels.DatasetResponse;
 import com.athena.security.model.AuthContext;
 import com.athena.web.DomainException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.http.HttpStatus;
 
 class EvalDatasetExchangeServiceTest {
+
+    @Test
+    void recruitmentDatasetImportsAndPublishesAllCases() throws Exception {
+        String document = Files.readString(Path.of(
+                "../mcp_servers/enterprise_recruitment/evals/dataset.json"));
+        EvalIntegrationTestSupport.withIsolatedPg(
+                "eval_exchange_recruitment",
+                ctx -> {
+                    AuthContext admin = EvalIntegrationTestSupport.seedAdmin(
+                            ctx.jdbc(), "usr_ex_recruitment", EvalIntegrationTestSupport.DEFAULT_NOW);
+                    DatasetResponse dataset = ctx.datasetExchangeService()
+                            .importDataset(admin, document, true);
+                    List<CaseResponse> cases = ctx.datasetService().listCases(admin, dataset.id()).items();
+                    assertEquals(
+                            IntStream.rangeClosed(1, 12).mapToObj(i -> "REC-%02d".formatted(i)).toList(),
+                            cases.stream().map(CaseResponse::caseKey).toList());
+                    assertTrue(cases.stream().allMatch(item ->
+                            item.toolMocks().isEmpty() && item.graders().size() == 1
+                                    && item.graders().getFirst().isLlmJudge()));
+                    assertEquals(12, ctx.datasetService().publishVersion(admin, dataset.id(), null).caseCount());
+                });
+    }
 
     @ParameterizedTest
     @ValueSource(strings = {"json", "yaml"})

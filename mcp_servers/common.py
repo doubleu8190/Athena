@@ -28,6 +28,9 @@ try:
     from mcp.server.mcpserver.exceptions import ToolError  # type: ignore[import-not-found]
 except ImportError:
 
+    _DEFAULT_PROTOCOL_VERSION = "2025-03-26"
+    _SUPPORTED_PROTOCOL_VERSIONS = ("2024-11-05", _DEFAULT_PROTOCOL_VERSION)
+
     class ToolError(Exception):
         """纯标准库兜底 ToolError：向 MCP 调用方透传业务错误码与说明。"""
 
@@ -159,11 +162,16 @@ except ImportError:
                 return None
 
             if method == "initialize":
+                requested_version = params.get("protocolVersion") if isinstance(params, dict) else None
+                protocol_version = (
+                    requested_version if requested_version in _SUPPORTED_PROTOCOL_VERSIONS
+                    else _DEFAULT_PROTOCOL_VERSION
+                )
                 return {
                     "jsonrpc": "2.0",
                     "id": req_id,
                     "result": {
-                        "protocolVersion": "2025-03-26",
+                        "protocolVersion": protocol_version,
                         "capabilities": {"tools": {}},
                         "serverInfo": {"name": self.name, "version": "1.0.0"},
                     },

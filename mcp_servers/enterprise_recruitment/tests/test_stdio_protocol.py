@@ -81,6 +81,21 @@ class StdioProtocolAndCliTest(unittest.TestCase):
     def tearDown(self) -> None:
         self._tmpdir.cleanup()
 
+    def test_initialize_negotiates_supported_protocol(self) -> None:
+        for requested, expected in (
+            ("2024-11-05", "2024-11-05"),
+            ("2025-03-26", "2025-03-26"),
+            ("unsupported", "2025-03-26"),
+        ):
+            with self.subTest(requested=requested):
+                responses, _ = _run_stdio_session("analytics", self.db_path, [{
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "initialize",
+                    "params": {"protocolVersion": requested},
+                }])
+                self.assertEqual(responses[0]["result"]["protocolVersion"], expected)
+
     def test_all_8_profiles_initialize_and_tool_isolation(self) -> None:
         all_tool_names: set[str] = set()
         for profile, expected_count in EXPECTED_PROFILE_COUNTS.items():

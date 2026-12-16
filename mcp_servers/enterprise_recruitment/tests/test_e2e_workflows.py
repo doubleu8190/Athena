@@ -639,11 +639,12 @@ class EnterpriseRecruitmentE2ETest(unittest.TestCase):
             operator_id="QL0607",
             event_id="CMP-2026-001",
             results=[
-                {"application_id": "APP-2026-054", "group_result": "PASS", "score": 90.0},
-                {"application_id": "APP-2026-055", "group_result": "WAITLIST", "score": 78.0},
+                {"application_id": "APP-2026-054", "evaluation_result": "PASS", "score": 90.0},
+                {"application_id": "APP-2026-055", "evaluation_result": "WAITLIST", "score": 78.0},
             ],
         )
         self.assertEqual(rec["recorded_count"], 2)
+        self.assertEqual(rec["summary"], {"PASS": 1, "WAITLIST": 1, "FAIL": 0})
 
         # 3. 批量发放校招标准 Offer（APP-2026-051, APP-2026-052, APP-2026-054）
         batch_ofr = self.vc.cmp_batch_issue_standard_offers(

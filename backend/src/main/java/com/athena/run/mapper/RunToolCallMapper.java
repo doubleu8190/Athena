@@ -1,14 +1,16 @@
 package com.athena.run.mapper;
 
+import com.athena.run.entity.RunToolCallEntity;
+import com.athena.run.enums.RunToolCallStatus;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.ResultMap;
 import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
-import com.athena.run.entity.RunToolCallEntity;
 
 @Mapper
 public interface RunToolCallMapper extends BaseMapper<RunToolCallEntity> {
@@ -89,4 +91,22 @@ public interface RunToolCallMapper extends BaseMapper<RunToolCallEntity> {
                         + "ORDER BY ordinal ASC")
         @ResultMap("mybatis-plus_RunToolCallEntity")
         List<RunToolCallEntity> selectCancelledCallsWithoutResult(@Param("runId") String runId);
+
+        default void cancelToolCalls(
+                        List<RunToolCallEntity> calls, Instant now, String errorCode, String summary) {
+                if (calls == null || calls.isEmpty()) {
+                        return;
+                }
+                Map<String, Object> outcome = Map.of(
+                                "status", "cancelled",
+                                "summary", summary,
+                                "truncated", false);
+                for (RunToolCallEntity call : calls) {
+                        call.setStatus(RunToolCallStatus.CANCELLED);
+                        call.setFinishedAt(now);
+                        call.setErrorCode(errorCode);
+                        call.setOutcome(outcome);
+                        updateById(call);
+                }
+        }
 }

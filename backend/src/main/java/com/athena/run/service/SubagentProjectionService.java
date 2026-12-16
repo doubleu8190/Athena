@@ -64,7 +64,7 @@ public class SubagentProjectionService {
      * 为主 Run 聚合并投影子智能体任务清单、待回复提问与待审批操作卡片。
      */
     public SubagentProjectionBundle projectForParentRun(RunEntity run) {
-        if (run == null || run.getId() == null || (run.getDepth() != null && run.getDepth() > 0)) {
+        if (run == null || run.getId() == null || run.isSubagent()) {
             return SubagentProjectionBundle.EMPTY;
         }
         List<RunEntity> children = runMapper.listByParentRunId(run.getId());

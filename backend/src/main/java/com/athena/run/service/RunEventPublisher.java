@@ -13,10 +13,10 @@ import java.util.List;
 import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
+import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -48,6 +48,23 @@ public class RunEventPublisher {
     public static boolean isRealtimeSuppressed() {
         Integer depth = REALTIME_SUPPRESSION_DEPTH.get();
         return depth != null && depth > 0;
+    }
+
+    /**
+     * 若当前处于活跃事务中则注册事务提交后回调，否则立即执行。
+     */
+    public static void afterCommit(Runnable action) {
+        if (TransactionSynchronizationManager.isActualTransactionActive()) {
+            TransactionSynchronizationManager.registerSynchronization(
+                    new TransactionSynchronization() {
+                        @Override
+                        public void afterCommit() {
+                            action.run();
+                        }
+                    });
+        } else {
+            action.run();
+        }
     }
 
     /**
@@ -145,33 +162,19 @@ public class RunEventPublisher {
     private final long maxPayloadBytes;
     private final long terminalRetentionSeconds;
 
-    @Autowired
-    public RunEventPublisher(
-            RunMapper runMapper,
-            RunEventMapper runEventMapper,
-            ObjectProvider<StringRedisTemplate> redisTemplateProvider,
-            Clock clock,
-            RunStreamProperties streamProps) {
-        this(
-                runMapper,
-                runEventMapper,
-                redisTemplateProvider.getIfAvailable(),
-                clock,
-                streamProps);
-    }
-
     RunEventPublisher(
             RunMapper runMapper,
             RunEventMapper runEventMapper,
-            StringRedisTemplate redisTemplate,
+            @Nullable StringRedisTemplate redisTemplate,
             Clock clock) {
         this(runMapper, runEventMapper, redisTemplate, clock, new RunStreamProperties());
     }
 
+    @Autowired
     public RunEventPublisher(
             RunMapper runMapper,
             RunEventMapper runEventMapper,
-            StringRedisTemplate redisTemplate,
+            @Nullable StringRedisTemplate redisTemplate,
             Clock clock,
             RunStreamProperties streamProps) {
         this.runMapper = runMapper;
@@ -223,17 +226,7 @@ public class RunEventPublisher {
         boolean shouldBroadcast = realtimeBroadcast && !isRealtimeSuppressed();
         if (shouldBroadcast) {
             // 若处于活跃事务中，延迟至事务提交后再追加 Redis Stream，防止订阅端在事务提交前查库读不到事件
-            if (TransactionSynchronizationManager.isActualTransactionActive()) {
-                TransactionSynchronizationManager.registerSynchronization(
-                        new TransactionSynchronization() {
-                            @Override
-                            public void afterCommit() {
-                                publishRealtimeNotification(event);
-                            }
-                        });
-            } else {
-                publishRealtimeNotification(event);
-            }
+            afterCommit(() -> publishRealtimeNotification(event));
         }
         return event;
     }

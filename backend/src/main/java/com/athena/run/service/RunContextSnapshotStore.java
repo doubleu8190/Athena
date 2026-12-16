@@ -16,10 +16,10 @@ import java.util.List;
 import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
+import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Service;
 
 /**
@@ -54,17 +54,9 @@ public class RunContextSnapshotStore {
 
     @Autowired
     public RunContextSnapshotStore(
-            ObjectProvider<StringRedisTemplate> redisTemplateProvider,
+            @Nullable StringRedisTemplate redisTemplate,
             Clock clock,
-            ObjectProvider<RunWorkerProperties> propertiesProvider) {
-        this(
-                redisTemplateProvider != null ? redisTemplateProvider.getIfAvailable() : null,
-                clock,
-                resolveProperties(propertiesProvider));
-    }
-
-    public RunContextSnapshotStore(
-            StringRedisTemplate redisTemplate, Clock clock, RunWorkerProperties props) {
+            @Nullable RunWorkerProperties props) {
         this(
                 redisTemplate,
                 clock,
@@ -75,7 +67,7 @@ public class RunContextSnapshotStore {
     }
 
     public RunContextSnapshotStore(
-            StringRedisTemplate redisTemplate,
+            @Nullable StringRedisTemplate redisTemplate,
             Clock clock,
             boolean enabled,
             Duration ttl,
@@ -88,12 +80,6 @@ public class RunContextSnapshotStore {
                 ? ttl
                 : Duration.ofSeconds(defaults.getContextCacheTtlSeconds());
         this.maxBytes = Math.max(1, maxBytes);
-    }
-
-    private static RunWorkerProperties resolveProperties(
-            ObjectProvider<RunWorkerProperties> propertiesProvider) {
-        RunWorkerProperties props = propertiesProvider != null ? propertiesProvider.getIfAvailable() : null;
-        return props != null ? props : new RunWorkerProperties();
     }
 
     public boolean isEnabled() {

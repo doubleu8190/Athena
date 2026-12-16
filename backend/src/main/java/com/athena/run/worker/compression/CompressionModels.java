@@ -5,6 +5,7 @@ import com.athena.common.PromptBoundarySanitizer;
 import com.athena.config.JacksonConfig;
 import com.athena.config.JsonSchemas;
 import com.athena.run.entity.SessionContextEpisodeEntity;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -14,6 +15,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BiConsumer;
 
 /**
  * 上下文压缩算法 v2 核心数据结构、Strict json_schema 定义、确定性 Ledger 归并及文本渲染器。
@@ -23,11 +25,10 @@ public final class CompressionModels {
     private static final ObjectMapper JSON_MAPPER = JacksonConfig.sharedJsonMapper();
 
     public static final String EPISODE_V2_SCHEMA_NAME = "context_episode_v2";
-    public static final Set<String> VALID_LEDGER_KINDS =
-            Set.of("goal", "constraint", "decision", "todo", "gate");
+    public static final Set<String> VALID_LEDGER_KINDS = Set.of("goal", "constraint", "decision", "todo", "gate");
     public static final Set<String> VALID_LEDGER_OPS = Set.of("upsert", "supersede", "close");
-    public static final Set<String> VALID_LEDGER_STATUSES =
-            Set.of("active", "blocked", "pending", "done", "superseded");
+    public static final Set<String> VALID_LEDGER_STATUSES = Set.of("active", "blocked", "pending", "done",
+            "superseded");
 
     public static final Map<String, Object> EPISODE_V2_SCHEMA_MAP = buildEpisodeV2Schema();
 
@@ -63,7 +64,7 @@ public final class CompressionModels {
             @JsonProperty("verbatim_spans") List<String> verbatimSpans) {
 
         public LedgerItem {
-            verbatimSpans = verbatimSpans == null ? List.of() : List.copyOf(verbatimSpans);
+            verbatimSpans = safeList(verbatimSpans);
         }
 
         public LedgerItem withStatus(String newStatus) {
@@ -84,7 +85,7 @@ public final class CompressionModels {
             @JsonProperty("verbatim_spans") List<String> verbatimSpans) {
 
         public LedgerPatch {
-            verbatimSpans = verbatimSpans == null ? List.of() : List.copyOf(verbatimSpans);
+            verbatimSpans = safeList(verbatimSpans);
         }
     }
 
@@ -106,8 +107,8 @@ public final class CompressionModels {
             @JsonProperty("side_effects") List<SideEffectRecord> sideEffects) {
 
         public WorkingStateLedger {
-            items = items == null ? List.of() : List.copyOf(items);
-            sideEffects = sideEffects == null ? List.of() : List.copyOf(sideEffects);
+            items = safeList(items);
+            sideEffects = safeList(sideEffects);
         }
 
         public static WorkingStateLedger empty() {
@@ -124,7 +125,7 @@ public final class CompressionModels {
             @JsonProperty("verbatim_spans") List<String> verbatimSpans) {
 
         public EpisodeFact {
-            verbatimSpans = verbatimSpans == null ? List.of() : List.copyOf(verbatimSpans);
+            verbatimSpans = safeList(verbatimSpans);
         }
     }
 
@@ -145,9 +146,18 @@ public final class CompressionModels {
 
         public EpisodePayload {
             summary = summary == null ? "" : summary;
-            facts = facts == null ? List.of() : List.copyOf(facts);
-            toolIndex = toolIndex == null ? List.of() : List.copyOf(toolIndex);
-            evidenceRefs = evidenceRefs == null ? List.of() : List.copyOf(evidenceRefs);
+            facts = safeList(facts);
+            toolIndex = safeList(toolIndex);
+            evidenceRefs = safeList(evidenceRefs);
+        }
+
+        @JsonIgnore
+        public boolean isOffloadable() {
+            return !facts.isEmpty() || summary.length() > 80;
+        }
+
+        public EpisodePayload withOffloadedSummary(String offloadedSummary) {
+            return new EpisodePayload(offloadedSummary, List.of(), toolIndex, evidenceRefs);
         }
     }
 
@@ -160,9 +170,9 @@ public final class CompressionModels {
 
         public EpisodeResponse {
             summary = summary == null ? "" : summary;
-            facts = facts == null ? List.of() : List.copyOf(facts);
-            ledgerPatches = ledgerPatches == null ? List.of() : List.copyOf(ledgerPatches);
-            evidenceRefs = evidenceRefs == null ? List.of() : List.copyOf(evidenceRefs);
+            facts = safeList(facts);
+            ledgerPatches = safeList(ledgerPatches);
+            evidenceRefs = safeList(evidenceRefs);
         }
     }
 
@@ -183,7 +193,7 @@ public final class CompressionModels {
 
         public MidRunCompressionState {
             ledger = ledger == null ? WorkingStateLedger.empty() : ledger;
-            activeEpisodes = activeEpisodes == null ? List.of() : List.copyOf(activeEpisodes);
+            activeEpisodes = safeList(activeEpisodes);
         }
 
         public static MidRunCompressionState empty() {
@@ -199,17 +209,12 @@ public final class CompressionModels {
             boolean hasCriticalViolation) {
 
         public VerificationResult {
-            mismatchedSpans = mismatchedSpans == null ? List.of() : List.copyOf(mismatchedSpans);
+            mismatchedSpans = safeList(mismatchedSpans);
         }
     }
 
-    /** 确定性归并 Ledger Patch 与协议级写操作台账。 */
-    public static WorkingStateLedger applyPatches(
-            WorkingStateLedger current,
-            List<LedgerPatch> patches,
-            List<SideEffectRecord> sideEffects) {
-        long covered = current != null ? current.coveredThroughSequence() : 0L;
-        return applyPatches(current, covered, patches, sideEffects);
+    private static <T> List<T> safeList(List<T> list) {
+        return list == null ? List.of() : List.copyOf(list);
     }
 
     /** 确定性归并 Ledger Patch、覆盖序号与协议级写操作台账。 */
@@ -245,7 +250,8 @@ public final class CompressionModels {
             }
         }
         long nextSeq = Math.max(coveredThroughSequence, current != null ? current.coveredThroughSequence() : 0L);
-        return new WorkingStateLedger(nextSeq, new ArrayList<>(itemMap.values()), new ArrayList<>(sideEffectMap.values()));
+        return new WorkingStateLedger(nextSeq, new ArrayList<>(itemMap.values()),
+                new ArrayList<>(sideEffectMap.values()));
     }
 
     private static void applySinglePatch(Map<String, LedgerItem> itemMap, LedgerPatch patch) {
@@ -262,12 +268,7 @@ public final class CompressionModels {
             }
             return;
         }
-        if ("supersede".equals(op) && !CommonUtils.isBlank(patch.supersedesId())) {
-            LedgerItem old = itemMap.get(patch.supersedesId());
-            if (old != null) {
-                itemMap.put(old.id(), old.withStatus("superseded"));
-            }
-        } else if (!CommonUtils.isBlank(patch.supersedesId())) {
+        if (!CommonUtils.isBlank(patch.supersedesId())) {
             LedgerItem old = itemMap.get(patch.supersedesId());
             if (old != null) {
                 itemMap.put(old.id(), old.withStatus("superseded"));
@@ -286,32 +287,21 @@ public final class CompressionModels {
     /** 确定性渲染跨轮次 `<working_state_ledger>` 与 `<context_episodes>`。 */
     public static String renderReferenceContext(
             WorkingStateLedger ledger, List<SessionContextEpisodeEntity> episodes) {
-        StringBuilder sb = new StringBuilder();
-        if (ledger != null && (!ledger.items().isEmpty() || !ledger.sideEffects().isEmpty())) {
-            appendLedgerXml(sb, ledger);
-        }
-        if (episodes != null && !episodes.isEmpty()) {
-            StringBuilder epBody = new StringBuilder();
-            for (int i = 0; i < episodes.size(); i++) {
-                if (i > 0) {
-                    epBody.append("\n");
-                }
-                appendPersistedEpisode(epBody, episodes.get(i));
-            }
-            String wrapped = PromptBoundarySanitizer.wrapTag(
-                    PromptBoundarySanitizer.CONTEXT_EPISODES_TAG, epBody.toString());
-            if (!wrapped.isEmpty()) {
-                if (!sb.isEmpty()) {
-                    sb.append("\n\n");
-                }
-                sb.append(wrapped);
-            }
-        }
-        return sb.toString();
+        return renderEpisodes(ledger, episodes, CompressionModels::appendPersistedEpisode);
     }
 
     /** 确定性渲染 Run 内 `<working_state_ledger>` 与执行态分块列表。 */
     public static String renderMidRunEpisodes(WorkingStateLedger ledger, List<MidRunEpisode> episodes) {
+        return renderEpisodes(ledger, episodes, (epBody, ep) -> {
+            String levelLabel = ep.level() == 1 ? "L1 阶段分块" : "L0 执行分块";
+            epBody.append("[").append(levelLabel).append(" | round:")
+                    .append(ep.startRound()).append("..").append(ep.endRound()).append("]\n");
+            appendEpisodePayloadBody(epBody, ep.payload());
+        });
+    }
+
+    private static <T> String renderEpisodes(
+            WorkingStateLedger ledger, List<T> episodes, BiConsumer<StringBuilder, T> appender) {
         StringBuilder sb = new StringBuilder();
         if (ledger != null && (!ledger.items().isEmpty() || !ledger.sideEffects().isEmpty())) {
             appendLedgerXml(sb, ledger);
@@ -322,11 +312,7 @@ public final class CompressionModels {
                 if (i > 0) {
                     epBody.append("\n");
                 }
-                MidRunEpisode ep = episodes.get(i);
-                String levelLabel = ep.level() == 1 ? "L1 阶段分块" : "L0 执行分块";
-                epBody.append("[").append(levelLabel).append(" | round:")
-                        .append(ep.startRound()).append("..").append(ep.endRound()).append("]\n");
-                appendEpisodePayloadBody(epBody, ep.payload());
+                appender.accept(epBody, episodes.get(i));
             }
             String wrapped = PromptBoundarySanitizer.wrapTag(
                     PromptBoundarySanitizer.CONTEXT_EPISODES_TAG, epBody.toString());
@@ -504,26 +490,22 @@ public final class CompressionModels {
     }
 
     public static WorkingStateLedger fromLedgerJson(JsonNode node) {
-        if (node == null || node.isNull()) {
-            return WorkingStateLedger.empty();
-        }
-        try {
-            WorkingStateLedger parsed = JSON_MAPPER.treeToValue(node, WorkingStateLedger.class);
-            return parsed != null ? parsed : WorkingStateLedger.empty();
-        } catch (Exception e) {
-            return WorkingStateLedger.empty();
-        }
+        return fromJson(node, WorkingStateLedger.class, WorkingStateLedger.empty());
     }
 
     public static EpisodePayload fromEpisodePayloadJson(JsonNode node) {
+        return fromJson(node, EpisodePayload.class, new EpisodePayload("", List.of(), List.of(), List.of()));
+    }
+
+    private static <T> T fromJson(JsonNode node, Class<T> type, T fallback) {
         if (node == null || node.isNull()) {
-            return new EpisodePayload("", List.of(), List.of(), List.of());
+            return fallback;
         }
         try {
-            EpisodePayload parsed = JSON_MAPPER.treeToValue(node, EpisodePayload.class);
-            return parsed != null ? parsed : new EpisodePayload("", List.of(), List.of(), List.of());
+            T parsed = JSON_MAPPER.treeToValue(node, type);
+            return parsed != null ? parsed : fallback;
         } catch (Exception e) {
-            return new EpisodePayload("", List.of(), List.of(), List.of());
+            return fallback;
         }
     }
 
@@ -547,50 +529,51 @@ public final class CompressionModels {
     }
 
     private static Map<String, Object> buildEpisodeV2Schema() {
-        return JsonSchemas.parseObject("""
-                {
-                  "type": "object",
-                  "additionalProperties": false,
-                  "required": ["summary", "facts", "ledger_patches", "evidence_refs"],
-                  "properties": {
-                    "summary": {"type": "string"},
-                    "facts": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "additionalProperties": false,
-                        "required": ["fact", "subject", "scope_hint", "evidence_ref", "verbatim_spans"],
-                        "properties": {
-                          "fact": {"type": "string"},
-                          "subject": {"type": ["string", "null"]},
-                          "scope_hint": {"type": ["string", "null"]},
-                          "evidence_ref": {"type": "string"},
-                          "verbatim_spans": {"type": "array", "items": {"type": "string"}}
-                        }
-                      }
-                    },
-                    "ledger_patches": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "additionalProperties": false,
-                        "required": ["kind", "op", "id", "subject", "text", "status", "supersedes_id", "evidence_ref", "verbatim_spans"],
-                        "properties": {
-                          "kind": {"type": "string", "enum": ["goal", "constraint", "decision", "todo", "gate"]},
-                          "op": {"type": "string", "enum": ["upsert", "supersede", "close"]},
-                          "id": {"type": "string"},
-                          "subject": {"type": ["string", "null"]},
-                          "text": {"type": "string"},
-                          "status": {"type": "string", "enum": ["active", "blocked", "pending", "done", "superseded"]},
-                          "supersedes_id": {"type": ["string", "null"]},
-                          "evidence_ref": {"type": "string"},
-                          "verbatim_spans": {"type": "array", "items": {"type": "string"}}
-                        }
-                      }
-                    },
-                    "evidence_refs": {"type": "array", "items": {"type": "string"}}
-                  }
-                }""");
+        return JsonSchemas.parseObject(
+                """
+                        {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": ["summary", "facts", "ledger_patches", "evidence_refs"],
+                          "properties": {
+                            "summary": {"type": "string"},
+                            "facts": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "required": ["fact", "subject", "scope_hint", "evidence_ref", "verbatim_spans"],
+                                "properties": {
+                                  "fact": {"type": "string"},
+                                  "subject": {"type": ["string", "null"]},
+                                  "scope_hint": {"type": ["string", "null"]},
+                                  "evidence_ref": {"type": "string"},
+                                  "verbatim_spans": {"type": "array", "items": {"type": "string"}}
+                                }
+                              }
+                            },
+                            "ledger_patches": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "required": ["kind", "op", "id", "subject", "text", "status", "supersedes_id", "evidence_ref", "verbatim_spans"],
+                                "properties": {
+                                  "kind": {"type": "string", "enum": ["goal", "constraint", "decision", "todo", "gate"]},
+                                  "op": {"type": "string", "enum": ["upsert", "supersede", "close"]},
+                                  "id": {"type": "string"},
+                                  "subject": {"type": ["string", "null"]},
+                                  "text": {"type": "string"},
+                                  "status": {"type": "string", "enum": ["active", "blocked", "pending", "done", "superseded"]},
+                                  "supersedes_id": {"type": ["string", "null"]},
+                                  "evidence_ref": {"type": "string"},
+                                  "verbatim_spans": {"type": "array", "items": {"type": "string"}}
+                                }
+                              }
+                            },
+                            "evidence_refs": {"type": "array", "items": {"type": "string"}}
+                          }
+                        }""");
     }
 
 }

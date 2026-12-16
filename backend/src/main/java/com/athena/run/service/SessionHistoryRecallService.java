@@ -12,7 +12,6 @@ import com.athena.run.entity.SessionContextEpisodeEntity;
 import com.athena.run.mapper.RunMapper;
 import com.athena.run.mapper.RunToolCallMapper;
 import com.athena.run.mapper.SessionContextEpisodeMapper;
-import com.athena.run.service.SessionHistoryRecallSupport.ToolCallMatch;
 import com.athena.session.entity.SessionEntity;
 import com.athena.session.mapper.SessionMapper;
 import com.athena.tool.runtime.SessionHistoryRecallPort;
@@ -27,26 +26,33 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.annotation.Autowired;
+import java.util.function.Function;
 import org.springframework.http.HttpStatus;
+import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Service;
 
 /**
  * 会话历史与工具调用原值按需回查服务（仅限当前会话归属人访问，包含同会话子智能体执行记录）。
- * v2 扩展：支持按 startSeq/endSeq 展开原始对话消息、联合检索 session_context_episodes.payload_json，
+ * v2 扩展：支持按 startSeq/endSeq 展开原始对话消息、联合检索
+ * session_context_episodes.payload_json，
  * 以及 getToolCallResult 关键词命中片段检索（最多 20 条，前后各 2 行上下文）。
  */
 @Service
 public class SessionHistoryRecallService implements SessionHistoryRecallPort {
     private static final int MAX_ARGUMENTS_CHARS = 8000;
     private static final int EXEC_MSG_BATCH_SIZE = 100;
+    private static final int MAX_SNIPPET_CHARS = 300;
+    private static final int MAX_TOOL_QUERY_MATCHES = 20;
+    private static final int CONTEXT_LINES_AROUND = 2;
 
     public static final Set<String> RECALL_TOOL_IDENTIFIERS = Set.of(
             "builtin_session_history_search",
             "search_session_history",
             "builtin_tool_call_result_get",
             "get_tool_call_result");
+
+    private record ToolCallMatch(String matchedIn, String snippet) {
+    }
 
     private final SessionMapper sessionMapper;
     private final RunMapper runMapper;
@@ -56,28 +62,13 @@ public class SessionHistoryRecallService implements SessionHistoryRecallPort {
     private final SessionContextEpisodeMapper episodeMapper;
     private final ToolProperties toolProperties;
 
-    @Autowired
     public SessionHistoryRecallService(
             SessionMapper sessionMapper,
             RunMapper runMapper,
             ConversationMessageMapper conversationMessageMapper,
             ExecutionMessageMapper executionMessageMapper,
             RunToolCallMapper runToolCallMapper,
-            ObjectProvider<SessionContextEpisodeMapper> episodeMapperProvider,
-            ToolProperties toolProperties) {
-        this(sessionMapper, runMapper, conversationMessageMapper, executionMessageMapper,
-                runToolCallMapper,
-                episodeMapperProvider != null ? episodeMapperProvider.getIfAvailable() : null,
-                toolProperties);
-    }
-
-    public SessionHistoryRecallService(
-            SessionMapper sessionMapper,
-            RunMapper runMapper,
-            ConversationMessageMapper conversationMessageMapper,
-            ExecutionMessageMapper executionMessageMapper,
-            RunToolCallMapper runToolCallMapper,
-            SessionContextEpisodeMapper episodeMapper,
+            @Nullable SessionContextEpisodeMapper episodeMapper,
             ToolProperties toolProperties) {
         this.sessionMapper = sessionMapper;
         this.runMapper = runMapper;
@@ -104,7 +95,7 @@ public class SessionHistoryRecallService implements SessionHistoryRecallPort {
             Long startSeq,
             Long endSeq) {
         requireOwnedSession(sessionId, ownerId);
-        String normalizedScope = SessionHistoryRecallSupport.normalizeScope(scope);
+        String normalizedScope = normalizeScope(scope);
         int boundedLimit = Math.max(1, Math.min(limit, toolProperties.effectiveHistorySearchMaxLimit()));
         String normalizedQuery = query != null ? query.trim() : "";
 
@@ -132,9 +123,8 @@ public class SessionHistoryRecallService implements SessionHistoryRecallPort {
         List<Map<String, Object>> limited = totalMatched > boundedLimit
                 ? matchedItems.subList(0, boundedLimit)
                 : matchedItems;
-        return SessionHistoryRecallSupport.buildSearchResponse(new ArrayList<>(limited), totalMatched);
+        return buildSearchResponse(new ArrayList<>(limited), totalMatched);
     }
-
 
     private Map<String, Object> expandMessagesBySeqRange(
             String sessionId, Long startSeq, Long endSeq, int boundedLimit) {
@@ -153,14 +143,9 @@ public class SessionHistoryRecallService implements SessionHistoryRecallPort {
         }
         List<ConversationMessageEntity> rows = conversationMessageMapper.selectList(wrapper);
         List<ConversationMessageEntity> safeRows = rows != null ? rows : List.of();
-        List<Map<String, Object>> items = new ArrayList<>();
-        for (ConversationMessageEntity msg : safeRows) {
-            if (items.size() >= boundedLimit) {
-                break;
-            }
-            items.add(SessionHistoryRecallSupport.toMessageItem(msg, MessageModels.extractText(msg.getParts())));
-        }
-        return SessionHistoryRecallSupport.buildSearchResponse(items, safeRows.size());
+        List<Map<String, Object>> items = mapLimited(
+                safeRows, boundedLimit, msg -> toMessageItem(msg, MessageModels.extractText(msg.getParts())));
+        return buildSearchResponse(items, safeRows.size());
     }
 
     private void collectMatchedEpisodes(
@@ -176,11 +161,10 @@ public class SessionHistoryRecallService implements SessionHistoryRecallPort {
         String lower = query.toLowerCase(Locale.ROOT);
         for (SessionContextEpisodeEntity ep : episodes) {
             String rawPayload = ep.getPayloadJson() != null ? ep.getPayloadJson().toString() : "";
-            int idx = SessionHistoryRecallSupport.indexOfIgnoreCase(rawPayload, lower);
+            int idx = indexOfIgnoreCase(rawPayload, lower);
             String snippet = idx >= 0
-                    ? SessionHistoryRecallSupport.extractSnippetAround(
-                            rawPayload, idx, query.length(), SessionHistoryRecallSupport.MAX_SNIPPET_CHARS)
-                    : SessionHistoryRecallSupport.truncate(rawPayload, SessionHistoryRecallSupport.MAX_SNIPPET_CHARS);
+                    ? extractSnippetAround(rawPayload, idx, query.length(), MAX_SNIPPET_CHARS)
+                    : truncate(rawPayload, MAX_SNIPPET_CHARS);
             Map<String, Object> item = new LinkedHashMap<>();
             item.put("kind", "episode");
             item.put("episode_id", ep.getId());
@@ -198,27 +182,25 @@ public class SessionHistoryRecallService implements SessionHistoryRecallPort {
             Map<String, Boolean> subagentByRunId, List<RunToolCallEntity> toolCalls) {
         if ("messages".equals(normalizedScope)) {
             List<ConversationMessageEntity> recentMsgs = loadSessionMessages(sessionId);
-            List<Map<String, Object>> items = new ArrayList<>();
-            for (ConversationMessageEntity msg : recentMsgs) {
-                if (items.size() >= boundedLimit) {
-                    break;
-                }
-                items.add(SessionHistoryRecallSupport.toMessageItem(
-                        msg, SessionHistoryRecallSupport.truncate(
-                                MessageModels.extractText(msg.getParts()),
-                                SessionHistoryRecallSupport.MAX_SNIPPET_CHARS)));
-            }
-            return SessionHistoryRecallSupport.buildSearchResponse(items, recentMsgs.size());
+            List<Map<String, Object>> items = mapLimited(
+                    recentMsgs, boundedLimit,
+                    msg -> toMessageItem(msg, truncate(MessageModels.extractText(msg.getParts()), MAX_SNIPPET_CHARS)));
+            return buildSearchResponse(items, recentMsgs.size());
         }
-        List<Map<String, Object>> items = new ArrayList<>();
-        for (RunToolCallEntity call : toolCalls) {
-            if (items.size() >= boundedLimit) {
-                break;
-            }
-            items.add(SessionHistoryRecallSupport.toToolCallListItem(
-                    call, Boolean.TRUE.equals(subagentByRunId.get(call.getRunId()))));
+        List<Map<String, Object>> items = mapLimited(
+                toolCalls, boundedLimit,
+                call -> toToolCallListItem(call, Boolean.TRUE.equals(subagentByRunId.get(call.getRunId()))));
+        return buildSearchResponse(items, toolCalls.size());
+    }
+
+    private static <T> List<Map<String, Object>> mapLimited(
+            List<T> source, int limit, Function<T, Map<String, Object>> mapper) {
+        int count = Math.min(source.size(), limit);
+        List<Map<String, Object>> items = new ArrayList<>(count);
+        for (int i = 0; i < count; i++) {
+            items.add(mapper.apply(source.get(i)));
         }
-        return SessionHistoryRecallSupport.buildSearchResponse(items, toolCalls.size());
+        return items;
     }
 
     private void collectMatchedToolCalls(
@@ -229,9 +211,9 @@ public class SessionHistoryRecallService implements SessionHistoryRecallPort {
                     start, Math.min(toolCalls.size(), start + EXEC_MSG_BATCH_SIZE));
             Map<String, ExecutionMessageEntity> execMsgById = loadExecutionMessagesForCalls(batch);
             for (RunToolCallEntity call : batch) {
-                ToolCallMatch match = SessionHistoryRecallSupport.matchToolCall(call, execMsgById, lowerQuery);
+                ToolCallMatch match = matchToolCall(call, execMsgById, lowerQuery);
                 if (match != null) {
-                    matchedItems.add(SessionHistoryRecallSupport.toMatchedToolCallItem(
+                    matchedItems.add(toMatchedToolCallItem(
                             call, Boolean.TRUE.equals(subagentByRunId.get(call.getRunId())),
                             match.matchedIn(), match.snippet()));
                 }
@@ -243,11 +225,10 @@ public class SessionHistoryRecallService implements SessionHistoryRecallPort {
             String sessionId, String normalizedQuery, String lowerQuery, List<Map<String, Object>> matchedItems) {
         for (ConversationMessageEntity msg : loadSessionMessages(sessionId)) {
             String text = MessageModels.extractText(msg.getParts());
-            int idx = SessionHistoryRecallSupport.indexOfIgnoreCase(text, lowerQuery);
+            int idx = indexOfIgnoreCase(text, lowerQuery);
             if (idx >= 0) {
-                matchedItems.add(SessionHistoryRecallSupport.toMessageItem(
-                        msg, SessionHistoryRecallSupport.extractSnippetAround(
-                                text, idx, normalizedQuery.length(), SessionHistoryRecallSupport.MAX_SNIPPET_CHARS)));
+                matchedItems.add(toMessageItem(
+                        msg, extractSnippetAround(text, idx, normalizedQuery.length(), MAX_SNIPPET_CHARS)));
             }
         }
     }
@@ -270,13 +251,14 @@ public class SessionHistoryRecallService implements SessionHistoryRecallPort {
             String sessionId, String ownerId, String toolCallId, String part,
             boolean includeArguments, int offset, int length, String query) {
         requireOwnedSession(sessionId, ownerId);
-        String normalizedPart = SessionHistoryRecallSupport.normalizePart(part);
+        String normalizedPart = normalizePart(part);
         RunToolCallEntity call = findRequiredToolCall(sessionId, toolCallId);
         Map<String, Object> data = buildToolCallBasePayload(call, normalizedPart);
 
         if (query != null && !query.isBlank()) {
-            String targetText = "arguments".equals(normalizedPart) ? resolveArgumentsJson(call) : loadRawResultText(call);
-            SessionHistoryRecallSupport.appendQueryMatches(data, targetText, query.trim());
+            String targetText = "arguments".equals(normalizedPart) ? resolveArgumentsJson(call)
+                    : loadRawResultText(call);
+            appendQueryMatches(data, targetText, query.trim());
             return data;
         }
 
@@ -314,12 +296,12 @@ public class SessionHistoryRecallService implements SessionHistoryRecallPort {
         boolean isSubagent = false;
         if (call.getRunId() != null) {
             RunEntity run = runMapper.selectById(call.getRunId());
-            isSubagent = run != null && run.getDepth() != null && run.getDepth() > 0;
+            isSubagent = run != null && run.isSubagent();
         }
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("protocol_tool_call_id", call.getProtocolToolCallId());
         data.put("run_id", call.getRunId());
-        data.put("tool_name", SessionHistoryRecallSupport.resolveToolName(call));
+        data.put("tool_name", resolveToolName(call));
         data.put("status", call.getStatus());
         data.put("error_code", call.getErrorCode());
         data.put("subagent", isSubagent);
@@ -329,42 +311,36 @@ public class SessionHistoryRecallService implements SessionHistoryRecallPort {
 
     private void appendArgumentsSlice(Map<String, Object> data, RunToolCallEntity call, int offset, int length) {
         String argsJson = resolveArgumentsJson(call);
-        int totalChars = argsJson.length();
-        if (offset > totalChars) {
-            throw new DomainException(HttpStatus.BAD_REQUEST, "tool_call_offset_invalid");
-        }
-        int end = Math.min(totalChars, offset + length);
-        String slice = argsJson.substring(offset, end);
-        boolean hasMore = end < totalChars;
-        data.put("arguments", slice);
-        data.put("arguments_total_chars", totalChars);
+        boolean hasMore = appendTextSlice(data, "arguments", argsJson, offset, length);
+        data.put("arguments_total_chars", argsJson.length());
         data.put("arguments_truncated", hasMore);
-        data.put("offset", offset);
-        data.put("length", slice.length());
-        data.put("total_chars", totalChars);
-        data.put("has_more", hasMore);
-        data.put("next_offset", hasMore ? end : null);
     }
 
     private void appendResultSlice(
             Map<String, Object> data, RunToolCallEntity call, boolean includeArguments, int offset, int length) {
         String rawResult = loadRawResultText(call);
-        int totalChars = rawResult.length();
+        if (includeArguments) {
+            appendOptionalArguments(data, call);
+        }
+        appendTextSlice(data, "result", rawResult, offset, length);
+    }
+
+    private static boolean appendTextSlice(
+            Map<String, Object> data, String fieldName, String fullText, int offset, int length) {
+        int totalChars = fullText.length();
         if (offset > totalChars) {
             throw new DomainException(HttpStatus.BAD_REQUEST, "tool_call_offset_invalid");
         }
         int end = Math.min(totalChars, offset + length);
-        String slice = rawResult.substring(offset, end);
+        String slice = fullText.substring(offset, end);
         boolean hasMore = end < totalChars;
-        if (includeArguments) {
-            appendOptionalArguments(data, call);
-        }
-        data.put("result", slice);
+        data.put(fieldName, slice);
         data.put("offset", offset);
         data.put("length", slice.length());
         data.put("total_chars", totalChars);
         data.put("has_more", hasMore);
         data.put("next_offset", hasMore ? end : null);
+        return hasMore;
     }
 
     private String loadRawResultText(RunToolCallEntity call) {
@@ -416,7 +392,7 @@ public class SessionHistoryRecallService implements SessionHistoryRecallPort {
         if (runs != null) {
             for (RunEntity run : runs) {
                 if (run != null && run.getId() != null) {
-                    map.put(run.getId(), run.getDepth() != null && run.getDepth() > 0);
+                    map.put(run.getId(), run.isSubagent());
                 }
             }
         }
@@ -489,5 +465,204 @@ public class SessionHistoryRecallService implements SessionHistoryRecallPort {
         }
         String argsJson = MessageModels.findToolCallArgumentsJson(callMsg.getParts(), call.getProtocolToolCallId());
         return argsJson != null && !argsJson.isBlank() ? argsJson : "{}";
+    }
+
+    private static String normalizeScope(String scope) {
+        if (scope == null || scope.isBlank()) {
+            return "all";
+        }
+        String n = scope.trim().toLowerCase(Locale.ROOT);
+        if (!"all".equals(n) && !"tool_calls".equals(n) && !"messages".equals(n)) {
+            throw new DomainException(HttpStatus.BAD_REQUEST, "session_history_scope_invalid");
+        }
+        return n;
+    }
+
+    private static String normalizePart(String part) {
+        if (part == null || part.isBlank()) {
+            return "result";
+        }
+        String n = part.trim().toLowerCase(Locale.ROOT);
+        if (!"result".equals(n) && !"arguments".equals(n)) {
+            throw new DomainException(HttpStatus.BAD_REQUEST, "tool_call_part_invalid");
+        }
+        return n;
+    }
+
+    private static void appendQueryMatches(Map<String, Object> data, String targetText, String query) {
+        List<String> tokens = tokenizeQuery(query);
+        String[] lines = targetText.split("\\r?\\n", -1);
+        List<Map<String, Object>> matches = new ArrayList<>();
+        int totalHits = 0;
+        for (int i = 0; i < lines.length; i++) {
+            if (!lineMatchesAllTokens(lines[i], tokens)) {
+                continue;
+            }
+            totalHits++;
+            if (matches.size() < MAX_TOOL_QUERY_MATCHES) {
+                matches.add(buildLineSnippetMatch(lines, i));
+            }
+        }
+        data.put("query", query);
+        data.put("matches", matches);
+        data.put("total_matches", totalHits);
+        data.put("truncated", totalHits > matches.size());
+        data.put("total_chars", targetText.length());
+    }
+
+    private static List<String> tokenizeQuery(String query) {
+        String[] rawTokens = query.toLowerCase(Locale.ROOT).split("\\s+");
+        List<String> tokens = new ArrayList<>();
+        for (String t : rawTokens) {
+            if (!t.isBlank()) {
+                tokens.add(t);
+            }
+        }
+        return tokens;
+    }
+
+    private static boolean lineMatchesAllTokens(String line, List<String> tokens) {
+        if (line == null || tokens.isEmpty()) {
+            return false;
+        }
+        String lower = line.toLowerCase(Locale.ROOT);
+        for (String token : tokens) {
+            if (!lower.contains(token)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static Map<String, Object> buildLineSnippetMatch(String[] lines, int lineIndex) {
+        int start = Math.max(0, lineIndex - CONTEXT_LINES_AROUND);
+        int end = Math.min(lines.length - 1, lineIndex + CONTEXT_LINES_AROUND);
+        StringBuilder ctx = new StringBuilder();
+        for (int j = start; j <= end; j++) {
+            if (j > start) {
+                ctx.append("\n");
+            }
+            ctx.append(lines[j]);
+        }
+        return Map.of(
+                "line_number", lineIndex + 1,
+                "start_line", start + 1,
+                "end_line", end + 1,
+                "snippet", ctx.toString());
+    }
+
+    private static ToolCallMatch matchToolCall(
+            RunToolCallEntity call, Map<String, ExecutionMessageEntity> execMsgById, String lowerQuery) {
+        String toolName = resolveToolName(call);
+        if (containsIgnoreCase(call.getProtocolToolCallId(), lowerQuery)
+                || containsIgnoreCase(toolName, lowerQuery)
+                || containsIgnoreCase(call.getToolId(), lowerQuery)
+                || containsIgnoreCase(call.getErrorCode(), lowerQuery)) {
+            return new ToolCallMatch("meta", "tool=" + toolName + ", status=" + call.getStatus()
+                    + (call.getErrorCode() != null ? ", error=" + call.getErrorCode() : ""));
+        }
+        if (call.getResultMessageId() != null) {
+            ExecutionMessageEntity resMsg = execMsgById.get(call.getResultMessageId());
+            if (resMsg != null) {
+                String resText = MessageModels.extractText(resMsg.getParts());
+                int idx = indexOfIgnoreCase(resText, lowerQuery);
+                if (idx >= 0) {
+                    return new ToolCallMatch("result",
+                            extractSnippetAround(resText, idx, lowerQuery.length(), MAX_SNIPPET_CHARS));
+                }
+            }
+        }
+        if (call.getCallMessageId() != null) {
+            ExecutionMessageEntity callMsg = execMsgById.get(call.getCallMessageId());
+            if (callMsg != null) {
+                String argsJson = MessageModels.findToolCallArgumentsJson(
+                        callMsg.getParts(), call.getProtocolToolCallId());
+                if (argsJson != null) {
+                    int idx = indexOfIgnoreCase(argsJson, lowerQuery);
+                    if (idx >= 0) {
+                        return new ToolCallMatch("arguments",
+                                extractSnippetAround(argsJson, idx, lowerQuery.length(), MAX_SNIPPET_CHARS));
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    private static Map<String, Object> buildSearchResponse(List<Map<String, Object>> items, int totalMatched) {
+        return Map.of(
+                "items", items,
+                "total_matched", totalMatched,
+                "truncated", totalMatched > items.size());
+    }
+
+    private static Map<String, Object> toToolCallListItem(RunToolCallEntity call, boolean subagent) {
+        Map<String, Object> item = new LinkedHashMap<>();
+        item.put("kind", "tool_call");
+        item.put("protocol_tool_call_id", call.getProtocolToolCallId());
+        item.put("run_id", call.getRunId());
+        item.put("tool_name", resolveToolName(call));
+        item.put("status", call.getStatus());
+        item.put("error_code", call.getErrorCode());
+        item.put("subagent", subagent);
+        item.put("approval_requested_at",
+                call.getApprovalRequestedAt() != null ? call.getApprovalRequestedAt().toString() : null);
+        item.put("finished_at", call.getFinishedAt() != null ? call.getFinishedAt().toString() : null);
+        return item;
+    }
+
+    private static Map<String, Object> toMatchedToolCallItem(
+            RunToolCallEntity call, boolean subagent, String matchedIn, String snippet) {
+        Map<String, Object> item = toToolCallListItem(call, subagent);
+        item.put("matched_in", matchedIn);
+        item.put("snippet", snippet);
+        return item;
+    }
+
+    private static Map<String, Object> toMessageItem(ConversationMessageEntity msg, String snippet) {
+        Map<String, Object> item = new LinkedHashMap<>();
+        item.put("kind", "message");
+        item.put("message_id", msg.getId());
+        item.put("run_id", msg.getRunId());
+        item.put("sequence", msg.getSequence());
+        item.put("role", msg.getRole());
+        item.put("snippet", snippet);
+        item.put("created_at", msg.getCreatedAt() != null ? msg.getCreatedAt().toString() : null);
+        return item;
+    }
+
+    private static String resolveToolName(RunToolCallEntity call) {
+        return call.getFunctionName() != null && !call.getFunctionName().isBlank()
+                ? call.getFunctionName()
+                : (call.getToolId() != null ? call.getToolId() : "");
+    }
+
+    private static boolean containsIgnoreCase(String text, String lowerQuery) {
+        return text != null && text.toLowerCase(Locale.ROOT).contains(lowerQuery);
+    }
+
+    private static int indexOfIgnoreCase(String text, String lowerQuery) {
+        return (text == null || text.isEmpty() || lowerQuery.isEmpty())
+                ? -1
+                : text.toLowerCase(Locale.ROOT).indexOf(lowerQuery);
+    }
+
+    private static String extractSnippetAround(String text, int matchIndex, int matchLength, int maxChars) {
+        if (text == null) {
+            return "";
+        }
+        if (text.length() <= maxChars) {
+            return text;
+        }
+        int start = Math.max(0, matchIndex - Math.max(0, maxChars - matchLength) / 2);
+        int end = Math.min(text.length(), start + maxChars);
+        if (end - start < maxChars) {
+            start = Math.max(0, end - maxChars);
+        }
+        return (start > 0 ? "..." : "") + text.substring(start, end) + (end < text.length() ? "..." : "");
+    }
+
+    private static String truncate(String text, int maxChars) {
+        return text == null ? "" : (text.length() <= maxChars ? text : text.substring(0, maxChars) + "...");
     }
 }

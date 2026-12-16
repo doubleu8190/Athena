@@ -9,7 +9,6 @@ import com.athena.llm.client.OpenAiStreamingClient.ChatMessage;
 import com.athena.llm.client.OpenAiStreamingClient.CompleteResult;
 import com.athena.llm.client.OpenAiStreamingClient.ResponseFormatJsonSchema;
 import com.athena.llm.client.TokenCounter;
-import com.athena.llm.enums.TokenizerEncoding;
 import com.athena.llm.model.LlmModels.RuntimeModelProfile;
 import com.athena.run.entity.SessionContextEpisodeEntity;
 import com.athena.run.worker.ContextBudgetCalculator;
@@ -36,6 +35,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
 import java.util.function.IntSupplier;
+import java.util.function.Predicate;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -49,23 +49,23 @@ public final class ContextEpisodeEngine {
     private static final int MIN_CHUNK_TOKENS = 512;
     private static final int CHARS_PER_TOKEN_ESTIMATE = 3;
 
-    private static final String L0_SYSTEM_PROMPT =
-            "你是严谨的上下文结构化归档引擎。请严格按 JSON Schema 输出 context_episode_v2：\n"
-                    + "1. summary 简洁总结本分块核心进展。\n"
-                    + "2. facts 提取关键事实，每条必须附带合法 evidence_ref 与 1~3 条来自对应原文的精确逐字子串 verbatim_spans。\n"
-                    + "3. ledger_patches 维护目标(goal)、约束(constraint)、决策(decision，覆盖旧决策时用 op=supersede 与 supersedes_id)、"
-                    + "待办(todo)与合规门禁阻断状态(gate，如背调红灯、缺少授权、审批驳回等)；严禁遗漏负向阻断条件。\n"
-                    + "4. 严禁虚构 evidence_ref、严禁改写数字/ID/状态、严禁把不同记录或不同候选人的属性混拼到同一条 fact 或 patch 中。";
+    private static final String L0_SYSTEM_PROMPT = "你是严谨的上下文结构化归档引擎。请严格按 JSON Schema 输出 context_episode_v2：\n"
+            + "1. summary 简洁总结本分块核心进展。\n"
+            + "2. facts 提取关键事实，每条必须附带合法 evidence_ref 与 1~3 条来自对应原文的精确逐字子串 verbatim_spans。\n"
+            + "3. ledger_patches 维护目标(goal)、约束(constraint)、决策(decision，覆盖旧决策时用 op=supersede 与 supersedes_id)、"
+            + "待办(todo)与合规门禁阻断状态(gate，如背调红灯、缺少授权、审批驳回等)；严禁遗漏负向阻断条件。\n"
+            + "4. 严禁虚构 evidence_ref、严禁改写数字/ID/状态、严禁把不同记录或不同候选人的属性混拼到同一条 fact 或 patch 中。";
 
-    private static final String L1_SYSTEM_PROMPT =
-            "你是严谨的阶段分块折叠引擎。请将多个相邻 L0 分块合并为 1 个 L1 阶段分块，严格按 context_episode_v2 输出：\n"
-                    + "1. ledger_patches 必须输出空数组 []。\n"
-                    + "2. 每条 fact 的 evidence_ref 必须来自子 L0 的合法 evidence_refs，且每条 verbatim_spans 必须精确沿用子 L0 已核验的原文引文。\n"
-                    + "3. 严禁虚构或改写任何数字、ID、状态或引文。";
+    private static final String L1_SYSTEM_PROMPT = "你是严谨的阶段分块折叠引擎。请将多个相邻 L0 分块合并为 1 个 L1 阶段分块，严格按 context_episode_v2 输出：\n"
+            + "1. ledger_patches 必须输出空数组 []。\n"
+            + "2. 每条 fact 的 evidence_ref 必须来自子 L0 的合法 evidence_refs，且每条 verbatim_spans 必须精确沿用子 L0 已核验的原文引文。\n"
+            + "3. 严禁虚构或改写任何数字、ID、状态或引文。";
 
-    private ContextEpisodeEngine() {}
+    private ContextEpisodeEngine() {
+    }
 
-    public record SourceItem(String evidenceRef, String role, String rawText) {}
+    public record SourceItem(String evidenceRef, String role, String rawText) {
+    }
 
     public record TurnSlice(
             long startSeq, long endSeq, List<SourceItem> items,
@@ -99,15 +99,20 @@ public final class ContextEpisodeEngine {
     }
 
     public record CompressionBatchResult(
-            WorkingStateLedger updatedLedger, List<SessionContextEpisodeEntity> createdEpisodes, CompressionStats stats) {}
+            WorkingStateLedger updatedLedger, List<SessionContextEpisodeEntity> createdEpisodes,
+            CompressionStats stats) {
+    }
 
     public record FoldOutcome(
-            SessionContextEpisodeEntity foldedEpisode, List<String> foldedChildIds, CompressionStats stats) {}
+            SessionContextEpisodeEntity foldedEpisode, List<String> foldedChildIds, CompressionStats stats) {
+    }
 
     public record MidRunChunkResult(
-            MidRunEpisode episode, WorkingStateLedger updatedLedger, CompressionStats stats) {}
+            MidRunEpisode episode, WorkingStateLedger updatedLedger, CompressionStats stats) {
+    }
 
-    public record MidRunFoldOutcome(MidRunEpisode foldedEpisode, int foldedCount, CompressionStats stats) {}
+    public record MidRunFoldOutcome(MidRunEpisode foldedEpisode, int foldedCount, CompressionStats stats) {
+    }
 
     /** 计算自适应单块输入 Token 上限。 */
     public static int computeChunkMaxInputTokens(RuntimeModelProfile compProfile, LlmProperties props) {
@@ -127,27 +132,15 @@ public final class ContextEpisodeEngine {
                     currentLedger != null ? currentLedger : WorkingStateLedger.empty(),
                     List.of(), CompressionStats.empty());
         }
-        int chunkMaxTokens = computeChunkMaxInputTokens(compProfile, props);
-        boolean maskPii = props == null || props.isPiiMaskingEnabled();
-        String encoding = resolveEncoding(compProfile);
-
-        List<List<TurnSlice>> chunks = groupTurnsIntoChunks(turnsToCompress, chunkMaxTokens);
-        WorkingStateLedger ledger = currentLedger != null ? currentLedger : WorkingStateLedger.empty();
-        List<SessionContextEpisodeEntity> created = new ArrayList<>(chunks.size());
-        CompressionStats totalStats = CompressionStats.empty();
-
-        for (List<TurnSlice> chunk : chunks) {
-            ChunkOutcome outcome = compressSingleL0Chunk(
-                    chunk, ledger, compProfile, chunkMaxTokens, maskPii, llmClient);
-            ledger = CompressionModels.applyPatches(
-                    ledger, outcome.endSeq, outcome.acceptedPatches, outcome.sideEffects);
-            SessionContextEpisodeEntity entity = buildEpisodeEntity(
-                    sessionId, ownerId, runId, 0, outcome.startSeq, outcome.endSeq,
-                    List.of(), outcome.payload, outcome.status, tokenCounter, encoding, now);
-            created.add(entity);
-            totalStats = totalStats.merge(outcome.stats);
-        }
-        return new CompressionBatchResult(ledger, created, totalStats);
+        String encoding = ContextBudgetCalculator.resolveEncoding(compProfile);
+        TurnSlicesCompressionResult compressed = compressTurnSlices(
+                currentLedger, turnsToCompress, compProfile, props, llmClient);
+        List<SessionContextEpisodeEntity> created = compressed.outcomes().stream()
+                .map(o -> buildEpisodeEntity(
+                        sessionId, ownerId, runId, 0, o.startSeq, o.endSeq,
+                        List.of(), o.payload, o.status, tokenCounter, encoding, now))
+                .toList();
+        return new CompressionBatchResult(compressed.ledger(), created, compressed.stats());
     }
 
     /** Run 内单批轨迹分块压缩（复用统一脱敏、Strict json_schema、核验、重试与抽取回退管道）。 */
@@ -161,29 +154,18 @@ public final class ContextEpisodeEngine {
                     0, startRound, endRound, emptyPayload, VerificationStatus.VERIFIED.dbValue());
             return new MidRunChunkResult(emptyEpisode, base, CompressionStats.empty());
         }
-        int chunkMaxTokens = computeChunkMaxInputTokens(compProfile, props);
-        boolean maskPii = props == null || props.isPiiMaskingEnabled();
-        List<List<TurnSlice>> chunks = groupTurnsIntoChunks(slices, chunkMaxTokens);
-        WorkingStateLedger ledger = base;
-        CompressionStats totalStats = CompressionStats.empty();
-        List<ChunkOutcome> outcomes = new ArrayList<>(chunks.size());
-        for (List<TurnSlice> chunk : chunks) {
-            ChunkOutcome outcome = compressSingleL0Chunk(
-                    chunk, ledger, compProfile, chunkMaxTokens, maskPii, llmClient);
-            ledger = CompressionModels.applyPatches(
-                    ledger, Math.max(ledger.coveredThroughSequence(), outcome.endSeq), outcome.acceptedPatches, outcome.sideEffects);
-            outcomes.add(outcome);
-            totalStats = totalStats.merge(outcome.stats);
-        }
-        ledger = CompressionModels.applyPatches(
-                ledger, Math.max(ledger.coveredThroughSequence(), endRound), List.of(), List.of());
-        if (outcomes.size() == 1) {
-            ChunkOutcome single = outcomes.get(0);
+        TurnSlicesCompressionResult compressed = compressTurnSlices(base, slices, compProfile, props, llmClient);
+        WorkingStateLedger ledger = CompressionModels.applyPatches(
+                compressed.ledger(), Math.max(compressed.ledger().coveredThroughSequence(), endRound),
+                List.of(), List.of());
+        CompressionStats totalStats = compressed.stats();
+        if (compressed.outcomes().size() == 1) {
+            ChunkOutcome single = compressed.outcomes().get(0);
             MidRunEpisode episode = new MidRunEpisode(
                     0, startRound, endRound, single.payload, single.status.dbValue());
             return new MidRunChunkResult(episode, ledger, totalStats);
         }
-        List<FoldChildInput> childInputs = outcomes.stream()
+        List<FoldChildInput> childInputs = compressed.outcomes().stream()
                 .map(o -> new FoldChildInput(
                         "round:" + o.startSeq + ".." + o.endSeq,
                         "[L0 | round:" + o.startSeq + ".." + o.endSeq + "]",
@@ -196,6 +178,27 @@ public final class ContextEpisodeEngine {
         return new MidRunChunkResult(episode, ledger, totalStats);
     }
 
+    private static TurnSlicesCompressionResult compressTurnSlices(
+            WorkingStateLedger currentLedger, List<TurnSlice> slices,
+            RuntimeModelProfile compProfile, LlmProperties props, OpenAiStreamingClient llmClient) {
+        int chunkMaxTokens = computeChunkMaxInputTokens(compProfile, props);
+        boolean maskPii = props == null || props.isPiiMaskingEnabled();
+        List<List<TurnSlice>> chunks = groupTurnsIntoChunks(slices, chunkMaxTokens);
+        WorkingStateLedger ledger = currentLedger != null ? currentLedger : WorkingStateLedger.empty();
+        List<ChunkOutcome> outcomes = new ArrayList<>(chunks.size());
+        CompressionStats totalStats = CompressionStats.empty();
+        for (List<TurnSlice> chunk : chunks) {
+            ChunkOutcome outcome = compressSingleL0Chunk(
+                    chunk, ledger, compProfile, chunkMaxTokens, maskPii, llmClient);
+            ledger = CompressionModels.applyPatches(
+                    ledger, Math.max(ledger.coveredThroughSequence(), outcome.endSeq),
+                    outcome.acceptedPatches, outcome.sideEffects);
+            outcomes.add(outcome);
+            totalStats = totalStats.merge(outcome.stats);
+        }
+        return new TurnSlicesCompressionResult(ledger, outcomes, totalStats);
+    }
+
     /** 活跃分块超预算且 L0 数量达到折叠批次阈值时，将最早相邻 L0 折叠为 1 个 L1 阶段分块。 */
     public static Optional<FoldOutcome> foldOldestEpisodesIfNeeded(
             String sessionId, String ownerId, String runId, List<SessionContextEpisodeEntity> activeEpisodes,
@@ -204,21 +207,57 @@ public final class ContextEpisodeEngine {
         if (activeEpisodes == null || activeEpisodes.isEmpty()) {
             return Optional.empty();
         }
-        int batchSize = props != null ? props.getEpisodeFoldBatchSize() : 4;
-        List<SessionContextEpisodeEntity> activeL0 = activeEpisodes.stream()
-                .filter(e -> e != null && Integer.valueOf(0).equals(e.getLevel()))
-                .toList();
         int totalEpisodeTokens = activeEpisodes.stream()
                 .mapToInt(e -> e.getTokenCount() != null ? e.getTokenCount() : 0)
                 .sum();
-        int minRequired = force ? 2 : batchSize;
-        if (activeL0.size() < minRequired || (!force && totalEpisodeTokens <= summaryBudgetTokens)) {
+        if (!force && totalEpisodeTokens <= summaryBudgetTokens) {
             return Optional.empty();
         }
-        int foldCount = Math.min(batchSize, activeL0.size());
-        List<SessionContextEpisodeEntity> batch = activeL0.subList(0, foldCount);
+        List<Integer> targetIndices = selectOldestL0Indices(
+                activeEpisodes, e -> e != null && Integer.valueOf(0).equals(e.getLevel()), props, !force);
+        if (targetIndices.isEmpty()) {
+            return Optional.empty();
+        }
+        List<SessionContextEpisodeEntity> batch = targetIndices.stream().map(activeEpisodes::get).toList();
         return Optional.of(foldBatchToL1(
                 sessionId, ownerId, runId, batch, compProfile, tokenCounter, llmClient, now));
+    }
+
+    /** 若内存态活跃分块中存在 >=2 个 L0 分块，则将最早一批原地折叠替换为 1 个 L1 阶段分块。 */
+    public static Optional<MidRunFoldOutcome> foldMidRunEpisodesIfPossible(
+            List<MidRunEpisode> mutableEpisodes, LlmProperties props,
+            RuntimeModelProfile compProfile, OpenAiStreamingClient llmClient) {
+        if (mutableEpisodes == null || compProfile == null) {
+            return Optional.empty();
+        }
+        List<Integer> targetIndices = selectOldestL0Indices(
+                mutableEpisodes, ep -> ep.level() == 0, props, false);
+        if (targetIndices.isEmpty()) {
+            return Optional.empty();
+        }
+        List<MidRunEpisode> batch = targetIndices.stream().map(mutableEpisodes::get).toList();
+        MidRunFoldOutcome foldRes = foldMidRunEpisodes(batch, compProfile, llmClient);
+        for (int i = targetIndices.size() - 1; i >= 0; i--) {
+            mutableEpisodes.remove((int) targetIndices.get(i));
+        }
+        mutableEpisodes.add(targetIndices.get(0), foldRes.foldedEpisode());
+        return Optional.of(foldRes);
+    }
+
+    private static <T> List<Integer> selectOldestL0Indices(
+            List<T> episodes, Predicate<T> isL0, LlmProperties props, boolean requireFullBatch) {
+        int batchSize = props != null ? props.getEpisodeFoldBatchSize() : 4;
+        int minRequired = requireFullBatch ? batchSize : 2;
+        List<Integer> l0Indices = new ArrayList<>();
+        for (int i = 0; i < episodes.size(); i++) {
+            if (isL0.test(episodes.get(i))) {
+                l0Indices.add(i);
+            }
+        }
+        if (l0Indices.size() < minRequired) {
+            return List.of();
+        }
+        return l0Indices.subList(0, Math.min(batchSize, l0Indices.size()));
     }
 
     /** 将 Run 内最早相邻的多个 L0 MidRunEpisode 折叠为 1 个 L1 阶段分块（用于 Run 内硬上限守卫 Level 1）。 */
@@ -243,9 +282,9 @@ public final class ContextEpisodeEngine {
             BooleanSupplier forceFoldStep, BooleanSupplier shrinkRecentTurnStep,
             BooleanSupplier offloadOldestEpisodeStep, BooleanSupplier truncateToolResultStep) {
         BooleanSupplier[] steps = {
-            forceFoldStep, shrinkRecentTurnStep, offloadOldestEpisodeStep, truncateToolResultStep
+                forceFoldStep, shrinkRecentTurnStep, offloadOldestEpisodeStep, truncateToolResultStep
         };
-        int[] maxIters = {8, 64, 64, 128};
+        int[] maxIters = { 8, 64, 64, 128 };
         int highestLevel = 0;
         for (int i = 0; i < steps.length && totalTokensSupplier.getAsInt() > hardInputLimitTokens; i++) {
             if (runGuardLevel(totalTokensSupplier, hardInputLimitTokens, steps[i], maxIters[i])) {
@@ -342,7 +381,7 @@ public final class ContextEpisodeEngine {
         FoldCoreResult res = foldChildPayloads(inputs, compProfile, llmClient);
         SessionContextEpisodeEntity l1 = buildEpisodeEntity(
                 sessionId, ownerId, runId, 1, startSeq, endSeq, childIds,
-                res.payload(), res.status(), tokenCounter, resolveEncoding(compProfile), now);
+                res.payload(), res.status(), tokenCounter, ContextBudgetCalculator.resolveEncoding(compProfile), now);
         return new FoldOutcome(l1, childIds, res.stats());
     }
 
@@ -382,7 +421,8 @@ public final class ContextEpisodeEngine {
         int fallbackCount = 0;
         if (llmOutcome.response != null) {
             payload = new EpisodePayload(
-                    llmOutcome.response.summary(), llmOutcome.response.facts(), toolList, llmOutcome.response.evidenceRefs());
+                    llmOutcome.response.summary(), llmOutcome.response.facts(), toolList,
+                    llmOutcome.response.evidenceRefs());
             status = llmOutcome.status;
         } else {
             payload = VerbatimSpanVerifier.buildExtractiveFallback(fallbackTurns, toolList);
@@ -494,7 +534,8 @@ public final class ContextEpisodeEngine {
             int compTokens = result.usage() != null && result.usage().outputTokens() != null
                     ? Math.max(0, result.usage().outputTokens())
                     : 0;
-            return new ModelCallResult(CompressionModels.parseEpisodeResponse(result.content()), promptTokens, compTokens);
+            return new ModelCallResult(CompressionModels.parseEpisodeResponse(result.content()), promptTokens,
+                    compTokens);
         } catch (RuntimeException ex) {
             log.warn("压缩模型调用失败，触发回退路径: err={}", ex.getMessage());
             return new ModelCallResult(null, 0, 0);
@@ -546,12 +587,6 @@ public final class ContextEpisodeEngine {
         return ids;
     }
 
-    private static String resolveEncoding(RuntimeModelProfile profile) {
-        return profile != null && profile.tokenizerEncoding() != null
-                ? profile.tokenizerEncoding().value()
-                : TokenizerEncoding.O200K_BASE.value();
-    }
-
     private static String extractToolCallId(String evidenceRef) {
         if (evidenceRef != null && evidenceRef.startsWith("tool_call_id:")) {
             return evidenceRef.substring("tool_call_id:".length());
@@ -564,30 +599,42 @@ public final class ContextEpisodeEngine {
     }
 
     private static int statusSeverity(String status) {
-        if (VerificationStatus.FALLBACK_EXTRACTIVE.dbValue().equals(status)) {
-            return 3;
+        if (status == null) {
+            return 0;
         }
-        if (VerificationStatus.NEEDS_RETRY.dbValue().equals(status)) {
-            return 2;
-        }
-        return VerificationStatus.REPAIRED.dbValue().equals(status) ? 1 : 0;
+        return switch (status) {
+            case "fallback_extractive" -> 3;
+            case "needs_retry" -> 2;
+            case "repaired" -> 1;
+            default -> 0;
+        };
     }
 
-    private record FoldChildInput(String fallbackRef, String header, EpisodePayload payload) {}
+    private record TurnSlicesCompressionResult(
+            WorkingStateLedger ledger, List<ChunkOutcome> outcomes, CompressionStats stats) {
+    }
 
-    private record FoldCoreResult(EpisodePayload payload, VerificationStatus status, CompressionStats stats) {}
+    private record FoldChildInput(String fallbackRef, String header, EpisodePayload payload) {
+    }
+
+    private record FoldCoreResult(EpisodePayload payload, VerificationStatus status, CompressionStats stats) {
+    }
 
     private record PreparedChunk(
             Set<String> allowedRefs, Map<String, String> sourceTextByRef, List<ProtocolToolRecord> toolRecords,
-            List<SideEffectRecord> sideEffects, List<SourceTurn> fallbackTurns, String transcript) {}
+            List<SideEffectRecord> sideEffects, List<SourceTurn> fallbackTurns, String transcript) {
+    }
 
-    private record ModelCallResult(EpisodeResponse response, int promptTokens, int completionTokens) {}
+    private record ModelCallResult(EpisodeResponse response, int promptTokens, int completionTokens) {
+    }
 
     private record LlmVerificationOutcome(
             EpisodeResponse response, VerificationStatus status, int rejectedCount, int retryCount,
-            int promptTokens, int completionTokens) {}
+            int promptTokens, int completionTokens) {
+    }
 
     private record ChunkOutcome(
             long startSeq, long endSeq, EpisodePayload payload, List<LedgerPatch> acceptedPatches,
-            List<SideEffectRecord> sideEffects, VerificationStatus status, CompressionStats stats) {}
+            List<SideEffectRecord> sideEffects, VerificationStatus status, CompressionStats stats) {
+    }
 }

@@ -134,8 +134,8 @@ import org.apache.ibatis.session.SqlSessionFactory;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Assumptions;
 import org.mybatis.spring.SqlSessionTemplate;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.config.YamlPropertiesFactoryBean;
+import org.springframework.lang.Nullable;
 import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.boot.env.YamlPropertySourceLoader;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
@@ -153,7 +153,8 @@ import org.springframework.transaction.annotation.EnableTransactionManagement;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * eval 模块真实 PostgreSQL 隔离 Schema + 可选真实 MinIO + 本地 JDK HttpServer（OpenAI Judge / Qdrant 哨兵）
+ * eval 模块真实 PostgreSQL 隔离 Schema + 可选真实 MinIO + 本地 JDK HttpServer（OpenAI Judge
+ * / Qdrant 哨兵）
  * 集成测试支撑类（0 Mock / 0 Proxy / 0 MockWebServer）。
  */
 public final class EvalIntegrationTestSupport {
@@ -165,12 +166,12 @@ public final class EvalIntegrationTestSupport {
     private static final String REQUIRE_POSTGRES_ENV = "ATHENA_IT_REQUIRE_POSTGRES";
     private static final String REQUIRE_MINIO_PROPERTY = "athena.it.require-minio";
     private static final String REQUIRE_MINIO_ENV = "ATHENA_IT_REQUIRE_MINIO";
-    private static final String TEST_MASTER_KEY_B64 =
-            Base64.getEncoder()
-                    .encodeToString(
-                            "0123456789abcdef0123456789abcdef".getBytes(StandardCharsets.UTF_8));
+    private static final String TEST_MASTER_KEY_B64 = Base64.getEncoder()
+            .encodeToString(
+                    "0123456789abcdef0123456789abcdef".getBytes(StandardCharsets.UTF_8));
 
-    private EvalIntegrationTestSupport() {}
+    private EvalIntegrationTestSupport() {
+    }
 
     /**
      * 基于 JDK HttpServer 的本地 OpenAI Chat Completions 服务，支持按序排队或固定返回 JSON 与 Usage。
@@ -182,20 +183,20 @@ public final class EvalIntegrationTestSupport {
                 String content,
                 Integer promptTokens,
                 Integer completionTokens,
-                Integer totalTokens) {}
+                Integer totalTokens) {
+        }
 
         private final HttpServer server;
         private final AtomicInteger requestCount = new AtomicInteger(0);
         private final AtomicReference<String> lastRequestBody = new AtomicReference<>();
         private final ConcurrentLinkedQueue<ChatResponseSpec> queue = new ConcurrentLinkedQueue<>();
-        private final AtomicReference<ChatResponseSpec> defaultResponse =
-                new AtomicReference<>(
-                        new ChatResponseSpec(
-                                200,
-                                "{\"score\":1.0,\"passed\":true,\"reasoning\":\"ok\"}",
-                                10,
-                                5,
-                                15));
+        private final AtomicReference<ChatResponseSpec> defaultResponse = new AtomicReference<>(
+                new ChatResponseSpec(
+                        200,
+                        "{\"score\":1.0,\"passed\":true,\"reasoning\":\"ok\"}",
+                        10,
+                        5,
+                        15));
 
         public LocalOpenAiServer() throws IOException {
             this.server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
@@ -236,8 +237,7 @@ public final class EvalIntegrationTestSupport {
 
         private void handle(HttpExchange exchange) throws IOException {
             requestCount.incrementAndGet();
-            String body =
-                    new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
             lastRequestBody.set(body);
             ChatResponseSpec spec = queue.poll();
             if (spec == null) {
@@ -319,18 +319,17 @@ public final class EvalIntegrationTestSupport {
     /**
      * 未配置远程 Embedding 时的真实空实现，避免测试依赖外部向量服务。
      */
-    public static final TextEmbeddingPort UNCONFIGURED_EMBEDDING =
-            new TextEmbeddingPort() {
-                @Override
-                public boolean isConfigured() {
-                    return false;
-                }
+    public static final TextEmbeddingPort UNCONFIGURED_EMBEDDING = new TextEmbeddingPort() {
+        @Override
+        public boolean isConfigured() {
+            return false;
+        }
 
-                @Override
-                public List<float[]> embed(List<String> texts) {
-                    return List.of();
-                }
-            };
+        @Override
+        public List<float[]> embed(List<String> texts) {
+            return List.of();
+        }
+    };
 
     public record EvalContext(
             DataSource dataSource,
@@ -527,13 +526,13 @@ public final class EvalIntegrationTestSupport {
         RunEventPublisher runEventPublisher(
                 RunMapper runMapper,
                 RunEventMapper runEventMapper,
-                ObjectProvider<StringRedisTemplate> redisTemplateProvider,
+                @Nullable StringRedisTemplate redisTemplate,
                 Clock clock,
                 RunStreamProperties streamProperties) {
             return new RunEventPublisher(
                     runMapper,
                     runEventMapper,
-                    redisTemplateProvider,
+                    redisTemplate,
                     clock,
                     streamProperties);
         }
@@ -600,8 +599,8 @@ public final class EvalIntegrationTestSupport {
                 Clock clock,
                 TransactionTemplate transactionTemplate,
                 RunSnapshotService runSnapshotService,
-                ObjectProvider<RunContextSnapshotStore> snapshotStoreProvider,
-                ObjectProvider<RunWorkerProperties> workerPropsProvider) {
+                @Nullable RunContextSnapshotStore snapshotStore,
+                @Nullable RunWorkerProperties workerProps) {
             return new SubagentRunCoordinator(
                     runMapper,
                     runToolCallMapper,
@@ -615,8 +614,8 @@ public final class EvalIntegrationTestSupport {
                     clock,
                     transactionTemplate,
                     runSnapshotService,
-                    snapshotStoreProvider,
-                    workerPropsProvider);
+                    snapshotStore,
+                    workerProps);
         }
 
         @Bean
@@ -837,8 +836,7 @@ public final class EvalIntegrationTestSupport {
             return;
         }
 
-        DriverManagerDataSource adminDs =
-                new DriverManagerDataSource(db.url(), db.user(), db.password());
+        DriverManagerDataSource adminDs = new DriverManagerDataSource(db.url(), db.user(), db.password());
         JdbcTemplate adminJdbc = new JdbcTemplate(adminDs);
         String schema = prefix + "_" + UUID.randomUUID().toString().replace("-", "");
         adminJdbc.execute("CREATE SCHEMA " + schema);
@@ -850,11 +848,10 @@ public final class EvalIntegrationTestSupport {
         try (LocalOpenAiServer openAiServer = new LocalOpenAiServer();
                 LocalQdrantSentinelServer qdrantSentinel = new LocalQdrantSentinelServer()) {
             String sep = db.url().contains("?") ? "&" : "?";
-            DriverManagerDataSource ds =
-                    new DriverManagerDataSource(
-                            db.url() + sep + "currentSchema=" + schema + ",public",
-                            db.user(),
-                            db.password());
+            DriverManagerDataSource ds = new DriverManagerDataSource(
+                    db.url() + sep + "currentSchema=" + schema + ",public",
+                    db.user(),
+                    db.password());
             jdbc = new JdbcTemplate(ds);
             Flyway.configure()
                     .dataSource(ds)
@@ -876,8 +873,7 @@ public final class EvalIntegrationTestSupport {
                 customizer.accept(properties);
             }
 
-            try (AnnotationConfigApplicationContext appCtx =
-                    new AnnotationConfigApplicationContext()) {
+            try (AnnotationConfigApplicationContext appCtx = new AnnotationConfigApplicationContext()) {
                 appCtx.registerBean(DataSource.class, () -> ds);
                 appCtx.registerBean(Clock.class, () -> clock);
                 appCtx.registerBean(AthenaProperties.class, () -> properties);
@@ -895,49 +891,48 @@ public final class EvalIntegrationTestSupport {
                 appCtx.register(EvalSpringConfig.class);
                 appCtx.refresh();
 
-                EvalContext ctx =
-                        new EvalContext(
-                                ds,
-                                jdbc,
-                                clock,
-                                appCtx.getBean(TransactionTemplate.class),
-                                properties,
-                                okHttpClient,
-                                objectStorageService,
-                                openAiServer,
-                                qdrantSentinel,
-                                appCtx.getBean(OpenAiStreamingClient.class),
-                                appCtx.getBean(ModelProfileService.class),
-                                appCtx.getBean(MemoryService.class),
-                                appCtx.getBean(MemoryIndexService.class),
-                                appCtx.getBean(SessionPurgeService.class),
-                                appCtx.getBean(RunSnapshotService.class),
-                                appCtx.getBean(ToolCallProjectionHelper.class),
-                                appCtx.getBean(RunService.class),
-                                appCtx.getBean(EvalDatasetMapper.class),
-                                appCtx.getBean(EvalCaseDraftMapper.class),
-                                appCtx.getBean(EvalDatasetVersionMapper.class),
-                                appCtx.getBean(EvalVersionCaseMapper.class),
-                                appCtx.getBean(EvalRunMapper.class),
-                                appCtx.getBean(EvalTrialMapper.class),
-                                appCtx.getBean(EvalGraderResultMapper.class),
-                                appCtx.getBean(SessionMapper.class),
-                                appCtx.getBean(SessionFileMapper.class),
-                                appCtx.getBean(ConversationMessageMapper.class),
-                                appCtx.getBean(RunToolCallMapper.class),
-                                appCtx.getBean(RunMapper.class),
-                                appCtx.getBean(RunInputRequestMapper.class),
-                                appCtx.getBean(UserMemoryMapper.class),
-                                appCtx.getBean(UserMapper.class),
-                                appCtx.getBean(ProjectMapper.class),
-                                appCtx.getBean(RuleGraderEvaluator.class),
-                                appCtx.getBean(LlmJudgeGrader.class),
-                                appCtx.getBean(EvalGraderEngine.class),
-                                appCtx.getBean(EvalDatasetService.class),
-                                appCtx.getBean(EvalDatasetExchangeService.class),
-                                appCtx.getBean(EvalRunService.class),
-                                appCtx.getBean(EvalReportService.class),
-                                appCtx.getBean(EvalSessionImportService.class));
+                EvalContext ctx = new EvalContext(
+                        ds,
+                        jdbc,
+                        clock,
+                        appCtx.getBean(TransactionTemplate.class),
+                        properties,
+                        okHttpClient,
+                        objectStorageService,
+                        openAiServer,
+                        qdrantSentinel,
+                        appCtx.getBean(OpenAiStreamingClient.class),
+                        appCtx.getBean(ModelProfileService.class),
+                        appCtx.getBean(MemoryService.class),
+                        appCtx.getBean(MemoryIndexService.class),
+                        appCtx.getBean(SessionPurgeService.class),
+                        appCtx.getBean(RunSnapshotService.class),
+                        appCtx.getBean(ToolCallProjectionHelper.class),
+                        appCtx.getBean(RunService.class),
+                        appCtx.getBean(EvalDatasetMapper.class),
+                        appCtx.getBean(EvalCaseDraftMapper.class),
+                        appCtx.getBean(EvalDatasetVersionMapper.class),
+                        appCtx.getBean(EvalVersionCaseMapper.class),
+                        appCtx.getBean(EvalRunMapper.class),
+                        appCtx.getBean(EvalTrialMapper.class),
+                        appCtx.getBean(EvalGraderResultMapper.class),
+                        appCtx.getBean(SessionMapper.class),
+                        appCtx.getBean(SessionFileMapper.class),
+                        appCtx.getBean(ConversationMessageMapper.class),
+                        appCtx.getBean(RunToolCallMapper.class),
+                        appCtx.getBean(RunMapper.class),
+                        appCtx.getBean(RunInputRequestMapper.class),
+                        appCtx.getBean(UserMemoryMapper.class),
+                        appCtx.getBean(UserMapper.class),
+                        appCtx.getBean(ProjectMapper.class),
+                        appCtx.getBean(RuleGraderEvaluator.class),
+                        appCtx.getBean(LlmJudgeGrader.class),
+                        appCtx.getBean(EvalGraderEngine.class),
+                        appCtx.getBean(EvalDatasetService.class),
+                        appCtx.getBean(EvalDatasetExchangeService.class),
+                        appCtx.getBean(EvalRunService.class),
+                        appCtx.getBean(EvalReportService.class),
+                        appCtx.getBean(EvalSessionImportService.class));
                 action.run(ctx);
             }
         } finally {
@@ -994,26 +989,25 @@ public final class EvalIntegrationTestSupport {
 
     public static ModelProfileResponse seedDefaultModelProfile(
             EvalContext ctx, AuthContext admin, String name) {
-        ModelProfileCreateRequest req =
-                new ModelProfileCreateRequest(
-                        name,
-                        "https://eval-judge.athena.test/v1",
-                        "sk-eval-test-key",
-                        "gpt-4o-mini",
-                        128_000,
-                        TokenizerEncoding.O200K_BASE,
-                        true,
-                        true,
-                        true,
-                        4096,
-                        60,
-                        180,
-                        4,
-                        0.0,
-                        true,
-                        "Eval",
-                        "Eval test model",
-                        false);
+        ModelProfileCreateRequest req = new ModelProfileCreateRequest(
+                name,
+                "https://eval-judge.athena.test/v1",
+                "sk-eval-test-key",
+                "gpt-4o-mini",
+                128_000,
+                TokenizerEncoding.O200K_BASE,
+                true,
+                true,
+                true,
+                4096,
+                60,
+                180,
+                4,
+                0.0,
+                true,
+                "Eval",
+                "Eval test model",
+                false);
         ModelProfileResponse created = ctx.modelProfileService().create(admin, req);
         ctx.jdbc()
                 .update(
@@ -1051,11 +1045,10 @@ public final class EvalIntegrationTestSupport {
 
     private static void ensurePromptKind(
             JdbcTemplate jdbc, String kind, String versionId, String content, Timestamp ts) {
-        Integer count =
-                jdbc.queryForObject(
-                        "SELECT COUNT(*) FROM system_prompt_settings WHERE kind = ?",
-                        Integer.class,
-                        kind);
+        Integer count = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM system_prompt_settings WHERE kind = ?",
+                Integer.class,
+                kind);
         if (count != null && count > 0) {
             return;
         }
@@ -1164,7 +1157,8 @@ public final class EvalIntegrationTestSupport {
         }
     }
 
-    private record DbConnectionInfo(String url, String user, String password) {}
+    private record DbConnectionInfo(String url, String user, String password) {
+    }
 
     private static DbConnectionInfo loadDbConnectionInfo() {
         YamlPropertiesFactoryBean yaml = new YamlPropertiesFactoryBean();
@@ -1201,37 +1195,31 @@ public final class EvalIntegrationTestSupport {
 
     private static StorageProperties probeMinioOrSkip() throws IOException {
         StandardEnvironment env = new StandardEnvironment();
-        List<PropertySource<?>> yamlSources =
-                new YamlPropertySourceLoader()
-                        .load("application.yml", new ClassPathResource("application.yml"));
+        List<PropertySource<?>> yamlSources = new YamlPropertySourceLoader()
+                .load("application.yml", new ClassPathResource("application.yml"));
         for (PropertySource<?> source : yamlSources) {
             env.getPropertySources().addLast(source);
         }
-        StorageProperties storageProps =
-                Binder.get(env).bind("athena", AthenaProperties.class).get().getStorage();
+        StorageProperties storageProps = Binder.get(env).bind("athena", AthenaProperties.class).get().getStorage();
         String endpoint = storageProps.getEndpoint().trim();
-        String fullEndpoint =
-                endpoint.startsWith("http://") || endpoint.startsWith("https://")
-                        ? endpoint
-                        : (storageProps.isSecure() ? "https://" : "http://") + endpoint;
+        String fullEndpoint = endpoint.startsWith("http://") || endpoint.startsWith("https://")
+                ? endpoint
+                : (storageProps.isSecure() ? "https://" : "http://") + endpoint;
 
-        OkHttpClient probeHttp =
-                new OkHttpClient.Builder()
-                        .connectTimeout(Duration.ofSeconds(2))
-                        .readTimeout(Duration.ofSeconds(5))
-                        .writeTimeout(Duration.ofSeconds(5))
-                        .build();
+        OkHttpClient probeHttp = new OkHttpClient.Builder()
+                .connectTimeout(Duration.ofSeconds(2))
+                .readTimeout(Duration.ofSeconds(5))
+                .writeTimeout(Duration.ofSeconds(5))
+                .build();
         try {
-            MinioClient adminClient =
-                    MinioClient.builder()
-                            .endpoint(fullEndpoint)
-                            .credentials(storageProps.getAccessKey(), storageProps.getSecretKey())
-                            .httpClient(probeHttp)
-                            .build();
+            MinioClient adminClient = MinioClient.builder()
+                    .endpoint(fullEndpoint)
+                    .credentials(storageProps.getAccessKey(), storageProps.getSecretKey())
+                    .httpClient(probeHttp)
+                    .build();
             try {
-                boolean exists =
-                        adminClient.bucketExists(
-                                BucketExistsArgs.builder().bucket(storageProps.getBucket()).build());
+                boolean exists = adminClient.bucketExists(
+                        BucketExistsArgs.builder().bucket(storageProps.getBucket()).build());
                 if (!exists) {
                     adminClient.makeBucket(
                             MakeBucketArgs.builder().bucket(storageProps.getBucket()).build());
@@ -1261,12 +1249,11 @@ public final class EvalIntegrationTestSupport {
             return;
         }
         try {
-            List<String> keys =
-                    jdbc.queryForList(
-                            "SELECT object_key FROM session_files WHERE object_key IS NOT NULL"
-                                    + " UNION SELECT extracted_text_object_key FROM session_files"
-                                    + " WHERE extracted_text_object_key IS NOT NULL",
-                            String.class);
+            List<String> keys = jdbc.queryForList(
+                    "SELECT object_key FROM session_files WHERE object_key IS NOT NULL"
+                            + " UNION SELECT extracted_text_object_key FROM session_files"
+                            + " WHERE extracted_text_object_key IS NOT NULL",
+                    String.class);
             for (String key : keys) {
                 if (key != null && !key.isBlank()) {
                     try {

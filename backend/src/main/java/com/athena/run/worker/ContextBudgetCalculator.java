@@ -5,6 +5,7 @@ import com.athena.config.properties.LlmProperties;
 import com.athena.llm.client.OpenAiStreamingClient.ChatMessage;
 import com.athena.llm.client.TokenCounter;
 import com.athena.llm.entity.LlmCompressionPolicyVersionEntity;
+import com.athena.llm.enums.TokenizerEncoding;
 import com.athena.llm.model.LlmModels.RuntimeModelProfile;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -32,6 +33,12 @@ public final class ContextBudgetCalculator {
             int hardInputLimitTokens,
             int recentBudgetTokens,
             int summaryBudgetTokens) {
+    }
+
+    public static String resolveEncoding(RuntimeModelProfile profile) {
+        return profile != null && profile.tokenizerEncoding() != null
+                ? profile.tokenizerEncoding().value()
+                : TokenizerEncoding.O200K_BASE.value();
     }
 
     /**
@@ -141,12 +148,7 @@ public final class ContextBudgetCalculator {
         if (tools == null || tools.isEmpty() || tokenCounter == null) {
             return 0;
         }
-        try {
-            String json = JSON_MAPPER.writeValueAsString(tools);
-            return tokenCounter.countTokens(json, encoding);
-        } catch (JsonProcessingException e) {
-            return tokenCounter.countTokens(tools.toString(), encoding);
-        }
+        return tokenCounter.countTokens(toJsonString(tools), encoding);
     }
 
     /**
@@ -156,14 +158,7 @@ public final class ContextBudgetCalculator {
         if (content == null) {
             return "";
         }
-        if (content instanceof String s) {
-            return s;
-        }
-        try {
-            return JSON_MAPPER.writeValueAsString(content);
-        } catch (JsonProcessingException e) {
-            return String.valueOf(content);
-        }
+        return content instanceof String s ? s : toJsonString(content);
     }
 
     /**
@@ -177,14 +172,17 @@ public final class ContextBudgetCalculator {
         String contentText = extractContentText(message.content());
         int tokens = tokenCounter.countMessageTokens(message.role(), contentText, encoding);
         if (message.toolCalls() != null && !message.toolCalls().isEmpty()) {
-            try {
-                tokens += tokenCounter.countTokens(
-                        JSON_MAPPER.writeValueAsString(message.toolCalls()), encoding);
-            } catch (JsonProcessingException e) {
-                tokens += tokenCounter.countTokens(message.toolCalls().toString(), encoding);
-            }
+            tokens += tokenCounter.countTokens(toJsonString(message.toolCalls()), encoding);
         }
         return tokens;
+    }
+
+    private static String toJsonString(Object value) {
+        try {
+            return JSON_MAPPER.writeValueAsString(value);
+        } catch (JsonProcessingException e) {
+            return String.valueOf(value);
+        }
     }
 
     /**

@@ -283,4 +283,39 @@ class VerbatimSpanVerifierTest {
         assertThat(bad.status()).isEqualTo(VerificationStatus.NEEDS_RETRY);
         assertThat(bad.mismatchedSpans()).anyMatch(s -> s.startsWith("cross_boundary_contamination:"));
     }
+
+    @Test
+    void crOnlyCsvWithCrossLineQuotesReturnsVerified() {
+        String crOnlyCsv = "candidate_id,comment,salary\r"
+                + "CAND-001,\"第一行\r第二行\",35k\r"
+                + "CAND-002,\"正常\",50k\r";
+        VerificationInput input = new VerificationInput(
+                0, Set.of("tool_call_id:tc_cr"), Map.of("tool_call_id:tc_cr", crOnlyCsv), Set.of(), Set.of());
+
+        EpisodeResponse valid = new EpisodeResponse(
+                "CR 换行 CSV 跨行引文",
+                List.of(new EpisodeFact(
+                        "CAND-001 跨行评价", "CAND-001", null,
+                        "tool_call_id:tc_cr", List.of("第一行", "第二行"))),
+                List.of(),
+                List.of("tool_call_id:tc_cr"));
+        assertThat(VerbatimSpanVerifier.verify(valid, input).status()).isEqualTo(VerificationStatus.VERIFIED);
+    }
+
+    @Test
+    void episodePayloadJsonOmitsComputedOffloadableField() {
+        EpisodePayload payload = new EpisodePayload(
+                "超过八十个字符的摘要文本用于触发 isOffloadable 为 true 的场景，验证该计算属性不会进入序列化 JSON。",
+                List.of(new EpisodeFact("fact", "subj", null, "seq:1", List.of("fact"))),
+                List.of(new ProtocolToolRecord("tc_1", "tool", "completed", null)),
+                List.of("seq:1"));
+
+        assertThat(payload.isOffloadable()).isTrue();
+        var jsonNode = CompressionModels.toJsonNode(payload);
+        assertThat(jsonNode.has("offloadable")).isFalse();
+        assertThat(jsonNode.toString()).doesNotContain("\"offloadable\"");
+        assertThat(jsonNode.fieldNames())
+                .toIterable()
+                .containsExactlyInAnyOrder("summary", "facts", "tool_index", "evidence_refs");
+    }
 }

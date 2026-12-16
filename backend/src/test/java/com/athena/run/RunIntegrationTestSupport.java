@@ -137,8 +137,8 @@ import org.apache.ibatis.session.SqlSessionFactory;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Assumptions;
 import org.mybatis.spring.SqlSessionTemplate;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.config.YamlPropertiesFactoryBean;
+import org.springframework.lang.Nullable;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -688,28 +688,28 @@ public final class RunIntegrationTestSupport {
         RunEventPublisher runEventPublisher(
                 RunMapper runMapper,
                 RunEventMapper runEventMapper,
-                ObjectProvider<StringRedisTemplate> redisProvider,
+                @Nullable StringRedisTemplate redisTemplate,
                 Clock clock,
                 RunStreamProperties streamProperties) {
             return new RunEventPublisher(
-                    runMapper, runEventMapper, redisProvider, clock, streamProperties);
+                    runMapper, runEventMapper, redisTemplate, clock, streamProperties);
         }
 
         @Bean
         RunStreamEpochRegistry runStreamEpochRegistry(
                 RunMapper runMapper,
-                ObjectProvider<StringRedisTemplate> redisProvider,
+                @Nullable StringRedisTemplate redisTemplate,
                 Clock clock,
                 RunStreamProperties streamProperties) {
-            return new RunStreamEpochRegistry(runMapper, redisProvider, clock, streamProperties);
+            return new RunStreamEpochRegistry(runMapper, redisTemplate, clock, streamProperties);
         }
 
         @Bean
         RunContextSnapshotStore runContextSnapshotStore(
-                ObjectProvider<StringRedisTemplate> redisProvider,
+                @Nullable StringRedisTemplate redisTemplate,
                 Clock clock,
-                ObjectProvider<RunWorkerProperties> workerProperties) {
-            return new RunContextSnapshotStore(redisProvider, clock, workerProperties);
+                @Nullable RunWorkerProperties workerProperties) {
+            return new RunContextSnapshotStore(redisTemplate, clock, workerProperties);
         }
 
         @Bean
@@ -786,7 +786,7 @@ public final class RunIntegrationTestSupport {
                 ConversationMessageMapper conversationMessageMapper,
                 ExecutionMessageMapper executionMessageMapper,
                 RunToolCallMapper runToolCallMapper,
-                ObjectProvider<SessionContextEpisodeMapper> episodeMapperProvider,
+                @Nullable SessionContextEpisodeMapper episodeMapper,
                 ToolProperties toolProperties) {
             return new SessionHistoryRecallService(
                     sessionMapper,
@@ -794,7 +794,7 @@ public final class RunIntegrationTestSupport {
                     conversationMessageMapper,
                     executionMessageMapper,
                     runToolCallMapper,
-                    episodeMapperProvider,
+                    episodeMapper,
                     toolProperties);
         }
 
@@ -812,8 +812,8 @@ public final class RunIntegrationTestSupport {
                 Clock clock,
                 TransactionTemplate transactionTemplate,
                 RunSnapshotService runSnapshotService,
-                ObjectProvider<RunContextSnapshotStore> snapshotStoreProvider,
-                ObjectProvider<RunWorkerProperties> workerPropsProvider) {
+                @Nullable RunContextSnapshotStore snapshotStore,
+                @Nullable RunWorkerProperties workerProps) {
             return new SubagentRunCoordinator(
                     runMapper,
                     runToolCallMapper,
@@ -827,8 +827,8 @@ public final class RunIntegrationTestSupport {
                     clock,
                     transactionTemplate,
                     runSnapshotService,
-                    snapshotStoreProvider,
-                    workerPropsProvider);
+                    snapshotStore,
+                    workerProps);
         }
 
         @Bean
@@ -1014,9 +1014,9 @@ public final class RunIntegrationTestSupport {
                 OrgService orgService,
                 SkillService skillService,
                 MemoryService memoryService,
-                ObjectProvider<RunContextSnapshotStore> snapshotStoreProvider,
-                ObjectProvider<LlmProperties> llmPropertiesProvider,
-                ObjectProvider<TransactionTemplate> transactionTemplateProvider) {
+                @Nullable RunContextSnapshotStore snapshotStore,
+                @Nullable LlmProperties llmProperties,
+                @Nullable TransactionTemplate transactionTemplate) {
             return new RunContextAssembler(
                     projectMapper,
                     conversationMessageMapper,
@@ -1034,9 +1034,9 @@ public final class RunIntegrationTestSupport {
                     orgService,
                     skillService,
                     memoryService,
-                    snapshotStoreProvider,
-                    llmPropertiesProvider,
-                    transactionTemplateProvider);
+                    snapshotStore,
+                    llmProperties,
+                    transactionTemplate);
         }
 
         @Bean
@@ -1045,8 +1045,8 @@ public final class RunIntegrationTestSupport {
                 RunEventMapper runEventMapper,
                 RunReasoningMapper runReasoningMapper,
                 ConversationMessageMapper conversationMessageMapper,
-                ObjectProvider<StringRedisTemplate> redisProvider,
-                ObjectProvider<BlockingRedisConnectionProvider> blockingProvider,
+                @Nullable StringRedisTemplate redisTemplate,
+                @Nullable BlockingRedisConnectionProvider blockingProvider,
                 RunEventPublisher eventPublisher,
                 ObjectMapper objectMapper,
                 Clock clock,
@@ -1058,7 +1058,7 @@ public final class RunIntegrationTestSupport {
                     runEventMapper,
                     runReasoningMapper,
                     conversationMessageMapper,
-                    redisProvider,
+                    redisTemplate,
                     blockingProvider,
                     eventPublisher,
                     objectMapper,

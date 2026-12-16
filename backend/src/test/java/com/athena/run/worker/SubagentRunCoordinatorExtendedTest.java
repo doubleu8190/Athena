@@ -19,6 +19,7 @@ import com.athena.security.enums.UserRole;
 import com.athena.security.model.AuthContext;
 import com.athena.subagent.entity.SubagentEntity;
 import com.athena.subagent.model.SubagentModels;
+import com.athena.tool.runtime.ToolOptions;
 import java.time.Instant;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -44,13 +45,14 @@ class SubagentRunCoordinatorExtendedTest {
                     SubagentRunCoordinator coordinator = ctx.subagentRunCoordinator();
 
                     // 1. prepareSubagentDispatch error branches
-                    assertThat(coordinator.prepareSubagentDispatch(null, "{}").valid()).isFalse();
+                    assertThat(coordinator.prepareSubagentDispatch(null, "{}", ToolOptions.DEFAULT).valid())
+                            .isFalse();
 
                     RunEntity deepParent = new RunEntity();
                     deepParent.setDepth(SubagentModels.MAX_SUBAGENT_DEPTH);
                     assertThat(
                                     coordinator
-                                            .prepareSubagentDispatch(deepParent, "{}")
+                                            .prepareSubagentDispatch(deepParent, "{}", ToolOptions.DEFAULT)
                                             .failure()
                                             .errorCode())
                             .isEqualTo("subagent_max_depth_exceeded");
@@ -68,7 +70,7 @@ class SubagentRunCoordinatorExtendedTest {
 
                     assertThat(
                                     coordinator
-                                            .prepareSubagentDispatch(parent, "{}")
+                                            .prepareSubagentDispatch(parent, "{}", ToolOptions.DEFAULT)
                                             .failure()
                                             .errorCode())
                             .isEqualTo("subagent_dispatch_invalid");
@@ -77,7 +79,8 @@ class SubagentRunCoordinatorExtendedTest {
                                     coordinator
                                             .prepareSubagentDispatch(
                                                     parent,
-                                                    "{\"subagent_slug\":\"sa\",\"task\":\"do it\"}")
+                                                    "{\"subagent_slug\":\"sa\",\"task\":\"do it\"}",
+                                                    ToolOptions.DEFAULT)
                                             .failure()
                                             .errorCode())
                             .isEqualTo("subagent_not_found");
@@ -111,7 +114,8 @@ class SubagentRunCoordinatorExtendedTest {
                                             .prepareSubagentDispatch(
                                                     parent,
                                                     "{\"subagent_slug\":\"private_bot\",\"task\":\"do"
-                                                            + " it\"}")
+                                                            + " it\"}",
+                                                    ToolOptions.DEFAULT)
                                             .failure()
                                             .errorCode())
                             .isEqualTo("subagent_not_found");
@@ -138,7 +142,8 @@ class SubagentRunCoordinatorExtendedTest {
                                             .prepareSubagentDispatch(
                                                     parent,
                                                     "{\"subagent_slug\":\"researcher\",\"task\":\"do"
-                                                            + " it\"}")
+                                                            + " it\"}",
+                                                    ToolOptions.DEFAULT)
                                             .failure()
                                             .errorCode())
                             .isEqualTo("llm_model_profile_not_found");
@@ -148,7 +153,8 @@ class SubagentRunCoordinatorExtendedTest {
                     PreparedSubagentDispatch ok =
                             coordinator.prepareSubagentDispatch(
                                     parent,
-                                    "{\"subagent_slug\":\"researcher\",\"task\":\"analyze data\"}");
+                                    "{\"subagent_slug\":\"researcher\",\"task\":\"analyze data\"}",
+                                    ToolOptions.DEFAULT);
                     assertThat(ok.valid()).isTrue();
                     assertThat(ok.allowedToolIds())
                             .containsExactly("builtin_knowledge_search");
@@ -173,7 +179,7 @@ class SubagentRunCoordinatorExtendedTest {
                                             + " subagent_slug = 'researcher', subagent_name ="
                                             + " 'Researcher' WHERE id = 'sub_1'");
                     RunEntity sub = ctx.runMapper().selectById("sub_1");
-                    coordinator.notifyParentSubagentStatusChanged(sub, RunModels.STATUS_RUNNING);
+                    coordinator.notifyParentSubagentStatusChanged(sub, RunStatus.RUNNING);
 
                     List<RunEventEntity> events =
                             ctx.runEventMapper().listAfterSequence("run_p", "ses_1", 0L, 10);
@@ -236,31 +242,31 @@ class SubagentRunCoordinatorExtendedTest {
                                     new TerminalScenario(
                                             "call_s1",
                                             2L,
-                                            RunModels.STATUS_FAILED,
+                                            RunStatus.FAILED,
                                             "run_execution_timeout",
                                             RunToolCallStatus.FAILED),
                                     new TerminalScenario(
                                             "call_s2",
                                             3L,
-                                            RunModels.STATUS_FAILED,
+                                            RunStatus.FAILED,
                                             RunModels.ERROR_MAX_LLM_REQUESTS_EXCEEDED,
                                             RunToolCallStatus.FAILED),
                                     new TerminalScenario(
                                             "call_s3",
                                             4L,
-                                            RunModels.STATUS_FAILED,
+                                            RunStatus.FAILED,
                                             "other_err",
                                             RunToolCallStatus.FAILED),
                                     new TerminalScenario(
                                             "call_s4",
                                             5L,
-                                            RunModels.STATUS_CANCELLED,
+                                            RunStatus.CANCELLED,
                                             "run_cancelled",
                                             RunToolCallStatus.CANCELLED),
                                     new TerminalScenario(
                                             "call_s5",
                                             6L,
-                                            RunModels.STATUS_COMPLETED,
+                                            RunStatus.COMPLETED,
                                             null,
                                             RunToolCallStatus.COMPLETED));
                     for (TerminalScenario s : scenarios) {

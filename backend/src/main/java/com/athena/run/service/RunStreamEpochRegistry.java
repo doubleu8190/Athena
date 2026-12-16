@@ -8,10 +8,10 @@ import com.athena.run.mapper.RunMapper;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
+import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -80,26 +80,14 @@ public class RunStreamEpochRegistry {
     private final Duration epochRetention;
     private final long maxPayloadBytes;
 
-    @Autowired
-    public RunStreamEpochRegistry(
-            RunMapper runMapper,
-            ObjectProvider<StringRedisTemplate> redisTemplateProvider,
-            Clock clock,
-            RunStreamProperties streamProps) {
-        this(
-                runMapper,
-                redisTemplateProvider.getIfAvailable(),
-                clock,
-                streamProps);
-    }
-
-    RunStreamEpochRegistry(RunMapper runMapper, StringRedisTemplate redisTemplate, Clock clock) {
+    RunStreamEpochRegistry(RunMapper runMapper, @Nullable StringRedisTemplate redisTemplate, Clock clock) {
         this(runMapper, redisTemplate, clock, new RunStreamProperties());
     }
 
+    @Autowired
     public RunStreamEpochRegistry(
             RunMapper runMapper,
-            StringRedisTemplate redisTemplate,
+            @Nullable StringRedisTemplate redisTemplate,
             Clock clock,
             RunStreamProperties streamProps) {
         this.runMapper = runMapper;

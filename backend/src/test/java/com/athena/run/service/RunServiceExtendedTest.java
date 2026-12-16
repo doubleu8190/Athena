@@ -9,7 +9,6 @@ import com.athena.run.enums.RunEventType;
 import com.athena.run.enums.RunStatus;
 import com.athena.run.enums.RunToolCallStatus;
 import com.athena.run.enums.ToolKind;
-import com.athena.run.model.RunModels;
 import com.athena.run.model.RunModels.RunEventListResponse;
 import com.athena.run.model.RunModels.RunListResponse;
 import com.athena.run.model.RunModels.RunResponse;
@@ -236,7 +235,7 @@ class RunServiceExtendedTest {
                                             "run_2",
                                             admin.sessionId(),
                                             new RunRetryRequest("req_2", true));
-                    assertThat(retried.status()).isEqualTo(RunModels.STATUS_QUEUED);
+                    assertThat(retried.status()).isEqualTo(RunStatus.QUEUED);
                     assertThat(retried.retryOfRunId()).isEqualTo("run_2");
                     assertThat(
                                     ctx.runEventMapper()

@@ -12,7 +12,6 @@ import com.athena.run.enums.RunEventType;
 import com.athena.run.enums.RunStatus;
 import com.athena.run.enums.RunToolCallStatus;
 import com.athena.run.enums.ToolKind;
-import com.athena.run.model.RunModels;
 import com.athena.run.model.RunSnapshotModels.RunToolSnapshot;
 import com.athena.security.enums.UserRole;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -206,7 +205,7 @@ class RunStreamServiceTest {
                     RunStreamService.SseSession session =
                             new RunStreamService.SseSession(
                                     emitter, "run_1", "ses_1", "usr_1", 2L, 3L);
-                    session.status = RunModels.STATUS_RUNNING;
+                    session.status = RunStatus.RUNNING;
                     session.streamInstanceId = "strminst_1";
 
                     byte[] keyBytes =
@@ -365,7 +364,7 @@ class RunStreamServiceTest {
                     RunStreamService.SseSession session =
                             new RunStreamService.SseSession(
                                     emitter, "run_1", "ses_1", "usr_1", 2L, 3L);
-                    session.status = RunModels.STATUS_RUNNING;
+                    session.status = RunStatus.RUNNING;
                     session.streamInstanceId = "strminst_1";
 
                     byte[] keyBytes =

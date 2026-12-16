@@ -60,10 +60,8 @@ import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.mybatis.spring.SqlSessionTemplate;
 import org.springframework.beans.factory.config.YamlPropertiesFactoryBean;
-import org.springframework.context.support.StaticApplicationContext;
 import org.springframework.core.env.StandardEnvironment;
 import org.springframework.core.io.ClassPathResource;
-import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
@@ -157,7 +155,7 @@ class SubagentRoundPgIntegrationTest {
             RunEntity parent = fixture.runs().selectById("parent");
             fixture.jdbc().update("UPDATE run_tool_calls SET status = 'cancelled' WHERE id = 'interrupted'");
             fixture.jdbc().update("INSERT INTO tool_effects(call_id) VALUES ('deferred')");
-            fixture.executor().execute(parent);
+            fixture.executor().execute(parent, false);
 
             assertThat(fixture.runs().selectStatusById("parent")).isEqualTo(RunStatus.FAILED);
             assertThat(fixture.runs().selectStatusById(dispatched.subRunIds().getFirst()))
@@ -254,7 +252,7 @@ class SubagentRoundPgIntegrationTest {
         JdbcTemplate admin = new JdbcTemplate(new DriverManagerDataSource(url, user, password));
         String schema = "subagent_round_test_" + UUID.randomUUID().toString().replace("-", "");
         admin.execute("CREATE SCHEMA " + schema);
-        try (var context = new StaticApplicationContext()) {
+        try {
             var dataSource = new DriverManagerDataSource(
                     url + (url.contains("?") ? "&" : "?") + "currentSchema=" + schema + ",public",
                     user, password);
@@ -286,7 +284,7 @@ class SubagentRoundPgIntegrationTest {
             var snapshots = new RunSnapshotService(sql.getMapper(RunSnapshotMapper.class));
             Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
             var events = new RunEventPublisher(
-                    runs, sql.getMapper(RunEventMapper.class), context.getBeanProvider(StringRedisTemplate.class),
+                    runs, sql.getMapper(RunEventMapper.class), null,
                     clock, properties.getRunStream());
             var inputs = sql.getMapper(RunInputRequestMapper.class);
             var coordinator = new SubagentRunCoordinator(

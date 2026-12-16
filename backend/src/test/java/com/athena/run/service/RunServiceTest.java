@@ -19,7 +19,6 @@ import com.athena.run.enums.RunEventType;
 import com.athena.run.enums.RunStatus;
 import com.athena.run.enums.RunToolCallStatus;
 import com.athena.run.enums.ToolKind;
-import com.athena.run.model.RunModels;
 import com.athena.run.model.RunModels.RunAnswerRequest;
 import com.athena.run.model.RunModels.RunPendingToolApprovalResponse;
 import com.athena.run.model.RunModels.RunResponse;
@@ -59,7 +58,7 @@ class RunServiceTest {
                     RunResponse created =
                             ctx.runService().createRun("ses_1", "usr_1", admin.sessionId(), req);
                     assertFalse(created.replayed());
-                    assertEquals(RunModels.STATUS_QUEUED, created.status());
+                    assertEquals(RunStatus.QUEUED, created.status());
 
                     // 幂等重放
                     RunResponse replayed =
@@ -128,7 +127,7 @@ class RunServiceTest {
                                     prof.id());
 
                     RunResponse cancelling = ctx.runService().cancelRun("ses_1", "usr_1", "run_1");
-                    assertEquals(RunModels.STATUS_CANCELLING, cancelling.status());
+                    assertEquals(RunStatus.CANCELLING, cancelling.status());
                     assertNotNull(cancelling.cancelRequestedAt());
 
                     // 工具审批通过后重新入队
@@ -171,11 +170,11 @@ class RunServiceTest {
                                             "run_2",
                                             "call_1",
                                             new RunToolApprovalRequest(
-                                                    "req_app_1", ApprovalDecision.APPROVE));
+                                                    "req_app_1", ApprovalDecision.APPROVE, null));
                     RunToolCallEntity updatedCall = ctx.runToolCallMapper().selectById("rtc_1");
                     assertEquals(RunToolCallStatus.APPROVED, updatedCall.getStatus());
                     assertEquals(ApprovalDecision.APPROVE, updatedCall.getApprovalDecision());
-                    assertEquals(RunModels.STATUS_QUEUED, resumed.status());
+                    assertEquals(RunStatus.QUEUED, resumed.status());
 
                     List<RunEventEntity> events =
                             ctx.runEventMapper().listAfterSequence("run_2", "ses_2", 0L, 10);
@@ -316,7 +315,7 @@ class RunServiceTest {
                                     "run_mcp",
                                     "call_mcp_1",
                                     new RunToolApprovalRequest(
-                                            "req_rej", ApprovalDecision.REJECT));
+                                            "req_rej", ApprovalDecision.REJECT, null));
                     RunToolCallDetailResponse afterReject =
                             ctx.runService().getToolCall("ses_1", "usr_1", "run_mcp", "rtcall_1");
                     assertEquals(RunToolCallStatus.CANCELLED, afterReject.status());
@@ -478,7 +477,7 @@ class RunServiceTest {
                                     "sub_1",
                                     "call_mcp_sub",
                                     new RunToolApprovalRequest(
-                                            "req_sub_app", ApprovalDecision.APPROVE));
+                                            "req_sub_app", ApprovalDecision.APPROVE, null));
                     assertEquals(RunStatus.QUEUED, ctx.runMapper().selectById("sub_1").getStatus());
 
                     // 2. 子 Run 回答提问 -> 写入 execution_messages 并重新入队
@@ -672,7 +671,8 @@ class RunServiceTest {
                                                             "call_sbx_1",
                                                             new RunToolApprovalRequest(
                                                                     "req_sbx_missing",
-                                                                    ApprovalDecision.APPROVE)));
+                                                                    ApprovalDecision.APPROVE,
+                                                                    null)));
                     assertEquals(HttpStatus.CONFLICT, missingHashEx.getStatus());
                     assertEquals("sandbox_approval_hash_mismatch", missingHashEx.getCode());
 
@@ -690,7 +690,7 @@ class RunServiceTest {
                                                     "req_sbx_ok",
                                                     ApprovalDecision.APPROVE,
                                                     expectedSha));
-                    assertEquals(RunModels.STATUS_QUEUED, approvedSbx.status());
+                    assertEquals(RunStatus.QUEUED, approvedSbx.status());
 
                     // 3. 非法 skillIds 返回 422 run_skill_ids_invalid
                     RunIntegrationTestSupport.seedSession(ctx.jdbc(), "ses_2", "usr_1", null, now);

@@ -21,13 +21,11 @@ import org.springframework.transaction.support.TransactionTemplate;
 import com.athena.run.entity.RunEntity;
 import com.athena.run.enums.RunStatus;
 import com.athena.run.mapper.RunMapper;
-import com.athena.run.model.RunModels;
 import com.athena.run.service.RunContextSnapshotStore;
 import com.athena.run.service.RunEventPublisher;
 import com.athena.run.service.RunSnapshotService;
 import com.athena.run.service.RunStreamEpochRegistry;
-import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.lang.Nullable;
 
 /**
  * 异步 Run 调度器：使用 Java 21 虚拟线程与信号量控制并发度，定时执行 SKIP LOCKED 抢占、租约续期与超时回收。
@@ -57,7 +55,6 @@ public class RunWorkerScheduler {
     private int inFlightCount = 0;
     private ScheduledExecutorService scheduler;
 
-    @Autowired
     public RunWorkerScheduler(
             RunMapper runMapper,
             RunExecutor runExecutor,
@@ -67,29 +64,7 @@ public class RunWorkerScheduler {
             RunEventPublisher eventPublisher,
             RunSnapshotService runSnapshotService,
             TransactionTemplate transactionTemplate,
-            ObjectProvider<RunContextSnapshotStore> snapshotStoreProvider) {
-        this(
-                runMapper,
-                runExecutor,
-                runWorkerProperties,
-                subagentRunCoordinator,
-                streamEpochRegistry,
-                eventPublisher,
-                runSnapshotService,
-                transactionTemplate,
-                snapshotStoreProvider != null ? snapshotStoreProvider.getIfAvailable() : null);
-    }
-
-    public RunWorkerScheduler(
-            RunMapper runMapper,
-            RunExecutor runExecutor,
-            RunWorkerProperties runWorkerProperties,
-            SubagentRunCoordinator subagentRunCoordinator,
-            RunStreamEpochRegistry streamEpochRegistry,
-            RunEventPublisher eventPublisher,
-            RunSnapshotService runSnapshotService,
-            TransactionTemplate transactionTemplate,
-            RunContextSnapshotStore snapshotStore) {
+            @Nullable RunContextSnapshotStore snapshotStore) {
         this.runMapper = runMapper;
         this.runExecutor = runExecutor;
         this.props = runWorkerProperties != null ? runWorkerProperties : new RunWorkerProperties();
@@ -230,17 +205,17 @@ public class RunWorkerScheduler {
             Instant now = Instant.now();
             notifyReclaimedSubRuns(
                     runMapper.reclaimExpiredCancellingRuns(now),
-                    RunModels.STATUS_CANCELLED,
+                    RunStatus.CANCELLED,
                     "run_cancelled",
                     "subagent_reclaim_cancel_notify_failed");
             notifyReclaimedSubRuns(
                     failTimedOutRuns(now),
-                    RunModels.STATUS_FAILED,
+                    RunStatus.FAILED,
                     "run_execution_timeout",
                     "subagent_reclaim_timeout_notify_failed");
             notifyReclaimedSubRuns(
                     failLeaseExpiredRuns(now),
-                    RunModels.STATUS_FAILED,
+                    RunStatus.FAILED,
                     "run_worker_lost",
                     "subagent_reclaim_worker_lost_notify_failed");
 
@@ -307,7 +282,7 @@ public class RunWorkerScheduler {
     void executeWithLeaseHeartbeat(RunEntity run) {
         final Thread execThread = Thread.currentThread();
         AtomicBoolean active = new AtomicBoolean(true);
-        long epoch = run.getExecutionEpoch() != null ? run.getExecutionEpoch() : 1L;
+        long epoch = run.effectiveEpoch(1L);
         long heartbeatMs = Math.max(1000L, props.getHeartbeatSeconds() * 1000L);
 
         Thread heartbeatThread = Thread.ofVirtual()

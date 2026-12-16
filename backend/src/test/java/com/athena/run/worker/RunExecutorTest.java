@@ -251,7 +251,7 @@ class RunExecutorTest {
                                     ResponseSpec.textChunks(
                                             List.of("根据检索结果，Athena 是企业级智能体平台。"), 20, 15));
 
-                    buildExecutor(ctx, bridge, 1).execute(run);
+                    buildExecutor(ctx, bridge, 1).execute(run, false);
 
                     assertEquals(1, bridge.executedContexts.size());
                     assertEquals(
@@ -298,7 +298,7 @@ class RunExecutorTest {
                                     "UPDATE runs SET worker_id = 'wrk_other', execution_epoch = 3"
                                             + " WHERE id = 'run_1'");
 
-                    buildExecutor(ctx, new TestToolExecutionBridge(), 1).execute(run);
+                    buildExecutor(ctx, new TestToolExecutionBridge(), 1).execute(run, false);
 
                     assertEquals(0, ctx.openAiServer().requestCount());
                     assertEquals(RunStatus.RUNNING, ctx.runMapper().selectById("run_1").getStatus());
@@ -418,7 +418,7 @@ class RunExecutorTest {
                                             10,
                                             5));
 
-                    buildExecutor(ctx, bridge, 1).execute(run);
+                    buildExecutor(ctx, bridge, 1).execute(run, false);
 
                     assertEquals(
                             RunStatus.WAITING_FOR_APPROVAL,
@@ -493,7 +493,7 @@ class RunExecutorTest {
                                             100,
                                             40));
 
-                    buildExecutor(ctx, bridge, 2).execute(run);
+                    buildExecutor(ctx, bridge, 2).execute(run, false);
 
                     RunEntity suspended = ctx.runMapper().selectById("run_1");
                     assertEquals(RunStatus.WAITING_FOR_SUBAGENTS, suspended.getStatus());
@@ -611,7 +611,7 @@ class RunExecutorTest {
 
                     RunEntity subRun = ctx.runMapper().selectById("sub_1");
                     ctx.snapshotService().hydrate(subRun);
-                    buildExecutor(ctx, new TestToolExecutionBridge(), 2).execute(subRun);
+                    buildExecutor(ctx, new TestToolExecutionBridge(), 2).execute(subRun, false);
 
                     assertEquals(RunStatus.COMPLETED, ctx.runMapper().selectById("sub_1").getStatus());
                     assertEquals(
@@ -653,7 +653,7 @@ class RunExecutorTest {
                                             + " WHERE id = 'run_1'");
                     run = ctx.runMapper().selectById("run_1");
 
-                    buildExecutor(ctx, new TestToolExecutionBridge(), 1).execute(run);
+                    buildExecutor(ctx, new TestToolExecutionBridge(), 1).execute(run, false);
 
                     assertEquals(0, ctx.openAiServer().requestCount());
                     RunEntity failed = ctx.runMapper().selectById("run_1");
@@ -835,7 +835,7 @@ class RunExecutorTest {
                             .enqueue(
                                     ResponseSpec.textChunks(List.of("检索服务暂不可用，请稍后重试。"), 10, 5));
 
-                    buildExecutor(ctx, bridge, 2).execute(run);
+                    buildExecutor(ctx, bridge, 2).execute(run, false);
 
                     // c1, c2 失败；c3 同参数软熔断不执行；c4 换参数失败；c5 整工具熔断不执行
                     assertEquals(3, bridge.executedContexts.size());
@@ -915,7 +915,7 @@ class RunExecutorTest {
                                             5));
                     ctx.openAiServer().enqueue(ResponseSpec.textChunks(List.of("全部完成"), 10, 5));
 
-                    buildExecutor(ctx, bridge, 2).execute(run);
+                    buildExecutor(ctx, bridge, 2).execute(run, false);
 
                     assertTrue(twoConcurrent.await(2, TimeUnit.SECONDS));
                     assertEquals(2, maxInFlight.get(), "峰值并发工具数应受 toolConcurrency=2 限制");
@@ -979,7 +979,7 @@ class RunExecutorTest {
                                             5));
 
                     RunExecutor exec = buildExecutor(ctx, bridge, 2);
-                    Thread worker = Thread.ofVirtual().start(() -> exec.execute(run));
+                    Thread worker = Thread.ofVirtual().start(() -> exec.execute(run, false));
                     assertTrue(bothStarted.await(3, TimeUnit.SECONDS));
 
                     ctx.jdbc()
@@ -1043,7 +1043,7 @@ class RunExecutorTest {
                             .enqueue(ResponseSpec.textChunks(List.of("final answer"), 15, 10));
 
                     RunExecutor executor = buildExecutor(ctx, bridge, 2);
-                    executor.execute(run);
+                    executor.execute(run, false);
 
                     assertEquals(
                             RunStatus.WAITING_FOR_APPROVAL,
@@ -1062,7 +1062,7 @@ class RunExecutorTest {
                     RunEntity resumed = ctx.runMapper().selectById("run_1");
                     ctx.snapshotService().hydrate(resumed);
 
-                    executor.execute(resumed);
+                    executor.execute(resumed, false);
 
                     RunEntity done = ctx.runMapper().selectById("run_1");
                     assertEquals(RunStatus.COMPLETED, done.getStatus());
@@ -1106,7 +1106,7 @@ class RunExecutorTest {
                     ctx.openAiServer()
                             .enqueueError(500, "{\"error\":{\"message\":\"upstream_failure\"}}");
 
-                    buildExecutor(ctx, bridge, 1).execute(run);
+                    buildExecutor(ctx, bridge, 1).execute(run, false);
 
                     RunEntity failed = ctx.runMapper().selectById("run_1");
                     assertEquals(RunStatus.FAILED, failed.getStatus());

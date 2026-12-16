@@ -337,16 +337,17 @@ public interface RunMapper extends BaseMapper<RunEntity> {
                         @Param("now") Instant now);
 
         /**
-         * 仅在仍持有当前租约时将 Run 置为 waiting_for_approval 并释放租约。
+         * 仅在仍持有当前租约时将 Run 置为指定等待状态（waiting_for_approval / waiting_for_subagents）并释放租约。
          */
-        @Update("UPDATE runs SET status = 'waiting_for_approval', worker_id = NULL, "
+        @Update("UPDATE runs SET status = #{status}, worker_id = NULL, "
                         + "lease_expires_at = NULL, updated_at = #{now} "
                         + "WHERE id = #{runId} AND worker_id = #{workerId} "
                         + "AND execution_epoch = #{executionEpoch} AND status = 'running'")
-        int markWaitingForApprovalIfOwner(
+        int markWaitingStatusIfOwner(
                         @Param("runId") String runId,
                         @Param("workerId") String workerId,
                         @Param("executionEpoch") long executionEpoch,
+                        @Param("status") RunStatus status,
                         @Param("now") Instant now);
 
         /**
@@ -433,19 +434,6 @@ public interface RunMapper extends BaseMapper<RunEntity> {
         long countActiveChildrenByParentRunId(@Param("parentRunId") String parentRunId);
 
         /**
-         * 仅在仍持有当前租约时将 Run 置为 waiting_for_subagents 并释放租约。
-         */
-        @Update("UPDATE runs SET status = 'waiting_for_subagents', worker_id = NULL, "
-                        + "lease_expires_at = NULL, updated_at = #{now} "
-                        + "WHERE id = #{runId} AND worker_id = #{workerId} "
-                        + "AND execution_epoch = #{executionEpoch} AND status = 'running'")
-        int markWaitingForSubagentsIfOwner(
-                        @Param("runId") String runId,
-                        @Param("workerId") String workerId,
-                        @Param("executionEpoch") long executionEpoch,
-                        @Param("now") Instant now);
-
-        /**
          * 将处于 waiting_for_subagents 的父 Run 重新入队恢复执行。
          */
         @Update("UPDATE runs SET status = 'queued', queued_at = #{now}, updated_at = #{now} "
@@ -466,4 +454,21 @@ public interface RunMapper extends BaseMapper<RunEntity> {
                         + "ORDER BY p.updated_at ASC "
                         + "LIMIT 50")
         List<String> listReadyWaitingParentRunIds();
+
+        /**
+         * 判断当前 Run 是否已请求取消/已取消，或子 Run 的父 Run 已失败/取消。
+         */
+        default boolean isRunOrParentCancelled(RunEntity run) {
+                RunStatus status = selectStatusById(run.getId());
+                if (status == RunStatus.CANCELLING || status == RunStatus.CANCELLED) {
+                        return true;
+                }
+                if (!run.isSubagent() || run.getParentRunId() == null) {
+                        return false;
+                }
+                RunStatus parentStatus = selectStatusById(run.getParentRunId());
+                return parentStatus == RunStatus.FAILED
+                                || parentStatus == RunStatus.CANCELLING
+                                || parentStatus == RunStatus.CANCELLED;
+        }
 }

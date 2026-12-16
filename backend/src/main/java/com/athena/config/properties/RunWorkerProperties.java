@@ -156,4 +156,12 @@ public class RunWorkerProperties {
         long pollMs = Math.max(50L, Math.round(cancelPollSeconds * 1000.0));
         return Duration.ofMillis(pollMs);
     }
+
+    public static Duration resolveCancelPollInterval(
+            RunWorkerProperties runWorkerProperties, LlmProperties llmProperties) {
+        if (runWorkerProperties != null) {
+            return runWorkerProperties.resolveCancelPollInterval();
+        }
+        return (llmProperties != null ? llmProperties : new LlmProperties()).resolveCancelPollInterval();
+    }
 }

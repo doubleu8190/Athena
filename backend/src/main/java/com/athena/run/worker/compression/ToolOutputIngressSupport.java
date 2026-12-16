@@ -30,10 +30,10 @@ public final class ToolOutputIngressSupport {
     private static final Logger log = LoggerFactory.getLogger(ToolOutputIngressSupport.class);
     private static final ObjectMapper JSON_MAPPER = JacksonConfig.sharedJsonMapper();
 
-    private static final List<String> PRIMARY_KEY_CANDIDATES =
-            List.of("candidate_id", "requisition_id", "interview_id", "offer_id", "id");
-    private static final List<String> WRAPPER_ARRAY_FIELDS =
-            List.of("items", "candidates", "data", "results", "records", "rows", "list");
+    private static final List<String> PRIMARY_KEY_CANDIDATES = List.of("candidate_id", "requisition_id", "interview_id",
+            "offer_id", "id");
+    private static final List<String> WRAPPER_ARRAY_FIELDS = List.of("items", "candidates", "data", "results",
+            "records", "rows", "list");
     private static final Set<String> OBJECT_STATUS_KEYS = Set.of(
             "status", "state", "code", "error", "error_code", "message", "ok", "success", "total", "count");
     private static final int MAX_OMITTED_KEY_COUNT = 30;
@@ -53,15 +53,23 @@ public final class ToolOutputIngressSupport {
     private static final Pattern MD_SEPARATOR_PATTERN = Pattern.compile(
             "^\\s*\\|?\\s*:?-{3,}:?\\s*(\\|\\s*:?-{3,}:?\\s*)+\\|?\\s*$");
 
-    private ToolOutputIngressSupport() {}
+    private ToolOutputIngressSupport() {
+    }
 
     public record OffloadResult(String fileId, String filename, List<String> columns, int rowCount) {
-        public static OffloadResult empty() { return new OffloadResult(null, null, List.of(), 0); }
-        public boolean isPresent() { return !CommonUtils.isBlank(fileId) && !CommonUtils.isBlank(filename); }
+        public static OffloadResult empty() {
+            return new OffloadResult(null, null, List.of(), 0);
+        }
+
+        public boolean isPresent() {
+            return !CommonUtils.isBlank(fileId) && !CommonUtils.isBlank(filename);
+        }
     }
 
     public static String maskPii(String raw, boolean enabled) {
-        if (!enabled || raw == null || raw.isEmpty()) { return raw == null ? "" : raw; }
+        if (!enabled || raw == null || raw.isEmpty()) {
+            return raw == null ? "" : raw;
+        }
         String masked = maskPattern(raw, ID_CARD_PATTERN, "********");
         masked = maskPattern(masked, BANK_CARD_PATTERN, "****");
         masked = maskPattern(masked, MOBILE_PATTERN, "****");
@@ -74,9 +82,13 @@ public final class ToolOutputIngressSupport {
 
     public static String truncateForContext(
             String toolCallId, String rawOutput, int maxChars, boolean hasRecallTool, OffloadResult offloadResult) {
-        if (rawOutput == null || rawOutput.isEmpty()) { return ""; }
+        if (rawOutput == null || rawOutput.isEmpty()) {
+            return "";
+        }
         int effectiveMax = Math.max(200, maxChars);
-        if (rawOutput.length() <= effectiveMax) { return rawOutput; }
+        if (rawOutput.length() <= effectiveMax) {
+            return rawOutput;
+        }
         String out = tryTruncateJson(toolCallId, rawOutput.strip(), effectiveMax, hasRecallTool, offloadResult);
         if (out == null) {
             out = tryTruncateTable(toolCallId, rawOutput, effectiveMax, hasRecallTool, offloadResult);
@@ -104,7 +116,9 @@ public final class ToolOutputIngressSupport {
             return OffloadResult.empty();
         }
         StructuredListMeta meta = detectStructuredList(rawOutput.strip());
-        if (meta == null) { return OffloadResult.empty(); }
+        if (meta == null) {
+            return OffloadResult.empty();
+        }
         String filename = "tool_output_" + sanitizeFileToken(toolCallId) + "." + meta.extension();
         try {
             SessionFileResponse saved = fileService.saveArtifact(
@@ -118,17 +132,27 @@ public final class ToolOutputIngressSupport {
     }
 
     public static String safePrefix(String text, int maxChars) {
-        if (text == null || maxChars <= 0) { return ""; }
-        if (text.length() <= maxChars) { return text; }
+        if (text == null || maxChars <= 0) {
+            return "";
+        }
+        if (text.length() <= maxChars) {
+            return text;
+        }
         int end = Character.isHighSurrogate(text.charAt(maxChars - 1)) ? maxChars - 1 : maxChars;
         return text.substring(0, Math.max(0, end));
     }
 
     public static String safeSuffix(String text, int maxChars) {
-        if (text == null || maxChars <= 0) { return ""; }
-        if (text.length() <= maxChars) { return text; }
+        if (text == null || maxChars <= 0) {
+            return "";
+        }
+        if (text.length() <= maxChars) {
+            return text;
+        }
         int start = text.length() - maxChars;
-        if (Character.isLowSurrogate(text.charAt(start))) { start++; }
+        if (Character.isLowSurrogate(text.charAt(start))) {
+            start++;
+        }
         return text.substring(Math.min(start, text.length()));
     }
 
@@ -160,7 +184,7 @@ public final class ToolOutputIngressSupport {
                 : null;
     }
 
-    private static JsonNode parseJsonOrNull(String trimmed) {
+    static JsonNode parseJsonOrNull(String trimmed) {
         if (!(trimmed.startsWith("[") || trimmed.startsWith("{"))) {
             return null;
         }
@@ -204,19 +228,41 @@ public final class ToolOutputIngressSupport {
             if (val != null && val.isValueNode() && OBJECT_STATUS_KEYS.contains(key.toLowerCase(Locale.ROOT))) {
                 statusSummary.put(key, val.asText());
             }
-            if (isBetterPrimaryArray(key, val, best)) {
+            if (isBetterPrimaryArray(key, val, best, true)) {
                 best = new PrimaryArrayHit(key, val);
             }
         }
         return best;
     }
 
-    private static boolean isBetterPrimaryArray(String key, JsonNode val, PrimaryArrayHit current) {
+    static JsonNode findPrimaryJsonArray(JsonNode root, boolean preferWrapperFields) {
+        if (root == null) {
+            return null;
+        }
+        if (root.isArray()) {
+            return root;
+        }
+        if (!root.isObject()) {
+            return null;
+        }
+        PrimaryArrayHit best = null;
+        Iterator<Map.Entry<String, JsonNode>> fields = root.fields();
+        while (fields.hasNext()) {
+            Map.Entry<String, JsonNode> entry = fields.next();
+            if (isBetterPrimaryArray(entry.getKey(), entry.getValue(), best, preferWrapperFields)) {
+                best = new PrimaryArrayHit(entry.getKey(), entry.getValue());
+            }
+        }
+        return best != null ? best.array() : null;
+    }
+
+    private static boolean isBetterPrimaryArray(
+            String key, JsonNode val, PrimaryArrayHit current, boolean preferWrapperFields) {
         if (val == null || !val.isArray() || val.isEmpty()) {
             return false;
         }
         return current == null
-                || WRAPPER_ARRAY_FIELDS.contains(key.toLowerCase(Locale.ROOT))
+                || (preferWrapperFields && WRAPPER_ARRAY_FIELDS.contains(key.toLowerCase(Locale.ROOT)))
                 || val.size() > current.array().size();
     }
 
@@ -236,10 +282,8 @@ public final class ToolOutputIngressSupport {
         StringBuilder sb = new StringBuilder(header).append("前 ").append(keptHead.size()).append(" 条样本:\n");
         keptHead.forEach(item -> sb.append("  ").append(item).append("\n"));
         int keyCharBudget = Math.min(MAX_OMITTED_KEYS_CHARS, Math.max(80, maxChars / 4));
-        appendOmittedKeys(sb, "条", "省略主键", omittedStart, omittedEnd, keyCharBudget, i -> {
-            PrimaryKeyHit hit = extractPrimaryKey(array.get(i));
-            return hit == null ? null : new PrimaryKeyHit(hit.keyName(), hit.value());
-        });
+        appendOmittedKeys(sb, "条", "省略主键", omittedStart, omittedEnd, keyCharBudget,
+                i -> extractPrimaryKey(array.get(i)));
         if (total > 0 && omittedStart < total) {
             sb.append("最后 1 条样本:\n  ").append(lastItem).append("\n");
         }
@@ -288,7 +332,7 @@ public final class ToolOutputIngressSupport {
             return formatTruncatedTable(toolCallId, "Markdown 表格", List.of(nonEmpty.get(0), nonEmpty.get(1)),
                     nonEmpty.subList(2, nonEmpty.size()), "|", rawOutput.length(), maxChars, hasRecallTool, offload);
         }
-        String delimiter = detectDelimitedTable(nonEmpty);
+        String delimiter = detectDelimitedTable(nonEmpty, 5);
         if (delimiter == null) {
             return null;
         }
@@ -488,7 +532,7 @@ public final class ToolOutputIngressSupport {
         if (isMarkdownTable(nonEmpty)) {
             return new StructuredListMeta("md", parseMarkdownHeader(nonEmpty.get(0)), nonEmpty.size() - 2);
         }
-        String sep = detectDelimitedTable(nonEmpty);
+        String sep = detectDelimitedTable(nonEmpty, 5);
         if (sep == null) {
             return null;
         }
@@ -501,11 +545,11 @@ public final class ToolOutputIngressSupport {
                 nonEmpty.size() - 1);
     }
 
-    private static List<String> extractNonEmptyLines(String text) {
+    static List<String> extractNonEmptyLines(String text) {
         return text.lines().filter(l -> !l.isBlank()).toList();
     }
 
-    private static boolean isMarkdownTable(List<String> nonEmpty) {
+    static boolean isMarkdownTable(List<String> nonEmpty) {
         return nonEmpty.get(0).contains("|") && MD_SEPARATOR_PATTERN.matcher(nonEmpty.get(1)).matches();
     }
 
@@ -522,10 +566,11 @@ public final class ToolOutputIngressSupport {
         return null;
     }
 
-    private static String detectDelimitedTable(List<String> nonEmptyLines) {
+    static String detectDelimitedTable(List<String> nonEmptyLines, int maxCheckRows) {
+        int checkLimit = Math.min(nonEmptyLines.size(), Math.max(2, maxCheckRows));
         for (String sep : List.of("\t", ",")) {
             int firstCols = countColumns(nonEmptyLines.get(0), sep);
-            if (firstCols >= 2 && nonEmptyLines.subList(1, Math.min(nonEmptyLines.size(), 5))
+            if (firstCols >= 2 && nonEmptyLines.subList(1, checkLimit)
                     .stream().allMatch(l -> countColumns(l, sep) == firstCols)) {
                 return sep;
             }
@@ -589,8 +634,12 @@ public final class ToolOutputIngressSupport {
         return pattern.matcher(input).replaceAll(m -> Matcher.quoteReplacement(m.group(1) + mask + m.group(3)));
     }
 
+    private record PrimaryKeyHit(String keyName, String value) {
+    }
 
-    private record PrimaryKeyHit(String keyName, String value) {}
-    private record PrimaryArrayHit(String fieldName, JsonNode array) {}
-    private record StructuredListMeta(String extension, List<String> columns, int rowCount) {}
+    private record PrimaryArrayHit(String fieldName, JsonNode array) {
+    }
+
+    private record StructuredListMeta(String extension, List<String> columns, int rowCount) {
+    }
 }

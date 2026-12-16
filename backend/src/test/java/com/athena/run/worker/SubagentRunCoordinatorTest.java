@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.athena.access.enums.VisibilityScope;
+import com.athena.config.properties.RunWorkerProperties;
 import com.athena.llm.client.OpenAiStreamingClient.ChatMessage;
 import com.athena.llm.model.LlmModels.ModelProfileResponse;
 import com.athena.message.entity.ExecutionMessageEntity;
@@ -23,14 +24,17 @@ import com.athena.run.enums.RunToolCallStatus;
 import com.athena.run.enums.ToolKind;
 import com.athena.run.model.RunModels;
 import com.athena.run.service.RunContextSnapshotStore.RunContextSnapshot;
-import com.athena.run.worker.SubagentRunCoordinator.DispatchOutcome;
-import com.athena.run.worker.SubagentRunCoordinator.DispatchStatus;
+import com.athena.run.worker.SubagentRunCoordinator.FinalizeDispatchOutcome;
+import com.athena.run.worker.SubagentRunCoordinator.FinalizeDispatchStatus;
 import com.athena.run.worker.SubagentRunCoordinator.PendingSubagentDispatch;
+import com.athena.run.worker.SubagentRunCoordinator.PreDispatchOutcome;
+import com.athena.run.worker.SubagentRunCoordinator.PreDispatchStatus;
 import com.athena.run.worker.SubagentRunCoordinator.PreparedSubagentDispatch;
 import com.athena.security.enums.UserRole;
 import com.athena.security.model.AuthContext;
 import com.athena.subagent.entity.SubagentEntity;
 import com.athena.subagent.model.SubagentModels;
+import com.athena.tool.runtime.ToolOptions;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import java.time.Clock;
 import java.time.Instant;
@@ -197,12 +201,14 @@ class SubagentRunCoordinatorTest {
                             ctx.subagentRunCoordinator()
                                     .prepareSubagentDispatch(
                                             parent,
-                                            "{\"subagent_slug\":\"researcher\",\"task\":\"查财报 2024\"}");
+                                            "{\"subagent_slug\":\"researcher\",\"task\":\"查财报 2024\"}",
+                                            ToolOptions.DEFAULT);
                     PreparedSubagentDispatch prep2 =
                             ctx.subagentRunCoordinator()
                                     .prepareSubagentDispatch(
                                             parent,
-                                            "{\"subagent_slug\":\"reviewer\",\"task\":\"查构建脚本\"}");
+                                            "{\"subagent_slug\":\"reviewer\",\"task\":\"查构建脚本\"}",
+                                            ToolOptions.DEFAULT);
                     assertTrue(prep1.valid());
                     assertTrue(prep2.valid());
 
@@ -211,17 +217,23 @@ class SubagentRunCoordinatorTest {
                     RunToolCallEntity tc2 =
                             newDispatchToolCall(ctx, "rtc_2", "run_parent", "ses_1", "call_2", 2L);
 
-                    DispatchOutcome outcome =
+                    PreDispatchOutcome pre =
                             ctx.subagentRunCoordinator()
-                                    .dispatchSubRunsAndSuspendParent(
+                                    .dispatchSubRuns(
                                             parent,
                                             1L,
                                             List.of(
                                                     new PendingSubagentDispatch(tc1, prep1),
-                                                    new PendingSubagentDispatch(tc2, prep2)));
+                                                    new PendingSubagentDispatch(tc2, prep2)),
+                                            List.of());
+                    assertEquals(PreDispatchStatus.DISPATCHED, pre.status());
+                    assertTrue(pre.rejectedMessages().isEmpty());
 
-                    assertEquals(DispatchStatus.SUSPENDED, outcome.status());
-                    assertTrue(outcome.rejectedMessages().isEmpty());
+                    FinalizeDispatchOutcome fin =
+                            ctx.subagentRunCoordinator()
+                                    .suspendParentOrCollectCompleted(
+                                            parent, 1L, pre.dispatchedToolCallIds(), pre.subRunIds());
+                    assertEquals(FinalizeDispatchStatus.SUSPENDED, fin.status());
 
                     RunEntity updatedParent = ctx.runMapper().selectById("run_parent");
                     assertEquals(RunStatus.WAITING_FOR_SUBAGENTS, updatedParent.getStatus());
@@ -255,11 +267,12 @@ class SubagentRunCoordinatorTest {
                                     .orElseThrow();
                     assertEquals(subProfile.id(), child2.getModelProfileId());
                     assertEquals(2, child2.getToolSnapshot().taskIndex());
+                    RunWorkerProperties defaultProps = new RunWorkerProperties();
                     assertEquals(
-                            ctx.subagentRunCoordinator().getDefaultMaxLlmRequests(),
+                            defaultProps.getSubagentDefaultMaxLlmRequests(),
                             child2.getMaxLlmRequests());
                     assertEquals(
-                            ctx.subagentRunCoordinator().getDefaultTimeoutSeconds(),
+                            defaultProps.getSubagentDefaultTimeoutSeconds(),
                             child2.getTimeoutSeconds());
 
                     List<ExecutionMessageEntity> execMsgs =
@@ -318,7 +331,8 @@ class SubagentRunCoordinatorTest {
                             ctx.subagentRunCoordinator()
                                     .prepareSubagentDispatch(
                                             parent,
-                                            "{\"subagent_slug\":\"researcher\",\"task\":\"任务\"}");
+                                            "{\"subagent_slug\":\"researcher\",\"task\":\"任务\"}",
+                                            ToolOptions.DEFAULT);
                     RunToolCallEntity tc =
                             newDispatchToolCall(ctx, "rtc_1", "run_parent", "ses_1", "call_1", 1L);
 
@@ -328,13 +342,14 @@ class SubagentRunCoordinatorTest {
                                     "UPDATE runs SET worker_id = 'wrk_other', execution_epoch = 2"
                                             + " WHERE id = 'run_parent'");
 
-                    DispatchOutcome outcome =
+                    PreDispatchOutcome outcome =
                             ctx.subagentRunCoordinator()
-                                    .dispatchSubRunsAndSuspendParent(
+                                    .dispatchSubRuns(
                                             parent,
                                             1L,
-                                            List.of(new PendingSubagentDispatch(tc, prep)));
-                    assertEquals(DispatchStatus.LEASE_LOST_OR_CANCELLED, outcome.status());
+                                            List.of(new PendingSubagentDispatch(tc, prep)),
+                                            List.of());
+                    assertEquals(PreDispatchStatus.LEASE_LOST_OR_CANCELLED, outcome.status());
                     assertEquals(0L, ctx.runMapper().countByParentRunId("run_parent"));
                     assertEquals(0, ctx.runToolCallMapper().selectList(null).size());
                     assertEquals(
@@ -390,23 +405,30 @@ class SubagentRunCoordinatorTest {
                             ctx.subagentRunCoordinator()
                                     .prepareSubagentDispatch(
                                             parent,
-                                            "{\"subagent_slug\":\"researcher\",\"task\":\"t1\"}");
+                                            "{\"subagent_slug\":\"researcher\",\"task\":\"t1\"}",
+                                            ToolOptions.DEFAULT);
                     PreparedSubagentDispatch p2 =
                             ctx.subagentRunCoordinator()
                                     .prepareSubagentDispatch(
                                             parent,
-                                            "{\"subagent_slug\":\"reviewer\",\"task\":\"t2\"}");
+                                            "{\"subagent_slug\":\"reviewer\",\"task\":\"t2\"}",
+                                            ToolOptions.DEFAULT);
                     RunToolCallEntity tc1 =
                             newDispatchToolCall(ctx, "rtc_1", "run_parent", "ses_1", "call_1", 1L);
                     RunToolCallEntity tc2 =
                             newDispatchToolCall(ctx, "rtc_2", "run_parent", "ses_1", "call_2", 2L);
+                    PreDispatchOutcome pre =
+                            ctx.subagentRunCoordinator()
+                                    .dispatchSubRuns(
+                                            parent,
+                                            1L,
+                                            List.of(
+                                                    new PendingSubagentDispatch(tc1, p1),
+                                                    new PendingSubagentDispatch(tc2, p2)),
+                                            List.of());
                     ctx.subagentRunCoordinator()
-                            .dispatchSubRunsAndSuspendParent(
-                                    parent,
-                                    1L,
-                                    List.of(
-                                            new PendingSubagentDispatch(tc1, p1),
-                                            new PendingSubagentDispatch(tc2, p2)));
+                            .suspendParentOrCollectCompleted(
+                                    parent, 1L, pre.dispatchedToolCallIds(), pre.subRunIds());
 
                     List<RunEntity> children = ctx.runMapper().listByParentRunId("run_parent");
                     RunEntity sub1 =
@@ -426,7 +448,7 @@ class SubagentRunCoordinatorTest {
                                     "UPDATE runs SET status = 'completed' WHERE id = ?",
                                     sub1.getId());
                     ctx.subagentRunCoordinator()
-                            .onSubRunTerminal(sub1, RunModels.STATUS_COMPLETED, "结果1", null);
+                            .onSubRunTerminal(sub1, RunStatus.COMPLETED, "结果1", null);
 
                     RunToolCallEntity reloadedTc1 = ctx.runToolCallMapper().selectById("rtc_1");
                     assertEquals(RunToolCallStatus.COMPLETED, reloadedTc1.getStatus());
@@ -446,7 +468,7 @@ class SubagentRunCoordinatorTest {
 
                     // 幂等重放第 1 个子 Run 终态：绝不重复写入 tool 消息
                     ctx.subagentRunCoordinator()
-                            .onSubRunTerminal(sub1, RunModels.STATUS_COMPLETED, "结果1", null);
+                            .onSubRunTerminal(sub1, RunStatus.COMPLETED, "结果1", null);
                     assertEquals(
                             1L,
                             ctx.executionMessageMapper()
@@ -464,7 +486,7 @@ class SubagentRunCoordinatorTest {
                                     sub2.getId());
                     ctx.subagentRunCoordinator()
                             .onSubRunTerminal(
-                                    sub2, RunModels.STATUS_FAILED, null, "run_execution_timeout");
+                                    sub2, RunStatus.FAILED, null, "run_execution_timeout");
 
                     RunToolCallEntity reloadedTc2 = ctx.runToolCallMapper().selectById("rtc_2");
                     assertEquals(RunToolCallStatus.FAILED, reloadedTc2.getStatus());
@@ -522,7 +544,7 @@ class SubagentRunCoordinatorTest {
 
                     RunEntity sub1 = ctx.runMapper().selectById("sub_1");
                     ctx.subagentRunCoordinator()
-                            .onSubRunTerminal(sub1, RunModels.STATUS_CANCELLED, null, "run_cancelled");
+                            .onSubRunTerminal(sub1, RunStatus.CANCELLED, null, "run_cancelled");
 
                     assertEquals(
                             RunStatus.CANCELLED,
@@ -754,7 +776,7 @@ class SubagentRunCoordinatorTest {
                     ctx.subagentRunCoordinator()
                             .onSubRunTerminal(
                                     child,
-                                    RunModels.STATUS_FAILED,
+                                    RunStatus.FAILED,
                                     null,
                                     RunModels.ERROR_MAX_LLM_REQUESTS_EXCEEDED);
 
@@ -795,7 +817,8 @@ class SubagentRunCoordinatorTest {
                             ctx.subagentRunCoordinator()
                                     .prepareSubagentDispatch(
                                             parent,
-                                            "{\"subagent_slug\":\"researcher\",\"task\":\"任务\"}");
+                                            "{\"subagent_slug\":\"researcher\",\"task\":\"任务\"}",
+                                            ToolOptions.DEFAULT);
                     assertTrue(prep.valid());
 
                     // 1. 单轮 6 个 -> 接受前 5 个，第 6 个标为 round limit 失败
@@ -806,12 +829,17 @@ class SubagentRunCoordinatorTest {
                                         ctx, "rtc_r_" + i, "run_parent", "ses_1", "call_r_" + i, i);
                         sixDispatches.add(new PendingSubagentDispatch(tc, prep));
                     }
-                    DispatchOutcome roundOutcome =
+                    PreDispatchOutcome roundPre =
                             ctx.subagentRunCoordinator()
-                                    .dispatchSubRunsAndSuspendParent(parent, 1L, sixDispatches);
-                    assertEquals(DispatchStatus.SUSPENDED, roundOutcome.status());
-                    assertEquals(1, roundOutcome.rejectedMessages().size());
-                    assertEquals("call_r_6", roundOutcome.rejectedMessages().get(0).toolCallId());
+                                    .dispatchSubRuns(parent, 1L, sixDispatches, List.of());
+                    assertEquals(PreDispatchStatus.DISPATCHED, roundPre.status());
+                    assertEquals(1, roundPre.rejectedMessages().size());
+                    assertEquals("call_r_6", roundPre.rejectedMessages().get(0).toolCallId());
+                    FinalizeDispatchOutcome roundFin =
+                            ctx.subagentRunCoordinator()
+                                    .suspendParentOrCollectCompleted(
+                                            parent, 1L, roundPre.dispatchedToolCallIds(), roundPre.subRunIds());
+                    assertEquals(FinalizeDispatchStatus.SUSPENDED, roundFin.status());
                     assertEquals(
                             SubagentModels.MAX_SUBAGENTS_PER_ROUND,
                             ctx.runMapper().countByParentRunId("run_parent"));
@@ -855,16 +883,22 @@ class SubagentRunCoordinatorTest {
                     app2.setStatus(RunToolCallStatus.APPROVED);
                     ctx.runToolCallMapper().insert(app2);
 
-                    DispatchOutcome partialOutcome =
+                    PreDispatchOutcome partialPre =
                             ctx.subagentRunCoordinator()
-                                    .dispatchSubRunsAndSuspendParent(
+                                    .dispatchSubRuns(
                                             parentE2,
                                             2L,
                                             List.of(
                                                     new PendingSubagentDispatch(app1, prep, true),
-                                                    new PendingSubagentDispatch(app2, prep, true)));
-                    assertEquals(DispatchStatus.SUSPENDED, partialOutcome.status());
-                    assertEquals(1, partialOutcome.rejectedMessages().size());
+                                                    new PendingSubagentDispatch(app2, prep, true)),
+                                            List.of());
+                    assertEquals(PreDispatchStatus.DISPATCHED, partialPre.status());
+                    assertEquals(1, partialPre.rejectedMessages().size());
+                    FinalizeDispatchOutcome partialFin =
+                            ctx.subagentRunCoordinator()
+                                    .suspendParentOrCollectCompleted(
+                                            parentE2, 2L, partialPre.dispatchedToolCallIds(), partialPre.subRunIds());
+                    assertEquals(FinalizeDispatchStatus.SUSPENDED, partialFin.status());
                     assertEquals(
                             RunToolCallStatus.EXECUTING,
                             ctx.runToolCallMapper().selectById("rtc_app_1").getStatus());
@@ -892,15 +926,16 @@ class SubagentRunCoordinatorTest {
                     ex2.setStatus(RunToolCallStatus.APPROVED);
                     ctx.runToolCallMapper().insert(ex2);
 
-                    DispatchOutcome exhaustedOutcome =
+                    PreDispatchOutcome exhaustedOutcome =
                             ctx.subagentRunCoordinator()
-                                    .dispatchSubRunsAndSuspendParent(
+                                    .dispatchSubRuns(
                                             parentE3,
                                             3L,
                                             List.of(
                                                     new PendingSubagentDispatch(ex1, prep, false),
-                                                    new PendingSubagentDispatch(ex2, prep, true)));
-                    assertEquals(DispatchStatus.ALL_REJECTED_CONTINUE, exhaustedOutcome.status());
+                                                    new PendingSubagentDispatch(ex2, prep, true)),
+                                            List.of());
+                    assertEquals(PreDispatchStatus.ALL_REJECTED_CONTINUE, exhaustedOutcome.status());
                     assertEquals(2, exhaustedOutcome.rejectedMessages().size());
                     assertEquals(
                             RunStatus.RUNNING,

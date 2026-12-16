@@ -1,7 +1,6 @@
 package com.athena.run.worker.compression;
 
 import com.athena.common.CommonUtils;
-import com.athena.config.JacksonConfig;
 import com.athena.run.worker.compression.CompressionModels.EpisodeFact;
 import com.athena.run.worker.compression.CompressionModels.EpisodePayload;
 import com.athena.run.worker.compression.CompressionModels.EpisodeResponse;
@@ -10,11 +9,9 @@ import com.athena.run.worker.compression.CompressionModels.ProtocolToolRecord;
 import com.athena.run.worker.compression.CompressionModels.VerificationResult;
 import com.athena.run.worker.compression.CompressionModels.VerificationStatus;
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -27,11 +24,8 @@ import java.util.regex.Pattern;
  */
 public final class VerbatimSpanVerifier {
 
-    private static final ObjectMapper JSON_MAPPER = JacksonConfig.sharedJsonMapper();
     private static final Pattern WHITESPACE_PATTERN = Pattern.compile("[\\s\\u3000]+");
     private static final Pattern JSON_PUNCT_SPACE_PATTERN = Pattern.compile("\\s*([:,{}\\[\\]])\\s*");
-    private static final Pattern MD_SEPARATOR_PATTERN = Pattern.compile(
-            "^\\s*\\|?\\s*:?-{3,}:?\\s*(\\|\\s*:?-{3,}:?\\s*)+\\|?\\s*$");
     private static final int PLAIN_TEXT_COOCCURRENCE_WINDOW = 400;
 
     private VerbatimSpanVerifier() {
@@ -76,7 +70,8 @@ public final class VerbatimSpanVerifier {
         }
         List<LedgerPatch> validPatches = new ArrayList<>();
         for (LedgerPatch patch : candidate.ledgerPatches()) {
-            if (verifyPatch(patch, input, batchPatchIds, supersedesGraph, normalizedSources, normalizedChildSpans, tracker)) {
+            if (verifyPatch(patch, input, batchPatchIds, supersedesGraph, normalizedSources, normalizedChildSpans,
+                    tracker)) {
                 validPatches.add(patch);
             }
         }
@@ -125,7 +120,8 @@ public final class VerbatimSpanVerifier {
                 refs.add("tool_call_id:" + tool.protocolToolCallId());
             }
         }
-        String summaryText = summary.isEmpty() ? "确定性抽取式归档分块。" : ToolOutputIngressSupport.safePrefix(summary.toString(), 400);
+        String summaryText = summary.isEmpty() ? "确定性抽取式归档分块。"
+                : ToolOutputIngressSupport.safePrefix(summary.toString(), 400);
         return new EpisodePayload(summaryText, facts, safeTools, new ArrayList<>(refs));
     }
 
@@ -406,23 +402,16 @@ public final class VerbatimSpanVerifier {
     }
 
     private static List<String> extractJsonArrayElementUnits(String trimmed) {
-        if (!(trimmed.startsWith("[") || trimmed.startsWith("{"))) {
+        JsonNode root = ToolOutputIngressSupport.parseJsonOrNull(trimmed);
+        JsonNode array = ToolOutputIngressSupport.findPrimaryJsonArray(root, false);
+        if (array == null || array.size() < 2) {
             return List.of();
         }
-        try {
-            JsonNode root = JSON_MAPPER.readTree(trimmed);
-            JsonNode array = findPrimaryArray(root);
-            if (array == null || array.size() < 2) {
-                return List.of();
-            }
-            List<String> units = new ArrayList<>(array.size());
-            for (JsonNode elem : array) {
-                units.add(normalizeJsonSpacing(normalizeText(elem.toString())));
-            }
-            return units;
-        } catch (Exception e) {
-            return List.of();
+        List<String> units = new ArrayList<>(array.size());
+        for (JsonNode elem : array) {
+            units.add(normalizeJsonSpacing(normalizeText(elem.toString())));
         }
+        return units;
     }
 
     private static String normalizeJsonSpacing(String normalized) {
@@ -432,31 +421,12 @@ public final class VerbatimSpanVerifier {
         return JSON_PUNCT_SPACE_PATTERN.matcher(normalized).replaceAll("$1");
     }
 
-    private static JsonNode findPrimaryArray(JsonNode root) {
-        if (root == null) {
-            return null;
-        }
-        if (root.isArray()) {
-            return root;
-        }
-        if (!root.isObject()) {
-            return null;
-        }
-        JsonNode best = null;
-        Iterator<Map.Entry<String, JsonNode>> fields = root.fields();
-        while (fields.hasNext()) {
-            JsonNode val = fields.next().getValue();
-            if (val != null && val.isArray() && (best == null || val.size() > best.size())) {
-                best = val;
-            }
-        }
-        return best;
-    }
-
     private static List<String> extractTableRowUnits(String raw) {
-        String[] lines = raw.split("\\r?\\n", -1);
+        if (raw == null || raw.isBlank()) {
+            return List.of();
+        }
         List<String> nonEmpty = new ArrayList<>();
-        for (String line : lines) {
+        for (String line : raw.split("\\r?\\n", -1)) {
             if (!line.isBlank()) {
                 nonEmpty.add(line);
             }
@@ -464,35 +434,13 @@ public final class VerbatimSpanVerifier {
         if (nonEmpty.size() < 3) {
             return List.of();
         }
-        if (nonEmpty.get(0).contains("|") && MD_SEPARATOR_PATTERN.matcher(nonEmpty.get(1)).matches()) {
+        if (ToolOutputIngressSupport.isMarkdownTable(nonEmpty)) {
             return nonEmpty.subList(2, nonEmpty.size()).stream().map(VerbatimSpanVerifier::normalizeText).toList();
         }
-        for (String sep : List.of("\t", ",")) {
-            int cols = countDelimitedColumns(nonEmpty.get(0), sep);
-            if (cols >= 2 && countDelimitedColumns(nonEmpty.get(1), sep) == cols) {
-                return nonEmpty.subList(1, nonEmpty.size()).stream().map(VerbatimSpanVerifier::normalizeText).toList();
-            }
+        if (ToolOutputIngressSupport.detectDelimitedTable(nonEmpty, 2) != null) {
+            return nonEmpty.subList(1, nonEmpty.size()).stream().map(VerbatimSpanVerifier::normalizeText).toList();
         }
         return List.of();
-    }
-
-    private static int countDelimitedColumns(String line, String sep) {
-        if ("\t".equals(sep)) {
-            return line.split("\t", -1).length;
-        }
-        int cols = 1;
-        boolean inQuotes = false;
-        for (int i = 0; i < line.length(); i++) {
-            char c = line.charAt(i);
-            if (c == '"' && inQuotes && i + 1 < line.length() && line.charAt(i + 1) == '"') {
-                i++;
-            } else if (c == '"') {
-                inQuotes = !inQuotes;
-            } else if (c == ',' && !inQuotes) {
-                cols++;
-            }
-        }
-        return cols;
     }
 
     private static String extractFirstAndLastSentence(String text) {
@@ -509,7 +457,6 @@ public final class VerbatimSpanVerifier {
         String last = parts[parts.length - 1].trim();
         return first.equals(last) ? first : first + " ... " + last;
     }
-
 
     private record NormalizedSource(String fullNormalized, List<String> recordUnits, boolean jsonRecordUnits) {
     }
